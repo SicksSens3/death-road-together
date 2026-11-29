@@ -339,7 +339,7 @@ EXPORTS
     SDL_MouseIsHaptic = SDL2_real.SDL_MouseIsHaptic
     SDL_NumHaptics = SDL2_real.SDL_NumHaptics
     SDL_NumJoysticks
-    SDL_OpenAudio = SDL2_real.SDL_OpenAudio
+    SDL_OpenAudio
     SDL_OpenAudioDevice = SDL2_real.SDL_OpenAudioDevice
     SDL_PauseAudio = SDL2_real.SDL_PauseAudio
     SDL_PauseAudioDevice = SDL2_real.SDL_PauseAudioDevice

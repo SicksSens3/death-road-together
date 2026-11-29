@@ -1,0 +1,40 @@
+# Runs TEST copies of the game (game_a/, game_b/), never the owner's install, each with its own
+# fresh, EMPTY save folder (the game makes new saves; never a copy of the owner's).
+#   .\run_test.ps1 -Seconds 60 -Runs a,b [-NoAudio] [-Volume 10] [-Ini "bot = 1`nbot_seed = 7`nprobe = 1"]
+# Several runs go at the same time, one per test copy: run 1 in game_a/, run 2 in game_b/.
+param([int]$Seconds = 60, [string[]]$Runs = @("a", "b"), [switch]$NoAudio,
+      [string]$Ini = "bot = 1`nbot_seed = 7`nprobe = 1", [int]$Volume = 10)
+$proj = $PSScriptRoot
+$dll = Join-Path $proj "target\i686-pc-windows-gnu\release\SDL2.dll"
+New-Item -ItemType Directory -Force (Join-Path $proj "runs") | Out-Null
+$copies = @("game_a", "game_b")
+$procs = @()
+for ($i = 0; $i -lt $Runs.Count; $i++) {
+    $game = Join-Path $proj $copies[$i]
+    $appdata = Join-Path $proj "runs\appdata_$($Runs[$i])"
+    if (Test-Path $appdata) { Remove-Item -Recurse -Force $appdata }
+    New-Item -ItemType Directory $appdata | Out-Null
+    Copy-Item $dll (Join-Path $game "SDL2.dll") -Force
+    Set-Content (Join-Path $game "drtc_online.ini") ($Ini + "`nvolume = $Volume") -Encoding ascii
+    Get-ChildItem $game -Filter "frame_*" | Remove-Item
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = Join-Path $game "prog.exe"
+    $psi.WorkingDirectory = $game
+    $psi.UseShellExecute = $false
+    $psi.EnvironmentVariables["APPDATA"] = $appdata
+    if ($NoAudio) { $psi.EnvironmentVariables["SDL_AUDIODRIVER"] = "none" }
+    $procs += [System.Diagnostics.Process]::Start($psi)
+}
+Start-Sleep -Seconds $Seconds
+for ($i = 0; $i -lt $Runs.Count; $i++) {
+    if (-not $procs[$i].HasExited) { Stop-Process -Id $procs[$i].Id -Force }
+}
+Start-Sleep -Milliseconds 500
+for ($i = 0; $i -lt $Runs.Count; $i++) {
+    $game = Join-Path $proj $copies[$i]
+    Copy-Item (Join-Path $game "drtc_online.log") (Join-Path $proj "runs\$($Runs[$i]).log") -Force
+    Get-ChildItem $game -Filter "frame_*" | ForEach-Object {
+        Move-Item $_.FullName (Join-Path $proj "runs\$($Runs[$i])_$($_.Name)") -Force
+    }
+}
+"done: $($Runs -join ', ')"

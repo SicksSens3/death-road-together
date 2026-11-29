@@ -5,6 +5,8 @@ import struct, sys, os
 HOOKED = {
     # frames and time (lockstep)
     "SDL_GL_SwapWindow", "SDL_GetTicks", "SDL_PollEvent",
+    # audio: the test copies' master volume
+    "SDL_OpenAudio",
     # controllers: the fake ones (remote players, and in online mode every player)
     "SDL_NumJoysticks", "SDL_IsGameController", "SDL_GameControllerOpen", "SDL_GameControllerClose",
     "SDL_GameControllerGetAttached", "SDL_GameControllerGetAxis", "SDL_GameControllerGetJoystick",

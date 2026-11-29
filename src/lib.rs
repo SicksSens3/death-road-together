@@ -11,9 +11,13 @@
 //! Stage 1 (this): the fake controllers, driven from the keyboard when drtc_online.ini has test_pad = 1.
 #![allow(non_snake_case)]
 
+mod audio;
 mod config;
+mod iat;
+mod lockstep;
 mod log;
 mod pad;
+mod probe;
 mod real;
 
 use pad::{Pad, FAKES, MAX_FAKE};
@@ -21,6 +25,8 @@ use std::ffi::{c_char, c_void};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 static FRAME: AtomicU32 = AtomicU32::new(0);
+
+pub fn frame() -> u32 { FRAME.load(Ordering::Relaxed) }
 
 fn test_pad() -> bool { config::flag("test_pad") }
 
@@ -33,14 +39,33 @@ pub unsafe extern "C" fn SDL_GL_SwapWindow(window: *mut c_void) {
     let n = FRAME.fetch_add(1, Ordering::Relaxed) + 1;
     if n == 1 {
         log::line(&format!("first frame; real controllers: {}; test_pad: {}", real_count(), test_pad()));
-    } else if n % 1800 == 0 {
-        log::line(&format!("frame {n}"));
+        lockstep::start();
+        if config::flag("probe") || lockstep::active() { probe::install(); }
     }
+    if config::flag("probe") {
+        probe::end_frame(n);
+        probe::dump(window, n);
+        probe::dump_state(n);
+        if n % 60 == 0 {
+            log::line(&format!("state @ frame {n}: {:016x}", probe::state_hash()));
+            if let Some(w) = probe::watched() { log::line(&format!("watch @ frame {n}: {w}")); }
+            if let Some(h) = probe::fingerprint(window) { log::line(&format!("picture @ frame {n}: {h:016x}")); }
+        }
+    }
+    if lockstep::active() { lockstep::end_frame(n); }
     (real::get().swap_window)(window)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn SDL_GetTicks() -> u32 { (real::get().get_ticks)() }
+pub unsafe extern "C" fn SDL_GetTicks() -> u32 {
+    if lockstep::active() {
+        let v = lockstep::ticks();
+        if lockstep::on_main() { probe::TICKS_CALLS.fetch_add(1, Ordering::Relaxed); }
+        return v;
+    }
+    probe::TICKS_CALLS.fetch_add(1, Ordering::Relaxed);
+    (real::get().get_ticks)()
+}
 
 // ---------------------------------------------------------------- events
 
@@ -87,7 +112,7 @@ pub unsafe extern "C" fn SDL_PollEvent(ev: *mut u8) -> i32 {
     let r = real::get();
     {
         let mut f = FAKES.lock().unwrap();
-        if test_pad() && f.count == 0 {
+        if (test_pad() || lockstep::active()) && f.count == 0 {
             f.count = 1;
             log::line("test pad: a fake controller for player 2 (I/J/K/L, U = A, O = B, P = Start)");
         }
@@ -107,6 +132,7 @@ pub unsafe extern "C" fn SDL_PollEvent(ev: *mut u8) -> i32 {
     loop {
         let got = (r.poll_event)(ev);
         if got == 0 || ev.is_null() { return got; }
+        if lockstep::drops_real(ev) { continue; }   // (lockstep: only the bot / the network plays)
         if test_pad() && on_test_key(ev) {
             // swallowed; hand over what it queued, if anything
             let mut f = FAKES.lock().unwrap();

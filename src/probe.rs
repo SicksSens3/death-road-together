@@ -1,0 +1,222 @@
+//! Stage 2a: watching how the game uses time, before changing it. Counts clock calls per frame and
+//! logs the pattern; fingerprints the rendered image every 60 frames (identical runs give identical
+//! hashes: the record/replay test compares these).
+use std::ffi::{c_char, c_void};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::Mutex;
+
+pub static TICKS_CALLS: AtomicU32 = AtomicU32::new(0); // this frame
+pub static CLOCK_CALLS: AtomicU32 = AtomicU32::new(0);
+
+static ORIG_TIME: AtomicUsize = AtomicUsize::new(0);
+static ORIG_CLOCK: AtomicUsize = AtomicUsize::new(0);
+static ORIG_LOCALTIME: AtomicUsize = AtomicUsize::new(0);
+
+// GetTicks calls per frame -> how many frames had that many
+static HIST: Mutex<Vec<(u32, u32)>> = Mutex::new(Vec::new());
+
+unsafe extern "C" fn my_time(t: *mut i32) -> i32 {
+    let v = if crate::lockstep::active() {
+        let v = crate::lockstep::start_time();
+        if !t.is_null() { *t = v; }
+        v
+    } else {
+        let f: unsafe extern "C" fn(*mut i32) -> i32 = std::mem::transmute(ORIG_TIME.load(Ordering::Relaxed));
+        f(t)
+    };
+    crate::log::line(&format!("time() -> {v} (frame {})", crate::frame()));
+    v
+}
+
+unsafe extern "C" fn my_clock() -> i32 {
+    CLOCK_CALLS.fetch_add(1, Ordering::Relaxed);
+    if crate::lockstep::active() { return crate::lockstep::clock_ms(); }
+    let f: unsafe extern "C" fn() -> i32 = std::mem::transmute(ORIG_CLOCK.load(Ordering::Relaxed));
+    f()
+}
+
+unsafe extern "C" fn my_localtime(t: *const i32) -> *mut c_void {
+    crate::log::line(&format!("localtime() (frame {})", crate::frame()));
+    let f: unsafe extern "C" fn(*const i32) -> *mut c_void = std::mem::transmute(ORIG_LOCALTIME.load(Ordering::Relaxed));
+    f(t)
+}
+
+pub fn install() {
+    unsafe {
+        // (on this 32-bit build msvcrt's time and localtime use a 32-bit time_t)
+        match crate::iat::hook("msvcrt.dll", "time", my_time as *const () as usize) {
+            Some(o) => ORIG_TIME.store(o, Ordering::Relaxed),
+            None => crate::log::line("probe: no msvcrt time import"),
+        }
+        match crate::iat::hook("msvcrt.dll", "clock", my_clock as *const () as usize) {
+            Some(o) => ORIG_CLOCK.store(o, Ordering::Relaxed),
+            None => crate::log::line("probe: no msvcrt clock import"),
+        }
+        match crate::iat::hook("msvcrt.dll", "localtime", my_localtime as *const () as usize) {
+            Some(o) => ORIG_LOCALTIME.store(o, Ordering::Relaxed),
+            None => crate::log::line("probe: no msvcrt localtime import"),
+        }
+    }
+    crate::log::line("probe: watching SDL_GetTicks, time, clock, localtime");
+}
+
+/// End of a frame: fold this frame's count into the histogram; every 600 frames, log it.
+pub fn end_frame(n: u32) {
+    let t = TICKS_CALLS.swap(0, Ordering::Relaxed);
+    let mut h = HIST.lock().unwrap();
+    match h.iter_mut().find(|e| e.0 == t) {
+        Some(e) => e.1 += 1,
+        None => h.push((t, 1)),
+    }
+    if n % 600 == 0 {
+        h.sort();
+        crate::log::line(&format!(
+            "frames {}..{}: GetTicks calls per frame (calls, frames) {:?}; clock() calls {}; GetTicks from other threads {}",
+            n - 599, n, *h, CLOCK_CALLS.swap(0, Ordering::Relaxed), crate::lockstep::OTHER_CALLS.swap(0, Ordering::Relaxed)
+        ));
+        h.clear();
+    }
+}
+
+// ---- who called (a stack walk, named by module + offset: look the offsets up in Ghidra)
+extern "system" {
+    fn RtlCaptureStackBackTrace(skip: u32, count: u32, frames: *mut *mut c_void, hash: *mut u32) -> u16;
+    fn GetModuleHandleExA(flags: u32, addr: *const c_void, module: *mut *mut c_void) -> i32;
+    fn GetModuleFileNameA(module: *mut c_void, name: *mut u8, size: u32) -> u32;
+    fn GetCurrentThreadId() -> u32;
+}
+
+pub fn who_called(what: &str) {
+    let mut frames = [std::ptr::null_mut(); 12];
+    let n = unsafe { RtlCaptureStackBackTrace(1, 12, frames.as_mut_ptr(), std::ptr::null_mut()) } as usize;
+    let mut out = format!("{what}: thread {}, stack", unsafe { GetCurrentThreadId() });
+    for &f in &frames[..n] {
+        let mut m = std::ptr::null_mut();
+        // FROM_ADDRESS | UNCHANGED_REFCOUNT
+        if unsafe { GetModuleHandleExA(0x4 | 0x2, f, &mut m) } != 0 {
+            let mut name = [0u8; 260];
+            let len = unsafe { GetModuleFileNameA(m, name.as_mut_ptr(), 260) } as usize;
+            let full = String::from_utf8_lossy(&name[..len]).to_string();
+            let short = full.rsplit(['\\', '/']).next().unwrap_or("?").to_string();
+            out += &format!(" {short}+{:x}", f as usize - m as usize);
+        } else {
+            out += &format!(" {:x}", f as usize);
+        }
+    }
+    crate::log::line(&out);
+}
+
+/// drtc_online.ini dump_frames = 480, 540: save those frames' pixels (frame_N.rgba: u32 w, u32 h, RGBA rows)
+pub fn dump(window: *mut c_void, n: u32) {
+    let Some(list) = crate::config::get("dump_frames") else { return };
+    if !list.split(',').any(|x| x.trim().parse() == Ok(n)) { return; }
+    if let Some((w, h, px)) = pixels(window) {
+        let mut b = Vec::with_capacity(8 + px.len());
+        b.extend_from_slice(&(w as u32).to_le_bytes());
+        b.extend_from_slice(&(h as u32).to_le_bytes());
+        b.extend_from_slice(&px);
+        let _ = std::fs::write(format!("frame_{n}.rgba"), b);
+    }
+}
+
+// ---- the game's memory (prog.exe's static data: .data and .bss, where the script VM lives)
+// The picture can't be trusted for this: pixels under another window are undefined in OpenGL.
+extern "system" { fn GetModuleHandleA(name: *const c_char) -> *mut c_void; }
+
+/// (start, length) of prog.exe's writable sections, from its PE header
+fn state_ranges() -> Vec<(usize, usize)> {
+    unsafe {
+        let base = GetModuleHandleA(std::ptr::null()) as *const u8;
+        let rd = |p: *const u8| std::ptr::read_unaligned(p as *const u32) as usize;
+        let rd16 = |p: *const u8| std::ptr::read_unaligned(p as *const u16) as usize;
+        let pe = base.add(rd(base.add(0x3C)));
+        let count = rd16(pe.add(6));
+        let sections = pe.add(24 + rd16(pe.add(20)));
+        let mut out = Vec::new();
+        for i in 0..count {
+            let sh = sections.add(40 * i);
+            let name = std::slice::from_raw_parts(sh, 8);
+            if name.starts_with(b".data") || name.starts_with(b".bss") {
+                out.push((base as usize + rd(sh.add(12)), rd(sh.add(8))));
+            }
+        }
+        out
+    }
+}
+
+/// drtc_online.ini watch = 567f60, ...: these prog.exe addresses (hex, 32-bit values), logged every
+/// second. For this build (see NOTES.md) 567f60 is the game's random-number state: one draw more or less
+/// on any copy and it differs.
+pub fn watched() -> Option<String> {
+    let list = crate::config::get("watch")?;
+    let mut out = String::new();
+    for a in list.split(',') {
+        let Ok(addr) = usize::from_str_radix(a.trim().trim_start_matches("0x"), 16) else { continue };
+        let inside = state_ranges().iter().any(|&(s, l)| addr >= s && addr + 4 <= s + l);
+        if !inside { continue; } // (only the game's static data: never read anywhere else)
+        let v = unsafe { std::ptr::read_unaligned(addr as *const u32) };
+        out += &format!("{addr:x}={v:08x} ");
+    }
+    Some(out.trim_end().to_string())
+}
+
+pub fn state_hash() -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for (start, len) in state_ranges() {
+        let bytes = unsafe { std::slice::from_raw_parts(start as *const u64, len / 8) };
+        for &w in bytes { hash = (hash ^ w).wrapping_mul(0x100000001b3); }
+    }
+    hash
+}
+
+/// drtc_online.ini dump_state = 600, 1200: save the static data at those frames
+/// (state_N.bin: per range u32 address, u32 length, bytes) for tools/compare_state.py
+pub fn dump_state(n: u32) {
+    let Some(list) = crate::config::get("dump_state") else { return };
+    if !list.split(',').any(|x| x.trim().parse() == Ok(n)) { return; }
+    let mut b = Vec::new();
+    for (start, len) in state_ranges() {
+        b.extend_from_slice(&(start as u32).to_le_bytes());
+        b.extend_from_slice(&(len as u32).to_le_bytes());
+        b.extend_from_slice(unsafe { std::slice::from_raw_parts(start as *const u8, len) });
+    }
+    let _ = std::fs::write(format!("frame_state_{n}.bin"), b);
+}
+
+// ---- the picture fingerprint
+type GlReadPixels = unsafe extern "system" fn(i32, i32, i32, i32, u32, u32, *mut u8);
+type GetDrawableSize = unsafe extern "C" fn(*mut c_void, *mut i32, *mut i32);
+extern "system" {
+    fn LoadLibraryA(name: *const c_char) -> *mut c_void;
+    fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
+}
+
+fn pixels(window: *mut c_void) -> Option<(i32, i32, Vec<u8>)> {
+    unsafe {
+        let gl = LoadLibraryA(c"opengl32.dll".as_ptr());
+        let sdl = LoadLibraryA(c"SDL2_real.dll".as_ptr());
+        let read = GetProcAddress(gl, c"glReadPixels".as_ptr());
+        let size = GetProcAddress(sdl, c"SDL_GL_GetDrawableSize".as_ptr());
+        if read.is_null() || size.is_null() { return None; }
+        let read: GlReadPixels = std::mem::transmute(read);
+        let size: GetDrawableSize = std::mem::transmute(size);
+        let (mut w, mut h) = (0, 0);
+        size(window, &mut w, &mut h);
+        if w <= 0 || h <= 0 { return None; }
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        read(0, 0, w, h, 0x1908 /* GL_RGBA */, 0x1401 /* GL_UNSIGNED_BYTE */, px.as_mut_ptr());
+        Some((w, h, px))
+    }
+}
+
+pub fn fingerprint(window: *mut c_void) -> Option<u64> {
+    let (_, _, px) = pixels(window)?;
+    {
+        let mut hash: u64 = 0xcbf29ce484222325; // FNV-1a
+        for b in px {
+            hash ^= b as u64;
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        Some(hash)
+    }
+}

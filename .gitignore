@@ -1,3 +1,5 @@
 target/
-game/
+game_a/
 *.log
+runs/
+game_b/
