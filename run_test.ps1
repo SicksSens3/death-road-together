@@ -37,6 +37,8 @@ for ($i = 0; $i -lt $Runs.Count; $i++) {
     $psi.WorkingDirectory = $game
     $psi.UseShellExecute = $false
     $psi.EnvironmentVariables["APPDATA"] = $appdata
+    # the game opens web pages with system("start <url>"): with no shell, test copies never can
+    $psi.EnvironmentVariables["ComSpec"] = "C:/no-shell-for-test-copies/cmd.exe"   # no web pages from test copies
     if ($NoAudio) { $psi.EnvironmentVariables["SDL_AUDIODRIVER"] = "none" }
     $psi.RedirectStandardOutput = $true   # the game's "file open failed" chatter: read and dropped
     $psi.RedirectStandardError = $true

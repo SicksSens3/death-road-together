@@ -1,4 +1,5 @@
-//! Voting on event choices, for 2 to 4 players online.
+//! Voting on event choices, for 2 to 4 players online. In-game events only: the game's own menus
+//! (game select, save slots, quit, stats...) use the same native menu, and only the host picks there.
 //!
 //! The game's event menu (cyoa) is native code in prog.exe (build 26825145):
 //!   0x96285c  number of choices (up to 4)
@@ -24,6 +25,7 @@ const CURSOR: usize = 0x962a3c;
 const CONFIRM: usize = 0x962a40;
 const CLICK_SPEED: usize = 0x962a24;
 const SHOWN_AT: usize = 0x962a70;
+const TITLE: usize = 0x961460;      // the menu's title (cyoa-title!: 40 bytes)
 const TEXT_SHOWN: usize = 0x962848; // characters of the event text shown so far
 const TEXT_TOTAL: usize = 0x96284c; // ... and in all
 
@@ -39,6 +41,7 @@ pub struct View {
     pub show_until: u32,     // frame: keep showing the result until then
     pub held: u32,           // tests (vote_test_hold): frames the vote has been open
 }
+static HOST_MENU: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub static DUMP_AT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 struct State { view: View, input: [Pad; MAX_FAKE], prev: [Pad; MAX_FAKE] }
@@ -50,18 +53,43 @@ static STATE: Mutex<State> = Mutex::new(State {
 
 unsafe fn rd(a: usize) -> u32 { std::ptr::read_volatile(a as *const u32) }
 
-/// The game's event menu is up and waiting for a pick: its number of choices.
-fn menu_open() -> Option<u32> {
+enum Menu { Event(u32), HostOnly }
+
+/// What's on screen: an in-game event waiting for a vote (its number of choices), one of the game's
+/// own menus (the host picks), or neither.
+fn menu_state() -> Option<Menu> {
     unsafe {
         let count = rd(COUNT);
-        if !(2..=4).contains(&count) || rd(CONFIRM) != 0 { return None; }
+        if !(1..=4).contains(&count) || rd(CONFIRM) != 0 { return None; }
         if rd(FRAME).wrapping_sub(rd(SHOWN_AT)) > 1 { return None; }
-        // the text still typing: the buttons aren't up yet (a click there just finishes the text)
-        if (rd(TEXT_SHOWN) as i32) < (rd(TEXT_TOTAL) as i32) { return None; }
         let screen: unsafe extern "C" fn() -> usize = std::mem::transmute(0x4069e0usize);
         if screen() != 0x4d1344 { return None; }
-        Some(count)
+        if !is_event(&title()) { return Some(Menu::HostOnly); }
+        // the text still typing: the buttons aren't up yet (a click there just finishes the text)
+        if (rd(TEXT_SHOWN) as i32) < (rd(TEXT_TOTAL) as i32) || count < 2 { return None; }
+        Some(Menu::Event(count))
     }
+}
+
+/// The menu's title (the game copies it into a 40-byte buffer).
+fn title() -> String {
+    let b = unsafe { std::slice::from_raw_parts(TITLE as *const u8, 40) };
+    let n = b.iter().position(|&c| c == 0).unwrap_or(40);
+    String::from_utf8_lossy(&b[..n]).into_owned()
+}
+
+/// Votes are for in-game events only. The game's own menus (game select: "- NEW GAME -" and the like,
+/// save slots, deleting a save: a skull, no letters; quitting, stats, credits, news, start-up
+/// messages) are the host's to pick.
+pub fn is_event(title: &str) -> bool {
+    let t = title.trim();
+    if t.starts_with("- ") && t.ends_with(" -") { return false; }
+    if !t.chars().any(|c| c.is_ascii_alphabetic()) { return false; }
+    const MENUS: [&str; 10] = ["QUIT?", "NEWS OPTIONS", "TWITTER AND FACEBOOK", "DEATH ROAD STATS", "*** WIN STREAK STATS ***",
+        "Credits!", "Special Thanks", "Death Road Information", "Zombo Town Directions", "WAYWARD SOULS 1.0 LAUNCH!"];
+    if MENUS.contains(&t) { return false; }
+    if t.starts_with("Death Road to Canada Build") { return false; } // the message of the day
+    true
 }
 
 fn pressed(now: &Pad, before: &Pad, bit: u32) -> bool { now.buttons >> bit & 1 == 1 && before.buttons >> bit & 1 == 0 }
@@ -97,14 +125,28 @@ pub fn step(n: u32, players: usize, entry: &mut [Option<Pad>; MAX_FAKE]) {
     if players < 2 { return; }
     let mut s = STATE.lock().unwrap();
     for k in 0..players { if let Some(p) = entry[k] { s.input[k] = p; } }
-    let open = menu_open();
     let was_open = s.view.open;
+    let open = match menu_state() {
+        Some(Menu::Event(count)) => Some(count),
+        Some(Menu::HostOnly) => {
+            // the game's own menus: only the host (player 0) picks; the others' pads are held still
+            if was_open { s.view.open = false; }
+            for k in 1..players { entry[k] = Some(Pad::default()); }
+            s.prev = s.input;
+            HOST_MENU.store(true, std::sync::atomic::Ordering::Relaxed);
+            return;
+        }
+        None => None,
+    };
+    if HOST_MENU.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        for k in 1..players { entry[k] = Some(s.input[k]); } // the others get their pads back as they are now
+    }
     match open {
         Some(count) => {
             if !was_open || s.view.count != count {
                 s.view = View { open: true, count, players, show_until: s.view.show_until, rolls: s.view.rolls, winner: s.view.winner, ..Default::default() };
                 s.prev = s.input; // what was already held when the menu opened doesn't count as a press
-                crate::log::line(&format!("vote: open at frame {}, {count} choices, {players} players", n + 1));
+                crate::log::line(&format!("vote: open at frame {}, \"{}\", {count} choices, {players} players", n + 1, title()));
             }
             let hold: u32 = crate::config::get("vote_test_hold").and_then(|v| v.trim().parse().ok()).unwrap_or(0);
             if hold > 0 {
@@ -349,6 +391,11 @@ unsafe fn draw_inner(window: *mut std::ffi::c_void, frame: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn menus_are_not_events() {
+        for t in ["- NEW GAME -", "- SELECT -", "- CONTINUE GAME -", "QUIT?", "Credits!", "\u{1}\u{2}"] { assert!(!is_event(t), "{t}"); }
+        for t in ["LEAVING", "Death Road to Canada", "Locked Car", "Riches and Gold", "Embarking on the Death Road"] { assert!(is_event(t), "{t}"); }
+    }
     #[test]
     fn majority_wins() { let mut r = [0; 4]; assert_eq!(decide(&[1, 1, 0], 3, 7, &mut r), 1); assert_eq!(r, [0; 4]); }
     #[test]

@@ -47,8 +47,27 @@ static INSTALLED: std::sync::Once = std::sync::Once::new();
 /// "original" our own function).
 pub fn install() { INSTALLED.call_once(install_once); }
 
+static ORIG_SYSTEM: AtomicUsize = AtomicUsize::new(0);
+
+/// The game opens web pages (store page, socials) with system("start <url>"). In lockstep every copy
+/// runs the same game, so one click would open it on every player's PC, and a test bot clicking around
+/// opens dozens: in lockstep it's blocked (logged instead).
+unsafe extern "C" fn my_system(cmd: *const c_char) -> i32 {
+    let text = if cmd.is_null() { String::new() } else { std::ffi::CStr::from_ptr(cmd).to_string_lossy().into_owned() };
+    if crate::lockstep::enabled() {
+        crate::log::line(&format!("blocked the game's system(\"{text}\") (lockstep)"));
+        return 0;
+    }
+    let f: unsafe extern "C" fn(*const c_char) -> i32 = std::mem::transmute(ORIG_SYSTEM.load(Ordering::Relaxed));
+    f(cmd)
+}
+
 fn install_once() {
     unsafe {
+        match crate::iat::hook("msvcrt.dll", "system", my_system as *const () as usize) {
+            Some(o) => { ORIG_SYSTEM.store(o, Ordering::Relaxed); crate::log::line("system() hooked: the game can't open web pages in lockstep"); }
+            None => crate::log::line("WARNING: couldn't hook system()"),
+        }
         // (on this 32-bit build msvcrt's time and localtime use a 32-bit time_t)
         match crate::iat::hook("msvcrt.dll", "time", my_time as *const () as usize) {
             Some(o) => ORIG_TIME.store(o, Ordering::Relaxed),

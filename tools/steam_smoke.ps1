@@ -16,6 +16,7 @@ $psi.WorkingDirectory = $game
 $psi.UseShellExecute = $false
 $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
 $psi.EnvironmentVariables["APPDATA"] = $ad
+$psi.EnvironmentVariables["ComSpec"] = "C:/no-shell-for-test-copies/cmd.exe"   # no web pages from test copies
 $p = [System.Diagnostics.Process]::Start($psi); $p.BeginOutputReadLine(); $p.BeginErrorReadLine()
 Start-Sleep -Seconds $ShotAfter
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms

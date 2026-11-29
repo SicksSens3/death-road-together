@@ -118,6 +118,7 @@ Common fixes:
 
 - Everyone stays on one screen, as in the normal game. Splitting up into different rooms is planned.
 - Perks and traits are combined across players. Limiting them to the player who unlocked them is planned. Custom characters come from the leader.
-- **Event choices are voted on.** Once the text has finished, move your vote up and down and press A to lock it in (B takes it back). Your stamp, in your color, shows on your pick. When everyone has locked in, the most votes win, and a tie rolls a d20 for each tied choice.
+- **The game's own menus** (new game, save slots, quit...) are picked by the leader only. **Web links** in the game (store page, socials) don't open during co-op.
+- **Event choices are voted on** (in-game events only). Once the text has finished, move your vote up and down and press A to lock it in (B takes it back). Your stamp, in your color, shows on your pick. When everyone has locked in, the most votes win, and a tie rolls a d20 for each tied choice.
   - Colors: P1 orange, P2 magenta, P3 green, P4 cyan. To change them, put `player_colors = #f0a01e, #e028d8, #4cc84c, #3cbef0` in `death_road_together.ini` (P1 first).
 - If a player leaves or crashes, the run can't continue.
