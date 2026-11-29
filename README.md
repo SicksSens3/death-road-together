@@ -15,7 +15,7 @@ The game (`prog.exe`, 32-bit) gets its window, input and clock from SDL2. This D
 - **Window focus events.** Hidden from the game in lockstep, since only one PC loses focus at a time.
 - **`SDL_OpenAudio` / `SDL_PauseAudio`.** A master volume (`volume = 10`, in percent). In lockstep, the game's audio is also mixed in frame time (see below).
 
-The plan is lockstep, like RimWorld Multiplayer:
+The plan is lockstep:
 
 1. Every player runs the game.
 2. Each frame, everyone's inputs are exchanged over Steam networking. Steam relays the traffic, so nobody needs port forwarding or to share IPs.
@@ -31,7 +31,7 @@ The plan is lockstep, like RimWorld Multiplayer:
 |---|---|
 | 1. Fake controllers, driven from the keyboard (`test_pad = 1`) | done; the game opens them |
 | 2a. Lockstep clock + bot: two copies with the same inputs play out the same | done (see below) |
-| 2b. Input delay, inputs recorded and replayed | |
+| 2b. Input stream: input delay, several players, record and replay | done: two bot players on the road for 130 s, identical in both copies; replaying the recording reproduces the run exactly |
 | 3. Steam networking and lobbies | |
 | 3b. Joining friends: Steam invites ("Join game" from the friends list) and lobby codes | |
 | 4. Desync checksums | |
@@ -74,6 +74,24 @@ What it took (each one was a real desync before it was fixed):
 - **Pictures.** These can't be the fingerprint: OpenGL leaves pixels under another window undefined. Memory is used instead.
 - **Audio.** The game's "play a sound" (`0x408e10`) asks the synth whether each voice has finished, and that depends on how far the audio thread has mixed in real time. One copy got a free voice where the other didn't, and the random numbers split (frame ~4450, seed 23; it took a real run to show up). Now, in lockstep, the audio thread never runs the mixer. At the end of each frame, the game loop mixes exactly `freq / 60` samples into a queue, and the sound card plays from the queue (a few frames of latency). The device opens in the format the game asked for (SDL converts), so the mixer sees the same thing on every PC.
 - **The boot clock.** During boot the game stores a start time (`0x530358`) that its timers count from. It used to come from real time, because the virtual clock started at the first frame. Now the clock is virtual from the game's first call, and before the first frame each call counts as 1 ms. My memory diff missed this one, since the value already differed at the frame-60 baseline.
+
+## The input stream
+
+In lockstep, the game never sees an input the moment it happens:
+
+1. Each source schedules its pad state for frame `n + 1 + input_delay`. That's a bot now; online, it will be the local player's pad and the network.
+2. At the end of frame `n`, the schedule's entry for frame `n + 1` goes to the fake pads.
+
+Every copy applies the same entries on the same frames. The delay gives the network time to deliver each frame's inputs to everyone. The settings, in `death_road_together.ini`:
+
+| Setting | Meaning |
+|---|---|
+| `players = 2` | Fake pads, one per player (up to 4). |
+| `input_delay = 3` | Frames between an input and its effect (default 2). |
+| `bot = 1`, `bot_seed = N`, `bot_players = 0,1` | Seeded monkey bots drive the pads. |
+| `record = rec.inputs` | Write every applied change, as `frame player a0..a5 buttons`. |
+| `replay = <file>` | Play a recording instead of the bots. |
+| `lockstep = 1` | Lockstep without a bot or a replay. |
 
 ## Building
 

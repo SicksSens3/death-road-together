@@ -14,6 +14,7 @@
 mod audio;
 mod config;
 mod iat;
+mod inputs;
 mod lockstep;
 mod log;
 mod pad;
@@ -117,9 +118,14 @@ pub unsafe extern "C" fn SDL_PollEvent(ev: *mut u8) -> i32 {
     let r = real::get();
     {
         let mut f = FAKES.lock().unwrap();
-        if (test_pad() || lockstep::active()) && f.count == 0 {
-            f.count = 1;
-            log::line("test pad: a fake controller for player 2 (I/J/K/L, U = A, O = B, P = Start)");
+        if f.count == 0 {
+            if lockstep::active() {
+                f.count = inputs::players();
+                log::line(&format!("lockstep: {} fake controllers, one per player", f.count));
+            } else if test_pad() {
+                f.count = 1;
+                log::line("test pad: a fake controller for player 2 (I/J/K/L, U = A, O = B, P = Start)");
+            }
         }
         while f.announced < f.count {             // tell the game they've been plugged in
             let index = real_count() + f.announced as i32;

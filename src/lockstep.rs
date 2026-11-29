@@ -9,10 +9,10 @@
 //! at 60 frames a second, in SDL_GL_SwapWindow. time() returns the session's start time (shared by
 //! everyone), clock() the virtual milliseconds.
 //!
-//! Bot mode (death_road_together.ini: bot = 1, bot_seed = N): real input is ignored; a seeded PRNG plays fake
-//! pad 0 (holds stick directions, presses A, now and then Start). Two runs with the same seed must
-//! log the same picture fingerprints, frame for frame.
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+//! Lockstep is on with lockstep = 1, bot = 1 or replay = <file> in death_road_together.ini. Real input
+//! is then hidden from the game; the fake pads play from the input stream (inputs.rs). Two copies fed
+//! the same stream must stay identical, frame for frame.
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -20,7 +20,6 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 static CALLS: AtomicU32 = AtomicU32::new(0); // GetTicks calls this frame
 static BOOT_MS: AtomicU32 = AtomicU32::new(0); // GetTicks calls before the first frame (1 ms each)
 static START_TIME: AtomicU32 = AtomicU32::new(1_700_000_000);
-static RNG: AtomicU64 = AtomicU64::new(0);
 static PACE: Mutex<Option<Instant>> = Mutex::new(None);
 static MAIN_THREAD: AtomicU32 = AtomicU32::new(0); // the game loop's thread
 static INIT: std::sync::Once = std::sync::Once::new();
@@ -32,7 +31,9 @@ extern "system" { fn GetCurrentThreadId() -> u32; }
 pub fn active() -> bool { ACTIVE.load(Ordering::Relaxed) }
 
 /// Lockstep is configured.
-pub fn enabled() -> bool { *ENABLED.get_or_init(|| crate::config::flag("bot")) }
+pub fn enabled() -> bool {
+    *ENABLED.get_or_init(|| crate::config::flag("lockstep") || crate::config::flag("bot") || crate::config::get("replay").is_some())
+}
 
 /// Lockstep starts with the game's first look at a clock, long before the first frame: the game
 /// stores a start time during boot (0x530358 in build 26825145) that its timers measure from, so a
@@ -41,14 +42,12 @@ pub fn enabled() -> bool { *ENABLED.get_or_init(|| crate::config::flag("bot")) }
 pub fn init() {
     if !enabled() { return; }
     INIT.call_once(|| {
-        let seed: u64 = crate::config::get("bot_seed").and_then(|s| s.parse().ok()).unwrap_or(1);
         let t: u32 = crate::config::get("start_time").and_then(|s| s.parse().ok()).unwrap_or(1_700_000_000);
         START_TIME.store(t, Ordering::Relaxed);
-        RNG.store(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1, Ordering::Relaxed);
         MAIN_THREAD.store(unsafe { GetCurrentThreadId() }, Ordering::Relaxed);
         ACTIVE.store(true, Ordering::Relaxed);
         crate::probe::install(); // time() and clock() too, from the start
-        crate::log::line(&format!("lockstep clock on (thread {}); bot seed {seed}, start time {t}", MAIN_THREAD.load(Ordering::Relaxed)));
+        crate::log::line(&format!("lockstep clock on (thread {}); start time {t}", MAIN_THREAD.load(Ordering::Relaxed)));
     });
 }
 
@@ -81,7 +80,7 @@ pub fn on_main() -> bool { (unsafe { GetCurrentThreadId() }) == MAIN_THREAD.load
 pub fn start_time() -> i32 { START_TIME.load(Ordering::Relaxed) as i32 }
 pub fn clock_ms() -> i32 { base_ms(crate::frame()) as i32 }
 
-/// End of frame n: real-time pacing to 60 fps, the call counter reset, the bot's next move.
+/// End of frame n: real-time pacing to 60 fps, the call counter reset, the next frame's inputs.
 pub fn end_frame(n: u32) {
     CALLS.store(0, Ordering::Relaxed);
     if let Some(t0) = *PACE.lock().unwrap() {
@@ -89,42 +88,7 @@ pub fn end_frame(n: u32) {
         let now = Instant::now();
         if due > now { std::thread::sleep(due - now); }
     }
-    bot_step(n);
-}
-
-fn next() -> u64 {
-    let mut x = RNG.load(Ordering::Relaxed);
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
-    RNG.store(x, Ordering::Relaxed);
-    x
-}
-
-static HOLD: AtomicU32 = AtomicU32::new(0); // frames left on the current stick direction
-
-fn bot_step(n: u32) {
-    let ticks = ((n as u64 * 1000) / 60) as u32;
-    let mut f = crate::pad::FAKES.lock().unwrap();
-    if f.count == 0 { return; }
-    let mut p = f.pads[0];
-    if HOLD.load(Ordering::Relaxed) == 0 {
-        // a new direction (or none) for 20-90 frames
-        let dir = next() % 9;
-        let (x, y) = [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)][dir as usize];
-        p.axes[0] = (x * 32767) as i16;
-        p.axes[1] = (y * 32767) as i16;
-        HOLD.store(20 + (next() % 70) as u32, Ordering::Relaxed);
-    } else {
-        HOLD.fetch_sub(1, Ordering::Relaxed);
-    }
-    // A: tap now and then; X (attack/use in many menus) too; Start rarely
-    let r = next() % 100;
-    p.buttons = 0;
-    if r < 12 { p.buttons |= 1 << 0; }          // A
-    if (12..18).contains(&r) { p.buttons |= 1 << 2; } // X
-    if r == 99 && next() % 4 == 0 { p.buttons |= 1 << 6; } // Start
-    f.set(0, p, ticks);
+    crate::inputs::end_frame(n);
 }
 
 /// In lockstep the game must see only what every copy sees: real input goes (the bot or, online, the

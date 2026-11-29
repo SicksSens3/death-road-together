@@ -1,0 +1,129 @@
+//! The lockstep input stream: what every fake pad does on every frame.
+//!
+//! Inputs never reach the game the moment they happen. Each source (a bot now; online, the local
+//! player's pad and the network) schedules its pad state for frame `n + 1 + input_delay`, and at the
+//! end of frame n the schedule's entry for frame n + 1 is applied to the fake pads. Every copy applies
+//! the same entries on the same frames, so they play out the same. The delay is what gives the
+//! network time to deliver a frame's inputs to everyone before that frame runs.
+//!
+//! death_road_together.ini:
+//!   players = 2          fake pads (default 1)
+//!   input_delay = 3      frames (default 2)
+//!   bot = 1              seeded bots drive the pads (bot_seed = N; bot_players = 0,1 to pick which)
+//!   record = <file>      write every applied change: "frame player a0 a1 a2 a3 a4 a5 buttons"
+//!   replay = <file>      play a recording instead of the bots
+use crate::pad::{Pad, FAKES, MAX_FAKE};
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::sync::Mutex;
+
+type Entry = [Option<Pad>; MAX_FAKE]; // a frame's changes, per player (None: as before)
+
+struct Bot { rng: u64, hold: u32, stick: (i16, i16) }
+
+struct State {
+    schedule: BTreeMap<u32, Entry>,
+    bots: Vec<(usize, Bot)>,
+    record: Option<std::fs::File>,
+    started: bool,
+}
+
+static STATE: Mutex<State> = Mutex::new(State { schedule: BTreeMap::new(), bots: Vec::new(), record: None, started: false });
+
+fn num(key: &str, default: u32) -> u32 { crate::config::get(key).and_then(|v| v.trim().parse().ok()).unwrap_or(default) }
+
+pub fn players() -> usize { (num("players", 1) as usize).clamp(1, MAX_FAKE) }
+pub fn delay() -> u32 { num("input_delay", 2) }
+
+fn start(s: &mut State) {
+    s.started = true;
+    let seed = num("bot_seed", 1) as u64;
+    if let Some(path) = crate::config::get("replay") {
+        match std::fs::read_to_string(path.trim()) {
+            Ok(text) => {
+                let mut changes = 0;
+                for line in text.lines() {
+                    let v: Vec<i64> = line.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+                    if v.len() != 9 || v[1] < 0 || v[1] as usize >= MAX_FAKE { continue; }
+                    let mut p = Pad::default();
+                    for a in 0..6 { p.axes[a] = v[2 + a] as i16; }
+                    p.buttons = v[8] as u32;
+                    s.schedule.entry(v[0] as u32).or_insert([None; MAX_FAKE])[v[1] as usize] = Some(p);
+                    changes += 1;
+                }
+                crate::log::line(&format!("inputs: replaying {changes} changes from {}", path.trim()));
+            }
+            Err(e) => crate::log::line(&format!("inputs: can't read the replay {}: {e}", path.trim())),
+        }
+    } else if crate::config::flag("bot") {
+        let which: Vec<usize> = match crate::config::get("bot_players") {
+            Some(list) => list.split(',').filter_map(|x| x.trim().parse().ok()).filter(|&k| k < players()).collect(),
+            None => (0..players()).collect(),
+        };
+        for k in which {
+            // each bot its own stream: player 0 with the plain seed plays exactly as the old single bot
+            let rng = (seed.wrapping_add(k as u64 * 0x632B_E59B_D9B4_E019)).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+            s.bots.push((k, Bot { rng, hold: 0, stick: (0, 0) }));
+        }
+        crate::log::line(&format!("inputs: bots on players {:?}, seed {seed}", s.bots.iter().map(|b| b.0).collect::<Vec<_>>()));
+    }
+    if let Some(path) = crate::config::get("record") {
+        s.record = std::fs::File::create(path.trim()).ok();
+        crate::log::line(&format!("inputs: recording to {}{}", path.trim(), if s.record.is_none() { " (FAILED to create)" } else { "" }));
+    }
+    crate::log::line(&format!("inputs: {} players, input delay {} frames", players(), delay()));
+}
+
+impl Bot {
+    fn next(&mut self) -> u64 {
+        self.rng ^= self.rng << 13;
+        self.rng ^= self.rng >> 7;
+        self.rng ^= self.rng << 17;
+        self.rng
+    }
+
+    /// Monkey play: hold a stick direction (or none) for 20-90 frames, tap A and X, rarely Start.
+    fn step(&mut self) -> Pad {
+        let mut p = Pad::default();
+        if self.hold == 0 {
+            let dir = self.next() % 9;
+            let (x, y) = [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)][dir as usize];
+            self.stick = ((x * 32767) as i16, (y * 32767) as i16);
+            self.hold = 20 + (self.next() % 70) as u32;
+        } else {
+            self.hold -= 1;
+        }
+        p.axes[0] = self.stick.0;
+        p.axes[1] = self.stick.1;
+        let r = self.next() % 100;
+        if r < 12 { p.buttons |= 1 << 0; }                      // A
+        if (12..18).contains(&r) { p.buttons |= 1 << 2; }       // X
+        if r == 99 && self.next() % 4 == 0 { p.buttons |= 1 << 6; } // Start
+        p
+    }
+}
+
+/// End of frame n (game loop): schedule the local sources' inputs for frame n + 1 + delay, then apply
+/// frame n + 1's entry to the fake pads.
+pub fn end_frame(n: u32) {
+    let mut s = STATE.lock().unwrap();
+    if !s.started { start(&mut s); }
+    let target = n + 1 + delay();
+    let mut produced: Entry = [None; MAX_FAKE];
+    for (k, bot) in s.bots.iter_mut() { produced[*k] = Some(bot.step()); }
+    if produced.iter().any(|p| p.is_some()) {
+        let e = s.schedule.entry(target).or_insert([None; MAX_FAKE]);
+        for k in 0..MAX_FAKE { if produced[k].is_some() { e[k] = produced[k]; } }
+    }
+    let Some(entry) = s.schedule.remove(&(n + 1)) else { return };
+    let ticks = crate::lockstep::clock_ms() as u32;
+    let mut f = FAKES.lock().unwrap();
+    for k in 0..f.count.min(MAX_FAKE) {
+        let Some(p) = entry[k] else { continue };
+        if p == f.pads[k] { continue; }
+        f.set(k, p, ticks);
+        if let Some(file) = s.record.as_mut() {
+            let _ = writeln!(file, "{} {k} {} {} {} {} {} {} {}", n + 1, p.axes[0], p.axes[1], p.axes[2], p.axes[3], p.axes[4], p.axes[5], p.buttons);
+        }
+    }
+}
