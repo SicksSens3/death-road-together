@@ -123,6 +123,16 @@ pub fn end_frame(n: u32) {
         // online, our player has an input every frame (neutral until a source gives one)
         // our player: the bot if it plays us, else our own keyboard / controller
         let pad = produced[me].unwrap_or_else(crate::localpad::read);
+        {
+            // log our own controls as they change (the first 40 changes: enough to see keys arrive)
+            static LAST: Mutex<(Pad, u32)> = Mutex::new((Pad { axes: [0; 6], buttons: 0 }, 0));
+            let mut l = LAST.lock().unwrap();
+            if pad != l.0 && l.1 < 40 {
+                l.1 += 1;
+                crate::log::line(&format!("controls: frame {n}: stick {},{} buttons {:#x}", pad.axes[0], pad.axes[1], pad.buttons));
+            }
+            l.0 = pad;
+        }
         produced[me] = Some(pad);
         crate::net::send_input(target, pad);
         if crate::config::get("fake_desync_at").and_then(|v| v.trim().parse::<u32>().ok()) == Some(n) {

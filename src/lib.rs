@@ -58,6 +58,35 @@ pub fn pump_window() {
 
 /// Real controllers the game may see. None in lockstep: a controller exists on one PC only, so the
 /// game would see different devices on each copy (the mod reads it itself: localpad.rs).
+/// After the lobby (a window of its own, in front), give the game's window the keyboard: otherwise
+/// nobody's keys reach the game until they click it.
+fn focus_game_window() {
+    extern "system" {
+        fn EnumWindows(cb: unsafe extern "system" fn(usize, isize) -> i32, l: isize) -> i32;
+        fn GetWindowThreadProcessId(h: usize, pid: *mut u32) -> u32;
+        fn GetClassNameA(h: usize, name: *mut u8, n: i32) -> i32;
+        fn IsWindowVisible(h: usize) -> i32;
+        fn SetForegroundWindow(h: usize) -> i32;
+        fn SetFocus(h: usize) -> usize;
+        fn BringWindowToTop(h: usize) -> i32;
+        fn GetCurrentProcessId() -> u32;
+    }
+    unsafe extern "system" fn each(h: usize, _: isize) -> i32 {
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, &mut pid);
+        if pid != GetCurrentProcessId() || IsWindowVisible(h) == 0 { return 1; }
+        let mut name = [0u8; 32];
+        let n = GetClassNameA(h, name.as_mut_ptr(), 32) as usize;
+        if &name[..n] != b"SDL_app" { return 1; }
+        BringWindowToTop(h);
+        SetForegroundWindow(h);
+        SetFocus(h);
+        log::line("the game's window has the keyboard");
+        0
+    }
+    unsafe { EnumWindows(each, 0); }
+}
+
 fn real_count() -> i32 { if lockstep::enabled() { 0 } else { unsafe { (real::get().num_joysticks)() } } }
 
 // ---------------------------------------------------------------- frames and time
@@ -68,6 +97,7 @@ pub unsafe extern "C" fn SDL_GL_SwapWindow(window: *mut c_void) {
     if n == 1 {
         log::line(&format!("first frame; real controllers: {}; test_pad: {}", real_count(), test_pad()));
         lockstep::start();
+        if lockstep::steam_online() { focus_game_window(); }
         if config::flag("probe") || lockstep::active() { probe::install(); }
     }
     if lockstep::active() { audio::end_frame(n); } // (this frame's audio, mixed in frame time)

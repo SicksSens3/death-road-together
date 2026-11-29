@@ -86,6 +86,12 @@ unsafe fn load_font() -> Option<Font> {
     Some(Font { glyphs })
 }
 
+/// The game's font glyphs (width, 8 rows), loaded once: for the in-game overlay too.
+pub fn glyphs() -> &'static [(u8, [u8; 8])] {
+    static G: std::sync::OnceLock<Vec<(u8, [u8; 8])>> = std::sync::OnceLock::new();
+    G.get_or_init(|| unsafe { load_font() }.map(|f| f.glyphs).unwrap_or_default())
+}
+
 // ---------------------------------------------------------------- drawing into the canvas
 const fn rgb(r: u32, g: u32, b: u32) -> u32 { r << 16 | g << 8 | b }
 

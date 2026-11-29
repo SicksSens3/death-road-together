@@ -92,18 +92,18 @@ Press **A** to lock your vote in (the tag goes solid). Press **B** to take it ba
 
 ## Controls
 
-A controller works as usual. On the keyboard:
+Each player uses their own keyboard and mouse (or a controller), on their own PC, for their own character. The host is P1, the next player P2, and so on.
 
-| Keys | Does (pad button) |
+| Keys / mouse | Does |
 |---|---|
-| WASD or arrow keys | move (stick) |
-| Space, Enter or J | A |
-| Backspace or K | B |
-| E or U | X |
-| Q or I | Y |
-| Esc or P | Start |
-| Tab | Back |
-| 1 / 2 | shoulder buttons |
+| WASD or arrow keys | move |
+| J, Z, Space, or left click | attack |
+| K, X, E, Enter, or right click | use, pick up, talk, confirm |
+| L, C, Q, or Backspace | swap weapons, back |
+| Esc or P | pause |
+| Tab | the controller's Back button |
+
+**Voting on events:** a bar at the top of the screen says what to do. Move up and down to choose, press **Space or Enter** to lock in, and **Backspace** to change your mind. After 20 seconds, whoever hasn't locked in votes for whatever they're pointing at.
 
 ## How it works
 

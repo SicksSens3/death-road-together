@@ -41,13 +41,14 @@ pub struct View {
     pub show_until: u32,     // frame: keep showing the result until then
     pub held: u32,           // tests (vote_test_hold): frames the vote has been open
     pub id: u32,             // counts votes: each one's spray tags get their own shapes
+    pub open_frames: u32,    // frames this vote has been open (the 20 s limit)
 }
 static HOST_MENU: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub static DUMP_AT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 struct State { view: View, input: [Pad; MAX_FAKE], prev: [Pad; MAX_FAKE] }
 static STATE: Mutex<State> = Mutex::new(State {
-    view: View { open: false, count: 0, players: 0, cursor: [0; MAX_FAKE], locked: [false; MAX_FAKE], rolls: [0; 4], winner: None, show_until: 0, held: 0, id: 0 },
+    view: View { open: false, count: 0, players: 0, cursor: [0; MAX_FAKE], locked: [false; MAX_FAKE], rolls: [0; 4], winner: None, show_until: 0, held: 0, id: 0, open_frames: 0 },
     input: [Pad { axes: [0; 6], buttons: 0 }; MAX_FAKE],
     prev: [Pad { axes: [0; 6], buttons: 0 }; MAX_FAKE],
 });
@@ -68,6 +69,9 @@ fn menu_state() -> Option<Menu> {
         if !is_event(&title()) { return Some(Menu::HostOnly); }
         // the text still typing: the buttons aren't up yet (a click there just finishes the text)
         if (rd(TEXT_SHOWN) as i32) < (rd(TEXT_TOTAL) as i32) || count < 2 { return None; }
+        // only a real choice: at least 2 of its buttons on screen (the run's intro reports 2 choices but
+        // shows one button; a vote there left everyone stuck)
+        if button_rects(count).iter().filter(|r| r.is_some()).count() < 2 { return None; }
         Some(Menu::Event(count))
     }
 }
@@ -188,6 +192,12 @@ pub fn step(n: u32, players: usize, entry: &mut [Option<Pad>; MAX_FAKE]) {
                 }
             }
             let no_lock = hold > 0 && s.view.held < hold;
+            // nobody can stall it: after 20 s, whoever hasn't locked in votes where their cursor is
+            s.view.open_frames += 1;
+            if s.view.open_frames == 20 * 60 && !no_lock {
+                for k in 0..players { s.view.locked[k] = true; }
+                crate::log::line("vote: 20 s up, unlocked votes count where they point");
+            }
             for k in 0..players {
                 let (now, before) = (s.input[k], s.prev[k]);
                 if !s.view.locked[k] {
@@ -197,7 +207,7 @@ pub fn step(n: u32, players: usize, entry: &mut [Option<Pad>; MAX_FAKE]) {
                         s.view.cursor[k] = c.clamp(0, count as i32 - 1) as u32;
                     }
                     let test_no_lock = no_lock && crate::config::flag("vote_test_nolock");
-                    if pressed(&now, &before, 0) && !test_no_lock { s.view.locked[k] = true; }
+                    if (pressed(&now, &before, 0) || pressed(&now, &before, 2)) && !test_no_lock { s.view.locked[k] = true; } // A or X (Enter / Space)
                 } else if pressed(&now, &before, 1) {
                     s.view.locked[k] = false;
                 }
@@ -444,6 +454,25 @@ unsafe fn draw_inner(window: *mut std::ffi::c_void, frame: u32) {
         }
     }
 
+    // how to vote, in the game's own font, while the vote is open (and how long is left)
+    if v.open {
+        let left = 20u32.saturating_sub(v.open_frames / 60);
+        let hint = format!("VOTE: UP/DOWN TO CHOOSE - SPACE OR ENTER TO LOCK IN - BACKSPACE TO CHANGE ({left}s)");
+        let glyphs = crate::lobby_ui::glyphs();
+        let width: f32 = hint.bytes().map(|b| glyphs.get(b as usize).map_or(4.0, |g| g.0 as f32 + 1.0)).sum::<f32>() * u;
+        let (x0, y0) = (((w as f32 - width) / 2.0).round(), (h as f32 * 0.008).round());
+        rect(x0 - 3.0 * u, y0 - 2.0 * u, width + 6.0 * u, 12.0 * u, (0.05, 0.05, 0.07), 0.85);
+        for (ox, oy, col) in [(1.0, 1.0, (0.04, 0.04, 0.06)), (0.0, 0.0, (0.96, 0.96, 0.96))] {
+            let mut cx = x0 + ox * u;
+            for b in hint.bytes() {
+                let (gw, rows) = glyphs.get(b as usize).copied().unwrap_or((3, [0; 8]));
+                for (r, bits) in rows.iter().enumerate() {
+                    for k in 0..8 { if bits & (0x80 >> k) != 0 { rect(cx + k as f32 * u, y0 + oy * u + r as f32 * u, u.ceil(), u.ceil(), col, 1.0); } }
+                }
+                cx += (gw as f32 + 1.0) * u;
+            }
+        }
+    }
     // tests: dump_votes = 1 saves the picture 20 frames after each vote
     if crate::config::flag("dump_votes") && frame + 130 == v.show_until {
         crate::probe::dump_now(window, frame);
