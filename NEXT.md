@@ -2,18 +2,22 @@
 
 ## Tomorrow (2026-11-30)
 
-**Test with a friend over real Steam (release v0.2.0):**
-1. Both install v0.2.0 with `install.ps1`. Check that it finds the game on its own: it says "Death Road to Canada: <folder>" and "Installed.".
+**Test with a friend over real Steam (release v0.3.0):**
+1. Both install v0.3.0 with `install.ps1`. Check that it finds the game on its own: it says "Death Road to Canada: <folder>" and "Installed.".
 2. Both start the game from Steam. The lobby opens.
 3. Try all three ways to join: INVITE FRIENDS > SEND INVITE, the friend's Steam list > Join Game, and COPY CODE > JOIN CODE.
 4. The leader presses START. Check that both games boot into the same menu.
 5. Play for 10+ minutes with real keyboards and controllers: move, fight, events, the car.
 6. Afterwards, both send `death_road_together.log`. Look for `DESYNC`, long `waiting for player(s)` lines, and `audio: N underruns`.
 7. Check that perks and traits unlocked by the friend can be picked by the leader.
+8. **Voting.** At an event, both pick, lock with A, and check the spray tags match on both screens. Try a 1-1 tie (the d20 roll-off) and B to unlock.
+9. **The game's menus are host-only.** Save slots and new game: only the leader's controls work there.
 
 **Then build (in this order):**
 1. **Fix whatever the friend test finds.**
-2. **Voting: version 1 done** (`vote.rs`; native menu addresses are in its header). Next:
+2. **Voting: version 2 done** (spray tags, the game's colors, events only, host-only menus).
+   - Open: map the game's own P1-P4 cursor bubbles. A candidate at 0x7d3d24 (stride 200) was wrong. The bubbles sometimes show at positions that differ from our votes, which could confuse players: consider hiding them during votes, or driving them.
+   - The rest of the original plan: **Voting version 1** (`vote.rs`; native menu addresses are in its header). Next:
    - an underline in each player's color under their character's name on the game's character cards (the owner's mockup), which needs the native player-to-character mapping;
    - menus whose choice count doesn't match the buttons shown;
    - the 16:9 layout assumption.
