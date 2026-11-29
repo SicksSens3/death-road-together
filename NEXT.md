@@ -20,7 +20,7 @@
 
 ## To do, in order
 
-1. **First friend test** (see above). Ship `SDL2.dll` and `install.ps1` as a GitHub release.
+1. **First friend test** (see above). The release is up (v0.1.0).
 2. **Personal unlocks.**
    - Today the leader's `gstats.save`, `cheevos.save` and `custchars.save` go to everyone.
    - Wanted: perks, traits and characters stay each player's own, while gameplay and map unlocks come from the leader.
@@ -33,5 +33,16 @@
 
 ## Repo
 
-- Private: SicksSens3/death-road-together, branch `main`.
-- **Going public** is waiting on the owner's answer about rewriting the commit author email to GitHub's noreply address.
+- **Public:** https://github.com/SicksSens3/death-road-together, branch `main`.
+- **Release v0.1.0 (pre-release):** `SDL2.dll`, `install.ps1`, and a zip with `PLAYING.md`.
+- **History** was rewritten to `SicksSens3 <120611523+SicksSens3@users.noreply.github.com>`. This repo's git config uses that identity. Never commit the owner's Gmail address.
+- **Fake Steam two-copy test:**
+  ```
+  run_test.ps1 -LeaderSkipsTutorial -Ini "online = steam`nbot = 1`n..." -PerRun "fake_steam = 1`nlobby_autostart = 2 || fake_steam = 2`njoin = 4201"
+  ```
+- **Split-up findings:** gameplay reads `camera.pos`:
+  - zombies spawn relative to it (`zombies.df` 176-192);
+  - events bound players to the screen around it (`PANCREAS.df` 103-107);
+  - things spawn around `camera.pos.y` (`graveyardcar.df`, `cemetery.df`).
+
+  So the simulation needs one shared camera, and each copy draws from its own player's view (intercept the GL view transform). Where the game keeps players on one screen is still unknown.
