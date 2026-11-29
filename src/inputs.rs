@@ -33,7 +33,7 @@ static STATE: Mutex<State> = Mutex::new(State { applied: 0, schedule: BTreeMap::
 
 fn num(key: &str, default: u32) -> u32 { crate::config::get(key).and_then(|v| v.trim().parse().ok()).unwrap_or(default) }
 
-pub fn players() -> usize { (num("players", 1) as usize).clamp(1, MAX_FAKE) }
+pub fn players() -> usize { crate::net::players().unwrap_or_else(|| num("players", 1) as usize).clamp(1, MAX_FAKE) }
 pub fn delay() -> u32 { num("input_delay", 2) }
 
 fn start(s: &mut State) {

@@ -17,11 +17,13 @@ mod iat;
 mod inputs;
 mod lockstep;
 mod localpad;
+mod lobby;
 mod log;
 mod net;
 mod pad;
 mod probe;
 mod real;
+mod steam;
 
 use pad::{Pad, FAKES, MAX_FAKE};
 use std::ffi::{c_char, c_void};

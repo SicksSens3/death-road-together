@@ -32,9 +32,13 @@ pub fn active() -> bool { ACTIVE.load(Ordering::Relaxed) }
 
 /// Lockstep is configured.
 pub fn enabled() -> bool {
-    *ENABLED.get_or_init(|| crate::config::flag("lockstep") || crate::config::flag("bot") || crate::config::get("replay").is_some()
-        || crate::config::get("net").is_some())
+    !OFFLINE.load(Ordering::Relaxed) && *ENABLED.get_or_init(|| crate::config::flag("lockstep") || crate::config::flag("bot")
+        || crate::config::get("replay").is_some() || crate::config::get("net").is_some() || steam_online())
 }
+
+/// online = steam: the lobby first, then lockstep with its players (PLAY OFFLINE turns it all off).
+pub fn steam_online() -> bool { crate::config::get("online").map_or(false, |v| v.trim() == "steam") }
+static OFFLINE: AtomicBool = AtomicBool::new(false);
 
 /// Lockstep starts with the game's first look at a clock, long before the first frame: the game
 /// stores a start time during boot (0x530358 in build 26825145) that its timers measure from, so a
@@ -43,6 +47,12 @@ pub fn enabled() -> bool {
 pub fn init() {
     if !enabled() { return; }
     INIT.call_once(|| {
+        if steam_online() {
+            match crate::lobby::run() {
+                Some(s) => crate::net::use_steam(&s.players, s.me),
+                None => { OFFLINE.store(true, Ordering::Relaxed); crate::log::line("lockstep off: playing offline"); return; }
+            }
+        }
         let t: u32 = crate::config::get("start_time").and_then(|s| s.parse().ok()).unwrap_or(1_700_000_000);
         START_TIME.store(t, Ordering::Relaxed);
         MAIN_THREAD.store(unsafe { GetCurrentThreadId() }, Ordering::Relaxed);
@@ -67,6 +77,7 @@ fn base_ms(n: u32) -> u32 { BOOT_MS.load(Ordering::Relaxed) + ((n as u64 * 1000)
 /// Only the game loop's own calls advance it; another thread would poll at real-time moments.
 pub fn ticks() -> u32 {
     init();
+    if !enabled() { return unsafe { (crate::real::get().get_ticks)() }; } // (chose to play offline)
     let n = crate::frame();
     if !on_main() {
         if OTHER_CALLS.fetch_add(1, Ordering::Relaxed) < 2 && n > 0 { crate::probe::who_called("GetTicks off the game loop"); }

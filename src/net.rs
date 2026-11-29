@@ -21,10 +21,14 @@ const INPUTS: u8 = 1;
 const CHECK: u8 = 2;
 const HISTORY: usize = 8;
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Peer { Udp(SocketAddr), Steam(u64) }
+
 struct Net {
-    socket: UdpSocket,
+    socket: Option<UdpSocket>,
     me: usize,
-    peers: Vec<(usize, SocketAddr)>,
+    players: usize,
+    peers: Vec<(usize, Peer)>,
     sent: VecDeque<(u32, Pad)>,          // our last frames, newest last
     my_checks: BTreeMap<u32, u32>,       // frame -> our RNG state
     their_checks: Vec<(usize, u32, u32)>, // (player, frame, value) not yet compared
@@ -51,23 +55,45 @@ pub fn active() -> bool {
     NET.lock().unwrap().is_some()
 }
 
+/// The players in this session (online), else None.
+pub fn players() -> Option<usize> { if !active() { return None; } NET.lock().unwrap().as_ref().map(|n| n.players) }
+
+/// Online through Steam: the lobby's players, in order (the leader is player 0).
+pub fn use_steam(players: &[u64], me: usize) {
+    let peers = players.iter().enumerate().filter(|&(k, _)| k != me).map(|(k, &id)| (k, Peer::Steam(id))).collect::<Vec<_>>();
+    crate::log::line(&format!("net: steam, I am player {me} of {}, peers {:?}", players.len(), peers));
+    *NET.lock().unwrap() = Some(Net { socket: None, me, players: players.len(), peers, sent: VecDeque::new(), my_checks: BTreeMap::new(), their_checks: Vec::new(), desynced: false });
+}
+
+fn send_all(n: &Net, b: &[u8]) {
+    for (_, peer) in &n.peers {
+        if lose() { continue; }
+        match peer {
+            Peer::Udp(addr) => { if let Some(s) = &n.socket { let _ = s.send_to(b, addr); } }
+            Peer::Steam(id) => { if let Some(api) = crate::steam::api() { api.send(*id, b, false); } }
+        }
+    }
+}
+
 pub fn me() -> Option<usize> { if !active() { return None; } NET.lock().unwrap().as_ref().map(|n| n.me) }
 
 fn start() {
+    if NET.lock().unwrap().is_some() { return; } // (Steam: the lobby set it up)
     if crate::config::get("net").map(|v| v.trim().to_string()) != Some("udp".into()) { return; }
     let me: usize = crate::config::get("net_me").and_then(|v| v.trim().parse().ok()).unwrap_or(0);
     let bind = crate::config::get("net_bind").unwrap_or_default();
-    let peers: Vec<(usize, SocketAddr)> = crate::config::get("net_peers").unwrap_or_default().split(',')
-        .filter_map(|p| { let (k, a) = p.trim().split_once('@')?; Some((k.trim().parse().ok()?, a.trim().parse().ok()?)) })
-        .filter(|&(k, _): &(usize, SocketAddr)| k < MAX_FAKE && k != me)
+    let peers: Vec<(usize, Peer)> = crate::config::get("net_peers").unwrap_or_default().split(',')
+        .filter_map(|p| { let (k, a) = p.trim().split_once('@')?; Some((k.trim().parse().ok()?, Peer::Udp(a.trim().parse().ok()?))) })
+        .filter(|&(k, _): &(usize, Peer)| k < MAX_FAKE && k != me)
         .collect();
+    let players = peers.iter().map(|p| p.0 + 1).max().unwrap_or(1).max(me + 1);
     let socket = match UdpSocket::bind(bind.trim()) {
         Ok(s) => s,
         Err(e) => { crate::log::line(&format!("net: can't bind {}: {e}", bind.trim())); return; }
     };
     let _ = socket.set_nonblocking(true);
     crate::log::line(&format!("net: udp, I am player {me} on {}, peers {:?}", bind.trim(), peers));
-    *NET.lock().unwrap() = Some(Net { socket, me, peers, sent: VecDeque::new(), my_checks: BTreeMap::new(), their_checks: Vec::new(), desynced: false });
+    *NET.lock().unwrap() = Some(Net { socket: Some(socket), me, players, peers, sent: VecDeque::new(), my_checks: BTreeMap::new(), their_checks: Vec::new(), desynced: false });
 }
 
 fn put_pad(b: &mut Vec<u8>, p: &Pad) {
@@ -91,7 +117,7 @@ pub fn send_input(t: u32, pad: Pad) {
     // DT, INPUTS, player, count, then (frame u32, pad 16 bytes) per entry
     let mut b = vec![MAGIC[0], MAGIC[1], INPUTS, n.me as u8, n.sent.len() as u8];
     for (f, p) in &n.sent { b.extend_from_slice(&f.to_le_bytes()); put_pad(&mut b, p); }
-    for (_, addr) in &n.peers { if !lose() { let _ = n.socket.send_to(&b, addr); } }
+    send_all(n, &b);
 }
 
 /// While we wait for a peer: send our recent inputs again (a lost packet with nothing newer behind
@@ -102,7 +128,7 @@ pub fn resend() {
     if n.sent.is_empty() { return; }
     let mut b = vec![MAGIC[0], MAGIC[1], INPUTS, n.me as u8, n.sent.len() as u8];
     for (f, p) in &n.sent { b.extend_from_slice(&f.to_le_bytes()); put_pad(&mut b, p); }
-    for (_, addr) in &n.peers { if !lose() { let _ = n.socket.send_to(&b, addr); } }
+    send_all(n, &b);
 }
 
 /// Every 60 frames: our RNG state for frame f, to every peer.
@@ -114,7 +140,7 @@ pub fn send_check(f: u32, value: u32) {
     let mut b = vec![MAGIC[0], MAGIC[1], CHECK, n.me as u8];
     b.extend_from_slice(&f.to_le_bytes());
     b.extend_from_slice(&value.to_le_bytes());
-    for (_, addr) in &n.peers { let _ = n.socket.send_to(&b, addr); }
+    send_all(n, &b);
 }
 
 /// Read what has arrived: inputs into the schedule (`put(player, frame, pad)`), checks compared.
@@ -122,9 +148,16 @@ pub fn poll(mut put: impl FnMut(usize, u32, Pad)) {
     let mut g = NET.lock().unwrap();
     let Some(n) = g.as_mut() else { return };
     let mut buf = [0u8; 1500];
-    loop {
-        let Ok((len, from)) = n.socket.recv_from(&mut buf) else { break };
-        let b = &buf[..len];
+    let mut packets: Vec<(Peer, Vec<u8>)> = Vec::new();
+    if let Some(sock) = &n.socket {
+        while let Ok((len, from)) = sock.recv_from(&mut buf) { packets.push((Peer::Udp(from), buf[..len].to_vec())); }
+    }
+    if n.peers.iter().any(|p| matches!(p.1, Peer::Steam(_))) {
+        if let Some(api) = crate::steam::api() { while let Some((from, data)) = api.receive() { packets.push((Peer::Steam(from), data)); } }
+    }
+    for (from, b) in packets {
+        let b = &b[..];
+        let len = b.len();
         if len < 4 || b[0..2] != MAGIC { continue; }
         let player = b[3] as usize;
         if player >= MAX_FAKE || player == n.me || !n.peers.iter().any(|&(k, a)| k == player && a == from) { continue; }
