@@ -1,0 +1,17 @@
+[package]
+name = "drtc_online"
+version = "0.1.0"
+edition = "2021"
+description = "Online co-op for Death Road to Canada: a stand-in SDL2.dll (lockstep inputs over Steam)"
+
+[lib]
+name = "SDL2"
+crate-type = ["cdylib"]
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+
+[profile.dev]
+panic = "abort"

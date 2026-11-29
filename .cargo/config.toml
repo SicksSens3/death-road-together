@@ -1,0 +1,7 @@
+# Build the 32-bit DLL (the game is 32-bit), with SDL2.def giving it SDL2's exports: our hooks plus
+# forwarders for everything else (tools/gen_def.py). The linker is llvm-mingw's (see README).
+[build]
+target = "i686-pc-windows-gnu"
+
+[target.i686-pc-windows-gnu]
+rustflags = ["-C", "link-arg=SDL2.def"]
