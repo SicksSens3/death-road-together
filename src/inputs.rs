@@ -34,7 +34,12 @@ static STATE: Mutex<State> = Mutex::new(State { applied: 0, schedule: BTreeMap::
 fn num(key: &str, default: u32) -> u32 { crate::config::get(key).and_then(|v| v.trim().parse().ok()).unwrap_or(default) }
 
 pub fn players() -> usize { crate::net::players().unwrap_or_else(|| num("players", 1) as usize).clamp(1, MAX_FAKE) }
-pub fn delay() -> u32 { num("input_delay", 2) }
+/// Frames between an input and its effect. Online, everyone must use the same: the leader's value
+/// comes with the start (SESSION_DELAY); otherwise death_road_together.ini, default 2 (4 online).
+pub fn delay() -> u32 {
+    match SESSION_DELAY.load(std::sync::atomic::Ordering::Relaxed) { 0 => num("input_delay", 2), d => d }
+}
+pub static SESSION_DELAY: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 fn start(s: &mut State) {
     s.started = true;

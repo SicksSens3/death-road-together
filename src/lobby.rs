@@ -140,6 +140,14 @@ fn file_message(name: &str, data: &[u8]) -> Vec<u8> {
     b
 }
 
+/// The input delay for an online session: the leader's input_delay, else 4 frames (~67 ms: Steam's
+/// relay over the internet needs more than a LAN).
+fn leader_delay() -> u32 {
+    let d = crate::config::get("input_delay").and_then(|v| v.trim().parse().ok()).unwrap_or(4u32).clamp(1, 30);
+    crate::inputs::SESSION_DELAY.store(d, Ordering::Relaxed);
+    d
+}
+
 /// The game's build, as far as lockstep cares: prog.exe's size and a hash of it.
 fn game_build() -> String {
     let exe = std::fs::read("prog.exe").unwrap_or_default();
@@ -261,7 +269,11 @@ pub fn run() -> Option<Session> {
                     let wanted: Vec<String> = api.data(lobby, "files").split(',').filter(|s| !s.is_empty()).map(String::from).collect();
                     let have = wanted.iter().all(|n| files_in.iter().any(|(m, _)| m == n));
                     match ids.iter().position(|&id| id == me) {
-                        Some(k) if have => break Some(Session { players: ids, me: k }),
+                        Some(k) if have => {
+                            let d: u32 = api.data(lobby, "delay").parse().unwrap_or(4);
+                            crate::inputs::SESSION_DELAY.store(d.clamp(1, 30), Ordering::Relaxed);
+                            break Some(Session { players: ids, me: k });
+                        }
                         Some(_) => status(format!("Starting... getting the leader's saves ({}/{})", files_in.len(), wanted.len())),
                         None => status("The game started without you (the lobby was full or you joined late).".into()),
                     }
@@ -356,7 +368,8 @@ pub fn run() -> Option<Session> {
                             }
                             api.set_joinable(lobby, false);
                             api.set_data(lobby, "files", &mine.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(","));
-                            api.set_data(lobby, "start", &ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(","));
+                            api.set_data(lobby, "delay", &leader_delay().to_string());
+                    api.set_data(lobby, "start", &ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(","));
                             files_in = mine;
                             leave = Some(Some(Session { players: ids, me: 0 }));
             }

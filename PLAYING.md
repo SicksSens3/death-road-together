@@ -112,7 +112,7 @@ Common fixes:
 |---|---|
 | `online = steam` | Show the lobby and play online (the default after installing). |
 | `volume = 50` | The game's master volume, in percent. |
-| `input_delay = 3` | Frames of control delay. Raise it if games wait a lot on a slow connection. Everyone must use the same value. |
+| `input_delay = 4` | Frames of control delay (default 4 online, about 1/15 s). The **leader's** value is used for everyone. Raise it if games wait a lot on a slow connection. |
 
 ## Known limits (work in progress)
 
@@ -120,5 +120,6 @@ Common fixes:
 - Perks and traits are combined across players. Limiting them to the player who unlocked them is planned. Custom characters come from the leader.
 - **The game's own menus** (new game, save slots, quit...) are picked by the leader only. **Web links** in the game (store page, socials) don't open during co-op.
 - **Event choices are voted on** (in-game events only). Once the text has finished, move your vote up and down and press A to lock it in (B takes it back). Your stamp, in your color, shows on your pick. When everyone has locked in, the most votes win, and a tie rolls a d20 for each tied choice.
-  - Colors: P1 orange, P2 magenta, P3 green, P4 cyan. To change them, put `player_colors = #f0a01e, #e028d8, #4cc84c, #3cbef0` in `death_road_together.ini` (P1 first).
+  - Your vote shows as a **spray-paint tag** in your color on the choice: see-through while you're choosing, solid once you lock in.
+  - Colors are the game's own: P1 gold, P2 purple, P3 cyan, P4 green. To change them, put `player_colors = #ffba1b, #c218ff, #07ecff, #3aff8a` in `death_road_together.ini` (P1 first).
 - If a player leaves or crashes, the run can't continue.
