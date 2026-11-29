@@ -56,7 +56,7 @@ The plan is lockstep:
 | 2a. Lockstep clock + bot: two copies with the same inputs play out the same | done (see below) |
 | 2b. Input stream: input delay, several players, record and replay | done: two bot players on the road for 130 s, identical in both copies; replaying the recording reproduces the run exactly |
 | 3a. Online lockstep over UDP: each copy plays one player; inputs exchanged, every frame waits for everyone's input | done: two copies on one PC, one bot each, identical for 130 s; also under 25% packet loss |
-| 3. Steam: lobby, invites, join codes, inputs over Steam's relayed P2P | built. Smoke-tested on one real account: lobby made and started alone, and the game ran in online lockstep. Two players over Steam: **first test with a friend next**. |
+| 3. Steam: lobby, invites, join codes, inputs over Steam's relayed P2P | built. Smoke-tested on one real account: lobby made and started alone, and the game ran in online lockstep. Two players on one PC through a stand-in for Steam (`fake_steam = 1` / `2`): join by code, the leader's save reached the joiner, and 128/128 fingerprints were identical over 130 s. Two players over real Steam: **first test with a friend next**. |
 | 3b. Lobby screen before the game, laid out like the co-op menu we're copying | done |
 | 3c. Your own controls online (keyboard or controller) | done; tested idle against a bot over UDP |
 | 3d. Everyone starts from the leader's saves | done (all shared). Per-player perks, traits and characters: to do |

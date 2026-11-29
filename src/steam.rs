@@ -11,7 +11,7 @@ extern "system" {
     fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
 }
 
-pub struct Api {
+pub struct Real {
     run_callbacks: unsafe extern "C" fn(),
     mm: isize, net: isize, friends: isize, user: isize, utils: isize,
     create_lobby: unsafe extern "C" fn(isize, i32, i32) -> u64,
@@ -43,10 +43,52 @@ pub struct Api {
 
 static API: OnceLock<Option<Api>> = OnceLock::new();
 
-/// Steam, started (SteamAPI_Init: the game's own init later finds it running). None without Steam.
-pub fn api() -> Option<&'static Api> { API.get_or_init(|| unsafe { load() }).as_ref() }
+/// Steam, started (SteamAPI_Init: the game's own init later finds it running), or the test stand-in
+/// (fake_steam = n). None without Steam.
+pub fn api() -> Option<&'static Api> {
+    API.get_or_init(|| {
+        if let Some(n) = crate::config::get("fake_steam").and_then(|v| v.trim().parse::<u64>().ok()) {
+            return crate::fake_steam::Fake::new(n).map(|f| Api { real: None, fake: Some(f) });
+        }
+        unsafe { load() }.map(|r| Api { real: Some(r), fake: None })
+    }).as_ref()
+}
 
-unsafe fn load() -> Option<Api> {
+/// The Steam calls the lobby and the netcode use: real Steam, or the fake for local tests.
+pub struct Api { real: Option<Real>, fake: Option<crate::fake_steam::Fake> }
+
+macro_rules! either {
+    ($self:ident, $f:ident => $fake:expr, $r:ident => $real:expr) => {
+        match (&$self.fake, &$self.real) { (Some($f), _) => $fake, (_, Some($r)) => $real, _ => unreachable!() }
+    };
+}
+
+impl Api {
+    pub fn pump(&self) { either!(self, f => f.pump(), r => r.pump()) }
+    pub fn me(&self) -> u64 { either!(self, f => f.me(), r => r.me()) }
+    pub fn name(&self, id: u64) -> String { either!(self, f => f.name(id), r => r.name(id)) }
+    pub fn create_lobby(&self, kind: i32, max: i32) -> u64 { either!(self, f => f.create_lobby(), r => r.create_lobby(kind, max)) }
+    pub fn join_lobby(&self, lobby: u64) -> u64 { either!(self, f => f.join_lobby(lobby), r => r.join_lobby(lobby)) }
+    pub fn leave_lobby(&self, lobby: u64) { either!(self, f => f.leave_lobby(lobby), r => r.leave_lobby(lobby)) }
+    pub fn members(&self, lobby: u64) -> Vec<u64> { either!(self, f => f.members(lobby), r => r.members(lobby)) }
+    pub fn owner(&self, lobby: u64) -> u64 { either!(self, f => f.owner(lobby), r => r.owner(lobby)) }
+    pub fn set_data(&self, lobby: u64, k: &str, v: &str) -> bool { either!(self, f => f.set_data(lobby, k, v), r => r.set_data(lobby, k, v)) }
+    pub fn data(&self, lobby: u64, k: &str) -> String { either!(self, f => f.data(lobby, k), r => r.data(lobby, k)) }
+    pub fn set_type(&self, lobby: u64, kind: i32) { either!(self, _f => (), r => r.set_type(lobby, kind)) }
+    pub fn set_joinable(&self, lobby: u64, on: bool) { either!(self, f => f.set_joinable(on), r => r.set_joinable(lobby, on)) }
+    pub fn invite(&self, lobby: u64, friend: u64) -> bool { either!(self, _f => false, r => r.invite(lobby, friend)) }
+    pub fn overlay_invite(&self, lobby: u64) { either!(self, _f => (), r => r.overlay_invite(lobby)) }
+    pub fn rich_presence(&self, k: &str, v: &str) { either!(self, _f => (), r => r.rich_presence(k, v)) }
+    pub fn online_friends(&self) -> Vec<(u64, String)> { either!(self, _f => Vec::new(), r => r.online_friends()) }
+    pub fn result(&self, call: u64, size: usize, callback: i32) -> Option<Result<Vec<u8>, ()>> {
+        either!(self, f => f.result(call), r => r.result(call, size, callback))
+    }
+    pub fn send(&self, to: u64, data: &[u8], reliable: bool) -> bool { either!(self, f => f.send(to, data), r => r.send(to, data, reliable)) }
+    pub fn receive(&self) -> Option<(u64, Vec<u8>)> { either!(self, f => f.receive(), r => r.receive()) }
+    pub fn accept(&self, user: u64) { either!(self, _f => (), r => r.accept(user)) }
+}
+
+unsafe fn load() -> Option<Real> {
     let dll = LoadLibraryA(c"steam_api.dll".as_ptr());
     if dll.is_null() { crate::log::line("steam: no steam_api.dll"); return None; }
     macro_rules! f { ($name:expr) => {{
@@ -70,7 +112,7 @@ unsafe fn load() -> Option<Api> {
         if i == 0 { crate::log::line(&format!("steam: no {version:?}")); }
         i
     };
-    let api = Api {
+    let api = Real {
         run_callbacks: f!(c"SteamAPI_RunCallbacks"),
         mm: get(c"SteamAPI_ISteamClient_GetISteamMatchmaking", c"SteamMatchMaking009"),
         net: get(c"SteamAPI_ISteamClient_GetISteamNetworking", c"SteamNetworking005"),
@@ -126,7 +168,7 @@ fn cs(s: &str) -> CString { CString::new(s.replace('\0', "")).unwrap() }
 pub const LOBBY_FRIENDS: i32 = 1;
 pub const LOBBY_PUBLIC: i32 = 2;
 
-impl Api {
+impl Real {
     pub fn pump(&self) { unsafe { (self.run_callbacks)() } }
     pub fn me(&self) -> u64 { unsafe { (self.my_id)(self.user) } }
     pub fn name(&self, id: u64) -> String {

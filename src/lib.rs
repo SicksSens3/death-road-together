@@ -13,6 +13,7 @@
 
 mod audio;
 mod config;
+mod fake_steam;
 mod iat;
 mod inputs;
 mod lockstep;
