@@ -3,7 +3,7 @@
 #
 #   Right-click install.ps1 > Run with PowerShell              install (or update)
 #   powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall
-#   ... -GameDir "D:\SteamLibrary\steamapps\common\Death Road to Canada"   if it isn't found
+#   ... -GameDir "D:\SteamLibrary\steamapps\common\DeathRoadToCanada"   if it isn't found
 #
 # What it does: renames the game's SDL2.dll to SDL2_real.dll (the mod forwards everything to it),
 # puts the mod's SDL2.dll in its place, and writes death_road_together.ini (online = steam).
@@ -20,8 +20,17 @@ function Find-Game {
         foreach ($m in [regex]::Matches((Get-Content $vdf -Raw), '"path"\s+"([^"]+)"')) { $libs += $m.Groups[1].Value.Replace("\\", "\") }
     }
     foreach ($lib in $libs) {
-        $dir = Join-Path $lib "steamapps\common\Death Road to Canada"
-        if (Test-Path (Join-Path $dir "prog.exe")) { return $dir }
+        # Steam's manifest for the game (app 252610) names its folder ("DeathRoadToCanada")
+        $manifest = Join-Path $lib "steamapps\appmanifest_252610.acf"
+        $names = @("DeathRoadToCanada", "Death Road to Canada")
+        if (Test-Path $manifest) {
+            $m = [regex]::Match((Get-Content $manifest -Raw), '"installdir"\s+"([^"]+)"')
+            if ($m.Success) { $names = @($m.Groups[1].Value) + $names }
+        }
+        foreach ($name in $names) {
+            $dir = Join-Path $lib "steamapps\common\$name"
+            if (Test-Path (Join-Path $dir "prog.exe")) { return $dir }
+        }
     }
     return $null
 }

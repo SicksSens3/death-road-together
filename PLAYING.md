@@ -99,7 +99,7 @@ Common fixes:
   Steam's "Verify integrity of game files" also puts the original back.
 - **If the installer can't find the game,** give it the folder. In Steam, right-click the game and pick Manage > Browse local files to find it. Then run:
   ```
-  powershell -ExecutionPolicy Bypass -File install.ps1 -GameDir "D:\SteamLibrary\steamapps\common\Death Road to Canada"
+  powershell -ExecutionPolicy Bypass -File install.ps1 -GameDir "D:\SteamLibrary\steamapps\common\DeathRoadToCanada"
   ```
 - **By hand:**
   1. In the game's folder, rename `SDL2.dll` to `SDL2_real.dll`.
