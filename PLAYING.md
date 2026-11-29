@@ -6,7 +6,7 @@
 
 **1. Download.** On the [latest release](https://github.com/SicksSens3/death-road-together/releases/latest), download the zip and unzip it, or download `SDL2.dll`, `install.ps1` and `install.bat` into one new folder.
 
-**2. Install.** Close the game, then **double-click `install.bat`**. It finds the game through Steam and says **Installed**, and the window stays open so you can read it. (Right-clicking `install.ps1` and choosing "Run with PowerShell" often does nothing on a downloaded file, because Windows blocks it.)
+**2. Install.** Close the game, then **double-click `install.bat`**. It downloads the newest version from GitHub by itself (keep `install.bat` and `install.ps1`; to update later, just double-click it again). It finds the game through Steam and says **Installed**, and the window stays open so you can read it. (Right-clicking `install.ps1` and choosing "Run with PowerShell" often does nothing on a downloaded file, because Windows blocks it.)
 
 ![The installer finding the game and installing](docs/guide/2_installer.png)
 
@@ -80,6 +80,7 @@ Press **A** to lock your vote in (the tag goes solid). Press **B** to take it ba
 4. Everyone's name shows in the slots (LEADER 1, BUDDY 2-4).
 5. **The leader presses START GAME.**
    - Everyone's perk and trait unlocks are combined. Anything unlocked by any player can be picked by everyone.
+   - Everyone plays with the leader's **game settings** for the session. Different settings change how the game plays, so the games would drift apart. Your own settings come back when you play offline.
    - The rest of the leader's save (stats, gameplay and map settings, custom characters) goes to everyone.
    - Everyone's game boots.
    - The usual game then runs for all of you, with one controller per player.
@@ -134,7 +135,7 @@ Common fixes:
 
 ## Updating, removing, and running it by hand
 
-- **Update:** download the new release and run `install.ps1` again. It replaces the mod and keeps everything else.
+- **Update:** double-click `install.bat` again. It always downloads the newest release from GitHub (checking its SHA-256) and installs it, so you never have to download files by hand again. Everyone has to be on the same version, because the lobby checks.
 - **Remove:** double-click `uninstall.bat`, or run
   ```
   powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall

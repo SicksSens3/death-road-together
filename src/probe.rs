@@ -24,7 +24,7 @@ unsafe extern "C" fn my_time(t: *mut i32) -> i32 {
         let f: unsafe extern "C" fn(*mut i32) -> i32 = std::mem::transmute(ORIG_TIME.load(Ordering::Relaxed));
         f(t)
     };
-    crate::log::line(&format!("time() -> {v} (frame {})", crate::frame()));
+    if crate::frame() < 2 { crate::log::line(&format!("time() -> {v} (frame {})", crate::frame())); }
     v
 }
 
@@ -35,8 +35,15 @@ unsafe extern "C" fn my_clock() -> i32 {
     f()
 }
 
+/// The local time depends on each PC's time zone: in lockstep it's UTC (gmtime) for everyone.
 unsafe extern "C" fn my_localtime(t: *const i32) -> *mut c_void {
-    crate::log::line(&format!("localtime() (frame {})", crate::frame()));
+    if crate::lockstep::active() {
+        let gm = GetProcAddress(LoadLibraryA(c"msvcrt.dll".as_ptr()), c"gmtime".as_ptr());
+        if !gm.is_null() {
+            let f: unsafe extern "C" fn(*const i32) -> *mut c_void = std::mem::transmute(gm);
+            return f(t);
+        }
+    }
     let f: unsafe extern "C" fn(*const i32) -> *mut c_void = std::mem::transmute(ORIG_LOCALTIME.load(Ordering::Relaxed));
     f(t)
 }

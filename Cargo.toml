@@ -1,6 +1,6 @@
 [package]
 name = "death_road_together"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2021"
 description = "Online co-op for Death Road to Canada: a stand-in SDL2.dll (lockstep inputs over Steam)"
 

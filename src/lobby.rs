@@ -17,7 +17,9 @@ use std::time::{Duration, Instant};
 
 pub struct Session { pub players: Vec<u64>, pub me: usize }
 
-const SHARED_FILES: [&str; 3] = ["gstats.save", "cheevos.save", "custchars.save"];
+// the leader's, for everyone. settings_v5.data too: the game's settings change how it plays (a
+// joiner with different settings split from the leader on frame 6); if the leader has none, nobody does
+const SHARED_FILES: [&str; 4] = ["gstats.save", "cheevos.save", "custchars.save", "settings_v5.data"];
 
 // ------------------------------------------------------------------ the screen (lobby_ui.rs)
 use crate::lobby_ui::{self as ui, ID_COPY, ID_EXIT, ID_INVITE, ID_JOIN, ID_OFFLINE, ID_OPEN, ID_SEND, ID_START};
@@ -70,7 +72,7 @@ fn write_session(files: &[(String, Vec<u8>)]) -> std::io::Result<()> {
     let _ = std::fs::remove_dir_all(session_root());
     std::fs::create_dir_all(&dir)?;
     let own = own_save_dir();
-    if let Ok(settings) = std::fs::read(own.join("settings_v5.data")) { std::fs::write(dir.join("settings_v5.data"), settings)?; }
+    let _ = own; // (nothing of our own: every file comes from the leader, or isn't there for anyone)
     for (name, data) in files { std::fs::write(dir.join(name), data)?; }
     Ok(())
 }
