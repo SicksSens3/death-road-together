@@ -6,6 +6,8 @@
 
 ## How to play
 
+**The full guide, with troubleshooting: [PLAYING.md](PLAYING.md).** In short:
+
 1. Everyone: own Death Road to Canada on Steam, and use the same game version.
 2. Everyone: download the release (`SDL2.dll` and `install.ps1`), right-click `install.ps1`, and pick **Run with PowerShell**. It finds the game through Steam. If it can't, run it with `-GameDir "<the game's folder>"`.
 3. Start the game from Steam. The **Death Road Together lobby** opens first.

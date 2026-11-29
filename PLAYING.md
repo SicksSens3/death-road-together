@@ -1,0 +1,121 @@
+# Playing Death Road Together
+
+*A DRtC Online mod: online co-op for Death Road to Canada, for 2 to 4 players, each on their own PC.*
+
+## Before you start (everyone)
+
+- **You need your own copy of Death Road to Canada on Steam.** The mod includes and downloads nothing from the game.
+- **Everyone needs the same game version.** Let Steam update the game, and don't use beta branches. The lobby refuses a player whose game is different.
+- **Everyone needs the same mod version.** Use the files from the same release. The lobby says so if they differ.
+- **Windows only, for now.**
+- **Steam running and online.** Players connect through Steam, so no port forwarding and no IP addresses.
+
+## Installing (everyone, once)
+
+1. Open the latest **release** on the repository page, under "Releases".
+2. Download `SDL2.dll` and `install.ps1` into the **same folder**, for example a new folder on your Desktop.
+3. Close Death Road to Canada if it's running.
+4. Right-click `install.ps1` and choose **Run with PowerShell**.
+   - It finds the game through Steam, including other Steam library drives, and says `Installed.`
+   - If it says it can't find the game, use **Updating, removing, and running it by hand** below.
+   - If Windows says running scripts is disabled, open PowerShell in that folder and run:
+     ```
+     powershell -ExecutionPolicy Bypass -File install.ps1
+     ```
+5. Done. In the game's folder you'll now see:
+   - `SDL2.dll`: the mod;
+   - `SDL2_real.dll`: the game's original, kept;
+   - `death_road_together.ini`: the mod's settings.
+
+## Playing together
+
+1. **Everyone starts Death Road to Canada from Steam.** The **Death Road Together lobby** opens before the game.
+2. **The leader** is whoever will host. Everyone starts from the leader's save.
+3. **Get your friends into the leader's lobby.** Any of these works:
+   - **Invite:** the leader presses **INVITE FRIENDS**, picks a friend in **FRIENDS ONLINE**, and presses **SEND INVITE**. The friend accepts the invite in Steam chat. If their game isn't running, Steam starts it and joins.
+   - **Join from Steam:** in the Steam friends list, right-click the leader and choose **Join Game**.
+   - **Join code:** the leader presses **COPY CODE** and sends the number (Discord, chat). The friend pastes it into **JOIN CODE** and presses **JOIN**.
+   - **OPEN LOBBY: ON** lets anyone playing the game join, not just friends. Leave it **OFF** unless you mean it.
+4. Everyone's name shows in the slots (LEADER 1, BUDDY 2-4).
+5. **The leader presses START GAME.**
+   - The leader's save (unlocks, stats, custom characters) goes to everyone.
+   - Everyone's game boots.
+   - The usual game then runs for all of you, with one controller per player.
+6. Play. Each player controls their own character with their own keyboard or controller.
+
+**Your own save is safe.** During co-op, the game saves into a session folder (`dr_together_session` in the game's folder), never into your own save. Progress made in co-op doesn't go into your own save, for now.
+
+**PLAY OFFLINE** in the lobby starts the normal single-player game.
+
+## Controls
+
+A controller works as usual. On the keyboard:
+
+| Keys | Does (pad button) |
+|---|---|
+| WASD or arrow keys | move (stick) |
+| Space, Enter or J | A |
+| Backspace or K | B |
+| E or U | X |
+| Q or I | Y |
+| Esc or P | Start |
+| Tab | Back |
+| 1 / 2 | shoulder buttons |
+
+## How it works
+
+Every player runs the whole game. Each frame, every player's controls travel to everyone through Steam. Every copy applies them on the same frame, so all copies play out exactly the same, like a board game where everyone moves the same pieces.
+
+Some consequences:
+- **The slowest connection sets the pace.** If someone's connection stalls, everyone's game waits for them.
+- **Controls have a few frames of delay**, about 1/20 of a second. That gives the network time to deliver them.
+- **Everyone must start from the same save,** which is why the leader's save goes to everyone.
+
+## When something goes wrong
+
+Every player has a log at `<game folder>\death_road_together.log`. When reporting a problem, send that file. Lines to look for:
+
+| In the log | Meaning |
+|---|---|
+| `net: DESYNC with player k at frame n` | The games stopped matching. Please report it, with everyone's logs. |
+| `net: frame n waiting for player(s) [k]` | Waiting for that player's controls: their connection, or their game is still loading. |
+| `steam: SteamAPI_Init failed` | Steam isn't running or isn't logged in. Start Steam first. |
+| `lobby: Couldn't join that lobby` | Wrong code, the lobby is full (4 players), or the game already started. |
+
+Common fixes:
+- **The lobby doesn't open, and the game starts as usual:** the mod isn't installed in the folder Steam starts the game from. Run `install.ps1` again, or check that `SDL2_real.dll` is in the game's folder.
+- **"a different version" in the lobby:** someone's game updated and the others' didn't. Restart Steam on every PC to update.
+- **An invite does nothing:** use the join code instead.
+- **The game froze for everyone:** someone's game closed or their connection dropped. A run can't continue without everyone yet.
+
+## Updating, removing, and running it by hand
+
+- **Update:** download the new release and run `install.ps1` again. It replaces the mod and keeps everything else.
+- **Remove:**
+  ```
+  powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall
+  ```
+  Steam's "Verify integrity of game files" also puts the original back.
+- **If the installer can't find the game,** give it the folder. In Steam, right-click the game and pick Manage > Browse local files to find it. Then run:
+  ```
+  powershell -ExecutionPolicy Bypass -File install.ps1 -GameDir "D:\SteamLibrary\steamapps\common\Death Road to Canada"
+  ```
+- **By hand:**
+  1. In the game's folder, rename `SDL2.dll` to `SDL2_real.dll`.
+  2. Copy the mod's `SDL2.dll` in.
+  3. Create `death_road_together.ini` containing `online = steam`.
+
+## Settings (`death_road_together.ini`)
+
+| Setting | Meaning |
+|---|---|
+| `online = steam` | Show the lobby and play online (the default after installing). |
+| `volume = 50` | The game's master volume, in percent. |
+| `input_delay = 3` | Frames of control delay. Raise it if games wait a lot on a slow connection. Everyone must use the same value. |
+
+## Known limits (work in progress)
+
+- Everyone stays on one screen, as in the normal game. Splitting up into different rooms is planned.
+- The leader's unlocks are used for everyone. Personal perks, traits and characters are planned.
+- Event choices are made as in the normal game. Voting, with a d20 roll-off on ties, is planned.
+- If a player leaves or crashes, the run can't continue.
