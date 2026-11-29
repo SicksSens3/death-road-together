@@ -28,7 +28,7 @@ for ($i = 0; $i -lt $Runs.Count; $i++) {
     }
     Copy-Item $dll (Join-Path $game "SDL2.dll") -Force
     # each copy's own settings: -PerRun "settings for a || settings for b" (powershell -File can't pass arrays)
-    $parts = if ($PerRun) { $PerRun -split '\|\|' } else { @() }
+    $parts = @(if ($PerRun) { $PerRun -split '\|\|' })   # (@: one part stays a list)
     $extra = if ($i -lt $parts.Count) { "`n" + $parts[$i].Trim() } else { "" }
     Set-Content (Join-Path $game "death_road_together.ini") ($Ini + "`nvolume = $Volume" + $extra) -Encoding ascii
     Get-ChildItem $game -Filter "frame_*" | Remove-Item

@@ -181,6 +181,7 @@ pub fn run() -> Option<Session> {
     let mut auto_started = false;
     let started = Instant::now();
     let mut shot_taken = false;
+    let mut test_invited = false;
     let mut start_at: Option<Instant> = None; // START pressed: waiting for unlocks
 
     match connect_arg() {
@@ -189,6 +190,13 @@ pub fn run() -> Option<Session> {
     }
     let result = loop {
         ui::pump();
+        if crate::config::flag("lobby_test_invite") && !test_invited && started.elapsed() > Duration::from_secs(1) {
+            test_invited = true;
+            ui::push_command(ID_INVITE);
+        }
+        if let Some(n) = crate::config::get("lobby_test_scroll").and_then(|v| v.trim().parse::<usize>().ok()) {
+            if test_invited && started.elapsed() > Duration::from_secs(2) { ui::scroll_to(n); }
+        }
         if let Some(path) = crate::config::get("lobby_shot") {
             if started.elapsed() > Duration::from_secs(3) && !shot_taken { shot_taken = true; ui::save_shot(path.trim()); }
         }
@@ -315,7 +323,7 @@ pub fn run() -> Option<Session> {
                     if lobby != 0 { api.overlay_invite(lobby); }
                     friends = api.online_friends();
                     { let mut v = ui::view(); v.friends = friends.iter().map(|f| f.1.clone()).collect(); ui::set_view(v); }
-                    status(format!("{} friends online. Pick one and SEND INVITE (or use the Steam overlay).", friends.len()));
+                    status(format!("{} friends online: pick one (scroll with the wheel or the arrows), then INVITE.", friends.len()));
                 }
                 ID_SEND => {
                     let i = ui::selected_friend().unwrap_or(usize::MAX);

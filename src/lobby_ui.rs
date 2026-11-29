@@ -14,6 +14,8 @@ pub const ID_INVITE: usize = 1; pub const ID_OPEN: usize = 2; pub const ID_START
 pub const ID_JOIN: usize = 5; pub const ID_OFFLINE: usize = 6; pub const ID_SEND: usize = 7; pub const ID_EXIT: usize = 8;
 const ID_CODE: usize = 10;
 const ID_FRIEND0: usize = 100; // friend rows: 100 + index
+const ID_UP: usize = 20;       // friends list: scroll up / down
+const ID_DOWN: usize = 21;
 
 #[derive(Clone, Default)]
 pub struct View { pub slots: [(String, bool); 4], pub status: String, pub open: bool, pub host: bool, pub friends: Vec<String> }
@@ -150,14 +152,21 @@ pub fn player_color(k: usize) -> u32 {
 }
 
 // the layout (game pixels): every clickable thing and its rectangle
-fn layout(v: &View) -> Vec<(usize, i32, i32, i32, i32)> {
-    let mut l = vec![
+fn layout(_v: &View) -> Vec<(usize, i32, i32, i32, i32)> {
+    let l = vec![
         (ID_INVITE, 108, 66, 100, 15), (ID_OPEN, 218, 66, 100, 15),
         (ID_START, 10, 116, 140, 17), (ID_COPY, 10, 137, 140, 17), (ID_OFFLINE, 10, 158, 140, 17), (ID_EXIT, 10, 179, 140, 17),
         (ID_CODE, 196, 128, 150, 14), (ID_JOIN, 352, 128, 64, 14),
         (ID_SEND, 352, 160, 64, 14),
     ];
-    for i in 0..v.friends.len().min(4) { l.push((ID_FRIEND0 + i, 199, 162 + i as i32 * 9, 144, 9)); }
+    l
+}
+
+/// The friend rows shown (4 at a time, from `scroll`), and the scroll arrows when the list is longer.
+fn friend_rows(v: &View, scroll: usize) -> Vec<(usize, i32, i32, i32, i32)> {
+    let mut l = Vec::new();
+    for (row, i) in (scroll..v.friends.len().min(scroll + 4)).enumerate() { l.push((ID_FRIEND0 + i, 199, 162 + row as i32 * 9, 134, 9)); }
+    if v.friends.len() > 4 { l.push((ID_UP, 335, 161, 10, 17)); l.push((ID_DOWN, 335, 179, 10, 17)); }
     l
 }
 
@@ -201,7 +210,8 @@ fn paint(ui: &mut Ui) {
         }
     }
     panel(c, 193, 158, 156, 41); // behind the friends list
-    let items = layout(&v);
+    let mut items = layout(&v);
+    items.extend(friend_rows(&v, ui.friend_scroll));
     let hover = ui.hover;
     for &(id, x, y, w, h) in &items {
         let hot = hover == id;
@@ -211,6 +221,9 @@ fn paint(ui: &mut Ui) {
                 let caret = if ui.focus_code { "_" } else { "" };
                 let shown = if ui.code.is_empty() && !ui.focus_code { "paste a code".to_string() } else { format!("{}{caret}", ui.code) };
                 text(c, f, x + 2, y + 3, &shown, if ui.code.is_empty() && !ui.focus_code { rgb(110, 115, 125) } else { rgb(245, 245, 245) });
+            }
+            ID_UP | ID_DOWN => {
+                button(c, f, x, y, w, h, if id == ID_UP { "^" } else { "v" }, hot, false);
             }
             id if id >= ID_FRIEND0 => {
                 let k = id - ID_FRIEND0;
@@ -279,9 +292,11 @@ extern "system" {
 
 fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() }
 
-fn hit(v: &View, x: i32, y: i32) -> usize {
+fn hit(v: &View, scroll: usize, x: i32, y: i32) -> usize {
     let (gx, gy) = (x / SCALE, y / SCALE);
-    layout(v).iter().find(|&&(_, rx, ry, rw, rh)| gx >= rx && gx < rx + rw && gy >= ry && gy < ry + rh).map_or(0, |e| e.0)
+    let mut all = layout(v);
+    all.extend(friend_rows(v, scroll));
+    all.iter().find(|&&(_, rx, ry, rw, rh)| gx >= rx && gx < rx + rw && gy >= ry && gy < ry + rh).map_or(0, |e| e.0)
 }
 
 unsafe extern "system" fn wnd_proc(h: usize, m: u32, wp: usize, lp: isize) -> isize {
@@ -299,7 +314,7 @@ unsafe extern "system" fn wnd_proc(h: usize, m: u32, wp: usize, lp: isize) -> is
         0x0200 => { // WM_MOUSEMOVE
             let (x, y) = ((lp & 0xffff) as i16 as i32, (lp >> 16 & 0xffff) as i16 as i32);
             if let Some(ui) = UI.lock().unwrap().as_mut() {
-                let now = hit(&ui.view, x, y);
+                let now = hit(&ui.view, ui.friend_scroll, x, y);
                 if now != ui.hover { ui.hover = now; ui.dirty = true; }
             }
             0
@@ -307,10 +322,22 @@ unsafe extern "system" fn wnd_proc(h: usize, m: u32, wp: usize, lp: isize) -> is
         0x0201 => { // WM_LBUTTONDOWN
             let (x, y) = ((lp & 0xffff) as i16 as i32, (lp >> 16 & 0xffff) as i16 as i32);
             if let Some(ui) = UI.lock().unwrap().as_mut() {
-                let id = hit(&ui.view, x, y);
+                let id = hit(&ui.view, ui.friend_scroll, x, y);
                 ui.focus_code = id == ID_CODE;
-                if id >= ID_FRIEND0 { ui.selected = Some(id - ID_FRIEND0); }
+                let max = ui.view.friends.len().saturating_sub(4);
+                if id == ID_UP { ui.friend_scroll = ui.friend_scroll.saturating_sub(1); }
+                else if id == ID_DOWN { ui.friend_scroll = (ui.friend_scroll + 1).min(max); }
+                else if id >= ID_FRIEND0 { ui.selected = Some(id - ID_FRIEND0); }
                 else if id != 0 && id != ID_CODE { ui.commands.push(id); }
+                ui.dirty = true;
+            }
+            0
+        }
+        0x020A => { // WM_MOUSEWHEEL: scroll the friends list
+            let delta = (wp >> 16) as i16;
+            if let Some(ui) = UI.lock().unwrap().as_mut() {
+                let max = ui.view.friends.len().saturating_sub(4);
+                ui.friend_scroll = if delta > 0 { ui.friend_scroll.saturating_sub(1) } else { (ui.friend_scroll + 1).min(max) };
                 ui.dirty = true;
             }
             0
@@ -412,6 +439,7 @@ pub fn pump() {
 pub fn set_view(v: View) {
     if let Some(ui) = UI.lock().unwrap().as_mut() {
         if ui.selected.map_or(false, |s| s >= v.friends.len()) { ui.selected = None; }
+        ui.friend_scroll = ui.friend_scroll.min(v.friends.len().saturating_sub(4));
         let changed = ui.view.slots != v.slots || ui.view.status != v.status || ui.view.open != v.open || ui.view.host != v.host || ui.view.friends != v.friends;
         if changed { ui.view = v; ui.dirty = true; }
     }
@@ -421,6 +449,8 @@ pub fn commands() -> Vec<usize> { UI.lock().unwrap().as_mut().map(|u| std::mem::
 pub fn push_command(id: usize) { if let Some(u) = UI.lock().unwrap().as_mut() { u.commands.push(id); } }
 pub fn code() -> String { UI.lock().unwrap().as_ref().map(|u| u.code.clone()).unwrap_or_default() }
 pub fn selected_friend() -> Option<usize> { UI.lock().unwrap().as_ref().and_then(|u| u.selected) }
+/// Tests: scroll the friends list (lobby_test_scroll = n).
+pub fn scroll_to(n: usize) { if let Some(u) = UI.lock().unwrap().as_mut() { u.friend_scroll = n.min(u.view.friends.len().saturating_sub(4)); u.selected = Some(n + 1); u.dirty = true; } }
 pub fn hwnd() -> usize { UI.lock().unwrap().as_ref().map_or(0, |u| u.hwnd) }
 
 /// For tests (lobby_shot = file): the screen as it is now, in the frame-dump format (u32 w, u32 h,
@@ -440,7 +470,6 @@ pub fn save_shot(path: &str) {
 pub fn close() {
     let h = hwnd();
     unsafe { if h != 0 { DestroyWindow(h); } }
-    let _ = UI.lock().unwrap().as_ref().map(|u| u.friend_scroll);
     pump();
     *UI.lock().unwrap() = None;
 }

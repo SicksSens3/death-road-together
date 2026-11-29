@@ -79,7 +79,11 @@ impl Api {
     pub fn invite(&self, lobby: u64, friend: u64) -> bool { either!(self, _f => false, r => r.invite(lobby, friend)) }
     pub fn overlay_invite(&self, lobby: u64) { either!(self, _f => (), r => r.overlay_invite(lobby)) }
     pub fn rich_presence(&self, k: &str, v: &str) { either!(self, _f => (), r => r.rich_presence(k, v)) }
-    pub fn online_friends(&self) -> Vec<(u64, String)> { either!(self, _f => Vec::new(), r => r.online_friends()) }
+    pub fn online_friends(&self) -> Vec<(u64, String)> {
+        // tests: the stand-in reports fake_friends = n friends
+        let n: u64 = crate::config::get("fake_friends").and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+        either!(self, _f => (1..=n).map(|i| (i, format!("Test Friend {i:02}"))).collect(), r => r.online_friends())
+    }
     pub fn result(&self, call: u64, size: usize, callback: i32) -> Option<Result<Vec<u8>, ()>> {
         either!(self, f => f.result(call), r => r.result(call, size, callback))
     }
