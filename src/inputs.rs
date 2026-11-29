@@ -22,6 +22,8 @@ type Entry = [Option<Pad>; MAX_FAKE]; // a frame's changes, per player (None: as
 struct Bot { rng: u64, hold: u32, stick: (i16, i16) }
 
 struct State {
+    last: [Pad; MAX_FAKE],   // each player's latest input (for the recording)
+    keys_applied: Pad,       // the host's key set as the game last saw it (host_keyboard)
     applied: u32, // the last frame whose inputs went to the pads
     schedule: BTreeMap<u32, Entry>,
     bots: Vec<(usize, Bot)>,
@@ -29,7 +31,7 @@ struct State {
     started: bool,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { applied: 0, schedule: BTreeMap::new(), bots: Vec::new(), record: None, started: false });
+static STATE: Mutex<State> = Mutex::new(State { last: [Pad { axes: [0; 6], buttons: 0 }; MAX_FAKE], keys_applied: Pad { axes: [0; 6], buttons: 0 }, applied: 0, schedule: BTreeMap::new(), bots: Vec::new(), record: None, started: false });
 
 fn num(key: &str, default: u32) -> u32 { crate::config::get(key).and_then(|v| v.trim().parse().ok()).unwrap_or(default) }
 
@@ -117,12 +119,18 @@ pub fn end_frame(n: u32) {
     if !s.started { start(&mut s); }
     let target = n + 1 + delay();
     let mut produced: Entry = [None; MAX_FAKE];
-    for (k, bot) in s.bots.iter_mut() { produced[*k] = Some(bot.step()); }
+    let host_keys = crate::lockstep::host_keyboard();
+    for (k, bot) in s.bots.iter_mut() {
+        let p = bot.step();
+        // (a bot playing the host presses keys: the host is the game's keyboard player)
+        produced[*k] = Some(if *k == 0 && host_keys { crate::localpad::keys_from_pad(&p) } else { p });
+    }
     let online = crate::net::active();
     if let Some(me) = crate::net::me() {
         // online, our player has an input every frame (neutral until a source gives one)
         // our player: the bot if it plays us, else our own keyboard / controller
-        let pad = produced[me].unwrap_or_else(crate::localpad::read);
+        // the host plays the game's own keyboard player (P1): its keys; everyone else a controller
+        let pad = produced[me].unwrap_or_else(|| if me == 0 && host_keys { crate::localpad::keys_held() } else { crate::localpad::read() });
         {
             // log our own controls as they change (the first 40 changes: enough to see keys arrive)
             static LAST: Mutex<(Pad, u32)> = Mutex::new((Pad { axes: [0; 6], buttons: 0 }, 0));
@@ -179,13 +187,36 @@ pub fn end_frame(n: u32) {
     let mut entry = s.schedule.remove(&(n + 1)).unwrap_or([None; MAX_FAKE]);
     crate::vote::step(n, players(), &mut entry); // (during a vote the game gets neutral pads)
     let ticks = crate::lockstep::clock_ms() as u32;
-    let mut f = FAKES.lock().unwrap();
-    for k in 0..f.count.min(MAX_FAKE) {
-        let Some(p) = entry[k] else { continue };
-        if p == f.pads[k] { continue; }
-        f.set(k, p, ticks);
+    if s.record.is_some() {
+        let last = s.last;
         if let Some(file) = s.record.as_mut() {
-            let _ = writeln!(file, "{} {k} {} {} {} {} {} {} {}", n + 1, p.axes[0], p.axes[1], p.axes[2], p.axes[3], p.axes[4], p.axes[5], p.buttons);
+            for k in 0..MAX_FAKE {
+                if let Some(p) = entry[k] {
+                    if p != last[k] { let _ = writeln!(file, "{} {k} {} {} {} {} {} {} {}", n + 1, p.axes[0], p.axes[1], p.axes[2], p.axes[3], p.axes[4], p.axes[5], p.buttons); }
+                }
+            }
         }
+    }
+    for k in 0..MAX_FAKE { if let Some(p) = entry[k] { s.last[k] = p; } }
+    let mut f = FAKES.lock().unwrap();
+    // player 0 is the game's keyboard player (host_keyboard): its key set becomes key events; players
+    // 1.. are fake controllers 0..; otherwise player k is fake controller k
+    let first_pad = if host_keys { 1 } else { 0 };
+    if host_keys {
+        if let Some(keys) = entry[0] {
+            let before = s.keys_applied;
+            for code in 4..128usize {
+                let (was, now) = (crate::localpad::key_down(&before, code), crate::localpad::key_down(&keys, code));
+                if was != now { f.queue.push_back(crate::pad::key_event(code, crate::localpad::keycode(code), now, ticks)); }
+            }
+            s.keys_applied = keys;
+        }
+    }
+    for k in first_pad..MAX_FAKE {
+        let slot = k - first_pad;
+        if slot >= f.count { break; }
+        let Some(p) = entry[k] else { continue };
+        if p == f.pads[slot] { continue; }
+        f.set(slot, p, ticks);
     }
 }

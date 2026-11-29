@@ -50,6 +50,20 @@ unsafe extern "C" fn my_localtime(t: *const i32) -> *mut c_void {
 
 static INSTALLED: std::sync::Once = std::sync::Once::new();
 
+/// Tests (dump_keymap = 1): ask the game's own key-to-command function (0x40ba60, key code in eax) what
+/// every key does, and log the keys that do something: the game's default keyboard layout.
+pub fn dump_keymap() {
+    let f = 0x40ba60usize;
+    let mut out = Vec::new();
+    let codes = (8u32..128).chain(0x4000_0039..0x4000_0120);
+    for code in codes {
+        let r: u32;
+        unsafe { std::arch::asm!("call {f}", f = in(reg) f, inout("eax") code => r, clobber_abi("C")); }
+        if r != 0 && r != 0xffff_ffff { out.push(format!("{code:#x}->{r}")); }
+    }
+    crate::log::line(&format!("keymap: {}", out.join(" ")));
+}
+
 /// Hooks time, clock and localtime in prog.exe's import table (once: a second hook would make the
 /// "original" our own function).
 pub fn install() { INSTALLED.call_once(install_once); }

@@ -98,6 +98,16 @@ pub unsafe extern "C" fn SDL_GL_SwapWindow(window: *mut c_void) {
         log::line(&format!("first frame; real controllers: {}; test_pad: {}", real_count(), test_pad()));
         lockstep::start();
         if lockstep::steam_online() { focus_game_window(); }
+        if config::flag("dump_keymap") { probe::dump_keymap(); }
+        // the game's window id, for the host's key events
+        unsafe {
+            extern "system" { fn LoadLibraryA(n: *const c_char) -> *mut c_void; fn GetProcAddress(m: *mut c_void, n: *const c_char) -> *mut c_void; }
+            let f = GetProcAddress(LoadLibraryA(c"SDL2_real.dll".as_ptr()), c"SDL_GetWindowID".as_ptr());
+            if !f.is_null() {
+                let f: unsafe extern "C" fn(*mut c_void) -> u32 = std::mem::transmute(f);
+                pad::GAME_WINDOW.store(f(window), Ordering::Relaxed);
+            }
+        }
         if config::flag("probe") || lockstep::active() { probe::install(); }
     }
     if lockstep::active() { audio::end_frame(n); } // (this frame's audio, mixed in frame time)
@@ -178,7 +188,8 @@ pub unsafe extern "C" fn SDL_PollEvent(ev: *mut u8) -> i32 {
         let mut f = FAKES.lock().unwrap();
         if f.count == 0 {
             if lockstep::active() {
-                f.count = inputs::players();
+                // one fake controller per player, except the host when it plays the game's keyboard
+                f.count = inputs::players() - lockstep::host_keyboard() as usize;
                 log::line(&format!("lockstep: {} fake controllers, one per player", f.count));
             } else if test_pad() {
                 f.count = 1;

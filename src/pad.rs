@@ -62,6 +62,18 @@ pub fn button(k: usize, button: u8, down: bool, ticks: u32) -> [u8; 56] {
     e
 }
 
+/// A keyboard event (SDL_KeyboardEvent: window @8, state @12, repeat @13, scancode @16, sym @20,
+/// mod @24) for the game's own window: the host's keys, the same on every copy.
+pub fn key_event(scancode: usize, sym: i32, down: bool, ticks: u32) -> [u8; 56] {
+    let mut e = event(if down { SDL_KEYDOWN } else { SDL_KEYUP }, ticks);
+    e[8..12].copy_from_slice(&GAME_WINDOW.load(std::sync::atomic::Ordering::Relaxed).to_le_bytes());
+    e[12] = down as u8;
+    e[16..20].copy_from_slice(&(scancode as i32).to_le_bytes());
+    e[20..24].copy_from_slice(&sym.to_le_bytes());
+    e
+}
+pub static GAME_WINDOW: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1); // SDL window id
+
 pub fn axis(k: usize, axis: u8, value: i16, ticks: u32) -> [u8; 56] {
     let mut e = event(SDL_CONTROLLERAXISMOTION, ticks);
     e[8..12].copy_from_slice(&(FIRST_INSTANCE_ID + k as i32).to_le_bytes());

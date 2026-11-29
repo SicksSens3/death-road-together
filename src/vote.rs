@@ -46,11 +46,12 @@ pub struct View {
 static HOST_MENU: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub static DUMP_AT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-struct State { view: View, input: [Pad; MAX_FAKE], prev: [Pad; MAX_FAKE] }
+struct State { view: View, input: [Pad; MAX_FAKE], prev: [Pad; MAX_FAKE], raw0: Pad }
 static STATE: Mutex<State> = Mutex::new(State {
     view: View { open: false, count: 0, players: 0, cursor: [0; MAX_FAKE], locked: [false; MAX_FAKE], rolls: [0; 4], winner: None, show_until: 0, held: 0, id: 0, open_frames: 0 },
     input: [Pad { axes: [0; 6], buttons: 0 }; MAX_FAKE],
     prev: [Pad { axes: [0; 6], buttons: 0 }; MAX_FAKE],
+    raw0: Pad { axes: [0; 6], buttons: 0 },
 });
 
 unsafe fn rd(a: usize) -> u32 { std::ptr::read_volatile(a as *const u32) }
@@ -129,7 +130,12 @@ pub fn decide(votes: &[u32], count: u32, seed: u64, rolls: &mut [u32; 4]) -> u32
 pub fn step(n: u32, players: usize, entry: &mut [Option<Pad>; MAX_FAKE]) {
     if players < 2 { return; }
     let mut s = STATE.lock().unwrap();
-    for k in 0..players { if let Some(p) = entry[k] { s.input[k] = p; } }
+    // (the host's input is a key set when it plays the keyboard: read as a pad for the vote)
+    let host_keys = crate::lockstep::host_keyboard();
+    if let Some(p) = entry[0] { s.raw0 = p; }
+    for k in 0..players {
+        if let Some(p) = entry[k] { s.input[k] = if k == 0 && host_keys { crate::localpad::pad_from_keys(&p) } else { p }; }
+    }
     let was_open = s.view.open;
     let open = match menu_state() {
         Some(Menu::Event(count)) => Some(count),
@@ -237,7 +243,7 @@ pub fn step(n: u32, players: usize, entry: &mut [Option<Pad>; MAX_FAKE]) {
         None => {
             if was_open {
                 s.view.open = false;
-                for k in 0..players { entry[k] = Some(s.input[k]); } // the game gets the pads back as they are now
+                for k in 0..players { entry[k] = Some(if k == 0 && host_keys { s.raw0 } else { s.input[k] }); } // the game gets the pads back as they are now
             }
             s.prev = s.input;
         }

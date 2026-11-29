@@ -1,5 +1,18 @@
 # Where we left off (2026-11-29)
 
+## Controls in real play (2026-11-29, open)
+
+The owner (host, P1) couldn't move, only press Enter. Ryan (P2) could move, but only after the Buddy slot was switched from AI to "Player 2" by hand.
+
+Findings:
+- **Real key messages work.** Sent to a test copy's window, they're read by `localpad` and land on fake controller 0, and Enter took the copy from the title screen into character creation (pad mode).
+- **Keys injected by the mod are ignored.** With the host as the game's keyboard player (`host_keyboard = 1`), the game never reacted to the injected key events, even on the title screen, although they match the layout the game reads (type, repeat at +13, sym at +20). It's off by default; the cause is unknown.
+- **The game's key map.** `0x40ba60` turns an SDL key code into the game's key number (Enter 8, Space 9, Esc 11, Backspace 12, arrows 2-5, a-z 47-72). Then `0x403c10` sends the key event to the scripts. `dump_keymap = 1` logs the whole map.
+- **Likely cause:** the game's Controls options assign a device to each player ("P1 Controls" ... "P4 Controls", "PLAYER 2 INPUT" at 0x48b83a), and are probably stored in `settings_v5.data` (which the leader now shares). If P1 is set to the keyboard, P1 ignores our fake controller 0.
+  - To do: find the P1-P4 device fields and, in co-op, set player k to controller k (fake pad k).
+  - To do: set Buddy to "Player 2" (and so on) automatically ("Controlled by PLAYER.", CHARMAKE_BUDDY, native).
+- **Possible stuck vote:** "only Enter works" also fits a vote held open. In 0.3.4 there's a hint bar and a 20 s limit. Ryan moving at the same moment suggests a desync, so check both logs.
+
 ## Tomorrow (2026-11-30)
 
 **Test with a friend over real Steam (release v0.3.0):**

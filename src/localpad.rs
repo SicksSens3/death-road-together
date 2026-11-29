@@ -70,6 +70,65 @@ unsafe fn controller() -> *mut c_void {
     *c as *mut c_void
 }
 
+/// The host (P1) plays as the game's own keyboard player: the keys held now, as a 128-bit set packed
+/// into a Pad (bits 0-95 in axes, 96-127 in buttons). Scancodes 0-127 cover letters, digits, Enter,
+/// Esc, Backspace, Tab, Space, punctuation, F-keys and the arrows.
+pub fn keys_held() -> Pad {
+    let k = KEYS.lock().unwrap();
+    let mut set = Pad::default();
+    for code in 4..128usize { if k[code] { set_key(&mut set, code); } }
+    set
+}
+
+pub fn set_key(p: &mut Pad, code: usize) {
+    if code < 96 { p.axes[code / 16] = (p.axes[code / 16] as u16 | 1 << (code % 16)) as i16; } else if code < 128 { p.buttons |= 1 << (code - 96); }
+}
+
+pub fn key_down(p: &Pad, code: usize) -> bool {
+    if code < 96 { (p.axes[code / 16] as u16) >> (code % 16) & 1 == 1 } else if code < 128 { p.buttons >> (code - 96) & 1 == 1 } else { false }
+}
+
+/// A key set read as a pad (for votes): arrows/WASD = stick, Enter/K/E/X = A, Space/J/Z = X, Backspace/L/C/Q = B.
+pub fn pad_from_keys(keys: &Pad) -> Pad {
+    let d = |c: usize| key_down(keys, c);
+    let mut p = Pad::default();
+    let x = (d(D) || d(RIGHT)) as i32 - (d(A) || d(LEFT)) as i32;
+    let y = (d(S) || d(DOWN)) as i32 - (d(W) || d(UP)) as i32;
+    p.axes[0] = (x * 32767) as i16;
+    p.axes[1] = (y * 32767) as i16;
+    if d(ENTER) || d(K) || d(E) || d(X) { p.buttons |= 1; }
+    if d(BACKSPACE) || d(L) || d(C) || d(Q) { p.buttons |= 2; }
+    if d(SPACE) || d(J) || d(Z) { p.buttons |= 4; }
+    if d(ESC) || d(P) { p.buttons |= 1 << 6; }
+    p
+}
+
+/// A pad as keys (tests: a bot playing the host): stick = arrows, A = Enter, B = Backspace, X = Space, Start = Esc.
+pub fn keys_from_pad(p: &Pad) -> Pad {
+    let mut k = Pad::default();
+    if p.axes[0] > 16000 { set_key(&mut k, RIGHT); } else if p.axes[0] < -16000 { set_key(&mut k, LEFT); }
+    if p.axes[1] > 16000 { set_key(&mut k, DOWN); } else if p.axes[1] < -16000 { set_key(&mut k, UP); }
+    if p.buttons & 1 != 0 { set_key(&mut k, ENTER); }
+    if p.buttons & 2 != 0 { set_key(&mut k, BACKSPACE); }
+    if p.buttons & 4 != 0 { set_key(&mut k, SPACE); }
+    if p.buttons & 64 != 0 { set_key(&mut k, ESC); }
+    k
+}
+
+/// The SDL key code for a scancode, as on a US keyboard: the same on every PC (a French layout must not
+/// make one copy see a different key).
+pub fn keycode(code: usize) -> i32 {
+    match code {
+        4..=29 => b'a' as i32 + (code as i32 - 4),
+        30..=38 => b'1' as i32 + (code as i32 - 30),
+        39 => b'0' as i32,
+        40 => 13, 41 => 27, 42 => 8, 43 => 9, 44 => 32,
+        45 => b'-' as i32, 46 => b'=' as i32, 47 => b'[' as i32, 48 => b']' as i32, 49 => 92,
+        51 => b';' as i32, 52 => 39, 53 => b'`' as i32, 54 => b',' as i32, 55 => b'.' as i32, 56 => b'/' as i32,
+        _ => code as i32 | 0x4000_0000, // SDLK_SCANCODE_MASK: F-keys, arrows, the rest
+    }
+}
+
 /// Our pad this frame: the controller and the keyboard together.
 pub fn read() -> Pad {
     let mut p = Pad::default();
