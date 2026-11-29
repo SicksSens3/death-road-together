@@ -116,6 +116,11 @@ pub fn who_called(what: &str) {
 pub fn dump(window: *mut c_void, n: u32) {
     let Some(list) = crate::config::get("dump_frames") else { return };
     if !list.split(',').any(|x| x.trim().parse() == Ok(n)) { return; }
+    dump_now(window, n);
+}
+
+/// Save this frame's pixels now (frame_N.rgba).
+pub fn dump_now(window: *mut c_void, n: u32) {
     if let Some((w, h, px)) = pixels(window) {
         let mut b = Vec::with_capacity(8 + px.len());
         b.extend_from_slice(&(w as u32).to_le_bytes());

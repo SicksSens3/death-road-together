@@ -63,6 +63,7 @@ The plan is lockstep:
 | 3c. Your own controls online (keyboard or controller) | done; tested idle against a bot over UDP |
 | 3d. Everyone starts from the leader's saves, with personal unlocks | done. Each joiner's perk and trait unlocks go to the leader, who combines them: anything unlocked by anyone can be picked. Stats, gameplay and map settings, and Zombo points are the leader's. Tested over the stand-in Steam: a joiner's `perk-pyro` and `trait-grappler` reached both copies, which stayed identical. |
 | 3e. Install / uninstall script | done; tested on a scratch copy |
+| 5b. Voting on event choices | first version done. Once an event's text has finished, each player moves their own vote (up/down) and locks it with A (B takes it back). A stamp in the player's color sits on their pick: hollow while choosing, filled when locked. When everyone has locked in, the most votes win. Ties roll a d20 per tied choice, the same on every copy. The winner is clicked the way the game's own button does it. Tested with 2 and 4 bot players: two copies stayed identical (129/129) with the same votes. |
 | 4. Desync checksums | first version: every 60 frames the copies compare the game's random-number state. A forced desync is reported by both copies on the frame it happens. A full game-state checksum is to do. |
 | 5. Per-player camera | |
 
@@ -77,7 +78,11 @@ Features:
   - four slots along the top: "LEADER 1", then "BUDDY 2" to "BUDDY 4", each showing the player's name and character, or "Empty" and "?";
   - **INVITE FRIENDS** and **OPEN LOBBY: ON/OFF** buttons under the slots;
   - the usual START GAME / CUSTOM CHARACTERS / UNLOCKS / EXTRA / EXIT list.
-- **Voting for 2 to 4 players.** Event choices are voted on.
+- **Voting, next steps.** The first version is in (see the status table). Still to do:
+  - each player's color as an underline under their character's name on the game's character cards, which first needs finding out which character each player controls;
+  - checking menus that report more choices than they show (a hidden "escape" choice?);
+  - the button positions were measured at 16:9; check them at other window shapes.
+- **Voting for 2 to 4 players (the design).** Event choices are voted on.
   - Each player has a colored icon on their player card. Their vote stamps the option they pick, in their color.
   - If the vote ties (50/50, 25/25/25/25, or any tie for first), each tied option rolls a d20, the highest wins, and ties roll again. The rolls come from the shared lockstep stream, so every copy sees the same result.
   - First the native event menu has to be mapped (`cyoa-add-choice` and its cursor are inside `prog.exe`, not the scripts), and an overlay added to draw the icons and stamps.

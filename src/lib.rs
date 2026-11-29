@@ -25,6 +25,7 @@ mod pad;
 mod probe;
 mod real;
 mod steam;
+mod vote;
 
 use pad::{Pad, FAKES, MAX_FAKE};
 use std::ffi::{c_char, c_void};
@@ -82,6 +83,7 @@ pub unsafe extern "C" fn SDL_GL_SwapWindow(window: *mut c_void) {
             if let Some(h) = probe::fingerprint(window) { log::line(&format!("picture @ frame {n}: {h:016x}")); }
         }
     }
+    if lockstep::active() { vote::draw(window, n); } // (drawn by each copy for its own screen)
     if lockstep::active() { lockstep::end_frame(n); }
     (real::get().swap_window)(window)
 }

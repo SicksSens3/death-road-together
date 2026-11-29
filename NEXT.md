@@ -13,7 +13,12 @@
 
 **Then build (in this order):**
 1. **Fix whatever the friend test finds.**
-2. **Voting.** The owner's design:
+2. **Voting: version 1 done** (`vote.rs`; native menu addresses are in its header). Next:
+   - an underline in each player's color under their character's name on the game's character cards (the owner's mockup), which needs the native player-to-character mapping;
+   - menus whose choice count doesn't match the buttons shown;
+   - the 16:9 layout assumption.
+
+   The owner's design:
    - a colored icon per player on their card;
    - the vote stamps the chosen option in that player's color;
    - ties roll a d20, using lockstep random numbers.

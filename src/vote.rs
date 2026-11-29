@@ -1,0 +1,363 @@
+//! Voting on event choices, for 2 to 4 players online.
+//!
+//! The game's event menu (cyoa) is native code in prog.exe (build 26825145):
+//!   0x96285c  number of choices (up to 4)
+//!   0x962a3c  the cursor (which choice is highlighted)
+//!   0x962a40  the confirm countdown: a click sets it to the click-speed byte at 0x962a24; when it
+//!             reaches 1, the choice under the cursor becomes the pick (0x962a44) and its handler runs
+//!   0x962a70  the frame (0x530320) the menu was last shown; 0x4069e0() == 0x4d1344 on the menu screen
+//!   0x962848 / 0x96284c  event text characters shown / in all: the buttons show once they're equal
+//!             (until then pads go to the game: A finishes the text, as usual)
+//!
+//! While a menu is open, players' pads go to the vote instead of the game: up/down moves your own
+//! vote, A locks it in, B takes it back. When everyone has locked in, the most votes win; a tie
+//! rolls a d20 per tied choice (rolling again on a tie), from random numbers seeded by the frame and
+//! the votes, so every copy rolls the same. The winner is then "clicked" the way the game's own button
+//! does it: cursor and countdown written on the same frame on every copy. Each copy draws the vote:
+//! colored player cards, and a stamp in the voter's color on the choice they picked.
+use crate::pad::{Pad, MAX_FAKE};
+use std::sync::Mutex;
+
+const FRAME: usize = 0x530320;
+const COUNT: usize = 0x96285c;
+const CURSOR: usize = 0x962a3c;
+const CONFIRM: usize = 0x962a40;
+const CLICK_SPEED: usize = 0x962a24;
+const SHOWN_AT: usize = 0x962a70;
+const TEXT_SHOWN: usize = 0x962848; // characters of the event text shown so far
+const TEXT_TOTAL: usize = 0x96284c; // ... and in all
+
+#[derive(Clone, Copy, Default)]
+pub struct View {
+    pub open: bool,
+    pub count: u32,
+    pub players: usize,
+    pub cursor: [u32; MAX_FAKE],
+    pub locked: [bool; MAX_FAKE],
+    pub rolls: [u32; 4],     // the last tie-break's d20 per choice (0: not rolled)
+    pub winner: Option<u32>,
+    pub show_until: u32,     // frame: keep showing the result until then
+    pub held: u32,           // tests (vote_test_hold): frames the vote has been open
+}
+pub static DUMP_AT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+struct State { view: View, input: [Pad; MAX_FAKE], prev: [Pad; MAX_FAKE] }
+static STATE: Mutex<State> = Mutex::new(State {
+    view: View { open: false, count: 0, players: 0, cursor: [0; MAX_FAKE], locked: [false; MAX_FAKE], rolls: [0; 4], winner: None, show_until: 0, held: 0 },
+    input: [Pad { axes: [0; 6], buttons: 0 }; MAX_FAKE],
+    prev: [Pad { axes: [0; 6], buttons: 0 }; MAX_FAKE],
+});
+
+unsafe fn rd(a: usize) -> u32 { std::ptr::read_volatile(a as *const u32) }
+
+/// The game's event menu is up and waiting for a pick: its number of choices.
+fn menu_open() -> Option<u32> {
+    unsafe {
+        let count = rd(COUNT);
+        if !(2..=4).contains(&count) || rd(CONFIRM) != 0 { return None; }
+        if rd(FRAME).wrapping_sub(rd(SHOWN_AT)) > 1 { return None; }
+        // the text still typing: the buttons aren't up yet (a click there just finishes the text)
+        if (rd(TEXT_SHOWN) as i32) < (rd(TEXT_TOTAL) as i32) { return None; }
+        let screen: unsafe extern "C" fn() -> usize = std::mem::transmute(0x4069e0usize);
+        if screen() != 0x4d1344 { return None; }
+        Some(count)
+    }
+}
+
+fn pressed(now: &Pad, before: &Pad, bit: u32) -> bool { now.buttons >> bit & 1 == 1 && before.buttons >> bit & 1 == 0 }
+fn stick(p: &Pad) -> i32 { if p.axes[1] < -16000 || p.buttons >> 11 & 1 == 1 { -1 } else if p.axes[1] > 16000 || p.buttons >> 12 & 1 == 1 { 1 } else { 0 } }
+
+/// d20 rolls, the same on every copy: seeded by the frame and the votes.
+fn roll(seed: u64, i: u32) -> u32 {
+    let mut x = seed.wrapping_add(i as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    for _ in 0..3 { x ^= x << 13; x ^= x >> 7; x ^= x << 17; }
+    (x % 20) as u32 + 1
+}
+
+/// The winner: most votes; a tie rolls a d20 per tied choice until one is highest.
+pub fn decide(votes: &[u32], count: u32, seed: u64, rolls: &mut [u32; 4]) -> u32 {
+    let mut tally = [0u32; 4];
+    for &v in votes { if v < count { tally[v as usize] += 1; } }
+    let top = *tally.iter().max().unwrap();
+    let mut tied: Vec<u32> = (0..count).filter(|&i| tally[i as usize] == top).collect();
+    *rolls = [0; 4];
+    let mut round = 0;
+    while tied.len() > 1 {
+        for &i in &tied { rolls[i as usize] = roll(seed ^ (round << 32), i); }
+        let best = tied.iter().map(|&i| rolls[i as usize]).max().unwrap();
+        tied.retain(|&i| rolls[i as usize] == best);
+        round += 1;
+    }
+    tied[0]
+}
+
+/// End of frame n, with frame n + 1's pads from the input stream (`entry`: changes per player). While
+/// a vote is on, the game gets neutral pads and the vote gets the real ones.
+pub fn step(n: u32, players: usize, entry: &mut [Option<Pad>; MAX_FAKE]) {
+    if players < 2 { return; }
+    let mut s = STATE.lock().unwrap();
+    for k in 0..players { if let Some(p) = entry[k] { s.input[k] = p; } }
+    let open = menu_open();
+    let was_open = s.view.open;
+    match open {
+        Some(count) => {
+            if !was_open || s.view.count != count {
+                s.view = View { open: true, count, players, show_until: s.view.show_until, rolls: s.view.rolls, winner: s.view.winner, ..Default::default() };
+                s.prev = s.input; // what was already held when the menu opened doesn't count as a press
+                crate::log::line(&format!("vote: open at frame {}, {count} choices, {players} players", n + 1));
+            }
+            let hold: u32 = crate::config::get("vote_test_hold").and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+            if hold > 0 {
+                s.view.held += 1;
+                if s.view.held == hold / 2 {
+                    let mut hex = String::new();
+                    for i in 0..count as usize {
+                        let base = 0x962864 + i * 0x70;
+                        let words: Vec<String> = (0..0x70 / 4).map(|w| format!("{:08x}", unsafe { rd(base + w * 4) })).collect();
+                        hex += &format!(" [{i}] {}", words.join(" "));
+                    }
+                    crate::log::line(&format!("vote test: frame {} choice slots:{hex}", n + 1));
+                    for i in 0..count as usize {
+                        let widget = unsafe { rd(0x962864 + i * 0x70 + 0x68) } as usize;
+                        if widget < 0x10000 { continue; }
+                        let fl: Vec<String> = (0..0x60).map(|w| {
+                            let v = unsafe { rd(widget + w * 4) };
+                            let f = f32::from_bits(v);
+                            if f.is_finite() && f.abs() > 0.5 && f.abs() < 5000.0 && f.fract() == 0.0 { format!("+{:x}={f}", w * 4) } else { String::new() }
+                        }).filter(|x| !x.is_empty()).collect();
+                        crate::log::line(&format!("vote test: widget {i} @ {widget:x}: {}", fl.join(" ")));
+                    }
+                    crate::log::line(&format!("vote test: dump frame {}", n + 2));
+                    DUMP_AT.store(n + 2, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+            let no_lock = hold > 0 && s.view.held < hold;
+            for k in 0..players {
+                let (now, before) = (s.input[k], s.prev[k]);
+                if !s.view.locked[k] {
+                    let d = stick(&now) - stick(&before);
+                    if stick(&now) != 0 && d != 0 {
+                        let c = s.view.cursor[k] as i32 + stick(&now);
+                        s.view.cursor[k] = c.clamp(0, count as i32 - 1) as u32;
+                    }
+                    if pressed(&now, &before, 0) && !no_lock { s.view.locked[k] = true; }
+                } else if pressed(&now, &before, 1) {
+                    s.view.locked[k] = false;
+                }
+            }
+            s.prev = s.input;
+            if (0..players).all(|k| s.view.locked[k]) {
+                let votes: Vec<u32> = s.view.cursor[..players].to_vec();
+                let seed = (n as u64) << 16 ^ votes.iter().fold(0u64, |a, &v| a * 5 + v as u64 + 1);
+                let mut rolls = [0u32; 4];
+                let w = decide(&votes, count, seed, &mut rolls);
+                unsafe {
+                    std::ptr::write_volatile(CURSOR as *mut u32, w);
+                    let speed = (std::ptr::read_volatile(CLICK_SPEED as *const u8) as u32).max(1);
+                    std::ptr::write_volatile(CONFIRM as *mut u32, speed);
+                }
+                crate::log::line(&format!("vote: frame {}: votes {votes:?}, rolls {rolls:?}, choice {} wins", n + 1, w + 1));
+                s.view.open = false;
+                s.view.winner = Some(w);
+                s.view.rolls = rolls;
+                s.view.show_until = n + 150;
+                for k in 0..players { entry[k] = Some(Pad::default()); }
+                drop(s);
+                return;
+            }
+            for k in 0..players { entry[k] = Some(Pad::default()); } // the game waits; the vote plays
+        }
+        None => {
+            if was_open {
+                s.view.open = false;
+                for k in 0..players { entry[k] = Some(s.input[k]); } // the game gets the pads back as they are now
+            }
+            s.prev = s.input;
+        }
+    }
+}
+
+pub fn view() -> View { STATE.lock().unwrap().view }
+
+// ---------------------------------------------------------------- drawing (this copy only)
+type F0 = unsafe extern "system" fn();
+type F1 = unsafe extern "system" fn(u32);
+type F2f = unsafe extern "system" fn(f32, f32);
+type F4f = unsafe extern "system" fn(f32, f32, f32, f32);
+type Ortho = unsafe extern "system" fn(f64, f64, f64, f64, f64, f64);
+type GetI = unsafe extern "system" fn(u32, *mut i32);
+
+extern "system" {
+    fn LoadLibraryA(n: *const std::ffi::c_char) -> *mut std::ffi::c_void;
+    fn GetProcAddress(m: *mut std::ffi::c_void, n: *const std::ffi::c_char) -> *mut std::ffi::c_void;
+}
+
+/// Player colors, P1-P4: the game's own P1 orange and P2 magenta (character select), then green and
+/// cyan. Swap or change them with player_colors = #f0a01e, #e028d8, #4cc84c, #3cbef0 (P1 first).
+fn player_colors() -> [(f32, f32, f32); 4] {
+    let mut c = [(0.94, 0.63, 0.12), (0.88, 0.16, 0.85), (0.30, 0.78, 0.30), (0.24, 0.75, 0.94)];
+    if let Some(list) = crate::config::get("player_colors") {
+        for (k, hex) in list.split(',').take(4).enumerate() {
+            if let Ok(v) = u32::from_str_radix(hex.trim().trim_start_matches('#'), 16) {
+                c[k] = ((v >> 16 & 255) as f32 / 255.0, (v >> 8 & 255) as f32 / 255.0, (v & 255) as f32 / 255.0);
+            }
+        }
+    }
+    c
+}
+
+// 3x5 digits, rows top to bottom, 3 bits each
+const DIGITS: [[u8; 5]; 10] = [
+    [7, 5, 5, 5, 7], [2, 6, 2, 2, 7], [7, 1, 7, 4, 7], [7, 1, 7, 1, 7], [5, 5, 7, 1, 1],
+    [7, 4, 7, 1, 7], [7, 4, 7, 5, 7], [7, 1, 1, 1, 1], [7, 5, 7, 5, 7], [7, 5, 7, 1, 7],
+];
+
+/// Draw the vote over the game's picture (before the swap): the game's GL state is saved and restored.
+pub unsafe fn draw(window: *mut std::ffi::c_void, frame: u32) {
+    draw_inner(window, frame);
+    if DUMP_AT.load(std::sync::atomic::Ordering::Relaxed) == frame { crate::probe::dump_now(window, frame); }
+}
+
+unsafe fn draw_inner(window: *mut std::ffi::c_void, frame: u32) {
+    let v = view();
+    if !v.open && frame > v.show_until { return; }
+    if v.players < 2 { return; }
+    let gl = LoadLibraryA(c"opengl32.dll".as_ptr());
+    macro_rules! g { ($t:ty, $n:expr) => {{ let p = GetProcAddress(gl, $n.as_ptr()); if p.is_null() { return; } std::mem::transmute::<_, $t>(p) }} }
+    let push_attrib: F1 = g!(F1, c"glPushAttrib");
+    let pop_attrib: F0 = g!(F0, c"glPopAttrib");
+    let matrix_mode: F1 = g!(F1, c"glMatrixMode");
+    let push_matrix: F0 = g!(F0, c"glPushMatrix");
+    let pop_matrix: F0 = g!(F0, c"glPopMatrix");
+    let identity: F0 = g!(F0, c"glLoadIdentity");
+    let ortho: Ortho = g!(Ortho, c"glOrtho");
+    let disable: F1 = g!(F1, c"glDisable");
+    let enable: F1 = g!(F1, c"glEnable");
+    let begin: F1 = g!(F1, c"glBegin");
+    let end: F0 = g!(F0, c"glEnd");
+    let vertex: F2f = g!(F2f, c"glVertex2f");
+    let color: F4f = g!(F4f, c"glColor4f");
+    let get_i: GetI = g!(GetI, c"glGetIntegerv");
+    let blend_func: unsafe extern "system" fn(u32, u32) = g!(unsafe extern "system" fn(u32, u32), c"glBlendFunc");
+    let wgl_get: unsafe extern "system" fn(*const std::ffi::c_char) -> *mut std::ffi::c_void = g!(unsafe extern "system" fn(*const std::ffi::c_char) -> *mut std::ffi::c_void, c"wglGetProcAddress");
+    let use_program = wgl_get(c"glUseProgram".as_ptr());
+    let bind_fb = wgl_get(c"glBindFramebuffer".as_ptr());
+
+    let sdl = LoadLibraryA(c"SDL2_real.dll".as_ptr());
+    let size: unsafe extern "C" fn(*mut std::ffi::c_void, *mut i32, *mut i32) = std::mem::transmute(GetProcAddress(sdl, c"SDL_GL_GetDrawableSize".as_ptr()));
+    let (mut w, mut h) = (0, 0);
+    size(window, &mut w, &mut h);
+    if w <= 0 || h <= 0 { return; }
+
+    // save what we change
+    let mut program = 0; get_i(0x8B8D, &mut program);       // GL_CURRENT_PROGRAM
+    let mut fb = 0; get_i(0x8CA6, &mut fb);                 // GL_DRAW_FRAMEBUFFER_BINDING
+    push_attrib(0x000F_FFFF);                               // GL_ALL_ATTRIB_BITS
+    if !use_program.is_null() { let f: F1 = std::mem::transmute(use_program); f(0); }
+    if !bind_fb.is_null() { let f: unsafe extern "system" fn(u32, u32) = std::mem::transmute(bind_fb); f(0x8CA9, 0); }
+    matrix_mode(0x1701); push_matrix(); identity();         // GL_PROJECTION
+    ortho(0.0, w as f64, h as f64, 0.0, -1.0, 1.0);
+    matrix_mode(0x1700); push_matrix(); identity();         // GL_MODELVIEW
+    for cap in [0x0DE1u32, 0x0B71, 0x0B44, 0x0C11, 0x0B90] { disable(cap); } // texture, depth, cull, scissor, stencil
+    enable(0x0BE2); blend_func(0x0302, 0x0303);             // blend, src alpha
+
+    // the game draws at 240 lines; one of its pixels is u of ours
+    let u = h as f32 / 240.0;
+    let rect = |x: f32, y: f32, ww: f32, hh: f32, c: (f32, f32, f32), a: f32| {
+        color(c.0, c.1, c.2, a);
+        begin(7); vertex(x, y); vertex(x + ww, y); vertex(x + ww, y + hh); vertex(x, y + hh); end(); // GL_QUADS
+    };
+    // a round pixel-art stamp, 11 game pixels across, in the game's style: dark outline, color fill,
+    // a light highlight top-left; hollow (ring only) while the voter is still choosing
+    const DISC: [&str; 11] = [
+        "...#####...", "..#.....#..", ".#.......#.", "#.........#", "#.........#", "#.........#",
+        "#.........#", "#.........#", ".#.......#.", "..#.....#..", "...#####...",
+    ];
+    let stamp = |cx: f32, cy: f32, c: (f32, f32, f32), filled: bool| {
+        let x0 = (cx - 5.5 * u).round();
+        let y0 = (cy - 5.5 * u).round();
+        let dark = (c.0 * 0.35, c.1 * 0.35, c.2 * 0.35);
+        for (r, row) in DISC.iter().enumerate() {
+            let first = row.find('#').unwrap();
+            let last = row.rfind('#').unwrap();
+            for col in first..=last {
+                let edge = col == first || col == last || r == 0 || r == 10;
+                let (px, py) = (x0 + col as f32 * u, y0 + r as f32 * u);
+                if edge { rect(px, py, u.ceil(), u.ceil(), dark, 1.0); }
+                else if filled {
+                    let light = r <= 3 && col <= 4 && (r + col) >= 4 && (r + col) <= 5;
+                    rect(px, py, u.ceil(), u.ceil(), if light { (1.0, 1.0, 1.0) } else { c }, 1.0);
+                } else if r == 1 || r == 9 || col == first + 1 || col == last - 1 {
+                    rect(px, py, u.ceil(), u.ceil(), c, 1.0); // the ring
+                }
+            }
+        }
+    };
+    let digit = |x: f32, y: f32, d: usize, px: f32, c: (f32, f32, f32)| {
+        for (row, bits) in DIGITS[d % 10].iter().enumerate() {
+            for col in 0..3 { if bits >> (2 - col) & 1 == 1 { rect(x + col as f32 * px, y + row as f32 * px, px.ceil(), px.ceil(), c, 1.0); } }
+        }
+    };
+    let colors = player_colors();
+    // the choice buttons: two columns, rows filled from the bottom (measured at 1280x720; the game's
+    // menu scales with the window). Button i: column i % 2, row i / 2 of ceil(count / 2) rows.
+    let rows = (v.count + 1) / 2;
+    for k in 0..v.players {
+        let i = v.cursor[k];
+        let (col, row) = (i % 2, i / 2);
+        let row_from_bottom = rows - 1 - row;
+        let top = h as f32 * (0.7389 - row_from_bottom as f32 * 0.1792);
+        let left = w as f32 * if col == 0 { 0.03125 } else { 0.50625 };
+        let right = left + w as f32 * 0.4625;
+        let cy = top + h as f32 * 0.0806; // the middle of the button
+        // stamps sit at the button's right end, one slot per player, so several voters all show
+        let cx = right - (8.0 + 13.0 * (v.players - 1 - k) as f32) * u;
+        stamp(cx, cy, colors[k], v.locked[k] || !v.open);
+        let _ = left;
+    }
+    // a tie-break: each tied choice's d20 roll as a small die beside its stamps
+    if !v.open && v.rolls.iter().any(|&r| r > 0) {
+        for i in 0..v.count {
+            let r = v.rolls[i as usize];
+            if r == 0 { continue; }
+            let (col, row) = (i % 2, i / 2);
+            let row_from_bottom = rows - 1 - row;
+            let top = h as f32 * (0.7389 - row_from_bottom as f32 * 0.1792);
+            let right = w as f32 * if col == 0 { 0.49375 } else { 0.96875 };
+            let x = right - (8.0 + 13.0 * v.players as f32 + 12.0) * u;
+            let y = top + h as f32 * 0.0806 - 6.0 * u;
+            rect(x, y, 15.0 * u, 12.0 * u, (0.10, 0.08, 0.12), 1.0);
+            rect(x + u, y + u, 13.0 * u, 10.0 * u, (0.95, 0.93, 0.88), 1.0);
+            let ink = (0.10, 0.08, 0.12);
+            if r >= 10 { digit(x + 2.0 * u, y + 3.5 * u, (r / 10) as usize, u, ink); }
+            digit(x + 6.5 * u, y + 3.5 * u, (r % 10) as usize, u, ink);
+        }
+    }
+
+    // tests: dump_votes = 1 saves the picture 20 frames after each vote
+    if crate::config::flag("dump_votes") && frame + 130 == v.show_until {
+        crate::probe::dump_now(window, frame);
+    }
+    // put everything back
+    matrix_mode(0x1700); pop_matrix();
+    matrix_mode(0x1701); pop_matrix();
+    pop_attrib();
+    if !bind_fb.is_null() { let f: unsafe extern "system" fn(u32, u32) = std::mem::transmute(bind_fb); f(0x8CA9, fb as u32); }
+    if !use_program.is_null() { let f: F1 = std::mem::transmute(use_program); f(program as u32); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn majority_wins() { let mut r = [0; 4]; assert_eq!(decide(&[1, 1, 0], 3, 7, &mut r), 1); assert_eq!(r, [0; 4]); }
+    #[test]
+    fn ties_roll_until_one_wins() {
+        for seed in 0..500 {
+            let mut r = [0; 4];
+            let w = decide(&[0, 1], 2, seed, &mut r);
+            assert!(w < 2 && r[w as usize] >= 1 && r[w as usize] <= 20);
+            assert!(r[w as usize] >= r[1 - w as usize]);
+        }
+    }
+}

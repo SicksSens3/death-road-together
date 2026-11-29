@@ -161,7 +161,8 @@ pub fn end_frame(n: u32) {
         }
     }
     s.applied = n + 1;
-    let Some(entry) = s.schedule.remove(&(n + 1)) else { return };
+    let mut entry = s.schedule.remove(&(n + 1)).unwrap_or([None; MAX_FAKE]);
+    crate::vote::step(n, players(), &mut entry); // (during a vote the game gets neutral pads)
     let ticks = crate::lockstep::clock_ms() as u32;
     let mut f = FAKES.lock().unwrap();
     for k in 0..f.count.min(MAX_FAKE) {
