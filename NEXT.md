@@ -1,5 +1,12 @@
 # Where we left off (2026-11-29)
 
+## First thing next session: the v0.3.5 real test (the owner + Ryan)
+
+The menus "kinda" worked, but the games were not in sync from the start (different characters, menus, locations). The owner could walk, Ryan could melee, but **both controlled the same character**.
+1. **Same character.** With the host as the keyboard player, `f.count = players - 1`, so Ryan became controller 0. The game gives controller 0 to P1 too (P1 = keyboard + first pad). Fix: keep a placeholder fake controller 0 (always neutral) and put Ryan on controller 1, so he's P2.
+2. **Desync from the start.** The likely cause is the host's mouse replay on different window sizes (a fraction of the window -> a different pixel -> a different button or hover). Check both logs for the DESYNC frame. Options: replay only keys (drop the mouse), or send mouse clicks as "button i of the current menu" (widget table 0x6ca300) instead of positions.
+3. **Then Buddy = Player 2 automatically** (see below).
+
 ## Where we stopped (end of 2026-11-29, v0.3.5)
 
 - **v0.3.5: the host plays as the game's own keyboard + mouse player (P1).** Keys and the mouse (as a fraction of the window) travel through the input stream and are replayed on every copy. The key fix: every copy gets one identical "focus gained" event at the start; the game ignores keyboard input until its window has focus, and lockstep hides real focus events. Tested with bots: replayed keys move through the menus, and two copies stayed identical. Real mouse use is untested.
