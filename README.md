@@ -4,6 +4,29 @@
 
 > **You need your own copy of Death Road to Canada.** Death Road Together is a mod, not the game. It doesn't include or download any of the game's files. Every player needs the game, bought on Steam (app 252610), and the mod works on top of that install. Nothing from the game is in this repository.
 
+## How to play
+
+1. Everyone: own Death Road to Canada on Steam, and use the same game version.
+2. Everyone: download the release (`SDL2.dll` and `install.ps1`), right-click `install.ps1`, and pick **Run with PowerShell**. It finds the game through Steam. If it can't, run it with `-GameDir "<the game's folder>"`.
+3. Start the game from Steam. The **Death Road Together lobby** opens first.
+4. The leader presses **INVITE FRIENDS** and picks friends. Or press **COPY CODE** and send the code: friends paste it into **JOIN CODE** and press **JOIN**. Accepting a Steam invite, or using **Join game** in the friends list, joins directly too.
+5. When everyone's in, the leader presses **START GAME**. Everyone plays from the leader's save (unlocks, stats, custom characters). Nobody's own save files are written during co-op.
+
+Controls: a controller, or the keyboard:
+
+| Keys | Pad |
+|---|---|
+| WASD / arrows | stick |
+| Space / Enter / J | A |
+| Backspace / K | B |
+| E / U | X |
+| Q / I | Y |
+| Esc / P | Start |
+| Tab | Back |
+| 1 / 2 | shoulders |
+
+**PLAY OFFLINE** in the lobby plays the normal game. To remove the mod, run `install.ps1 -Uninstall`, or use Steam's "Verify integrity of game files".
+
 ## How it works
 
 The game (`prog.exe`, 32-bit) gets its window, input and clock from SDL2. This DLL takes SDL2's place. Every SDL function forwards to the real one (the original, renamed `SDL2_real.dll`), except for a few hooks. Those hooks are where co-op happens:
@@ -33,14 +56,18 @@ The plan is lockstep:
 | 2a. Lockstep clock + bot: two copies with the same inputs play out the same | done (see below) |
 | 2b. Input stream: input delay, several players, record and replay | done: two bot players on the road for 130 s, identical in both copies; replaying the recording reproduces the run exactly |
 | 3a. Online lockstep over UDP: each copy plays one player; inputs exchanged, every frame waits for everyone's input | done: two copies on one PC, one bot each, identical for 130 s; also under 25% packet loss |
-| 3. Steam networking and lobbies (the same netcode over Steam's relayed P2P) | next: needs a Steam account test with a friend |
-| 3b. Joining friends: Steam invites ("Join game" from the friends list) and lobby codes | |
+| 3. Steam: lobby, invites, join codes, inputs over Steam's relayed P2P | built. Smoke-tested on one real account: lobby made and started alone, and the game ran in online lockstep. Two players over Steam: **first test with a friend next**. |
+| 3b. Lobby screen before the game, laid out like the co-op menu we're copying | done |
+| 3c. Your own controls online (keyboard or controller) | done; tested idle against a bot over UDP |
+| 3d. Everyone starts from the leader's saves | done (all shared). Per-player perks, traits and characters: to do |
+| 3e. Install / uninstall script | done; tested on a scratch copy |
 | 4. Desync checksums | first version: every 60 frames the copies compare the game's random-number state. A forced desync is reported by both copies on the frame it happens. A full game-state checksum is to do. |
 | 5. Per-player camera | |
 
 ## To do: features and tests
 
 Features:
+- **Personal unlocks.** Perks, traits and characters are each player's own, while gameplay and map unlocks come from the leader. Everyone still has to know everyone's personal unlocks (lockstep), so each player's personal part gets sent to all at the start. Today everything comes from the leader.
 - **Split up.** Each player gets their own camera and can be in a different room or building from the others. Today the game keeps everyone on one screen.
 - **Its own menus.** A Death Road Together main menu, separate from the single-player one. The model is a friend's co-op menu (to be merged in later), which has:
   - four slots along the top: "LEADER 1", then "BUDDY 2" to "BUDDY 4", each showing the player's name and character, or "Empty" and "?";

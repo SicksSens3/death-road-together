@@ -1,0 +1,62 @@
+# Death Road Together (a DRtC Online mod): install or uninstall.
+# You need your own copy of Death Road to Canada on Steam. Nothing from the game is included here.
+#
+#   Right-click install.ps1 > Run with PowerShell              install (or update)
+#   powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall
+#   ... -GameDir "D:\SteamLibrary\steamapps\common\Death Road to Canada"   if it isn't found
+#
+# What it does: renames the game's SDL2.dll to SDL2_real.dll (the mod forwards everything to it),
+# puts the mod's SDL2.dll in its place, and writes death_road_together.ini (online = steam).
+# Uninstall puts it all back. Steam's "Verify integrity of game files" also undoes it.
+param([string]$GameDir = "", [switch]$Uninstall)
+$ErrorActionPreference = "Stop"
+
+function Find-Game {
+    $steam = (Get-ItemProperty "HKCU:\Software\Valve\Steam" -ErrorAction SilentlyContinue).SteamPath
+    if (-not $steam) { return $null }
+    $libs = @($steam)
+    $vdf = Join-Path $steam "steamapps\libraryfolders.vdf"
+    if (Test-Path $vdf) {
+        foreach ($m in [regex]::Matches((Get-Content $vdf -Raw), '"path"\s+"([^"]+)"')) { $libs += $m.Groups[1].Value.Replace("\\", "\") }
+    }
+    foreach ($lib in $libs) {
+        $dir = Join-Path $lib "steamapps\common\Death Road to Canada"
+        if (Test-Path (Join-Path $dir "prog.exe")) { return $dir }
+    }
+    return $null
+}
+
+if (-not $GameDir) { $GameDir = Find-Game }
+if (-not $GameDir -or -not (Test-Path (Join-Path $GameDir "prog.exe"))) {
+    Write-Host "Couldn't find Death Road to Canada. Run again with -GameDir `"<the game's folder>`"."
+    exit 1
+}
+Write-Host "Death Road to Canada: $GameDir"
+$sdl = Join-Path $GameDir "SDL2.dll"
+$real = Join-Path $GameDir "SDL2_real.dll"
+$ini = Join-Path $GameDir "death_road_together.ini"
+
+if ($Uninstall) {
+    if (Test-Path $real) {
+        Remove-Item $sdl -Force -ErrorAction SilentlyContinue
+        Rename-Item $real "SDL2.dll"
+    }
+    Remove-Item $ini -Force -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path $GameDir "death_road_together.log") -Force -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path $GameDir "dr_together_session") -Recurse -Force -ErrorAction SilentlyContinue
+    Write-Host "Uninstalled. The game is back to normal."
+    exit 0
+}
+
+$ours = Join-Path $PSScriptRoot "SDL2.dll"
+if (-not (Test-Path $ours)) { Write-Host "SDL2.dll (the mod) must be next to install.ps1."; exit 1 }
+if (Get-Process prog -ErrorAction SilentlyContinue) { Write-Host "Close Death Road to Canada first."; exit 1 }
+if (-not (Test-Path $real)) {
+    Rename-Item $sdl "SDL2_real.dll"      # the game's own SDL2, kept: the mod forwards to it
+}
+Copy-Item $ours $sdl -Force
+if (-not (Test-Path $ini)) {
+    Set-Content $ini "# Death Road Together settings`nonline = steam`n# volume = 100" -Encoding ascii
+}
+Write-Host "Installed. Start Death Road to Canada from Steam: the Death Road Together lobby opens first."
+Write-Host "PLAY OFFLINE in the lobby plays the normal game. To remove the mod: install.ps1 -Uninstall"
