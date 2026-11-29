@@ -19,6 +19,7 @@ mod inputs;
 mod lockstep;
 mod localpad;
 mod lobby;
+mod lobby_ui;
 mod log;
 mod net;
 mod pad;
