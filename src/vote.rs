@@ -40,13 +40,14 @@ pub struct View {
     pub winner: Option<u32>,
     pub show_until: u32,     // frame: keep showing the result until then
     pub held: u32,           // tests (vote_test_hold): frames the vote has been open
+    pub id: u32,             // counts votes: each one's spray tags get their own shapes
 }
 static HOST_MENU: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub static DUMP_AT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 struct State { view: View, input: [Pad; MAX_FAKE], prev: [Pad; MAX_FAKE] }
 static STATE: Mutex<State> = Mutex::new(State {
-    view: View { open: false, count: 0, players: 0, cursor: [0; MAX_FAKE], locked: [false; MAX_FAKE], rolls: [0; 4], winner: None, show_until: 0, held: 0 },
+    view: View { open: false, count: 0, players: 0, cursor: [0; MAX_FAKE], locked: [false; MAX_FAKE], rolls: [0; 4], winner: None, show_until: 0, held: 0, id: 0 },
     input: [Pad { axes: [0; 6], buttons: 0 }; MAX_FAKE],
     prev: [Pad { axes: [0; 6], buttons: 0 }; MAX_FAKE],
 });
@@ -144,7 +145,7 @@ pub fn step(n: u32, players: usize, entry: &mut [Option<Pad>; MAX_FAKE]) {
     match open {
         Some(count) => {
             if !was_open || s.view.count != count {
-                s.view = View { open: true, count, players, show_until: s.view.show_until, rolls: s.view.rolls, winner: s.view.winner, ..Default::default() };
+                s.view = View { open: true, count, players, show_until: s.view.show_until, rolls: s.view.rolls, winner: s.view.winner, id: s.view.id + 1, ..Default::default() };
                 s.prev = s.input; // what was already held when the menu opened doesn't count as a press
                 crate::log::line(&format!("vote: open at frame {}, \"{}\", {count} choices, {players} players", n + 1, title()));
             }
@@ -182,13 +183,14 @@ pub fn step(n: u32, players: usize, entry: &mut [Option<Pad>; MAX_FAKE]) {
                         let c = s.view.cursor[k] as i32 + stick(&now);
                         s.view.cursor[k] = c.clamp(0, count as i32 - 1) as u32;
                     }
-                    if pressed(&now, &before, 0) && !no_lock { s.view.locked[k] = true; }
+                    let test_no_lock = no_lock && crate::config::flag("vote_test_nolock");
+                    if pressed(&now, &before, 0) && !test_no_lock { s.view.locked[k] = true; }
                 } else if pressed(&now, &before, 1) {
                     s.view.locked[k] = false;
                 }
             }
             s.prev = s.input;
-            if (0..players).all(|k| s.view.locked[k]) {
+            if (0..players).all(|k| s.view.locked[k]) && !no_lock { // (tests: vote_test_hold keeps it open)
                 let votes: Vec<u32> = s.view.cursor[..players].to_vec();
                 let seed = (n as u64) << 16 ^ votes.iter().fold(0u64, |a, &v| a * 5 + v as u64 + 1);
                 let mut rolls = [0u32; 4];
@@ -234,10 +236,10 @@ extern "system" {
     fn GetProcAddress(m: *mut std::ffi::c_void, n: *const std::ffi::c_char) -> *mut std::ffi::c_void;
 }
 
-/// Player colors, P1-P4: the game's own P1 orange and P2 magenta (character select), then green and
-/// cyan. Swap or change them with player_colors = #f0a01e, #e028d8, #4cc84c, #3cbef0 (P1 first).
+/// Player colors, P1-P4: the game's own (its P1-P4 cursor bubbles): gold, purple, cyan, green.
+/// Swap or change them with player_colors = #ffba1b, #c218ff, #07ecff, #3aff8a (P1 first).
 fn player_colors() -> [(f32, f32, f32); 4] {
-    let mut c = [(0.94, 0.63, 0.12), (0.88, 0.16, 0.85), (0.30, 0.78, 0.30), (0.24, 0.75, 0.94)];
+    let mut c = [(1.0, 0.729, 0.106), (0.761, 0.094, 1.0), (0.027, 0.925, 1.0), (0.227, 1.0, 0.541)];
     if let Some(list) = crate::config::get("player_colors") {
         for (k, hex) in list.split(',').take(4).enumerate() {
             if let Ok(v) = u32::from_str_radix(hex.trim().trim_start_matches('#'), 16) {
@@ -309,30 +311,63 @@ unsafe fn draw_inner(window: *mut std::ffi::c_void, frame: u32) {
         color(c.0, c.1, c.2, a);
         begin(7); vertex(x, y); vertex(x + ww, y); vertex(x + ww, y + hh); vertex(x, y + hh); end(); // GL_QUADS
     };
-    // a round pixel-art stamp, 11 game pixels across, in the game's style: dark outline, color fill,
-    // a light highlight top-left; hollow (ring only) while the voter is still choosing
-    const DISC: [&str; 11] = [
-        "...#####...", "..#.....#..", ".#.......#.", "#.........#", "#.........#", "#.........#",
-        "#.........#", "#.........#", ".#.......#.", "..#.....#..", "...#####...",
-    ];
-    let stamp = |cx: f32, cy: f32, c: (f32, f32, f32), filled: bool| {
-        let x0 = (cx - 5.5 * u).round();
-        let y0 = (cy - 5.5 * u).round();
-        let dark = (c.0 * 0.35, c.1 * 0.35, c.2 * 0.35);
-        for (r, row) in DISC.iter().enumerate() {
-            let first = row.find('#').unwrap();
-            let last = row.rfind('#').unwrap();
-            for col in first..=last {
-                let edge = col == first || col == last || r == 0 || r == 10;
-                let (px, py) = (x0 + col as f32 * u, y0 + r as f32 * u);
-                if edge { rect(px, py, u.ceil(), u.ceil(), dark, 1.0); }
-                else if filled {
-                    let light = r <= 3 && col <= 4 && (r + col) >= 4 && (r + col) <= 5;
-                    rect(px, py, u.ceil(), u.ceil(), if light { (1.0, 1.0, 1.0) } else { c }, 1.0);
-                } else if r == 1 || r == 9 || col == first + 1 || col == last - 1 {
-                    rect(px, py, u.ceil(), u.ceil(), c, 1.0); // the ring
-                }
+    // a spray-paint tag in the game's pixel style: a lumpy blob with a darker rim, a highlight, a little
+    // overspray, and 2-4 drips of random lengths ending in a bead. Every tag is shaped by its own seed
+    // (player, vote, choice), so they all differ, but each stays still while it's up.
+    let tag = |cx: f32, cy: f32, c: (f32, f32, f32), seed: u64, alpha: f32| {
+        let mut r = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let mut next = move || { r ^= r << 13; r ^= r >> 7; r ^= r << 17; r };
+        let dark = (c.0 * 0.55, c.1 * 0.55, c.2 * 0.55);
+        let light = ((c.0 + 1.0) / 2.0, (c.1 + 1.0) / 2.0, (c.2 + 1.0) / 2.0);
+        let (x0, y0) = ((cx / u).round() - 6.0, (cy / u).round() - 6.0); // in game pixels
+        let px = |gx: f32, gy: f32, col: (f32, f32, f32), a: f32| rect(((x0 + gx) * u).round(), ((y0 + gy) * u).round(), u.ceil(), u.ceil(), col, a * alpha);
+        // the blob: a 12x10 ellipse with a bumpy edge
+        let bumps: Vec<f32> = (0..12).map(|_| (next() % 100) as f32 / 100.0 * 1.6 - 0.6).collect();
+        let mut inside = [[false; 14]; 12];
+        for gy in 0..12 {
+            for gx in 0..14 {
+                let (dx, dy) = ((gx as f32 - 6.5) / 6.0, (gy as f32 - 5.5) / 5.0);
+                let angle = ((dy.atan2(dx) + std::f32::consts::PI) / (2.0 * std::f32::consts::PI) * 12.0) as usize % 12;
+                if dx * dx + dy * dy <= 1.0 + bumps[angle] * 0.35 { inside[gy][gx] = true; }
             }
+        }
+        // drips: from the lower half of the blob, down 3-9 pixels, 1-2 wide, a bead at the end
+        let drips = 2 + next() % 3;
+        let mut dripping: Vec<(i32, i32, i32)> = Vec::new(); // (x, from y, length)
+        for _ in 0..drips {
+            let x = 2 + (next() % 10) as i32;
+            let mut bottom = 0;
+            for gy in 0..12 { if inside[gy][x as usize] { bottom = gy as i32; } }
+            if bottom == 0 { continue; }
+            dripping.push((x, bottom, 3 + (next() % 7) as i32));
+        }
+        // the rim (outside neighbours of the blob, drips included), then the paint, then the light
+        let paint = |gx: i32, gy: i32| -> bool {
+            if gy >= 0 && gy < 12 && gx >= 0 && gx < 14 && inside[gy as usize][gx as usize] { return true; }
+            dripping.iter().any(|&(x, from, len)| (gx == x || (len > 5 && gx == x + 1 && gy < from + len - 1)) && gy > from && gy <= from + len)
+                || dripping.iter().any(|&(x, from, len)| gy == from + len + 1 && (gx == x || gx == x + 1)) // the bead
+        };
+        for gy in -1..24 {
+            for gx in -1..16 {
+                if paint(gx, gy) { continue; }
+                if paint(gx + 1, gy) || paint(gx - 1, gy) || paint(gx, gy + 1) || paint(gx, gy - 1) { px(gx as f32, gy as f32, (c.0 * 0.3, c.1 * 0.3, c.2 * 0.3), 0.9); }
+            }
+        }
+        for gy in 0..24 {
+            for gx in 0..16 {
+                if !paint(gx, gy) { continue; }
+                let edge = !paint(gx, gy + 1) || !paint(gx + 1, gy);
+                px(gx as f32, gy as f32, if edge { dark } else { c }, 1.0);
+            }
+        }
+        for (gx, gy) in [(4.0, 2.0), (5.0, 2.0), (3.0, 3.0), (4.0, 3.0), (3.0, 4.0)] {
+            if inside[gy as usize][gx as usize] { px(gx, gy, light, 1.0); }
+        }
+        // overspray: a few loose specks around the blob
+        for _ in 0..5 {
+            let a = (next() % 628) as f32 / 100.0;
+            let d = 7.5 + (next() % 30) as f32 / 10.0;
+            px(6.5 + a.cos() * d, 5.5 + a.sin() * d * 0.8, c, 0.85);
         }
     };
     let digit = |x: f32, y: f32, d: usize, px: f32, c: (f32, f32, f32)| {
@@ -353,8 +388,10 @@ unsafe fn draw_inner(window: *mut std::ffi::c_void, frame: u32) {
         let right = left + w as f32 * 0.4625;
         let cy = top + h as f32 * 0.0806; // the middle of the button
         // stamps sit at the button's right end, one slot per player, so several voters all show
-        let cx = right - (8.0 + 13.0 * (v.players - 1 - k) as f32) * u;
-        stamp(cx, cy, colors[k], v.locked[k] || !v.open);
+        let cx = right - (11.0 + 17.0 * (v.players - 1 - k) as f32) * u;
+        // still choosing: see-through, following the cursor; locked in: solid
+        let solid = v.locked[k] || !v.open;
+        tag(cx, cy - 3.0 * u, colors[k], (k as u64 + 1) * 1_000_003 + v.id as u64 * 7919 + i as u64 * 31, if solid { 1.0 } else { 0.4 });
         let _ = left;
     }
     // a tie-break: each tied choice's d20 roll as a small die beside its stamps
@@ -366,8 +403,8 @@ unsafe fn draw_inner(window: *mut std::ffi::c_void, frame: u32) {
             let row_from_bottom = rows - 1 - row;
             let top = h as f32 * (0.7389 - row_from_bottom as f32 * 0.1792);
             let right = w as f32 * if col == 0 { 0.49375 } else { 0.96875 };
-            let x = right - (8.0 + 13.0 * v.players as f32 + 12.0) * u;
-            let y = top + h as f32 * 0.0806 - 6.0 * u;
+            let x = right - (11.0 + 17.0 * v.players as f32 + 8.0) * u;
+            let y = top - 5.0 * u;
             rect(x, y, 15.0 * u, 12.0 * u, (0.10, 0.08, 0.12), 1.0);
             rect(x + u, y + u, 13.0 * u, 10.0 * u, (0.95, 0.93, 0.88), 1.0);
             let ink = (0.10, 0.08, 0.12);

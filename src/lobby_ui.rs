@@ -146,7 +146,7 @@ fn button(c: &mut [u32], f: &Option<Font>, x: i32, y: i32, w: i32, h: i32, label
 }
 
 pub fn player_color(k: usize) -> u32 {
-    [rgb(240, 160, 30), rgb(224, 40, 216), rgb(76, 200, 76), rgb(60, 190, 240)][k % 4]
+    [rgb(255, 186, 27), rgb(194, 24, 255), rgb(7, 236, 255), rgb(58, 255, 138)][k % 4] // the game's P1-P4
 }
 
 // the layout (game pixels): every clickable thing and its rectangle
