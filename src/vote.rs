@@ -39,6 +39,8 @@ pub struct View {
     pub rolls: [u32; 4],     // the last tie-break's d20 per choice (0: not rolled)
     pub winner: Option<u32>,
     pub show_until: u32,     // frame: keep showing the result until then
+    pub click_at: u32,       // a tie-break: the dice roll until this frame, then the winner is clicked
+    pub roll_start: u32,
     pub held: u32,           // tests (vote_test_hold): frames the vote has been open
     pub id: u32,             // counts votes: each one's spray tags get their own shapes
     pub open_frames: u32,    // frames this vote has been open (the 20 s limit)
@@ -48,7 +50,7 @@ pub static DUMP_AT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32:
 
 struct State { view: View, input: [Pad; MAX_FAKE], prev: [Pad; MAX_FAKE], raw0: Pad }
 static STATE: Mutex<State> = Mutex::new(State {
-    view: View { open: false, count: 0, players: 0, cursor: [0; MAX_FAKE], locked: [false; MAX_FAKE], rolls: [0; 4], winner: None, show_until: 0, held: 0, id: 0, open_frames: 0 },
+    view: View { open: false, count: 0, players: 0, cursor: [0; MAX_FAKE], locked: [false; MAX_FAKE], rolls: [0; 4], winner: None, show_until: 0, click_at: 0, roll_start: 0, held: 0, id: 0, open_frames: 0 },
     input: [Pad { axes: [0; 6], buttons: 0 }; MAX_FAKE],
     prev: [Pad { axes: [0; 6], buttons: 0 }; MAX_FAKE],
     raw0: Pad { axes: [0; 6], buttons: 0 },
@@ -135,6 +137,22 @@ pub fn step(n: u32, players: usize, entry: &mut [Option<Pad>; MAX_FAKE]) {
     if let Some(p) = entry[0] { s.raw0 = p; }
     for k in 0..players {
         if let Some(p) = entry[k] { s.input[k] = if k == 0 && host_keys { crate::localpad::pad_from_keys(&p) } else { p }; }
+    }
+    // a tie-break on screen: the game waits while the dice roll, then the winner is clicked (frame-exact:
+    // the same on every copy)
+    if s.view.click_at != 0 {
+        for k in 0..players { entry[k] = Some(Pad::default()); }
+        if n + 1 >= s.view.click_at {
+            let w = s.view.winner.unwrap_or(0);
+            unsafe {
+                std::ptr::write_volatile(CURSOR as *mut u32, w);
+                let speed = (std::ptr::read_volatile(CLICK_SPEED as *const u8) as u32).max(1);
+                std::ptr::write_volatile(CONFIRM as *mut u32, speed);
+            }
+            s.view.click_at = 0;
+            s.view.show_until = n + 60;
+        }
+        return;
     }
     let was_open = s.view.open;
     let open = match menu_state() {
@@ -224,16 +242,23 @@ pub fn step(n: u32, players: usize, entry: &mut [Option<Pad>; MAX_FAKE]) {
                 let seed = (n as u64) << 16 ^ votes.iter().fold(0u64, |a, &v| a * 5 + v as u64 + 1);
                 let mut rolls = [0u32; 4];
                 let w = decide(&votes, count, seed, &mut rolls);
-                unsafe {
-                    std::ptr::write_volatile(CURSOR as *mut u32, w);
-                    let speed = (std::ptr::read_volatile(CLICK_SPEED as *const u8) as u32).max(1);
-                    std::ptr::write_volatile(CONFIRM as *mut u32, speed);
+                let tie = rolls.iter().any(|&r| r > 0);
+                if tie {
+                    // roll the dice on screen for 1.5 s first (the click comes in the branch above)
+                    s.view.click_at = n + 1 + 90;
+                    s.view.roll_start = n + 1;
+                } else {
+                    unsafe {
+                        std::ptr::write_volatile(CURSOR as *mut u32, w);
+                        let speed = (std::ptr::read_volatile(CLICK_SPEED as *const u8) as u32).max(1);
+                        std::ptr::write_volatile(CONFIRM as *mut u32, speed);
+                    }
                 }
                 crate::log::line(&format!("vote: frame {}: votes {votes:?}, rolls {rolls:?}, choice {} wins", n + 1, w + 1));
                 s.view.open = false;
                 s.view.winner = Some(w);
                 s.view.rolls = rolls;
-                s.view.show_until = n + 150;
+                s.view.show_until = if tie { n + 1 + 90 + 60 } else { n + 150 };
                 for k in 0..players { entry[k] = Some(Pad::default()); }
                 drop(s);
                 return;
@@ -444,19 +469,40 @@ unsafe fn draw_inner(window: *mut std::ffi::c_void, frame: u32) {
         let solid = v.locked[k] || !v.open;
         tag(cx, by - 3.0 * u, colors[k], (k as u64 + 1) * 1_000_003 + v.id as u64 * 7919 + i as u64 * 31, if solid { 1.0 } else { 0.4 });
     }
-    // a tie-break: each tied choice's d20 roll as a small die on the button's top edge
+    // a tie-break: a pixel d20 on each tied choice. It tumbles for a second (just for show), then lands on
+    // its real roll; the winner's die flashes gold until the choice is clicked.
     if !v.open && v.rolls.iter().any(|&r| r > 0) {
+        let t = frame.saturating_sub(v.roll_start);
+        let landed = t >= 60;
+        // the d20's outline, row by row: half-widths of a hexagon, 15 game pixels tall
+        const HALF: [i32; 15] = [2, 3, 4, 5, 6, 7, 7, 7, 7, 7, 6, 5, 4, 3, 2];
         for i in 0..v.count as usize {
             let r = v.rolls[i];
             if r == 0 { continue; }
             let Some((bx, by, bw, bh)) = rects[i] else { continue };
-            let x = bx + bw / 2.0 - (11.0 + 17.0 * v.players as f32 + 8.0) * u;
-            let y = by - bh / 2.0 - 5.0 * u;
-            rect(x, y, 15.0 * u, 12.0 * u, (0.10, 0.08, 0.12), 1.0);
-            rect(x + u, y + u, 13.0 * u, 10.0 * u, (0.95, 0.93, 0.88), 1.0);
+            let won = landed && v.winner == Some(i as u32);
+            let shake = if landed { 0.0 } else { ((t as f32 * 1.7 + i as f32 * 3.0).sin() * 1.5).round() };
+            let cx = (bx + bw / 2.0 - (11.0 + 17.0 * v.players as f32 + 10.0) * u + shake * u).round();
+            let top = (by - bh / 2.0 - 9.0 * u + if landed { 0.0 } else { -((t as f32 * 0.35).sin().abs() * 3.0).round() * u }).round();
+            let edge = if won && (t / 6) % 2 == 0 { (1.0, 0.78, 0.15) } else { (0.10, 0.08, 0.12) };
+            for (row, &hw) in HALF.iter().enumerate() {
+                let y = top + row as f32 * u;
+                rect(cx - (hw as f32 + 1.0) * u, y, (2 * hw + 2) as f32 * u, u.ceil(), edge, 1.0);
+                if row > 0 && row < 14 {
+                    let face = if won { (1.0, 0.93, 0.6) } else { (0.95, 0.93, 0.88) };
+                    rect(cx - hw as f32 * u, y, (2 * hw) as f32 * u, u.ceil(), face, 1.0);
+                }
+            }
+            // the number: tumbling faces at first, then the real roll
+            let shown = if landed { r as usize } else { ((t / 4) as usize * 7 + i * 13 + 5) % 20 + 1 };
             let ink = (0.10, 0.08, 0.12);
-            if r >= 10 { digit(x + 2.0 * u, y + 3.5 * u, (r / 10) as usize, u, ink); }
-            digit(x + 6.5 * u, y + 3.5 * u, (r % 10) as usize, u, ink);
+            let ny = top + 5.0 * u;
+            if shown >= 10 {
+                digit(cx - 4.0 * u, ny, shown / 10, u, ink);
+                digit(cx + 0.5 * u, ny, shown % 10, u, ink);
+            } else {
+                digit(cx - 1.5 * u, ny, shown, u, ink);
+            }
         }
     }
 
@@ -480,7 +526,7 @@ unsafe fn draw_inner(window: *mut std::ffi::c_void, frame: u32) {
         }
     }
     // tests: dump_votes = 1 saves the picture 20 frames after each vote
-    if crate::config::flag("dump_votes") && frame + 130 == v.show_until {
+    if crate::config::flag("dump_votes") && (frame + 130 == v.show_until || (v.click_at != 0 && (frame == v.roll_start + 30 || frame == v.roll_start + 75))) {
         crate::probe::dump_now(window, frame);
     }
     // put everything back
