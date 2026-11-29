@@ -10,7 +10,10 @@
 This is what allows separate rooms and cameras, per-player menus, and no lockstep desyncs. Lockstep (everything below) stays in the repo as the fallback and test harness.
 
 **Plan, in order:**
-1. **Read the world on the host.**
+1. **Read the world on the host: DONE (2026-11-29).**
+   - THINGs live at `0x9632e0 + id * 0x304` (ids 1-599; `.id` u16 @0 is nonzero when in use, `.typeid` @2 (1 = a person), `.mapid` @4 = room/map, `.pos` f32 @0x2c).
+   - `dump_things = 1` logs them. In a bot run: 77 in use over maps 0-5; the two survivors (#1, #2, type 1) walked across map 0 and then entered map 5 (a building).
+   - Below: the original notes for this step.
    - The native struct field table has been extracted into `docs/re/struct_fields.txt` (from the `0x490020(name, offset, type, struct)` calls). THING = struct 1: `.pos` at 0x2c, `.vel` 0x38, `.angle` 0x44, `.spriteid` 0xd8, `.roomid`, `.aim_angle` 0x164, `.hitpoints` 0x254, and so on.
    - To find next: where the THING array lives, and its count (the scripts' `things`, `things-in-xyrad`); then the camera, rooms and the map.
 2. **Snapshots.** Host to guest at about 10 per second (moki's rate): the things in the guest's room (id, position, sprite, angle, animation), plus the guest survivor's state.

@@ -50,6 +50,33 @@ unsafe extern "C" fn my_localtime(t: *const i32) -> *mut c_void {
 
 static INSTALLED: std::sync::Once = std::sync::Once::new();
 
+/// The game's world: THING structs at 0x9632e0 + id * 0x304 (ids 1..599; .id u16 @0 nonzero when in use,
+/// .typeid u8 @2, .subtypeid @3, .mapid @4, .pos.x/y/z f32 @0x2c, .vel @0x38, .angle @0x44). See
+/// docs/re/struct_fields.txt (struct 1). dump_things = 1 logs a summary every second.
+pub const THINGS: usize = 0x9632e0;
+pub const THING_SIZE: usize = 0x304;
+pub const THING_MAX: usize = 599;
+
+pub fn dump_things(n: u32) {
+    if n % 60 != 0 { return; }
+    let mut used = 0;
+    let mut maps = std::collections::BTreeMap::new();
+    let mut sample = Vec::new();
+    for id in 1..=THING_MAX {
+        let base = THINGS + id * THING_SIZE;
+        let tid = unsafe { std::ptr::read_volatile(base as *const u16) };
+        if tid == 0 { continue; }
+        used += 1;
+        let (ty, map) = unsafe { (*((base + 2) as *const u8), *((base + 4) as *const u8)) };
+        *maps.entry(map).or_insert(0) += 1;
+        if sample.len() < 6 {
+            let (x, y) = unsafe { (std::ptr::read_volatile((base + 0x2c) as *const f32), std::ptr::read_volatile((base + 0x30) as *const f32)) };
+            sample.push(format!("#{id}(id {tid} type {ty} map {map} at {x:.0},{y:.0})"));
+        }
+    }
+    crate::log::line(&format!("things @ frame {n}: {used} in use, per map {maps:?}; {}", sample.join(" ")));
+}
+
 /// Tests (dump_keymap = 1): ask the game's own key-to-command function (0x40ba60, key code in eax) what
 /// every key does, and log the keys that do something: the game's default keyboard layout.
 pub fn dump_keymap() {

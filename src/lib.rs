@@ -134,6 +134,7 @@ pub unsafe extern "C" fn SDL_GL_SwapWindow(window: *mut c_void) {
         probe::end_frame(n);
         probe::dump(window, n);
         probe::dump_state(n);
+        if config::flag("dump_things") { probe::dump_things(n); }
         // watched addresses: every `watch_every` frames (default 60)
         let every: u32 = config::get("watch_every").and_then(|v| v.parse().ok()).unwrap_or(60).max(1);
         if n % every == 0 {
