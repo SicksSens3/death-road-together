@@ -26,6 +26,7 @@ mod pad;
 mod probe;
 mod real;
 mod steam;
+mod update;
 mod vote;
 
 use pad::{Pad, FAKES, MAX_FAKE};

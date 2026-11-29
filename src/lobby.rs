@@ -22,7 +22,7 @@ pub struct Session { pub players: Vec<u64>, pub me: usize }
 const SHARED_FILES: [&str; 4] = ["gstats.save", "cheevos.save", "custchars.save", "settings_v5.data"];
 
 // ------------------------------------------------------------------ the screen (lobby_ui.rs)
-use crate::lobby_ui::{self as ui, ID_COPY, ID_EXIT, ID_INVITE, ID_JOIN, ID_OFFLINE, ID_OPEN, ID_SEND, ID_START};
+use crate::lobby_ui::{self as ui, ID_COPY, ID_EXIT, ID_INVITE, ID_JOIN, ID_OFFLINE, ID_OPEN, ID_SEND, ID_START, ID_UPDATE};
 extern "system" { fn GetCommandLineA() -> *const c_char; }
 
 static STATUS: Mutex<String> = Mutex::new(String::new());
@@ -171,6 +171,8 @@ pub fn run() -> Option<Session> {
     let Some(api) = steam::api() else { crate::log::line("lobby: no Steam, playing offline"); return None };
     unsafe { register_join_callback(); }
     ui::open();
+    crate::update::check();
+    let mut update_shown = false;
     { let mut v = ui::view(); v.host = true; ui::set_view(v); }
     let me = api.me();
     let mut lobby = 0u64;
@@ -192,6 +194,13 @@ pub fn run() -> Option<Session> {
     }
     let result = loop {
         ui::pump();
+        if !update_shown {
+            if let Some(tag) = crate::update::available() {
+                update_shown = true;
+                let mut v = ui::view(); v.update = Some(tag.clone()); ui::set_view(v);
+                status(format!("{tag} is out (you have {}): press UPDATE. Everyone must be on the same version.", env!("CARGO_PKG_VERSION")));
+            }
+        }
         if crate::config::flag("lobby_test_invite") && !test_invited && started.elapsed() > Duration::from_secs(1) {
             test_invited = true;
             ui::push_command(ID_INVITE);
@@ -348,6 +357,16 @@ pub fn run() -> Option<Session> {
                 ID_START if host && lobby != 0 => {
                     // wait (up to 5 s) for every member's unlocks, then start
                     if start_at.is_none() { start_at = Some(Instant::now()); status("Starting: getting everyone's unlocks...".into()); }
+                }
+                ID_UPDATE => {
+                    if crate::update::start() {
+                        status("Updating: the game closes, updates, and starts again...".into());
+                        ui::pump();
+                        std::thread::sleep(Duration::from_millis(800));
+                        std::process::exit(0);
+                    } else {
+                        status("Couldn't start the updater: close the game and run install.bat.".into());
+                    }
                 }
                 ID_OFFLINE => leave = Some(None),
                 ID_EXIT => std::process::exit(0),

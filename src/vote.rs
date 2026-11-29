@@ -160,6 +160,19 @@ pub fn step(n: u32, players: usize, entry: &mut [Option<Pad>; MAX_FAKE]) {
                         hex += &format!(" [{i}] {}", words.join(" "));
                     }
                     crate::log::line(&format!("vote test: frame {} choice slots:{hex}", n + 1));
+                    // the GUI's widgets (0x6ca300, 0x150 each; count at 0x6ca2e0): a choice's button has
+                    // its slot (0x962864 + i*0x70) at +0xc8. Log their float fields to find the rectangle.
+                    let wn = unsafe { rd(0x6ca2e0) } as usize;
+                    for w in 0..wn.min(300) {
+                        let base = 0x6ca300 + w * 0x150;
+                        let data = unsafe { rd(base + 0xc8) } as usize;
+                        if data < 0x962864 || data >= 0x962864 + 4 * 0x70 { continue; }
+                        let fl: Vec<String> = (0..0x150 / 4).filter_map(|k| {
+                            let f = f32::from_bits(unsafe { rd(base + k * 4) });
+                            if f.is_finite() && f.abs() > 0.001 && f.abs() < 5000.0 { Some(format!("+{:x}={f:.3}", k * 4)) } else { None }
+                        }).collect();
+                        crate::log::line(&format!("vote test: widget {w} for choice {}: {}", (data - 0x962864) / 0x70, fl.join(" ")));
+                    }
                     for i in 0..count as usize {
                         let widget = unsafe { rd(0x962864 + i * 0x70 + 0x68) } as usize;
                         if widget < 0x10000 { continue; }
@@ -256,6 +269,32 @@ const DIGITS: [[u8; 5]; 10] = [
     [7, 4, 7, 1, 7], [7, 4, 7, 5, 7], [7, 1, 1, 1, 1], [7, 5, 7, 5, 7], [7, 5, 7, 1, 7],
 ];
 
+/// The game's own button for each choice, from its GUI widget table (0x6ca300, 0x150 bytes each, count
+/// at 0x6ca2e0): a choice button's data (+0xc8) is its slot (0x962864 + i * 0x70); its center is at
+/// +0x10/+0x14 and its size at +0x20/+0x24, in the window's pixels. (center x, center y, w, h)
+unsafe fn button_rects(count: u32) -> [Option<(f32, f32, f32, f32)>; 4] {
+    let mut out = [None; 4];
+    let n = (rd(0x6ca2e0) as usize).min(300);
+    for w in 0..n {
+        let base = 0x6ca300 + w * 0x150;
+        let data = rd(base + 0xc8) as usize;
+        if data < 0x962864 || (data - 0x962864) % 0x70 != 0 { continue; }
+        let i = (data - 0x962864) / 0x70;
+        if i >= count as usize || i >= 4 { continue; }
+        let f = |o: usize| f32::from_bits(rd(base + o));
+        let (cx, cy, bw, bh) = (f(0x10), f(0x14), f(0x20), f(0x24));
+        if bw > 4.0 && bh > 4.0 && cx.is_finite() && cy.is_finite() { out[i] = Some((cx, cy, bw, bh)); }
+    }
+    out
+}
+
+/// The event menu is on screen right now (drawn this frame or the last, on the menu screen).
+unsafe fn menu_on_screen() -> bool {
+    if rd(FRAME).wrapping_sub(rd(SHOWN_AT)) > 1 { return false; }
+    let screen: unsafe extern "C" fn() -> usize = std::mem::transmute(0x4069e0usize);
+    screen() == 0x4d1344
+}
+
 /// Draw the vote over the game's picture (before the swap): the game's GL state is saved and restored.
 pub unsafe fn draw(window: *mut std::ffi::c_void, frame: u32) {
     draw_inner(window, frame);
@@ -264,8 +303,11 @@ pub unsafe fn draw(window: *mut std::ffi::c_void, frame: u32) {
 
 unsafe fn draw_inner(window: *mut std::ffi::c_void, frame: u32) {
     let v = view();
+    if v.players < 2 || v.count == 0 { return; }
+    // nothing lingers: only while the game's menu is on screen (the result shows until it closes)
     if !v.open && frame > v.show_until { return; }
-    if v.players < 2 { return; }
+    if !menu_on_screen() { return; }
+    let rects = button_rects(v.count);
     let gl = LoadLibraryA(c"opengl32.dll".as_ptr());
     macro_rules! g { ($t:ty, $n:expr) => {{ let p = GetProcAddress(gl, $n.as_ptr()); if p.is_null() { return; } std::mem::transmute::<_, $t>(p) }} }
     let push_attrib: F1 = g!(F1, c"glPushAttrib");
@@ -376,35 +418,24 @@ unsafe fn draw_inner(window: *mut std::ffi::c_void, frame: u32) {
         }
     };
     let colors = player_colors();
-    // the choice buttons: two columns, rows filled from the bottom (measured at 1280x720; the game's
-    // menu scales with the window). Button i: column i % 2, row i / 2 of ceil(count / 2) rows.
-    let rows = (v.count + 1) / 2;
+    // each voter's tag on the real button of their pick: at its right end, one slot per player
     for k in 0..v.players {
-        let i = v.cursor[k];
-        let (col, row) = (i % 2, i / 2);
-        let row_from_bottom = rows - 1 - row;
-        let top = h as f32 * (0.7389 - row_from_bottom as f32 * 0.1792);
-        let left = w as f32 * if col == 0 { 0.03125 } else { 0.50625 };
-        let right = left + w as f32 * 0.4625;
-        let cy = top + h as f32 * 0.0806; // the middle of the button
-        // stamps sit at the button's right end, one slot per player, so several voters all show
+        let i = v.cursor[k] as usize;
+        let Some((bx, by, bw, _bh)) = rects.get(i).copied().flatten() else { continue };
+        let right = bx + bw / 2.0;
         let cx = right - (11.0 + 17.0 * (v.players - 1 - k) as f32) * u;
         // still choosing: see-through, following the cursor; locked in: solid
         let solid = v.locked[k] || !v.open;
-        tag(cx, cy - 3.0 * u, colors[k], (k as u64 + 1) * 1_000_003 + v.id as u64 * 7919 + i as u64 * 31, if solid { 1.0 } else { 0.4 });
-        let _ = left;
+        tag(cx, by - 3.0 * u, colors[k], (k as u64 + 1) * 1_000_003 + v.id as u64 * 7919 + i as u64 * 31, if solid { 1.0 } else { 0.4 });
     }
-    // a tie-break: each tied choice's d20 roll as a small die beside its stamps
+    // a tie-break: each tied choice's d20 roll as a small die on the button's top edge
     if !v.open && v.rolls.iter().any(|&r| r > 0) {
-        for i in 0..v.count {
-            let r = v.rolls[i as usize];
+        for i in 0..v.count as usize {
+            let r = v.rolls[i];
             if r == 0 { continue; }
-            let (col, row) = (i % 2, i / 2);
-            let row_from_bottom = rows - 1 - row;
-            let top = h as f32 * (0.7389 - row_from_bottom as f32 * 0.1792);
-            let right = w as f32 * if col == 0 { 0.49375 } else { 0.96875 };
-            let x = right - (11.0 + 17.0 * v.players as f32 + 8.0) * u;
-            let y = top - 5.0 * u;
+            let Some((bx, by, bw, bh)) = rects[i] else { continue };
+            let x = bx + bw / 2.0 - (11.0 + 17.0 * v.players as f32 + 8.0) * u;
+            let y = by - bh / 2.0 - 5.0 * u;
             rect(x, y, 15.0 * u, 12.0 * u, (0.10, 0.08, 0.12), 1.0);
             rect(x + u, y + u, 13.0 * u, 10.0 * u, (0.95, 0.93, 0.88), 1.0);
             let ink = (0.10, 0.08, 0.12);

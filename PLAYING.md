@@ -135,7 +135,7 @@ Common fixes:
 
 ## Updating, removing, and running it by hand
 
-- **Update:** double-click `install.bat` again. It always downloads the newest release from GitHub (checking its SHA-256) and installs it, so you never have to download files by hand again. Everyone has to be on the same version, because the lobby checks.
+- **Update:** when a new version is out, the lobby shows **UPDATE TO vX**. Press it: the game closes, updates (the download is checked against GitHub's SHA-256), and starts again through Steam. Or double-click `install.bat` again. It always downloads the newest release from GitHub (checking its SHA-256) and installs it, so you never have to download files by hand again. Everyone has to be on the same version, because the lobby checks.
 - **Remove:** double-click `uninstall.bat`, or run
   ```
   powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall

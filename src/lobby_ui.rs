@@ -12,13 +12,14 @@ pub const SCALE: i32 = 3;
 
 pub const ID_INVITE: usize = 1; pub const ID_OPEN: usize = 2; pub const ID_START: usize = 3; pub const ID_COPY: usize = 4;
 pub const ID_JOIN: usize = 5; pub const ID_OFFLINE: usize = 6; pub const ID_SEND: usize = 7; pub const ID_EXIT: usize = 8;
+pub const ID_UPDATE: usize = 9;
 const ID_CODE: usize = 10;
 const ID_FRIEND0: usize = 100; // friend rows: 100 + index
 const ID_UP: usize = 20;       // friends list: scroll up / down
 const ID_DOWN: usize = 21;
 
 #[derive(Clone, Default)]
-pub struct View { pub slots: [(String, bool); 4], pub status: String, pub open: bool, pub host: bool, pub friends: Vec<String> }
+pub struct View { pub slots: [(String, bool); 4], pub status: String, pub open: bool, pub host: bool, pub friends: Vec<String>, pub update: Option<String> }
 
 struct Ui {
     hwnd: usize,
@@ -152,13 +153,14 @@ pub fn player_color(k: usize) -> u32 {
 }
 
 // the layout (game pixels): every clickable thing and its rectangle
-fn layout(_v: &View) -> Vec<(usize, i32, i32, i32, i32)> {
-    let l = vec![
+fn layout(v: &View) -> Vec<(usize, i32, i32, i32, i32)> {
+    let mut l = vec![
         (ID_INVITE, 108, 66, 100, 15), (ID_OPEN, 218, 66, 100, 15),
         (ID_START, 10, 116, 140, 17), (ID_COPY, 10, 137, 140, 17), (ID_OFFLINE, 10, 158, 140, 17), (ID_EXIT, 10, 179, 140, 17),
         (ID_CODE, 196, 128, 150, 14), (ID_JOIN, 352, 128, 64, 14),
         (ID_SEND, 352, 160, 64, 14),
     ];
+    if v.update.is_some() { l.push((ID_UPDATE, 296, 97, 122, 14)); }
     l
 }
 
@@ -238,6 +240,8 @@ fn paint(ui: &mut Ui) {
                     ID_START => "START GAME", ID_COPY => "COPY CODE", ID_OFFLINE => "PLAY OFFLINE", ID_EXIT => "EXIT",
                     ID_JOIN => "JOIN", ID_SEND => "INVITE", _ => "",
                 };
+                let update_label = v.update.as_ref().map(|t| format!("UPDATE TO {t}")).unwrap_or_default();
+                let label = if id == ID_UPDATE { update_label.as_str() } else { label };
                 let dim = (id == ID_START || id == ID_OPEN) && !v.host;
                 button(c, f, x, y, w, h, label, hot && !dim, dim);
             }
@@ -440,7 +444,7 @@ pub fn set_view(v: View) {
     if let Some(ui) = UI.lock().unwrap().as_mut() {
         if ui.selected.map_or(false, |s| s >= v.friends.len()) { ui.selected = None; }
         ui.friend_scroll = ui.friend_scroll.min(v.friends.len().saturating_sub(4));
-        let changed = ui.view.slots != v.slots || ui.view.status != v.status || ui.view.open != v.open || ui.view.host != v.host || ui.view.friends != v.friends;
+        let changed = ui.view.slots != v.slots || ui.view.status != v.status || ui.view.open != v.open || ui.view.host != v.host || ui.view.friends != v.friends || ui.view.update != v.update;
         if changed { ui.view = v; ui.dirty = true; }
     }
 }
