@@ -16,6 +16,7 @@ mod config;
 mod iat;
 mod inputs;
 mod lockstep;
+mod localpad;
 mod log;
 mod net;
 mod pad;
@@ -49,7 +50,9 @@ pub fn pump_window() {
     }
 }
 
-fn real_count() -> i32 { unsafe { (real::get().num_joysticks)() } }
+/// Real controllers the game may see. None in lockstep: a controller exists on one PC only, so the
+/// game would see different devices on each copy (the mod reads it itself: localpad.rs).
+fn real_count() -> i32 { if lockstep::enabled() { 0 } else { unsafe { (real::get().num_joysticks)() } } }
 
 // ---------------------------------------------------------------- frames and time
 
@@ -161,6 +164,7 @@ pub unsafe extern "C" fn SDL_PollEvent(ev: *mut u8) -> i32 {
     loop {
         let got = (r.poll_event)(ev);
         if got == 0 || ev.is_null() { return got; }
+        if lockstep::active() { localpad::see_event(ev); } // (our own controls, before the game loses them)
         if lockstep::drops_real(ev) { continue; }   // (lockstep: only the bot / the network plays)
         if test_pad() && on_test_key(ev) {
             // swallowed; hand over what it queued, if anything

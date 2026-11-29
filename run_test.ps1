@@ -33,7 +33,11 @@ for ($i = 0; $i -lt $Runs.Count; $i++) {
     $psi.UseShellExecute = $false
     $psi.EnvironmentVariables["APPDATA"] = $appdata
     if ($NoAudio) { $psi.EnvironmentVariables["SDL_AUDIODRIVER"] = "none" }
-    $procs += [System.Diagnostics.Process]::Start($psi)
+    $psi.RedirectStandardOutput = $true   # the game's "file open failed" chatter: read and dropped
+    $psi.RedirectStandardError = $true
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $p.BeginOutputReadLine(); $p.BeginErrorReadLine()
+    $procs += $p
 }
 Start-Sleep -Seconds $Seconds
 for ($i = 0; $i -lt $Runs.Count; $i++) {

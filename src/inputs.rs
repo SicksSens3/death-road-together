@@ -116,7 +116,8 @@ pub fn end_frame(n: u32) {
     let online = crate::net::active();
     if let Some(me) = crate::net::me() {
         // online, our player has an input every frame (neutral until a source gives one)
-        let pad = produced[me].unwrap_or_default();
+        // our player: the bot if it plays us, else our own keyboard / controller
+        let pad = produced[me].unwrap_or_else(crate::localpad::read);
         produced[me] = Some(pad);
         crate::net::send_input(target, pad);
         if crate::config::get("fake_desync_at").and_then(|v| v.trim().parse::<u32>().ok()) == Some(n) {
