@@ -503,6 +503,34 @@ unsafe fn draw_inner(window: *mut std::ffi::c_void, frame: u32) {
             let broken = !won && t >= 80.0;
             let tb = t - 80.0;
             if broken && tb > 45.0 { continue; } // the shards are gone
+            // the winner's beam: light slams down from the top of the screen as it lands, then shimmers,
+            // with sparks drifting up through it (behind the die)
+            if won && t >= 60.0 {
+                let tl = t - 60.0;
+                let half = if tl < 8.0 { 18.0 - tl } else { 10.0 + 1.5 * (t * 0.4).sin() };          // game pixels
+                let drop = (tl / 4.0).min(1.0);                                              // the slam
+                let bottom = gcy + rad;
+                let top = bottom - (bottom + 2.0) * drop;
+                let mut y = top;
+                while y < bottom {
+                    for dx in -(half as i32 + 2)..=(half as i32 + 2) {
+                        let x = dx as f32;
+                        let edge = (x.abs() / (half + 2.0)).min(1.0);
+                        let core = x.abs() < half * 0.35;
+                        let a = (1.0 - edge * edge) * if tl < 8.0 { 0.95 } else { 0.62 + 0.14 * (t * 0.5 + y * 0.3).sin() };
+                        let col = if core { (1.0, 0.98, 0.85) } else { (1.0, 0.82, 0.3) };
+                        rect((gcx + x) * u, y * u, u.ceil(), u.ceil() * 2.0, col, a.max(0.0));
+                    }
+                    y += 2.0;
+                }
+                // sparks rising inside the beam
+                for k in 0..10 {
+                    let phase = (t * 0.9 + k as f32 * 13.0) % 60.0;
+                    let sx = gcx + ((k as f32 * 2.7).sin() * half).round();
+                    let sy = bottom - phase * 2.2;
+                    if sy > top { rect(sx * u, sy * u, u.ceil(), u.ceil(), (1.0, 1.0, 0.95), 0.9); }
+                }
+            }
             // the winner's glow: a pulsing gold ring
             if won && t >= 60.0 {
                 let a = 0.35 + 0.3 * (t * 0.25).sin();
