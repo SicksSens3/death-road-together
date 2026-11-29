@@ -8,7 +8,12 @@
 - **Plan.**
   1. The DLL writes `drt_session.df` (all characters as savechar data, plus slot and mode) into the session save folder.
   2. Our script loads it (`$load-savefile`), fills the CHARMAKE slots, sets Buddy = Player 2, and replaces `main-event-do-select` to start the run directly.
-- **To learn:** the savechar format (`game-save-char.df` `#dumpchar`: `.name .seed .perk .trait` stats, voice, weapons, as `save-prop` lines) and how a CHARMAKE slot is filled.
+- **The savechar format** (from a real `custchars.save`): one `save-prop` line per property, `<value> <savechar#> #c .prop!`, e.g. `"Name" 2 #c .name!`, `<seed> 2 #c .seed!` (the look), `"Megabuff" 2 #c .perk!`, `"Warrior" 2 #c .trait!`, then stats (`<v> <stat> 2 #c .stat!`, `.knownstat!`, `.bonus!`), loot and weapons. The custom-character slots go through `slot>savechar#`, and savechar #1 is the one being edited. `char-gen ( chara )` rolls a full random character.
+- **Simplest hook (next):**
+  1. When `drt_session.df` exists, our script runs `CHARMAKE_LEADER #c char-gen` and `CHARMAKE_BUDDY #c char-gen`, then loads the session file, which overrides name/seed/perk/trait per player.
+  2. The game's own character screen then already shows the players' characters, and the host just presses Start (host-only menus).
+  3. Still to find: the native per-character "controlled by Player N" field (strings "Controlled by PLAYER.", "PLAYER 2 INPUT").
+- **Old note:** the savechar format (`game-save-char.df` `#dumpchar`: `.name .seed .perk .trait` stats, voice, weapons, as `save-prop` lines) and how a CHARMAKE slot is filled.
 
 **2. During the run.** Events are voted on (done). The game's own menus are the host's, with a working mouse (needs replayed input to work: see below). A per-player overlay shows your own character's stats.
 
