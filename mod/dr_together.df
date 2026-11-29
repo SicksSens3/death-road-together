@@ -1,0 +1,3 @@
+\ Death Road Together: the mod's own script, loaded after the game's (boot.df: USES dr_together.df).
+\ Step 1: prove it loads.
+"Death Road Together script loaded" "drt_loaded.txt" $swrite

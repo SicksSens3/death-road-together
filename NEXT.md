@@ -1,5 +1,17 @@
 # Where we left off (2026-11-29)
 
+## Building now: own menus (the owner chose "1 and 2", 2026-11-29)
+
+**1. Character setup in the lobby, per player.** Each player makes their own character (name, perk, trait, look, from their own unlocks), and the host picks the save slot and game mode. At START, the game skips its own character screen.
+- **Our script.** `mod/dr_together.df` is the mod's own script. `boot.df` gets `USES dr_together.df` after `USES boot-end.df` (the installer adds it, the uninstaller removes it). Verified on a test copy: it loads, and `$swrite` writes into the save folder, which in co-op is the session folder the mod controls.
+- **The game's flow.** `select-boot` -> cyoa menus -> `new-gamestart` (`saveslot!`, then `to-gamestart-setup` = the native character screen) -> `start-the-actual-game-here` (`MAIN_EVENT_NEW main-post-event`) -> `game-start-new` -> `start-game1`, which clones `CHARMAKE_LEADER` / `CHARMAKE_BUDDY` savechars (`#savechar-clone`), `.recruit`s them and applies perk and trait.
+- **Plan.**
+  1. The DLL writes `drt_session.df` (all characters as savechar data, plus slot and mode) into the session save folder.
+  2. Our script loads it (`$load-savefile`), fills the CHARMAKE slots, sets Buddy = Player 2, and replaces `main-event-do-select` to start the run directly.
+- **To learn:** the savechar format (`game-save-char.df` `#dumpchar`: `.name .seed .perk .trait` stats, voice, weapons, as `save-prop` lines) and how a CHARMAKE slot is filled.
+
+**2. During the run.** Events are voted on (done). The game's own menus are the host's, with a working mouse (needs replayed input to work: see below). A per-player overlay shows your own character's stats.
+
 ## Controls in real play (2026-11-29, open)
 
 The owner (host, P1) couldn't move, only press Enter. Ryan (P2) could move, but only after the Buddy slot was switched from AI to "Player 2" by hand.
