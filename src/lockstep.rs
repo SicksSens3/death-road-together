@@ -32,7 +32,8 @@ pub fn active() -> bool { ACTIVE.load(Ordering::Relaxed) }
 
 /// Lockstep is configured.
 pub fn enabled() -> bool {
-    *ENABLED.get_or_init(|| crate::config::flag("lockstep") || crate::config::flag("bot") || crate::config::get("replay").is_some())
+    *ENABLED.get_or_init(|| crate::config::flag("lockstep") || crate::config::flag("bot") || crate::config::get("replay").is_some()
+        || crate::config::get("net").is_some())
 }
 
 /// Lockstep starts with the game's first look at a clock, long before the first frame: the game

@@ -166,6 +166,13 @@ pub fn watched() -> Option<String> {
     Some(out.trim_end().to_string())
 }
 
+/// A 32-bit value from prog.exe's static data (None outside it).
+pub fn read_static_u32(addr: usize) -> Option<u32> {
+    let inside = state_ranges().iter().any(|&(s, l)| addr >= s && addr + 4 <= s + l);
+    if !inside { return None; }
+    Some(unsafe { std::ptr::read_unaligned(addr as *const u32) })
+}
+
 pub fn state_hash() -> u64 {
     let mut hash: u64 = 0xcbf29ce484222325;
     for (start, len) in state_ranges() {

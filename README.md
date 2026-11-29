@@ -32,10 +32,25 @@ The plan is lockstep:
 | 1. Fake controllers, driven from the keyboard (`test_pad = 1`) | done; the game opens them |
 | 2a. Lockstep clock + bot: two copies with the same inputs play out the same | done (see below) |
 | 2b. Input stream: input delay, several players, record and replay | done: two bot players on the road for 130 s, identical in both copies; replaying the recording reproduces the run exactly |
-| 3. Steam networking and lobbies | |
+| 3a. Online lockstep over UDP: each copy plays one player; inputs exchanged, every frame waits for everyone's input | done: two copies on one PC, one bot each, identical for 130 s; also under 25% packet loss |
+| 3. Steam networking and lobbies (the same netcode over Steam's relayed P2P) | next: needs a Steam account test with a friend |
 | 3b. Joining friends: Steam invites ("Join game" from the friends list) and lobby codes | |
-| 4. Desync checksums | |
+| 4. Desync checksums | first version: every 60 frames the copies compare the game's random-number state. A forced desync is reported by both copies on the frame it happens. A full game-state checksum is to do. |
 | 5. Per-player camera | |
+
+## To do: features and tests
+
+Features:
+- **Split up.** Each player gets their own camera and can be in a different room or building from the others. Today the game keeps everyone on one screen.
+- **Its own menus.** A Death Road Together main menu, separate from the single-player one. The model is a friend's co-op menu (to be merged in later), which has:
+  - four slots along the top: "LEADER 1", then "BUDDY 2" to "BUDDY 4", each showing the player's name and character, or "Empty" and "?";
+  - **INVITE FRIENDS** and **OPEN LOBBY: ON/OFF** buttons under the slots;
+  - the usual START GAME / CUSTOM CHARACTERS / UNLOCKS / EXTRA / EXIT list.
+- **Voting for 2 to 4 players.** Event choices are voted on. If the vote ties (50/50, 25/25/25/25, or any tie for first), each tied option rolls a d20, the highest wins, and ties roll again. The rolls come from the shared lockstep stream, so every copy sees the same result.
+
+Tests:
+- Steam invites ("Join game" from the friends list) and lobby codes, once Steam networking is in.
+- Two real PCs over Steam: determinism across different CPUs and GPU drivers.
 
 ## The determinism test
 
@@ -65,6 +80,9 @@ Results (build 26825145, both copies on one PC):
 | 185 s, seed 11, audio on, tutorial skipped (`-SkipTutorial`): menus, character creation, a run started | 184/184 identical | audio and heap pointers only |
 | 110 s, seed 23, audio on, tutorial skipped | **split at frame 4450** | the game read the audio state (see "Audio" below) |
 | 130 s, seed 23, audio in frame time, clock virtual from boot | 7772/7772 frames identical | heap pointers, and one value set at boot (`0x95149c`, likely an OS handle). Audio memory matches too. |
+| **10 min**, seed 31, two bot players, input delay 3 | 609/609 identical (36,540 frames) | heap pointers and the boot value only |
+| 130 s, online over UDP: one bot per copy, the other player from the network | 129/129 identical, no desync reported | |
+| 70 s, online, 25% packet loss, a desync forced on copy B at frame 2400 | identical until 2400, then split | both copies logged the desync at frame 2400 |
 
 What it took (each one was a real desync before it was fixed):
 
@@ -92,6 +110,10 @@ Every copy applies the same entries on the same frames. The delay gives the netw
 | `record = rec.inputs` | Write every applied change, as `frame player a0..a5 buttons`. |
 | `replay = <file>` | Play a recording instead of the bots. |
 | `lockstep = 1` | Lockstep without a bot or a replay. |
+| `net = udp`, `net_me = 0`, `net_bind = 127.0.0.1:47100`, `net_peers = 1@127.0.0.1:47101` | Online over UDP. This copy plays player `net_me`, and the others are `player@address`. A bot (if on) plays only our player. |
+| `net_loss = 25`, `fake_desync_at = N` | Tests only: drop that percent of outgoing packets, or knock this copy's random numbers off at frame N. |
+
+Online, each copy sends its player's input for frame `t` along with its previous 7 frames, so a lost packet costs nothing. While waiting for a peer, it sends them again every 30 ms. Without that, one lost packet could leave both copies waiting for each other forever; the 25% loss test found exactly that. A frame runs only once every player's input for it is in. Every 60 frames the copies swap the game's random-number state, and a mismatch is logged as `DESYNC with player k at frame n`.
 
 ## Building
 

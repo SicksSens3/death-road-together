@@ -1,9 +1,9 @@
 # Runs TEST copies of the game (game_a/, game_b/), never the owner's install, each with its own
 # fresh, EMPTY save folder (the game makes new saves; never a copy of the owner's).
-#   .\run_test.ps1 -Seconds 60 -Runs a,b [-NoAudio] [-SkipTutorial] [-Volume 10] [-Ini "bot = 1`nbot_seed = 7`nprobe = 1"]
+#   .\run_test.ps1 -Seconds 60 -Runs a,b [-NoAudio] [-SkipTutorial] [-Volume 10] [-Ini "bot = 1`nbot_seed = 7`nprobe = 1"] [-PerRun "net_me = 0 || net_me = 1"]
 # Several runs go at the same time, one per test copy: run 1 in game_a/, run 2 in game_b/.
 param([int]$Seconds = 60, [string[]]$Runs = @("a", "b"), [switch]$NoAudio, [switch]$SkipTutorial,
-      [string]$Ini = "bot = 1`nbot_seed = 7`nprobe = 1", [int]$Volume = 10)
+      [string]$Ini = "bot = 1`nbot_seed = 7`nprobe = 1", [int]$Volume = 10, [string]$PerRun = "")
 $proj = $PSScriptRoot
 $dll = Join-Path $proj "target\i686-pc-windows-gnu\release\SDL2.dll"
 New-Item -ItemType Directory -Force (Join-Path $proj "runs") | Out-Null
@@ -22,7 +22,10 @@ for ($i = 0; $i -lt $Runs.Count; $i++) {
         Set-Content (Join-Path $dr2c "gstats.save") "1 gstats{ ' tutorial-done } <to" -Encoding ascii
     }
     Copy-Item $dll (Join-Path $game "SDL2.dll") -Force
-    Set-Content (Join-Path $game "death_road_together.ini") ($Ini + "`nvolume = $Volume") -Encoding ascii
+    # each copy's own settings: -PerRun "settings for a || settings for b" (powershell -File can't pass arrays)
+    $parts = if ($PerRun) { $PerRun -split '\|\|' } else { @() }
+    $extra = if ($i -lt $parts.Count) { "`n" + $parts[$i].Trim() } else { "" }
+    Set-Content (Join-Path $game "death_road_together.ini") ($Ini + "`nvolume = $Volume" + $extra) -Encoding ascii
     Get-ChildItem $game -Filter "frame_*" | Remove-Item
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = Join-Path $game "prog.exe"

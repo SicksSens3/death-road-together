@@ -17,6 +17,7 @@ mod iat;
 mod inputs;
 mod lockstep;
 mod log;
+mod net;
 mod pad;
 mod probe;
 mod real;
@@ -30,6 +31,23 @@ static FRAME: AtomicU32 = AtomicU32::new(0);
 pub fn frame() -> u32 { FRAME.load(Ordering::Relaxed) }
 
 fn test_pad() -> bool { config::flag("test_pad") }
+
+/// Let Windows deliver the window's messages while we hold the game (waiting for the network), so
+/// it doesn't show as "Not responding". SDL queues what it gets; the game reads it later as usual.
+pub fn pump_window() {
+    static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    let mut last = LAST.lock().unwrap();
+    if last.map_or(false, |t| t.elapsed().as_millis() < 100) { return; }
+    *last = Some(std::time::Instant::now());
+    unsafe {
+        extern "system" {
+            fn LoadLibraryA(name: *const c_char) -> *mut c_void;
+            fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
+        }
+        let f = GetProcAddress(LoadLibraryA(c"SDL2_real.dll".as_ptr()), c"SDL_PumpEvents".as_ptr());
+        if !f.is_null() { let f: unsafe extern "C" fn() = std::mem::transmute(f); f(); }
+    }
+}
 
 fn real_count() -> i32 { unsafe { (real::get().num_joysticks)() } }
 

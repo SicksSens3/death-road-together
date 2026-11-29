@@ -22,13 +22,14 @@ type Entry = [Option<Pad>; MAX_FAKE]; // a frame's changes, per player (None: as
 struct Bot { rng: u64, hold: u32, stick: (i16, i16) }
 
 struct State {
+    applied: u32, // the last frame whose inputs went to the pads
     schedule: BTreeMap<u32, Entry>,
     bots: Vec<(usize, Bot)>,
     record: Option<std::fs::File>,
     started: bool,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { schedule: BTreeMap::new(), bots: Vec::new(), record: None, started: false });
+static STATE: Mutex<State> = Mutex::new(State { applied: 0, schedule: BTreeMap::new(), bots: Vec::new(), record: None, started: false });
 
 fn num(key: &str, default: u32) -> u32 { crate::config::get(key).and_then(|v| v.trim().parse().ok()).unwrap_or(default) }
 
@@ -56,9 +57,10 @@ fn start(s: &mut State) {
             Err(e) => crate::log::line(&format!("inputs: can't read the replay {}: {e}", path.trim())),
         }
     } else if crate::config::flag("bot") {
-        let which: Vec<usize> = match crate::config::get("bot_players") {
-            Some(list) => list.split(',').filter_map(|x| x.trim().parse().ok()).filter(|&k| k < players()).collect(),
-            None => (0..players()).collect(),
+        let which: Vec<usize> = match (crate::config::get("bot_players"), crate::net::me()) {
+            (Some(list), _) => list.split(',').filter_map(|x| x.trim().parse().ok()).filter(|&k| k < players()).collect(),
+            (None, Some(me)) => vec![me], // online: our bot plays only our player
+            (None, None) => (0..players()).collect(),
         };
         for k in which {
             // each bot its own stream: player 0 with the plain seed plays exactly as the old single bot
@@ -111,10 +113,53 @@ pub fn end_frame(n: u32) {
     let target = n + 1 + delay();
     let mut produced: Entry = [None; MAX_FAKE];
     for (k, bot) in s.bots.iter_mut() { produced[*k] = Some(bot.step()); }
+    let online = crate::net::active();
+    if let Some(me) = crate::net::me() {
+        // online, our player has an input every frame (neutral until a source gives one)
+        let pad = produced[me].unwrap_or_default();
+        produced[me] = Some(pad);
+        crate::net::send_input(target, pad);
+        if crate::config::get("fake_desync_at").and_then(|v| v.trim().parse::<u32>().ok()) == Some(n) {
+            // test only: knock this copy's random numbers off, to see the desync check catch it
+            unsafe { if crate::probe::read_static_u32(0x567f60).is_some() { *(0x567f60 as *mut u32) ^= 1; } }
+            crate::log::line(&format!("test: forced a desync at frame {n}"));
+        }
+        if n % 60 == 0 {
+            if let Some(v) = crate::probe::read_static_u32(0x567f60) { crate::net::send_check(n, v); }
+        }
+    }
     if produced.iter().any(|p| p.is_some()) {
         let e = s.schedule.entry(target).or_insert([None; MAX_FAKE]);
         for k in 0..MAX_FAKE { if produced[k].is_some() { e[k] = produced[k]; } }
     }
+    if online {
+        // frame n + 1 runs only with every player's input for it (none exist before 2 + delay)
+        let waited = std::time::Instant::now();
+        let mut said = 0;
+        let mut last_resend = 0;
+        loop {
+            let applied = s.applied;
+            let sched = &mut s.schedule;
+            crate::net::poll(|k, f, p| { if f > applied { sched.entry(f).or_insert([None; MAX_FAKE])[k] = Some(p); } });
+            let missing: Vec<usize> = if n + 1 < 2 + delay() { Vec::new() } else {
+                crate::net::remote_players().into_iter()
+                    .filter(|&k| s.schedule.get(&(n + 1)).map_or(true, |e| e[k].is_none())).collect()
+            };
+            if missing.is_empty() { break; }
+            let secs = waited.elapsed().as_secs();
+            if secs >= 2 && secs / 2 != said {
+                said = secs / 2;
+                crate::log::line(&format!("net: frame {} waiting for player(s) {missing:?} ({secs} s)", n + 1));
+            }
+            if waited.elapsed().as_millis() / 30 != last_resend {
+                last_resend = waited.elapsed().as_millis() / 30;
+                crate::net::resend();
+            }
+            crate::pump_window();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+    s.applied = n + 1;
     let Some(entry) = s.schedule.remove(&(n + 1)) else { return };
     let ticks = crate::lockstep::clock_ms() as u32;
     let mut f = FAKES.lock().unwrap();
