@@ -503,32 +503,48 @@ unsafe fn draw_inner(window: *mut std::ffi::c_void, frame: u32) {
             let broken = !won && t >= 80.0;
             let tb = t - 80.0;
             if broken && tb > 45.0 { continue; } // the shards are gone
-            // the winner's beam: light slams down from the top of the screen as it lands, then shimmers,
-            // with sparks drifting up through it (behind the die)
+            // the winner's blessing: heavenly light from the top corner on its side (right half of the
+            // screen: from the top right; left half: from the top left), a wide soft cone of god-rays
+            // shining diagonally down onto it, with sparks drifting down the light (behind the die)
             if won && t >= 60.0 {
                 let tl = t - 60.0;
-                let half = if tl < 8.0 { 18.0 - tl } else { 10.0 + 1.5 * (t * 0.4).sin() };          // game pixels
-                let drop = (tl / 4.0).min(1.0);                                              // the slam
-                let bottom = gcy + rad;
-                let top = bottom - (bottom + 2.0) * drop;
-                let mut y = top;
-                while y < bottom {
-                    for dx in -(half as i32 + 2)..=(half as i32 + 2) {
-                        let x = dx as f32;
-                        let edge = (x.abs() / (half + 2.0)).min(1.0);
-                        let core = x.abs() < half * 0.35;
-                        let a = (1.0 - edge * edge) * if tl < 8.0 { 0.95 } else { 0.62 + 0.14 * (t * 0.5 + y * 0.3).sin() };
-                        let col = if core { (1.0, 0.98, 0.85) } else { (1.0, 0.82, 0.3) };
-                        rect((gcx + x) * u, y * u, u.ceil(), u.ceil() * 2.0, col, a.max(0.0));
+                let (gw, gh) = (w as f32 / u, h as f32 / u);
+                let (sx0, sy0) = if gcx > gw / 2.0 { (gw + 30.0, -40.0) } else { (-30.0, -40.0) };
+                let (ax, ay) = (gcx - sx0, gcy - sy0);
+                let dist = (ax * ax + ay * ay).sqrt();
+                let aim = ay.atan2(ax);
+                let open = (tl / 10.0).min(1.0); // the light opens up as it lands
+                let half = 0.16 * open;          // the cone's half-angle (radians)
+                let mut y = 0.0;
+                while y < gh {
+                    let mut x = 0.0;
+                    while x < gw {
+                        let (dx, dy) = (x - sx0, y - sy0);
+                        let d = (dx * dx + dy * dy).sqrt();
+                        if d < dist + 18.0 {
+                            let off = (dy.atan2(dx) - aim).abs();
+                            if off < half {
+                                let k = 1.0 - off / half;
+                                let rays = 0.65 + 0.35 * ((off * 90.0) + t * 0.04).sin();
+                                let near = (d / dist).clamp(0.2, 1.0);
+                                let end = if d > dist { 1.0 - (d - dist) / 18.0 } else { 1.0 };
+                                let a = k * k * rays * near * end * 0.42;
+                                if a > 0.03 {
+                                    let col = if k > 0.75 { (1.0, 0.98, 0.88) } else { (1.0, 0.86, 0.45) };
+                                    rect(x * u, y * u, (2.0 * u).ceil(), (2.0 * u).ceil(), col, a);
+                                }
+                            }
+                        }
+                        x += 2.0;
                     }
                     y += 2.0;
                 }
-                // sparks rising inside the beam
-                for k in 0..10 {
-                    let phase = (t * 0.9 + k as f32 * 13.0) % 60.0;
-                    let sx = gcx + ((k as f32 * 2.7).sin() * half).round();
-                    let sy = bottom - phase * 2.2;
-                    if sy > top { rect(sx * u, sy * u, u.ceil(), u.ceil(), (1.0, 1.0, 0.95), 0.9); }
+                // sparks drifting down the light toward the die
+                for k in 0..14 {
+                    let f = ((t * 0.6 + k as f32 * 7.3) % 50.0) / 50.0;
+                    let spread = ((k as f32 * 1.9).sin()) * half * 0.8;
+                    let (px, py) = (sx0 + (aim + spread).cos() * dist * f, sy0 + (aim + spread).sin() * dist * f);
+                    rect(px.round() * u, py.round() * u, u.ceil(), u.ceil(), (1.0, 1.0, 0.95), 0.9 * f);
                 }
             }
             // the winner's glow: a pulsing gold ring
