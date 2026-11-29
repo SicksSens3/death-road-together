@@ -1,4 +1,33 @@
-# Where we left off (2026-11-29)
+# Where we left off
+
+## The direction now: host-authoritative, like moki's mod (the owner decided 2026-11-29)
+
+**One PC (the host) runs the real game. The guests' games become screens and controllers:**
+- they show the room around their own survivor;
+- they send their inputs to the host;
+- they keep their own menus and settings.
+
+This is what allows separate rooms and cameras, per-player menus, and no lockstep desyncs. Lockstep (everything below) stays in the repo as the fallback and test harness.
+
+**Plan, in order:**
+1. **Read the world on the host.**
+   - The native struct field table has been extracted into `docs/re/struct_fields.txt` (from the `0x490020(name, offset, type, struct)` calls). THING = struct 1: `.pos` at 0x2c, `.vel` 0x38, `.angle` 0x44, `.spriteid` 0xd8, `.roomid`, `.aim_angle` 0x164, `.hitpoints` 0x254, and so on.
+   - To find next: where the THING array lives, and its count (the scripts' `things`, `things-in-xyrad`); then the camera, rooms and the map.
+2. **Snapshots.** Host to guest at about 10 per second (moki's rate): the things in the guest's room (id, position, sprite, angle, animation), plus the guest survivor's state.
+3. **Guest mode.**
+   - The guest's game stops simulating its world (hold its simulation step, or move its things to the snapshot) and draws the host's world around its own survivor.
+   - The guest's own camera follows its survivor (`camera.pos`).
+4. **Guest input.** The guest's pad goes to the host, which applies it to that guest's survivor (the fake controller there).
+5. **Shared events.** The host's event menu is mirrored on the guest with voting (`vote.rs` carries over), and the menus are local.
+
+**Reuse from lockstep:**
+- the Steam lobby and the updater;
+- vote visuals (spray tags, the d20, the blessing);
+- localpad;
+- the fake controllers;
+- the input and widget-table findings (0x6ca300);
+- the cyoa menu addresses.
+
 
 ## First thing next session: the v0.3.5 real test (the owner + Ryan)
 
