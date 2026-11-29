@@ -1,5 +1,10 @@
 # Where we left off (2026-11-29)
 
+## Where we stopped (end of 2026-11-29, v0.3.5)
+
+- **v0.3.5: the host plays as the game's own keyboard + mouse player (P1).** Keys and the mouse (as a fraction of the window) travel through the input stream and are replayed on every copy. The key fix: every copy gets one identical "focus gained" event at the start; the game ignores keyboard input until its window has focus, and lockstep hides real focus events. Tested with bots: replayed keys move through the menus, and two copies stayed identical. Real mouse use is untested.
+- **Next:** the owner's test results; then own menus part 1 (lobby characters into the CHARMAKE slots via `mod/dr_together.df`, verified to load and run; the installer must add `USES dr_together.df` to boot.df); Buddy = Player 2 automatically.
+
 ## Building now: own menus (the owner chose "1 and 2", 2026-11-29)
 
 **1. Character setup in the lobby, per player.** Each player makes their own character (name, perk, trait, look, from their own unlocks), and the host picks the save slot and game mode. At START, the game skips its own character screen.

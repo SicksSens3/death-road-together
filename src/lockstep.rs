@@ -38,7 +38,7 @@ pub fn enabled() -> bool {
 
 /// The host (player 0) plays as the game's own keyboard player, P1: online through Steam (the game makes
 /// P1 the keyboard and controllers P2 and up), or host_keyboard = 1 in tests.
-pub fn host_keyboard() -> bool { crate::config::flag("host_keyboard") } // (off: the game ignored injected keys; see NEXT.md)
+pub fn host_keyboard() -> bool { steam_online() || crate::config::flag("host_keyboard") }
 
 /// online = steam: the lobby first, then lockstep with its players (PLAY OFFLINE turns it all off).
 pub fn steam_online() -> bool { crate::config::get("online").map_or(false, |v| v.trim() == "steam") }

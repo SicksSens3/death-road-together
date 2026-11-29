@@ -34,6 +34,7 @@ use std::ffi::{c_char, c_void};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 static FRAME: AtomicU32 = AtomicU32::new(0);
+static FOCUS_SENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn frame() -> u32 { FRAME.load(Ordering::Relaxed) }
 
@@ -87,6 +88,23 @@ fn focus_game_window() {
     unsafe { EnumWindows(each, 0); }
 }
 
+static WINDOW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The game window's size in its own (mouse) coordinates.
+pub fn window_size() -> (i32, i32) {
+    let w = WINDOW.load(Ordering::Relaxed);
+    if w == 0 { return (0, 0); }
+    unsafe {
+        extern "system" { fn LoadLibraryA(n: *const c_char) -> *mut c_void; fn GetProcAddress(m: *mut c_void, n: *const c_char) -> *mut c_void; }
+        let f = GetProcAddress(LoadLibraryA(c"SDL2_real.dll".as_ptr()), c"SDL_GetWindowSize".as_ptr());
+        if f.is_null() { return (0, 0); }
+        let f: unsafe extern "C" fn(*mut c_void, *mut i32, *mut i32) = std::mem::transmute(f);
+        let (mut x, mut y) = (0, 0);
+        f(w as *mut c_void, &mut x, &mut y);
+        (x, y)
+    }
+}
+
 fn real_count() -> i32 { if lockstep::enabled() { 0 } else { unsafe { (real::get().num_joysticks)() } } }
 
 // ---------------------------------------------------------------- frames and time
@@ -106,6 +124,7 @@ pub unsafe extern "C" fn SDL_GL_SwapWindow(window: *mut c_void) {
             if !f.is_null() {
                 let f: unsafe extern "C" fn(*mut c_void) -> u32 = std::mem::transmute(f);
                 pad::GAME_WINDOW.store(f(window), Ordering::Relaxed);
+                WINDOW.store(window as usize, Ordering::Relaxed);
             }
         }
         if config::flag("probe") || lockstep::active() { probe::install(); }
@@ -195,6 +214,15 @@ pub unsafe extern "C" fn SDL_PollEvent(ev: *mut u8) -> i32 {
                 f.count = 1;
                 log::line("test pad: a fake controller for player 2 (I/J/K/L, U = A, O = B, P = Start)");
             }
+        }
+        // lockstep hides real focus changes (they differ per PC); the game only takes keyboard input once
+        // its window has focus, so every copy gets the same single "focus gained" at the start
+        if lockstep::active() && !FOCUS_SENT.swap(true, Ordering::Relaxed) {
+            let mut e = [0u8; 56];
+            e[0..4].copy_from_slice(&0x200u32.to_le_bytes());                           // SDL_WINDOWEVENT
+            e[8..12].copy_from_slice(&pad::GAME_WINDOW.load(Ordering::Relaxed).to_le_bytes());
+            e[12] = 12;                                                                  // FOCUS_GAINED
+            f.queue.push_back(e);
         }
         while f.announced < f.count {             // tell the game they've been plugged in
             let index = real_count() + f.announced as i32;

@@ -72,6 +72,25 @@ pub fn key_event(scancode: usize, sym: i32, down: bool, ticks: u32) -> [u8; 56] 
     e[20..24].copy_from_slice(&sym.to_le_bytes());
     e
 }
+/// The host's mouse, replayed (SDL_MouseMotionEvent / SDL_MouseButtonEvent).
+pub fn mouse_motion(x: i32, y: i32, ticks: u32) -> [u8; 56] {
+    let mut e = event(0x400, ticks);
+    e[8..12].copy_from_slice(&GAME_WINDOW.load(std::sync::atomic::Ordering::Relaxed).to_le_bytes());
+    e[20..24].copy_from_slice(&x.to_le_bytes());
+    e[24..28].copy_from_slice(&y.to_le_bytes());
+    e
+}
+pub fn mouse_button(button: u8, down: bool, x: i32, y: i32, ticks: u32) -> [u8; 56] {
+    let mut e = event(if down { 0x401 } else { 0x402 }, ticks);
+    e[8..12].copy_from_slice(&GAME_WINDOW.load(std::sync::atomic::Ordering::Relaxed).to_le_bytes());
+    e[16] = button;
+    e[17] = down as u8;
+    e[18] = 1; // clicks
+    e[20..24].copy_from_slice(&x.to_le_bytes());
+    e[24..28].copy_from_slice(&y.to_le_bytes());
+    e
+}
+
 pub static GAME_WINDOW: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1); // SDL window id
 
 pub fn axis(k: usize, axis: u8, value: i16, ticks: u32) -> [u8; 56] {

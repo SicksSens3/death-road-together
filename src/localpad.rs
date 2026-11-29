@@ -17,8 +17,17 @@ const MOUSE_LEFT: usize = 510; // (mouse buttons kept with the keys)
 const MOUSE_RIGHT: usize = 511;
 
 /// Real SDL events pass through here before lockstep hides them from the game.
+static MOUSE: Mutex<(u32, u32, bool)> = Mutex::new((0, 0, false)); // x, y (0..4095 of the window), seen
+
 pub unsafe fn see_event(ev: *const u8) {
     let kind = u32::from_le_bytes([*ev, *ev.add(1), *ev.add(2), *ev.add(3)]);
+    if kind == 0x400 || kind == 0x401 || kind == 0x402 { // motion / button: x @20 (motion) or @20 (button), y @24
+        let (x, y) = (i32::from_le_bytes([*ev.add(20), *ev.add(21), *ev.add(22), *ev.add(23)]), i32::from_le_bytes([*ev.add(24), *ev.add(25), *ev.add(26), *ev.add(27)]));
+        let (w, h) = crate::window_size();
+        if w > 0 && h > 0 {
+            *MOUSE.lock().unwrap() = (((x.clamp(0, w - 1) as i64 * 4096) / w as i64) as u32, ((y.clamp(0, h - 1) as i64 * 4096) / h as i64) as u32, true);
+        }
+    }
     if kind == 0x401 || kind == 0x402 { // SDL_MOUSEBUTTONDOWN / UP: button at 16 (1 left, 3 right)
         let b = *ev.add(16) as usize;
         if b == 1 || b == 3 { KEYS.lock().unwrap()[MOUSE_LEFT + (b - 1) / 2] = kind == 0x401; }
@@ -76,16 +85,25 @@ unsafe fn controller() -> *mut c_void {
 pub fn keys_held() -> Pad {
     let k = KEYS.lock().unwrap();
     let mut set = Pad::default();
-    for code in 4..128usize { if k[code] { set_key(&mut set, code); } }
+    for code in 4..96usize { if k[code] { set_key(&mut set, code); } }
+    // the mouse, in the buttons field: x 0-11, y 12-23 (of 4096 across the window), left 24, right 25, seen 26
+    let (x, y, seen) = *MOUSE.lock().unwrap();
+    set.buttons = (x & 0xfff) | (y & 0xfff) << 12 | (k[MOUSE_LEFT] as u32) << 24 | (k[MOUSE_RIGHT] as u32) << 25 | (seen as u32) << 26;
     set
 }
 
+/// The mouse part of a host key set: (x, y of 4096, left, right, seen).
+pub fn mouse_of(p: &Pad) -> (u32, u32, bool, bool, bool) {
+    let b = p.buttons;
+    (b & 0xfff, b >> 12 & 0xfff, b >> 24 & 1 == 1, b >> 25 & 1 == 1, b >> 26 & 1 == 1)
+}
+
 pub fn set_key(p: &mut Pad, code: usize) {
-    if code < 96 { p.axes[code / 16] = (p.axes[code / 16] as u16 | 1 << (code % 16)) as i16; } else if code < 128 { p.buttons |= 1 << (code - 96); }
+    if code < 96 { p.axes[code / 16] = (p.axes[code / 16] as u16 | 1 << (code % 16)) as i16; }
 }
 
 pub fn key_down(p: &Pad, code: usize) -> bool {
-    if code < 96 { (p.axes[code / 16] as u16) >> (code % 16) & 1 == 1 } else if code < 128 { p.buttons >> (code - 96) & 1 == 1 } else { false }
+    code < 96 && (p.axes[code / 16] as u16) >> (code % 16) & 1 == 1
 }
 
 /// A key set read as a pad (for votes): arrows/WASD = stick, Enter/K/E/X = A, Space/J/Z = X, Backspace/L/C/Q = B.
@@ -114,6 +132,7 @@ pub fn keys_from_pad(p: &Pad) -> Pad {
     if p.buttons & 64 != 0 { set_key(&mut k, ESC); }
     k
 }
+
 
 /// The SDL key code for a scancode, as on a US keyboard: the same on every PC (a French layout must not
 /// make one copy see a different key).

@@ -205,9 +205,19 @@ pub fn end_frame(n: u32) {
     if host_keys {
         if let Some(keys) = entry[0] {
             let before = s.keys_applied;
-            for code in 4..128usize {
+            for code in 4..96usize {
                 let (was, now) = (crate::localpad::key_down(&before, code), crate::localpad::key_down(&keys, code));
                 if was != now { f.queue.push_back(crate::pad::key_event(code, crate::localpad::keycode(code), now, ticks)); }
+            }
+            // the host's mouse: moved and clicked at the same place of the window on every copy
+            let (bx, by, bl, br, _) = crate::localpad::mouse_of(&before);
+            let (x, y, l, r, seen) = crate::localpad::mouse_of(&keys);
+            if seen {
+                let (w, h) = crate::window_size();
+                let (px, py) = ((x as i64 * w as i64 / 4096) as i32, (y as i64 * h as i64 / 4096) as i32);
+                if (x, y) != (bx, by) { f.queue.push_back(crate::pad::mouse_motion(px, py, ticks)); }
+                if l != bl { f.queue.push_back(crate::pad::mouse_button(1, l, px, py, ticks)); }
+                if r != br { f.queue.push_back(crate::pad::mouse_button(3, r, px, py, ticks)); }
             }
             s.keys_applied = keys;
         }
