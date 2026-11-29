@@ -59,6 +59,7 @@ Results (build 26825145, both copies on one PC):
 | 95 s, seed 7, audio off | 94/94 identical | heap pointers only |
 | 95 s, seed 7, audio on | 94/94 identical | + audio (channels, mix buffer, synth) |
 | 185 s, seed 11, audio on | 184/184 identical | audio, heap pointers, one pointer into the sound channel table |
+| 185 s, seed 11, audio on, tutorial skipped (`-SkipTutorial`): menus, character creation, a run started | 184/184 identical | audio and heap pointers only |
 
 What it took (each one was a real desync before it was fixed):
 
