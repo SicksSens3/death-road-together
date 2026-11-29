@@ -16,7 +16,11 @@ This is what allows separate rooms and cameras, per-player menus, and no lockste
    - Below: the original notes for this step.
    - The native struct field table has been extracted into `docs/re/struct_fields.txt` (from the `0x490020(name, offset, type, struct)` calls). THING = struct 1: `.pos` at 0x2c, `.vel` 0x38, `.angle` 0x44, `.spriteid` 0xd8, `.roomid`, `.aim_angle` 0x164, `.hitpoints` 0x254, and so on.
    - To find next: where the THING array lives, and its count (the scripts' `things`, `things-in-xyrad`); then the camera, rooms and the map.
-2. **Snapshots.** Host to guest at about 10 per second (moki's rate): the things in the guest's room (id, position, sprite, angle, animation), plus the guest survivor's state.
+2. **Snapshots: first test PASSED (2026-11-29).** `mirror.rs`: the host sends every thing in use (id, map, pos, vel, angle; 31 bytes each, 40 per UDP packet) every 6 frames; the guest overwrites its own.
+   - Test: two local copies, identical until frame 2400, then the guest's bots re-seed (`bot_reseed = 2400:999`). Without snapshots the guest's survivors drifted by 50-300 px. With snapshots they stayed within 1 px of the host's (44,737 updates, 0 missing).
+   - Not tested yet: things created or removed on one side only (here both worlds still had the same things); the guest's own AI fighting the snapshots between updates; different maps.
+   - Next: send thing creation/removal (full records for new ids; clear ids the host no longer has), then switch off the guest's own simulation of things (AI and spawning).
+   - The original note for this step: **Snapshots.** Host to guest at about 10 per second (moki's rate): the things in the guest's room (id, position, sprite, angle, animation), plus the guest survivor's state.
 3. **Guest mode.**
    - The guest's game stops simulating its world (hold its simulation step, or move its things to the snapshot) and draws the host's world around its own survivor.
    - The guest's own camera follows its survivor (`camera.pos`).

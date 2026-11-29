@@ -119,6 +119,12 @@ pub fn end_frame(n: u32) {
     if !s.started { start(&mut s); }
     let target = n + 1 + delay();
     let mut produced: Entry = [None; MAX_FAKE];
+    if let Some((f, seed)) = crate::config::get("bot_reseed").and_then(|v| { let (a, b) = v.split_once(':')?; Some((a.trim().parse::<u32>().ok()?, b.trim().parse::<u64>().ok()?)) }) {
+        if n == f {
+            for (k, bot) in s.bots.iter_mut() { bot.rng = (seed + *k as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1; }
+            crate::log::line(&format!("inputs: bots re-seeded to {seed} at frame {n}"));
+        }
+    }
     let host_keys = crate::lockstep::host_keyboard();
     for (k, bot) in s.bots.iter_mut() {
         let p = bot.step();

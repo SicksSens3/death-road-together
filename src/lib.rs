@@ -21,6 +21,7 @@ mod localpad;
 mod lobby;
 mod lobby_ui;
 mod log;
+mod mirror;
 mod net;
 mod pad;
 mod probe;
@@ -146,6 +147,7 @@ pub unsafe extern "C" fn SDL_GL_SwapWindow(window: *mut c_void) {
         }
     }
     if lockstep::active() { vote::draw(window, n); } // (drawn by each copy for its own screen)
+    mirror::frame(n);
     if lockstep::active() { lockstep::end_frame(n); }
     (real::get().swap_window)(window)
 }
