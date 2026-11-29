@@ -61,7 +61,7 @@ The plan is lockstep:
 | 3. Steam: lobby, invites, join codes, inputs over Steam's relayed P2P | built. Smoke-tested on one real account: lobby made and started alone, and the game ran in online lockstep. Two players on one PC through a stand-in for Steam (`fake_steam = 1` / `2`): join by code, the leader's save reached the joiner, and 128/128 fingerprints were identical over 130 s. Two players over real Steam: **first test with a friend next**. |
 | 3b. Lobby screen before the game, laid out like the co-op menu we're copying | done |
 | 3c. Your own controls online (keyboard or controller) | done; tested idle against a bot over UDP |
-| 3d. Everyone starts from the leader's saves | done (all shared). Per-player perks, traits and characters: to do |
+| 3d. Everyone starts from the leader's saves, with personal unlocks | done. Each joiner's perk and trait unlocks go to the leader, who combines them: anything unlocked by anyone can be picked. Stats, gameplay and map settings, and Zombo points are the leader's. Tested over the stand-in Steam: a joiner's `perk-pyro` and `trait-grappler` reached both copies, which stayed identical. |
 | 3e. Install / uninstall script | done; tested on a scratch copy |
 | 4. Desync checksums | first version: every 60 frames the copies compare the game's random-number state. A forced desync is reported by both copies on the frame it happens. A full game-state checksum is to do. |
 | 5. Per-player camera | |
@@ -69,13 +69,18 @@ The plan is lockstep:
 ## To do: features and tests
 
 Features:
-- **Personal unlocks.** Perks, traits and characters are each player's own, while gameplay and map unlocks come from the leader. Everyone still has to know everyone's personal unlocks (lockstep), so each player's personal part gets sent to all at the start. Today everything comes from the leader.
+- **Personal unlocks, stricter.** Perks and traits already come with each player (combined: anything anyone unlocked is available to all). Still to do:
+  - limit each perk or trait to the player who unlocked it, on their own character;
+  - custom characters and character unlocks per player (today the leader's `custchars.save` and `cheevos.save`).
 - **Split up.** Each player gets their own camera and can be in a different room or building from the others. Today the game keeps everyone on one screen.
 - **Its own menus.** A Death Road Together main menu, separate from the single-player one. The model is a friend's co-op menu (to be merged in later), which has:
   - four slots along the top: "LEADER 1", then "BUDDY 2" to "BUDDY 4", each showing the player's name and character, or "Empty" and "?";
   - **INVITE FRIENDS** and **OPEN LOBBY: ON/OFF** buttons under the slots;
   - the usual START GAME / CUSTOM CHARACTERS / UNLOCKS / EXTRA / EXIT list.
-- **Voting for 2 to 4 players.** Event choices are voted on. If the vote ties (50/50, 25/25/25/25, or any tie for first), each tied option rolls a d20, the highest wins, and ties roll again. The rolls come from the shared lockstep stream, so every copy sees the same result.
+- **Voting for 2 to 4 players.** Event choices are voted on.
+  - Each player has a colored icon on their player card. Their vote stamps the option they pick, in their color.
+  - If the vote ties (50/50, 25/25/25/25, or any tie for first), each tied option rolls a d20, the highest wins, and ties roll again. The rolls come from the shared lockstep stream, so every copy sees the same result.
+  - First the native event menu has to be mapped (`cyoa-add-choice` and its cursor are inside `prog.exe`, not the scripts), and an overlay added to draw the icons and stamps.
 
 Tests:
 - Steam invites ("Join game" from the friends list) and lobby codes, once Steam networking is in.

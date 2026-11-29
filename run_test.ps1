@@ -2,7 +2,7 @@
 # fresh, EMPTY save folder (the game makes new saves; never a copy of the owner's).
 #   .\run_test.ps1 -Seconds 60 -Runs a,b [-NoAudio] [-SkipTutorial | -LeaderSkipsTutorial] [-Volume 10] [-Ini "bot = 1`nbot_seed = 7`nprobe = 1"] [-PerRun "net_me = 0 || net_me = 1"]
 # Several runs go at the same time, one per test copy: run 1 in game_a/, run 2 in game_b/.
-param([int]$Seconds = 60, [string[]]$Runs = @("a", "b"), [switch]$NoAudio, [switch]$SkipTutorial, [switch]$LeaderSkipsTutorial,
+param([int]$Seconds = 60, [string[]]$Runs = @("a", "b"), [switch]$NoAudio, [switch]$SkipTutorial, [switch]$LeaderSkipsTutorial, [string]$JoinerGstats = "",
       [string]$Ini = "bot = 1`nbot_seed = 7`nprobe = 1", [int]$Volume = 10, [string]$PerRun = "")
 $proj = $PSScriptRoot
 $dll = Join-Path $proj "target\i686-pc-windows-gnu\release\SDL2.dll"
@@ -14,6 +14,11 @@ for ($i = 0; $i -lt $Runs.Count; $i++) {
     $appdata = Join-Path $proj "runs\appdata_$($Runs[$i])"
     if (Test-Path $appdata) { Remove-Item -Recurse -Force $appdata }
     New-Item -ItemType Directory $appdata | Out-Null
+    if ($JoinerGstats -and $i -gt 0) {
+        # the joiners' own gstats.save (e.g. their own perk unlocks: -JoinerGstats "1 gstats{ ' perk-pyro } <to")
+        New-Item -ItemType Directory -Force (Join-Path $appdata ".madgarden\DR2C") | Out-Null
+        Set-Content (Join-Path $appdata ".madgarden\DR2C\gstats.save") $JoinerGstats -Encoding ascii
+    }
     if ($SkipTutorial -or ($LeaderSkipsTutorial -and $i -eq 0)) {
         # a one-line starting save of our own: the tutorial counts as done, every other stat is the
         # game's default (gstats.save is deathforth source the game runs at boot)

@@ -271,7 +271,43 @@ fn use_session_folder() {
     crate::log::line(&format!("lobby: the game's saves come from {} for this session", root.display()));
 }
 
-// messages between lobby members (reliable P2P): "DTF" name-length name bytes
+/// Personal unlocks: the leader's gstats.save, with every perk-* and trait-* value raised to the highest
+/// any player has (what one of us unlocked, all of us can pick). Everything else (stats, gameplay and
+/// map settings) stays the leader's. Lines look like: 1 gstats{ ' perk-pyro } <to
+const NL: &str = "
+";
+
+pub fn merge_unlocks(leader: &str, others: &[String]) -> String {
+    fn parse(line: &str) -> Option<(i64, &str)> {
+        let (v, rest) = line.trim().split_once(' ')?;
+        let name = rest.strip_prefix("gstats{ ' ")?.split_once(' ')?.0;
+        Some((v.parse().ok()?, name))
+    }
+    let personal = |n: &str| n.starts_with("perk-") || n.starts_with("trait-");
+    let mut best: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
+    for text in std::iter::once(leader).chain(others.iter().map(|s| s.as_str())) {
+        for line in text.lines() {
+            if let Some((v, n)) = parse(line) { if personal(n) { let e = best.entry(n.to_string()).or_insert(v); *e = (*e).max(v); } }
+        }
+    }
+    let mut out = String::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for line in leader.lines() {
+        match parse(line) {
+            Some((_, n)) if personal(n) => {
+                seen.insert(n.to_string());
+                let tail = line.trim().split_once(' ').map(|x| x.1).unwrap_or("");
+                out += &format!("{} {tail}{NL}", best[n]);
+            }
+            _ => { out += line; out.push_str(NL); }
+        }
+    }
+    for (n, v) in &best { if !seen.contains(n) { out += &format!("{v} gstats{{ ' {n} }} <to{NL}"); } }
+    out
+}
+
+// messages between lobby members (reliable P2P): "DTF" name-length name bytes (leader -> all),
+// "DTU" + gstats.save (a member -> the leader: their personal unlocks)
 fn file_message(name: &str, data: &[u8]) -> Vec<u8> {
     let mut b = b"DTF".to_vec();
     b.push(name.len() as u8);
@@ -305,10 +341,12 @@ pub fn run() -> Option<Session> {
     let mut lobby = 0u64;
     let mut pending: Option<(u64, bool)>; // (call, is_create)
     let mut files_in: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut unlocks_in: Vec<(u64, String)> = Vec::new(); // leader: members' gstats.save
     let mut last_refresh = Instant::now() - Duration::from_secs(5);
     let mut open = false;
     let mut friends: Vec<(u64, String)> = Vec::new();
     let mut auto_started = false;
+    let mut start_at: Option<Instant> = None; // START pressed: waiting for unlocks
 
     match connect_arg() {
         Some(id) => { pending = Some((api.join_lobby(id), false)); status(format!("Joining lobby {id}...")); }
@@ -352,7 +390,15 @@ pub fn run() -> Option<Session> {
                         } else if api.data(lobby, "build") != game_build() {
                             status("The leader's Death Road to Canada is a different version (update both in Steam).".into());
                         }
-                        else { status(format!("In lobby {lobby}. Waiting for the leader to start...")); }
+                        else {
+                            status(format!("In lobby {lobby}. Waiting for the leader to start..."));
+                            if let Ok(mine) = std::fs::read(own_save_dir().join("gstats.save")) {
+                                let mut b = b"DTU".to_vec();
+                                b.extend_from_slice(&mine);
+                                api.accept(api.owner(lobby));
+                                api.send(api.owner(lobby), &b, true);
+                            }
+                        }
                         pending = None;
                     }
                     Some(_) => { status("Couldn't join that lobby (full, started, or gone).".into()); pending = None; }
@@ -399,6 +445,12 @@ pub fn run() -> Option<Session> {
             }
         }
         while let Some((from, data)) = api.receive() {
+            if data.len() >= 3 && &data[..3] == b"DTU" && VIEW.lock().unwrap().host {
+                unlocks_in.retain(|(m, _)| *m != from);
+                unlocks_in.push((from, String::from_utf8_lossy(&data[3..]).into_owned()));
+                crate::log::line(&format!("lobby: got {}'s unlocks", api.name(from)));
+                continue;
+            }
             if data.len() > 4 && &data[..3] == b"DTF" && lobby != 0 && from == api.owner(lobby) {
                 let n = data[3] as usize;
                 if data.len() >= 4 + n {
@@ -447,28 +499,41 @@ pub fn run() -> Option<Session> {
                     }
                 }
                 ID_START if host && lobby != 0 => {
-                    let members = api.members(lobby);
-                    let mut ids = vec![me];
-                    ids.extend(members.iter().copied().filter(|&m| m != me));
-                    ids.truncate(4);
-                    // our shared files to everyone, then the start
-                    let own = own_save_dir();
-                    let mut mine = Vec::new();
-                    for name in SHARED_FILES {
-                        if let Ok(data) = std::fs::read(own.join(name)) {
-                            for &m in &ids[1..] { api.send(m, &file_message(name, &data), true); }
-                            mine.push((name.to_string(), data));
-                        }
-                    }
-                    api.set_joinable(lobby, false);
-                    api.set_data(lobby, "files", &mine.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(","));
-                    api.set_data(lobby, "start", &ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(","));
-                    files_in = mine;
-                    leave = Some(Some(Session { players: ids, me: 0 }));
+                    // wait (up to 5 s) for every member's unlocks, then start
+                    if start_at.is_none() { start_at = Some(Instant::now()); status("Starting: getting everyone's unlocks...".into()); }
                 }
                 ID_OFFLINE => leave = Some(None),
                 ID_EXIT => std::process::exit(0),
                 _ => {}
+            }
+        }
+        if let Some(t) = start_at {
+            let members = api.members(lobby);
+            let all_in = members.iter().all(|m| *m == me || unlocks_in.iter().any(|(u, _)| u == m));
+            if leave.is_none() && lobby != 0 && (all_in || t.elapsed() > Duration::from_secs(5)) {
+                            let members = api.members(lobby);
+                            let mut ids = vec![me];
+                            ids.extend(members.iter().copied().filter(|&m| m != me));
+                            ids.truncate(4);
+                            // our shared files to everyone, then the start
+                            let own = own_save_dir();
+                            let mut mine = Vec::new();
+                            for name in SHARED_FILES {
+                                if let Ok(mut data) = std::fs::read(own.join(name)) {
+                                    if name == "gstats.save" {
+                                        let others: Vec<String> = unlocks_in.iter().filter(|(m, _)| ids.contains(m)).map(|(_, t)| t.clone()).collect();
+                                        data = merge_unlocks(&String::from_utf8_lossy(&data), &others).into_bytes();
+                                        crate::log::line(&format!("lobby: perks and traits merged from {} players", others.len() + 1));
+                                    }
+                                    for &m in &ids[1..] { api.send(m, &file_message(name, &data), true); }
+                                    mine.push((name.to_string(), data));
+                                }
+                            }
+                            api.set_joinable(lobby, false);
+                            api.set_data(lobby, "files", &mine.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(","));
+                            api.set_data(lobby, "start", &ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(","));
+                            files_in = mine;
+                            leave = Some(Some(Session { players: ids, me: 0 }));
             }
         }
         if let Some(r) = leave { break r; }

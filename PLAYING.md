@@ -38,7 +38,8 @@
    - **OPEN LOBBY: ON** lets anyone playing the game join, not just friends. Leave it **OFF** unless you mean it.
 4. Everyone's name shows in the slots (LEADER 1, BUDDY 2-4).
 5. **The leader presses START GAME.**
-   - The leader's save (unlocks, stats, custom characters) goes to everyone.
+   - Everyone's perk and trait unlocks are combined. Anything unlocked by any player can be picked by everyone.
+   - The rest of the leader's save (stats, gameplay and map settings, custom characters) goes to everyone.
    - Everyone's game boots.
    - The usual game then runs for all of you, with one controller per player.
 6. Play. Each player controls their own character with their own keyboard or controller.
@@ -116,6 +117,6 @@ Common fixes:
 ## Known limits (work in progress)
 
 - Everyone stays on one screen, as in the normal game. Splitting up into different rooms is planned.
-- The leader's unlocks are used for everyone. Personal perks, traits and characters are planned.
-- Event choices are made as in the normal game. Voting, with a d20 roll-off on ties, is planned.
+- Perks and traits are combined across players. Limiting them to the player who unlocked them is planned. Custom characters come from the leader.
+- Event choices are made as in the normal game. Voting is planned: a colored stamp per player, and a d20 roll-off on ties.
 - If a player leaves or crashes, the run can't continue.
