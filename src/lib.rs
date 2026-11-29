@@ -1,4 +1,4 @@
-//! DRTC Online: a stand-in SDL2.dll for Death Road to Canada.
+//! Death Road Together (DRtC Online mod): a stand-in SDL2.dll for Death Road to Canada.
 //!
 //! The game (prog.exe, 32-bit) gets its window, input and clock from SDL2. This DLL sits in SDL2's place:
 //! every SDL function forwards to the real one (renamed SDL2_real.dll; see SDL2.def), except the few
@@ -8,7 +8,7 @@
 //!   - SDL_GL_SwapWindow: the end of a frame (the lockstep tick)
 //!   - SDL_GetTicks: the game's clock (lockstep time, so every copy agrees)
 //!
-//! Stage 1 (this): the fake controllers, driven from the keyboard when drtc_online.ini has test_pad = 1.
+//! Stage 1 (this): the fake controllers, driven from the keyboard when death_road_together.ini has test_pad = 1.
 #![allow(non_snake_case)]
 
 mod audio;
@@ -203,7 +203,7 @@ pub unsafe extern "C" fn SDL_JoystickInstanceID(j: *mut c_void) -> i32 {
 
 #[no_mangle]
 pub unsafe extern "C" fn SDL_JoystickName(j: *mut c_void) -> *const c_char {
-    if pad::fake_joy(j).is_some() { return c"DRTC Online player".as_ptr(); }
+    if pad::fake_joy(j).is_some() { return c"Death Road Together player".as_ptr(); }
     (real::get().joy_name)(j)
 }
 

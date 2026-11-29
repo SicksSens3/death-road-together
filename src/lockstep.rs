@@ -9,7 +9,7 @@
 //! at 60 frames a second, in SDL_GL_SwapWindow. time() returns the session's start time (shared by
 //! everyone), clock() the virtual milliseconds.
 //!
-//! Bot mode (drtc_online.ini: bot = 1, bot_seed = N): real input is ignored; a seeded PRNG plays fake
+//! Bot mode (death_road_together.ini: bot = 1, bot_seed = N): real input is ignored; a seeded PRNG plays fake
 //! pad 0 (holds stick directions, presses A, now and then Start). Two runs with the same seed must
 //! log the same picture fingerprints, frame for frame.
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};

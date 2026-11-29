@@ -1,4 +1,4 @@
-//! Master volume for the copy (drtc_online.ini volume = 0..100, percent; default 100): the mixer's
+//! Master volume for the copy (death_road_together.ini volume = 0..100, percent; default 100): the mixer's
 //! audio callback is wrapped and every sample scaled after the game has mixed it. Audio thread only;
 //! it never touches game state.
 use std::ffi::{c_char, c_void};

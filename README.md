@@ -1,6 +1,6 @@
-# DRTC Online
+# Death Road Together
 
-Online co-op for Death Road to Canada, as a stand-in `SDL2.dll`.
+*A DRtC Online mod.* Online co-op for Death Road to Canada, as a stand-in `SDL2.dll`.
 
 ## How it works
 
@@ -95,7 +95,7 @@ cargo build --release          # target/i686-pc-windows-gnu/release/SDL2.dll
 2. Rename its `SDL2.dll` to `SDL2_real.dll`.
 3. Copy in the built `SDL2.dll`.
 4. Add `steam_appid.txt` containing `252610`.
-5. Add `drtc_online.ini` with `test_pad = 1`.
+5. Add `death_road_together.ini` with `test_pad = 1`.
 
 Run `game_a/prog.exe` with Steam running. Set `APPDATA` to a test folder first (`run_test.ps1` does), or the game uses your real saves in `%APPDATA%\.madgarden\DR2C`. The fake pad is player 2:
 
@@ -104,6 +104,6 @@ Run `game_a/prog.exe` with Steam running. Set `APPDATA` to a test folder first (
 - O: B
 - P: Start
 
-The log goes to `game_a/drtc_online.log`.
+The log goes to `game_a/death_road_together.log`.
 
 Only this repo's files get shared, never the game's.

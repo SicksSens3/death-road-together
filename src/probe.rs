@@ -106,7 +106,7 @@ pub fn who_called(what: &str) {
     crate::log::line(&out);
 }
 
-/// drtc_online.ini dump_frames = 480, 540: save those frames' pixels (frame_N.rgba: u32 w, u32 h, RGBA rows)
+/// death_road_together.ini dump_frames = 480, 540: save those frames' pixels (frame_N.rgba: u32 w, u32 h, RGBA rows)
 pub fn dump(window: *mut c_void, n: u32) {
     let Some(list) = crate::config::get("dump_frames") else { return };
     if !list.split(',').any(|x| x.trim().parse() == Ok(n)) { return; }
@@ -144,7 +144,7 @@ fn state_ranges() -> Vec<(usize, usize)> {
     }
 }
 
-/// drtc_online.ini watch = 567f60, ...: these prog.exe addresses (hex, 32-bit values), logged every
+/// death_road_together.ini watch = 567f60, ...: these prog.exe addresses (hex, 32-bit values), logged every
 /// second. For this build (see NOTES.md) 567f60 is the game's random-number state: one draw more or less
 /// on any copy and it differs.
 pub fn watched() -> Option<String> {
@@ -169,7 +169,7 @@ pub fn state_hash() -> u64 {
     hash
 }
 
-/// drtc_online.ini dump_state = 600, 1200: save the static data at those frames
+/// death_road_together.ini dump_state = 600, 1200: save the static data at those frames
 /// (state_N.bin: per range u32 address, u32 length, bytes) for tools/compare_state.py
 pub fn dump_state(n: u32) {
     let Some(list) = crate::config::get("dump_state") else { return };

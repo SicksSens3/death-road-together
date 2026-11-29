@@ -15,7 +15,7 @@ for ($i = 0; $i -lt $Runs.Count; $i++) {
     if (Test-Path $appdata) { Remove-Item -Recurse -Force $appdata }
     New-Item -ItemType Directory $appdata | Out-Null
     Copy-Item $dll (Join-Path $game "SDL2.dll") -Force
-    Set-Content (Join-Path $game "drtc_online.ini") ($Ini + "`nvolume = $Volume") -Encoding ascii
+    Set-Content (Join-Path $game "death_road_together.ini") ($Ini + "`nvolume = $Volume") -Encoding ascii
     Get-ChildItem $game -Filter "frame_*" | Remove-Item
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = Join-Path $game "prog.exe"
@@ -32,7 +32,7 @@ for ($i = 0; $i -lt $Runs.Count; $i++) {
 Start-Sleep -Milliseconds 500
 for ($i = 0; $i -lt $Runs.Count; $i++) {
     $game = Join-Path $proj $copies[$i]
-    Copy-Item (Join-Path $game "drtc_online.log") (Join-Path $proj "runs\$($Runs[$i]).log") -Force
+    Copy-Item (Join-Path $game "death_road_together.log") (Join-Path $proj "runs\$($Runs[$i]).log") -Force
     Get-ChildItem $game -Filter "frame_*" | ForEach-Object {
         Move-Item $_.FullName (Join-Path $proj "runs\$($Runs[$i])_$($_.Name)") -Force
     }
