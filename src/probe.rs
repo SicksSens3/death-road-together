@@ -41,7 +41,13 @@ unsafe extern "C" fn my_localtime(t: *const i32) -> *mut c_void {
     f(t)
 }
 
-pub fn install() {
+static INSTALLED: std::sync::Once = std::sync::Once::new();
+
+/// Hooks time, clock and localtime in prog.exe's import table (once: a second hook would make the
+/// "original" our own function).
+pub fn install() { INSTALLED.call_once(install_once); }
+
+fn install_once() {
     unsafe {
         // (on this 32-bit build msvcrt's time and localtime use a 32-bit time_t)
         match crate::iat::hook("msvcrt.dll", "time", my_time as *const () as usize) {

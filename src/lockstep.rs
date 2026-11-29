@@ -18,45 +18,68 @@ use std::time::{Duration, Instant};
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static CALLS: AtomicU32 = AtomicU32::new(0); // GetTicks calls this frame
+static BOOT_MS: AtomicU32 = AtomicU32::new(0); // GetTicks calls before the first frame (1 ms each)
 static START_TIME: AtomicU32 = AtomicU32::new(1_700_000_000);
 static RNG: AtomicU64 = AtomicU64::new(0);
 static PACE: Mutex<Option<Instant>> = Mutex::new(None);
-static MAIN_THREAD: AtomicU32 = AtomicU32::new(0); // the thread that swaps frames (the game loop)
+static MAIN_THREAD: AtomicU32 = AtomicU32::new(0); // the game loop's thread
+static INIT: std::sync::Once = std::sync::Once::new();
+static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 pub static OTHER_CALLS: AtomicU32 = AtomicU32::new(0); // GetTicks calls from other threads (audio...)
 
 extern "system" { fn GetCurrentThreadId() -> u32; }
 
 pub fn active() -> bool { ACTIVE.load(Ordering::Relaxed) }
 
-pub fn start() {
-    if !crate::config::flag("bot") { return; }
-    let seed: u64 = crate::config::get("bot_seed").and_then(|s| s.parse().ok()).unwrap_or(1);
-    let t: u32 = crate::config::get("start_time").and_then(|s| s.parse().ok()).unwrap_or(1_700_000_000);
-    START_TIME.store(t, Ordering::Relaxed);
-    RNG.store(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1, Ordering::Relaxed);
-    MAIN_THREAD.store(unsafe { GetCurrentThreadId() }, Ordering::Relaxed);
-    ACTIVE.store(true, Ordering::Relaxed);
-    *PACE.lock().unwrap() = Some(Instant::now());
-    crate::log::line(&format!("lockstep clock on; bot seed {seed}, start time {t}"));
+/// Lockstep is configured.
+pub fn enabled() -> bool { *ENABLED.get_or_init(|| crate::config::flag("bot")) }
+
+/// Lockstep starts with the game's first look at a clock, long before the first frame: the game
+/// stores a start time during boot (0x530358 in build 26825145) that its timers measure from, so a
+/// real-time value there would make every copy's timers fire on different frames. Before the first
+/// frame each GetTicks call counts as 1 ms: deterministic, and a wait loop still moves on.
+pub fn init() {
+    if !enabled() { return; }
+    INIT.call_once(|| {
+        let seed: u64 = crate::config::get("bot_seed").and_then(|s| s.parse().ok()).unwrap_or(1);
+        let t: u32 = crate::config::get("start_time").and_then(|s| s.parse().ok()).unwrap_or(1_700_000_000);
+        START_TIME.store(t, Ordering::Relaxed);
+        RNG.store(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1, Ordering::Relaxed);
+        MAIN_THREAD.store(unsafe { GetCurrentThreadId() }, Ordering::Relaxed);
+        ACTIVE.store(true, Ordering::Relaxed);
+        crate::probe::install(); // time() and clock() too, from the start
+        crate::log::line(&format!("lockstep clock on (thread {}); bot seed {seed}, start time {t}", MAIN_THREAD.load(Ordering::Relaxed)));
+    });
 }
 
-/// The virtual clock (SDL_GetTicks).
-/// Only the game loop's own calls advance the per-frame counter; another thread (audio, loading)
-/// polls at real-time moments, which would make the loop's values depend on timing.
+/// The first frame: real-time pacing starts here.
+pub fn start() {
+    if !enabled() { return; }
+    init();
+    if !on_main() { crate::log::line("lockstep: WARNING the first frame is on another thread than the first clock call"); }
+    *PACE.lock().unwrap() = Some(Instant::now());
+    crate::log::line(&format!("first frame after {} ms of boot clock", BOOT_MS.load(Ordering::Relaxed)));
+}
+
+fn base_ms(n: u32) -> u32 { BOOT_MS.load(Ordering::Relaxed) + ((n as u64 * 1000) / 60) as u32 }
+
+/// The virtual clock (SDL_GetTicks): boot calls + frame * 1000/60 + calls this frame (at most 16).
+/// Only the game loop's own calls advance it; another thread would poll at real-time moments.
 pub fn ticks() -> u32 {
+    init();
     let n = crate::frame();
-    if (unsafe { GetCurrentThreadId() }) != MAIN_THREAD.load(Ordering::Relaxed) {
+    if !on_main() {
         if OTHER_CALLS.fetch_add(1, Ordering::Relaxed) < 2 && n > 0 { crate::probe::who_called("GetTicks off the game loop"); }
-        return ((n as u64 * 1000) / 60) as u32;
+        return base_ms(n);
     }
-    let c = CALLS.fetch_add(1, Ordering::Relaxed).min(16);
-    ((n as u64 * 1000) / 60) as u32 + c
+    if n == 0 { return BOOT_MS.fetch_add(1, Ordering::Relaxed) + 1; }
+    base_ms(n) + CALLS.fetch_add(1, Ordering::Relaxed).min(16)
 }
 
 pub fn on_main() -> bool { (unsafe { GetCurrentThreadId() }) == MAIN_THREAD.load(Ordering::Relaxed) }
 
 pub fn start_time() -> i32 { START_TIME.load(Ordering::Relaxed) as i32 }
-pub fn clock_ms() -> i32 { ((crate::frame() as u64 * 1000) / 60) as i32 }
+pub fn clock_ms() -> i32 { base_ms(crate::frame()) as i32 }
 
 /// End of frame n: real-time pacing to 60 fps, the call counter reset, the bot's next move.
 pub fn end_frame(n: u32) {

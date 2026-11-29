@@ -2,6 +2,8 @@
 
 *A DRtC Online mod.* Online co-op for Death Road to Canada, as a stand-in `SDL2.dll`.
 
+> **You need your own copy of Death Road to Canada.** Death Road Together is a mod, not the game. It doesn't include or download any of the game's files. Every player needs the game, bought on Steam (app 252610), and the mod works on top of that install. Nothing from the game is in this repository.
+
 ## How it works
 
 The game (`prog.exe`, 32-bit) gets its window, input and clock from SDL2. This DLL takes SDL2's place. Every SDL function forwards to the real one (the original, renamed `SDL2_real.dll`), except for a few hooks. Those hooks are where co-op happens:
@@ -11,7 +13,7 @@ The game (`prog.exe`, 32-bit) gets its window, input and clock from SDL2. This D
 - **`SDL_GL_SwapWindow`.** The end of a frame: the lockstep tick.
 - **`SDL_GetTicks`, and the C runtime's `time()` / `clock()`** (patched in `prog.exe`'s import table). The game's clocks: in lockstep they run on frame numbers, so every copy agrees.
 - **Window focus events.** Hidden from the game in lockstep, since only one PC loses focus at a time.
-- **`SDL_OpenAudio`.** Wraps the mixer's callback for a master volume (`volume = 10`, in percent).
+- **`SDL_OpenAudio` / `SDL_PauseAudio`.** A master volume (`volume = 10`, in percent). In lockstep, the game's audio is also mixed in frame time (see below).
 
 The plan is lockstep, like RimWorld Multiplayer:
 
@@ -31,6 +33,7 @@ The plan is lockstep, like RimWorld Multiplayer:
 | 2a. Lockstep clock + bot: two copies with the same inputs play out the same | done (see below) |
 | 2b. Input delay, inputs recorded and replayed | |
 | 3. Steam networking and lobbies | |
+| 3b. Joining friends: Steam invites ("Join game" from the friends list) and lobby codes | |
 | 4. Desync checksums | |
 | 5. Per-player camera | |
 
@@ -60,6 +63,8 @@ Results (build 26825145, both copies on one PC):
 | 95 s, seed 7, audio on | 94/94 identical | + audio (channels, mix buffer, synth) |
 | 185 s, seed 11, audio on | 184/184 identical | audio, heap pointers, one pointer into the sound channel table |
 | 185 s, seed 11, audio on, tutorial skipped (`-SkipTutorial`): menus, character creation, a run started | 184/184 identical | audio and heap pointers only |
+| 110 s, seed 23, audio on, tutorial skipped | **split at frame 4450** | the game read the audio state (see "Audio" below) |
+| 130 s, seed 23, audio in frame time, clock virtual from boot | 7772/7772 frames identical | heap pointers, and one value set at boot (`0x95149c`, likely an OS handle). Audio memory matches too. |
 
 What it took (each one was a real desync before it was fixed):
 
@@ -67,8 +72,8 @@ What it took (each one was a real desync before it was fixed):
 - **The seed.** It's `time() × clock()`. `time()` returns a fixed session time; `clock()` returns the virtual milliseconds.
 - **Window focus.** Focus gained/lost, enter/leave and minimise events are hidden in lockstep. Before, the copy without focus played differently.
 - **Pictures.** These can't be the fingerprint: OpenGL leaves pixels under another window undefined. Memory is used instead.
-
-Still to watch: audio runs on real time, so it differs between copies. That's harmless as long as the game logic never reads it. The one game-side pointer into the channel table (`0x7cba24`) shows logic does track which channel a sound got.
+- **Audio.** The game's "play a sound" (`0x408e10`) asks the synth whether each voice has finished, and that depends on how far the audio thread has mixed in real time. One copy got a free voice where the other didn't, and the random numbers split (frame ~4450, seed 23; it took a real run to show up). Now, in lockstep, the audio thread never runs the mixer. At the end of each frame, the game loop mixes exactly `freq / 60` samples into a queue, and the sound card plays from the queue (a few frames of latency). The device opens in the format the game asked for (SDL converts), so the mixer sees the same thing on every PC.
+- **The boot clock.** During boot the game stores a start time (`0x530358`) that its timers count from. It used to come from real time, because the virtual clock started at the first frame. Now the clock is virtual from the game's first call, and before the first frame each call counts as 1 ms. My memory diff missed this one, since the value already differed at the frame-60 baseline.
 
 ## Building
 

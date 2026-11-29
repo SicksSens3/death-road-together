@@ -42,13 +42,18 @@ pub unsafe extern "C" fn SDL_GL_SwapWindow(window: *mut c_void) {
         lockstep::start();
         if config::flag("probe") || lockstep::active() { probe::install(); }
     }
+    if lockstep::active() { audio::end_frame(n); } // (this frame's audio, mixed in frame time)
     if config::flag("probe") {
         probe::end_frame(n);
         probe::dump(window, n);
         probe::dump_state(n);
+        // watched addresses: every `watch_every` frames (default 60)
+        let every: u32 = config::get("watch_every").and_then(|v| v.parse().ok()).unwrap_or(60).max(1);
+        if n % every == 0 {
+            if let Some(w) = probe::watched() { log::line(&format!("watch @ frame {n}: {w}")); }
+        }
         if n % 60 == 0 {
             log::line(&format!("state @ frame {n}: {:016x}", probe::state_hash()));
-            if let Some(w) = probe::watched() { log::line(&format!("watch @ frame {n}: {w}")); }
             if let Some(h) = probe::fingerprint(window) { log::line(&format!("picture @ frame {n}: {h:016x}")); }
         }
     }
@@ -58,7 +63,7 @@ pub unsafe extern "C" fn SDL_GL_SwapWindow(window: *mut c_void) {
 
 #[no_mangle]
 pub unsafe extern "C" fn SDL_GetTicks() -> u32 {
-    if lockstep::active() {
+    if lockstep::enabled() {
         let v = lockstep::ticks();
         if lockstep::on_main() { probe::TICKS_CALLS.fetch_add(1, Ordering::Relaxed); }
         return v;

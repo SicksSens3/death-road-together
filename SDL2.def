@@ -341,7 +341,7 @@ EXPORTS
     SDL_NumJoysticks
     SDL_OpenAudio
     SDL_OpenAudioDevice = SDL2_real.SDL_OpenAudioDevice
-    SDL_PauseAudio = SDL2_real.SDL_PauseAudio
+    SDL_PauseAudio
     SDL_PauseAudioDevice = SDL2_real.SDL_PauseAudioDevice
     SDL_PeepEvents = SDL2_real.SDL_PeepEvents
     SDL_PixelFormatEnumToMasks = SDL2_real.SDL_PixelFormatEnumToMasks
