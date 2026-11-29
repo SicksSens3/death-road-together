@@ -9,7 +9,7 @@
 **The full guide, step by step with pictures, plus troubleshooting: [PLAYING.md](PLAYING.md).** In short:
 
 1. Everyone: own Death Road to Canada on Steam, and use the same game version.
-2. Everyone: download the release (`SDL2.dll` and `install.ps1`), right-click `install.ps1`, and pick **Run with PowerShell**. It finds the game through Steam. If it can't, run it with `-GameDir "<the game's folder>"`.
+2. Everyone: download the release (the zip, or `SDL2.dll`, `install.ps1` and `install.bat`) and **double-click `install.bat`**. It finds the game through Steam. If it can't, run `install.ps1 -GameDir "<the game's folder>"`.
 3. Start the game from Steam. The **Death Road Together lobby** opens first.
 4. The leader presses **INVITE FRIENDS** and picks friends. Or press **COPY CODE** and send the code: friends paste it into **JOIN CODE** and press **JOIN**. Accepting a Steam invite, or using **Join game** in the friends list, joins directly too.
 5. When everyone's in, the leader presses **START GAME**. Everyone plays from the leader's save (unlocks, stats, custom characters). Nobody's own save files are written during co-op.
