@@ -21,6 +21,16 @@ The plan is lockstep, like RimWorld Multiplayer:
 4. A per-frame checksum catches desyncs.
 5. A script edit in `deathforth/` gives each player a camera on their own character, so players can split up.
 
+> **SicksSens3** (1:54 AM): @Kepa if this works does Death road together (instead of To canada) or Death Roadtrip To canada sound better
+>
+> **Kepa** (2:04 AM): Not sure on either...
+>
+> **SicksSens3** (2:04 AM): ill name it 'not sure on either'
+>
+> gotcha
+>
+> *(how the name was chosen)*
+
 ## Status
 
 | Stage | Status |
