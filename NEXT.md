@@ -1,5 +1,29 @@
 # Where we left off (2026-11-29)
 
+## Tomorrow (2026-11-30)
+
+**Test with a friend over real Steam (release v0.2.0):**
+1. Both install v0.2.0 with `install.ps1`. Check that it finds the game on its own: it says "Death Road to Canada: <folder>" and "Installed.".
+2. Both start the game from Steam. The lobby opens.
+3. Try all three ways to join: INVITE FRIENDS > SEND INVITE, the friend's Steam list > Join Game, and COPY CODE > JOIN CODE.
+4. The leader presses START. Check that both games boot into the same menu.
+5. Play for 10+ minutes with real keyboards and controllers: move, fight, events, the car.
+6. Afterwards, both send `death_road_together.log`. Look for `DESYNC`, long `waiting for player(s)` lines, and `audio: N underruns`.
+7. Check that perks and traits unlocked by the friend can be picked by the leader.
+
+**Then build (in this order):**
+1. **Fix whatever the friend test finds.**
+2. **Voting.** The owner's design:
+   - a colored icon per player on their card;
+   - the vote stamps the chosen option in that player's color;
+   - ties roll a d20, using lockstep random numbers.
+
+   First map the native cyoa menu in `prog.exe` (choices, cursor, confirm), then draw an overlay.
+3. **Split up.** The game keeps one shared camera, and each copy draws its own player's view (see "Split-up findings" below).
+4. **In-game co-op menus.** Move the lobby into the game, in the style of the friend's menu.
+5. **Personal unlocks, part 2.** Limit perks and traits to the player who unlocked them; custom characters per player.
+6. **A full game-state checksum** (today only the RNG word is compared).
+
 ## Working (tested)
 
 - **Lockstep core.** It covers:
