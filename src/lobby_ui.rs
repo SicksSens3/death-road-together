@@ -264,6 +264,8 @@ extern "system" {
     fn EndPaint(h: usize, p: *const Paint) -> i32;
     fn InvalidateRect(h: usize, r: *const c_void, erase: i32) -> i32;
     fn ShowWindow(h: usize, c: i32) -> i32;
+    fn SetWindowPos(h: usize, after: usize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+    fn SetForegroundWindow(h: usize) -> i32;
     fn AdjustWindowRect(r: *mut [i32; 4], style: u32, menu: i32) -> i32;
     fn OpenClipboard(h: usize) -> i32;
     fn EmptyClipboard() -> i32;
@@ -383,6 +385,9 @@ pub fn open() {
             120, 80, r[2] - r[0], r[3] - r[1], 0, 0, inst, 0);
         if let Some(ui) = UI.lock().unwrap().as_mut() { ui.hwnd = hwnd; }
         ShowWindow(hwnd, 5);
+        // always in front: the game's own window may already be up (even fullscreen) and would hide us
+        SetWindowPos(hwnd, -1isize as usize, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040); // HWND_TOPMOST, no move/size, show
+        SetForegroundWindow(hwnd);
     }
 }
 

@@ -1,7 +1,8 @@
 # Death Road Together (a DRtC Online mod): install or uninstall.
 # You need your own copy of Death Road to Canada on Steam. Nothing from the game is included here.
 #
-#   Right-click install.ps1 > Run with PowerShell              install (or update)
+#   Double-click install.bat                                    install (or update)
+#   (or right-click install.ps1 > Run with PowerShell; Windows may block a downloaded script)
 #   powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall
 #   ... -GameDir "D:\SteamLibrary\steamapps\common\DeathRoadToCanada"   if it isn't found
 #
@@ -58,8 +59,11 @@ if ($Uninstall) {
 }
 
 $ours = Join-Path $PSScriptRoot "SDL2.dll"
+# files downloaded from the internet carry a "from the web" mark: clear it on ours
+Get-ChildItem $PSScriptRoot -File | Unblock-File -ErrorAction SilentlyContinue
 if (-not (Test-Path $ours)) { Write-Host "SDL2.dll (the mod) must be next to install.ps1."; exit 1 }
-if (Get-Process prog -ErrorAction SilentlyContinue) { Write-Host "Close Death Road to Canada first."; exit 1 }
+$exe = (Resolve-Path (Join-Path $GameDir "prog.exe")).Path
+if (Get-Process prog -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }) { Write-Host "Close Death Road to Canada first."; exit 1 }
 if (-not (Test-Path $real)) {
     Rename-Item $sdl "SDL2_real.dll"      # the game's own SDL2, kept: the mod forwards to it
 }
