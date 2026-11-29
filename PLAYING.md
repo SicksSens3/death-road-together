@@ -2,6 +2,47 @@
 
 *A DRtC Online mod: online co-op for Death Road to Canada, for 2 to 4 players, each on their own PC.*
 
+## Step by step, with pictures
+
+**1. Download.** On the [latest release](https://github.com/SicksSens3/death-road-together/releases/latest), download `SDL2.dll` and `install.ps1` into one new folder.
+
+**2. Install.** Close the game. Right-click `install.ps1` and choose **Run with PowerShell**. It finds the game through Steam and says **Installed**:
+
+![The installer finding the game and installing](docs/guide/2_installer.png)
+
+**3. Check the game's folder (optional).** In Steam, right-click the game and choose Manage > Browse local files. You'll see the mod's `SDL2.dll`, the game's own one kept as `SDL2_real.dll`, and the settings file `death_road_together.ini`:
+
+![The game folder after installing](docs/guide/3_game_folder.png)
+
+**4. The leader: start the game from Steam.** The Death Road Together lobby opens, with you as LEADER 1. Bring friends in, in either of these ways:
+- press **INVITE FRIENDS**, pick a friend, and press **INVITE**;
+- press **COPY CODE** and send the number.
+
+If the friend isn't on your Steam friends list, turn **OPEN LOBBY: ON** first.
+
+![The leader's lobby](docs/guide/4_lobby_leader.png)
+
+**5. Friends: start the game from Steam too,** and join in one of these ways:
+- accept the Steam invite;
+- right-click the leader in your Steam friends list and choose **Join Game**;
+- paste the code into **JOIN CODE** (Ctrl+V) and press **JOIN**.
+
+Your name shows as BUDDY 2 to 4 in your color, and the lobby says to wait for the leader:
+
+![A friend's lobby after joining](docs/guide/5_lobby_joined.png)
+
+**6. The leader presses START GAME.** Everyone's game boots together. The leader picks in the game's own menus (new game, save slot); everyone picks their own character.
+
+**7. Events are voted on.** When the text has finished, move up and down to choose. Your spray tag follows you, see-through:
+
+![Players choosing: see-through tags](docs/guide/6_vote_choosing.png)
+
+Press **A** to lock your vote in (the tag goes solid). Press **B** to take it back. When everyone has locked in, the most votes win, and a tie rolls a d20 for each tied choice:
+
+![Everyone locked in](docs/guide/7_vote_locked_in.png)
+
+(The lobby pictures come from a test with stand-in names; yours show your Steam names.)
+
 ## Before you start (everyone)
 
 - **You need your own copy of Death Road to Canada on Steam.** The mod includes and downloads nothing from the game.
