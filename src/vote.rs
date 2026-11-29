@@ -245,7 +245,7 @@ pub fn step(n: u32, players: usize, entry: &mut [Option<Pad>; MAX_FAKE]) {
                 let tie = rolls.iter().any(|&r| r > 0);
                 if tie {
                     // roll the dice on screen for 1.5 s first (the click comes in the branch above)
-                    s.view.click_at = n + 1 + 90;
+                    s.view.click_at = n + 1 + 130;
                     s.view.roll_start = n + 1;
                 } else {
                     unsafe {
@@ -258,7 +258,7 @@ pub fn step(n: u32, players: usize, entry: &mut [Option<Pad>; MAX_FAKE]) {
                 s.view.open = false;
                 s.view.winner = Some(w);
                 s.view.rolls = rolls;
-                s.view.show_until = if tie { n + 1 + 90 + 60 } else { n + 150 };
+                s.view.show_until = if tie { n + 1 + 130 + 60 } else { n + 150 };
                 for k in 0..players { entry[k] = Some(Pad::default()); }
                 drop(s);
                 return;
@@ -469,43 +469,93 @@ unsafe fn draw_inner(window: *mut std::ffi::c_void, frame: u32) {
         let solid = v.locked[k] || !v.open;
         tag(cx, by - 3.0 * u, colors[k], (k as u64 + 1) * 1_000_003 + v.id as u64 * 7919 + i as u64 * 31, if solid { 1.0 } else { 0.4 });
     }
-    // a tie-break: a pixel d20 on each tied choice. It tumbles for a second (just for show), then lands on
-    // its real roll; the winner's die flashes gold until the choice is clicked.
+    // a tie-break, big on each tied choice: a pixel d20 spins and slows down (0-60 frames), lands on its
+    // real roll; the winner glows gold, the loser goes black (60-75), cracks (70-80) and shatters into
+    // falling shards (80-125); then the winner is clicked (130). Drawn pixel by pixel, in game pixels.
     if !v.open && v.rolls.iter().any(|&r| r > 0) {
-        let t = frame.saturating_sub(v.roll_start);
-        let landed = t >= 60;
-        // the d20's outline, row by row: half-widths of a hexagon, 15 game pixels tall
-        const HALF: [i32; 15] = [2, 3, 4, 5, 6, 7, 7, 7, 7, 7, 6, 5, 4, 3, 2];
+        let t = frame.saturating_sub(v.roll_start) as f32;
+        let rad = 14.0f32; // circumradius, game pixels
+        // a pointy hexagon of circumradius r, rotated by a: is (x, y) inside?
+        let inside = |x: f32, y: f32, a: f32, r: f32| -> bool {
+            let (c, sn) = (a.cos(), a.sin());
+            let (rx, ry) = (x * c + y * sn, -x * sn + y * c);
+            rx.abs() <= r * 0.866 && ry.abs() + rx.abs() * 0.577 <= r
+        };
+        let seg = |px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32| -> f32 {
+            let (dx, dy) = (bx - ax, by - ay);
+            let k = (((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+            ((px - ax - k * dx).powi(2) + (py - ay - k * dy).powi(2)).sqrt()
+        };
         for i in 0..v.count as usize {
             let r = v.rolls[i];
             if r == 0 { continue; }
-            let Some((bx, by, bw, bh)) = rects[i] else { continue };
-            let won = landed && v.winner == Some(i as u32);
-            let shake = if landed { 0.0 } else { ((t as f32 * 1.7 + i as f32 * 3.0).sin() * 1.5).round() };
-            let cx = (bx + bw / 2.0 - (11.0 + 17.0 * v.players as f32 + 10.0) * u + shake * u).round();
-            let top = (by - bh / 2.0 - 9.0 * u + if landed { 0.0 } else { -((t as f32 * 0.35).sin().abs() * 3.0).round() * u }).round();
-            let edge = if won && (t / 6) % 2 == 0 { (1.0, 0.78, 0.15) } else { (0.10, 0.08, 0.12) };
-            for (row, &hw) in HALF.iter().enumerate() {
-                let y = top + row as f32 * u;
-                rect(cx - (hw as f32 + 1.0) * u, y, (2 * hw + 2) as f32 * u, u.ceil(), edge, 1.0);
-                if row > 0 && row < 14 {
-                    let face = if won { (1.0, 0.93, 0.6) } else { (0.95, 0.93, 0.88) };
-                    rect(cx - hw as f32 * u, y, (2 * hw) as f32 * u, u.ceil(), face, 1.0);
-                }
+            let Some((bx, by, _bw, _bh)) = rects[i] else { continue };
+            let won = v.winner == Some(i as u32);
+            let (gcx, gcy) = ((bx / u).round(), (by / u).round()); // the die's center, in game pixels
+            let p = (t / 60.0).min(1.0);
+            let spin = 4.0 * std::f32::consts::PI * (1.0 - (1.0 - p).powi(3)) + if p < 1.0 { i as f32 * 0.5 * (1.0 - p) } else { 0.0 };
+            let dark = if won { 0.0 } else { ((t - 60.0) / 15.0).clamp(0.0, 1.0) };
+            let mix = |a: (f32, f32, f32), b: (f32, f32, f32), k: f32| (a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k, a.2 + (b.2 - a.2) * k);
+            let black = (0.07, 0.07, 0.09);
+            let face = if won && t >= 60.0 { (1.0, 0.88, 0.42) } else { mix((0.95, 0.93, 0.88), black, dark) };
+            let line = if won && t >= 60.0 { (0.85, 0.6, 0.1) } else { mix((0.70, 0.67, 0.60), (0.25, 0.25, 0.28), dark) };
+            let edge = (0.10, 0.08, 0.12);
+            let broken = !won && t >= 80.0;
+            let tb = t - 80.0;
+            if broken && tb > 45.0 { continue; } // the shards are gone
+            // the winner's glow: a pulsing gold ring
+            if won && t >= 60.0 {
+                let a = 0.35 + 0.3 * (t * 0.25).sin();
+                for dy in -19..=19 { for dx in -19..=19 {
+                    let (x, y) = (dx as f32, dy as f32);
+                    if inside(x, y, spin, rad + 4.0) && !inside(x, y, spin, rad + 1.0) {
+                        rect((gcx + x) * u, (gcy + y) * u, u.ceil(), u.ceil(), (1.0, 0.8, 0.2), a);
+                    }
+                }}
             }
-            // the number: tumbling faces at first, then the real roll
-            let shown = if landed { r as usize } else { ((t / 4) as usize * 7 + i * 13 + 5) % 20 + 1 };
-            let ink = (0.10, 0.08, 0.12);
-            let ny = top + 5.0 * u;
+            // the facet triangle's corners (a d20's face)
+            let tri: Vec<(f32, f32)> = (0..3).map(|k| {
+                let a = spin - std::f32::consts::FRAC_PI_2 + k as f32 * 2.0944;
+                (a.cos() * rad * 0.62, a.sin() * rad * 0.62)
+            }).collect();
+            for dy in -16..=16 { for dx in -16..=16 {
+                let (x, y) = (dx as f32, dy as f32);
+                if !inside(x, y, spin, rad) { continue; }
+                let mut col = if !inside(x, y, spin, rad - 1.3) { edge } else { face };
+                if col == face {
+                    let near = (0..3).map(|k| seg(x, y, tri[k].0, tri[k].1, tri[(k + 1) % 3].0, tri[(k + 1) % 3].1)).fold(9.0f32, f32::min);
+                    if near < 0.6 { col = line; }
+                    // cracks across the loser before it breaks
+                    if !won && t >= 70.0 && ((y - x * 0.4).abs() < 0.5 || (x + y * 0.7 - 2.0).abs() < 0.5) { col = (0.35, 0.35, 0.38); }
+                }
+                let (mut ox, mut oy, mut alpha) = (0.0, 0.0, 1.0);
+                if broken {
+                    // six shards by angle, flying out and falling
+                    let sector = (((y.atan2(x) + std::f32::consts::PI) / 1.0472) as i32).min(5) as f32;
+                    let a = sector * 1.0472 - std::f32::consts::PI + 0.52;
+                    let v0 = 0.6 + sector * 0.08;
+                    ox = a.cos() * v0 * tb;
+                    oy = a.sin() * v0 * tb * 0.6 + 0.05 * tb * tb;
+                    alpha = (1.0 - tb / 45.0).max(0.0);
+                }
+                rect(((gcx + x + ox) * u).round(), ((gcy + y + oy) * u).round(), u.ceil(), u.ceil(), col, alpha);
+            }}
+            if broken { continue; }
+            // the number, big and upright: tumbling faces while it spins, then the real roll
+            let shown = if t >= 60.0 { r as usize } else { ((t as usize / 4) * 7 + i * 13 + 5) % 20 + 1 };
+            let ink = if dark > 0.5 { (0.55, 0.55, 0.58) } else { (0.10, 0.08, 0.12) };
+            let sc = 2.0 * u;
+            let (dw, gap) = (3.0 * sc, sc);
+            let total = if shown >= 10 { dw * 2.0 + gap } else { dw };
+            let (nx, ny) = (gcx * u - total / 2.0, gcy * u - 2.5 * sc);
             if shown >= 10 {
-                digit(cx - 4.0 * u, ny, shown / 10, u, ink);
-                digit(cx + 0.5 * u, ny, shown % 10, u, ink);
+                digit(nx, ny, shown / 10, sc, ink);
+                digit(nx + dw + gap, ny, shown % 10, sc, ink);
             } else {
-                digit(cx - 1.5 * u, ny, shown, u, ink);
+                digit(nx, ny, shown, sc, ink);
             }
         }
     }
-
     // how to vote, in the game's own font, while the vote is open (and how long is left)
     if v.open {
         let left = 20u32.saturating_sub(v.open_frames / 60);
@@ -526,7 +576,7 @@ unsafe fn draw_inner(window: *mut std::ffi::c_void, frame: u32) {
         }
     }
     // tests: dump_votes = 1 saves the picture 20 frames after each vote
-    if crate::config::flag("dump_votes") && (frame + 130 == v.show_until || (v.click_at != 0 && (frame == v.roll_start + 30 || frame == v.roll_start + 75))) {
+    if crate::config::flag("dump_votes") && (frame + 130 == v.show_until || (v.click_at != 0 && (frame == v.roll_start + 30 || frame == v.roll_start + 72 || frame == v.roll_start + 95))) {
         crate::probe::dump_now(window, frame);
     }
     // put everything back
