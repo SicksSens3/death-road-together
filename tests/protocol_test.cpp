@@ -157,6 +157,7 @@ int main(){
         CHECK(!valid_input({1,0,0,0,0,-6}));CHECK(!valid_input({1,0,0,0,0,6}));
         CHECK(!valid_input({1,-128,5,0}));CHECK(!valid_input({1,1,1,16}));
         CHECK(valid_menu_command({1,0,OpenMenu,0,0,0}));
+        CHECK(valid_menu_command({1,0,CarMenu,3,0,0}));CHECK(!valid_menu_command({1,0,CarMenu,4,0,0}));CHECK(!valid_menu_command({1,1,CarMenu,0,0,0}));
         CHECK(valid_menu_command({1,0,CloseMenu,0,0,0}));
         CHECK(valid_menu_command({31,77,SwapGear,3,2,2}));
         CHECK(!valid_menu_command({1,0,SwapGear,1,0,0}));

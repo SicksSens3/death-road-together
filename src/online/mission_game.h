@@ -59,6 +59,38 @@ static void as_player(uint8_t *who,const char *script){
     *slot=who;eval_local(script);*slot=keep;
 }
 static uint16_t mission_car; // the location's vehicle (a survivor's .inside_id at the start)
+// Each player has their own car menu (the game's is the host's own). Its items, as the game builds them
+// (car-logic.df car-menu-setup): LET'S BOOGIE (get out) while the car has just arrived (.anim.state -2),
+// START THE CAR (state 0) or FLOOR IT!, HONK, GET OUT. Like the game's, it only works while the car is
+// slow (|vel.x| <= 1): not while it drives in.
+static const char *car_words[4]={"car-get-out","car-start","car-go","car-honk"};
+static int car_menu_items(const uint8_t *car,int *word,const char **label,bool arriving){
+    int n=0;int8_t st=int8_t(car[0x23a]);
+    // the game builds its menu once as the car pulls in (LET'S BOOGIE then); a guest's shows it until the
+    // guest has been out once
+    if(st==-2||arriving){word[n]=0;label[n++]="LET'S BOOGIE";}
+    if(st==0){word[n]=1;label[n++]="START THE CAR";}else{word[n]=2;label[n++]="FLOOR IT!";}
+    word[n]=3;label[n++]="HONK";word[n]=0;label[n++]="GET OUT";
+    return n;
+}
+static bool car_menu_ready(const uint8_t *car){float vx;memcpy(&vx,car+0x38,4);return std::isfinite(vx)&&std::fabs(vx)<=1.f;}
+// host: a guest's pick, run as that guest (GET OUT gets only that guest out; bots following it go too)
+static void car_menu_pick(int seat,int word){
+    if(seat<1||seat>3||word<0||word>3)return;auto t=survivor[seat];if(!t)return;
+    unsigned v=field(t,0x54);if(!v||v>=600)return;auto car=thing(v);
+    if(field(car,0)!=v||!car_menu_ready(car))return;
+    as_player(t,car_words[word]);
+    char l[64];snprintf(l,sizeof(l),"P%d car menu: %s",seat+1,car_words[word]);log_line(l);
+}
+// players' own survivors don't copy their leader in and out of the car (the follower logic, 0x4694a0:
+// a follower gets in when its leader is in, out when it's out): only the bots do
+static unsigned follow_skips;
+extern "C" int __cdecl dr_player_survivor(uint8_t *t){bool p=active&&hosting&&t&&seat_of(t)>=0;if(p)++follow_skips;return p;}
+__attribute__((naked)) static void follow_car_stub(){
+    __asm__ volatile(
+        "push %eax\n push %ecx\n push %edx\n push %edx\n call _dr_player_survivor\n add $4,%esp\n"
+        "test %eax,%eax\n pop %edx\n pop %ecx\n pop %eax\n jnz 1f\n push $0x4694a0\n ret\n 1: ret\n");
+}
 static bool alive_on_team(int id);
 // Store the chosen player identity against the campaign character, so changing
 // seats or switching controlled bodies cannot transfer another NPC's orders.
@@ -243,6 +275,7 @@ static bool hook_sites(){
         {0x4571eb,0x4525f0,(uintptr_t)thing_timer},
         {0x456bda,0x4468a0,(uintptr_t)actor_event},{0x456da6,0x4468a0,(uintptr_t)actor_event},
         {0x45ed74,0x44c9e0,(uintptr_t)input_poll},
+        {0x46b63f,0x4694a0,(uintptr_t)follow_car_stub},{0x46be44,0x4694a0,(uintptr_t)follow_car_stub},
         {0x46716a,0x45ea80,(uintptr_t)read_human_input},
         {0x457518,0x4794d0,(uintptr_t)panel::world_buttons},{0x457543,0x4751a0,(uintptr_t)panel::world_start},
         {0x4b032f,0x478490,(uintptr_t)panel::options_return},
@@ -495,6 +528,17 @@ static uint16_t pointer_angle(){
     int tenths=int(std::lround(FN(0x41d4e0,float,float,float)(dx,dy)*10));
     return uint16_t(1+(tenths+3600)%3600);
 }
+// a guest's own car menu (drawn by native_view; input in mission_tick)
+static struct {int shown,sel;int word[4];const char *label[4];int8_t y;uint8_t buttons;uint32_t epoch;bool arriving;} car_menu;
+static void draw_car_menu(float w,float h){
+    if(!car_menu.shown)return;
+    const float native=*(float*)0x4d14ac;
+    char text[64];snprintf(text,sizeof(text),"\x8e %s \x8b",car_menu.label[car_menu.sel]);
+    uint8_t keep[96];memcpy(keep,(void*)0x4d10c0,sizeof(keep));
+    set_position(w*.5f,h-20.f*native,native);
+    FN(0x474b80,void,const char*,int)(text,1);
+    memcpy((void*)0x4d10c0,keep,sizeof(keep));
+}
 // The mission clock, top left, as the game draws it (0x44c020): the host's time of day (0x9e20fc, seconds)
 // as h:mm with A/P, minutes in fives, and " L<day>" (the leaf) when 0x9d62b8 is set.
 static void guest_clock(){
@@ -561,6 +605,7 @@ static bool native_view(const Actor &hero,float w,float h){
     *(int*)0x4d1038=keep_state;
     *(int*)0x9e223c=keep_follow;*(uintptr_t*)0x9e20e8=keep_slot;
     guest_clock();
+    draw_car_menu(w,h);
     const float ox=w*.5f-(x+pan_x)*scale,oy=h*.5f-(y+pan_y)*scale;
     // (blood and decals are the game's own now; the old particle overlay drew loose sprites over them)
     static const bool overlay=getenv("DRTC_TEST_PARTICLE_OVERLAY")!=nullptr; // tests
@@ -869,23 +914,11 @@ static void mission_tick(){
         }
         world::host_tick(epoch,true);
         world::host_particles();
-        // the car's menu (LET'S BOOGIE, START THE CAR, HONK, GET OUT...) is everyone's: a guest in the car moves
-        // through it and picks with its own controls, and the pick runs as that guest (GET OUT gets that
-        // guest out). It only exists once the car has arrived and stopped, as for the host.
         for(int i=0;i<4;i++)if(survivor[i]&&field(survivor[i],0x54))mission_car=field(survivor[i],0x54);
-        {static bool defined;static uint8_t was[4];static int8_t was_y[4];
-         if(!defined){defined=true;
-            eval_local(": dr-car-nav menucount if menunav else drop then ;");
-            eval_local(": dr-car-act menucount if menuticks 0 > 0= if menuact then then ;");}
-         for(int i=1;i<4;i++){auto t_=survivor[i];auto &p=peers[i-1];
-            bool fresh=p.connection&&p.input.epoch==epoch&&now-p.input_at<350;
-            uint8_t b=fresh?uint8_t(p.input.buttons&7):0;int8_t y=fresh?p.input.y:0;
-            uint8_t pressed=b&~was[i];was[i]=b;
-            int nav=(y<-64&&was_y[i]>=-64)?-1:(y>64&&was_y[i]<=64)?1:0;was_y[i]=y;
-            if(!t_||!field(t_,0x54)||panel::view.opened&(1u<<i))continue;
-            if(nav)as_player(t_,nav<0?"-1 dr-car-nav":"1 dr-car-nav");
-            if(pressed){as_player(t_,"dr-car-act");char l[48];snprintf(l,sizeof(l),"P%d used the car menu",i+1);log_line(l);}
-         }}
+        {static unsigned was_in[4];static uint32_t was_epoch; // (the log: who gets out or in, and when)
+         if(was_epoch!=epoch){was_epoch=epoch;memset(was_in,0,sizeof(was_in));}
+         for(int i=0;i<4;i++){unsigned in=survivor[i]?field(survivor[i],0x54):0;
+            if(in!=was_in[i]){char l[96];snprintf(l,sizeof(l),"P%d %s the vehicle (frame %u, follower logic skipped %u times)",i+1,in?"is in":"left",*(uint32_t*)0x530320,follow_skips);log_line(l);was_in[i]=in;}}}
         // tests (DRTC_TEST_KILL_GUEST=ms): the first guest's survivor loses all its health that long into the location
         if(static const char *kill=getenv("DRTC_TEST_KILL_GUEST");kill&&survivor[1]){
             static uint32_t done_epoch;static uint64_t since;static uint32_t since_epoch;
@@ -927,11 +960,36 @@ static void mission_tick(){
         if(replica_control()){v.aim=pointer_angle();v.buttons|=dr_replica_mouse_buttons();v.weapon_steps=int8_t(dr_take_weapon_steps());}
         if(panel::opened||vote_showing()){v.x=v.y=0;v.buttons=0;v.aim=0;v.weapon_steps=0;}
         if(switch_requested){v.buttons|=8;switch_requested=false;}
+        // our own car menu: up/down to choose, any action to pick (sent to the host, run as us)
+        car_menu.shown=0;
+        if(!panel::opened&&!vote_showing()){
+            unsigned hid=0;for(int i=0;i<replica.shown.header.count;i++)if(replica.shown.actors[i].kind==1&&replica.shown.actors[i].seat==replica.shown.header.seat)hid=replica.shown.actors[i].id;
+            if(hid&&hid<600&&world::ready()){
+                auto me=(uint8_t*)&world::guest.things[hid*world::ThingWords];unsigned cv=field(me,0x54);
+                if(cv&&cv<600){auto car=(uint8_t*)&world::guest.things[cv*world::ThingWords];
+                    if(field(car,0)==cv&&car_menu_ready(car)){
+                        if(car_menu.epoch!=replica.shown.header.epoch){car_menu.epoch=replica.shown.header.epoch;car_menu.arriving=true;}
+                        int n=car_menu_items(car,car_menu.word,car_menu.label,car_menu.arriving);car_menu.shown=n;
+                        if(car_menu.sel>=n)car_menu.sel=n-1;
+                        int nav=(v.y<-64&&car_menu.y>=-64)?-1:(v.y>64&&car_menu.y<=64)?1:0;
+                        if(nav)car_menu.sel=(car_menu.sel+nav+n)%n;
+                        uint8_t b=v.buttons&7,pressed=b&~car_menu.buttons;
+                        // tests (DRTC_TEST_CAR_PICK=ms): pick the first item once the menu has shown that long
+                        if(static const char *tp=getenv("DRTC_TEST_CAR_PICK");tp){static uint64_t since;static bool done;if(!since)since=now;
+                            if(!done&&now-since>uint64_t(atoi(tp))){done=true;car_menu.sel=n-1;pressed=1; // (GET OUT, the last)
+                                char l[64];snprintf(l,sizeof(l),"test: car state %d, %d items, picking %s",int(int8_t(car[0x23a])),n,car_menu.label[n-1]);log_line(l);}}
+                        if(pressed){MenuCommand c{replica.shown.header.epoch,0,CarMenu,uint8_t(car_menu.word[car_menu.sel]),0,0};
+                            if(!send_packet(peers[0],Type::MenuCommand,&c,sizeof(c)))leave();car_menu.sel=0;}
+                        car_menu.y=v.y;car_menu.buttons=b;v.x=v.y=0;v.buttons=0; // (the menu has the controls)
+                    }}
+                else if(world::guest.things[hid*world::ThingWords])car_menu.arriving=false; // (out of the car: no LET'S BOOGIE next time)
+            }
+        }
+        if(!car_menu.shown){car_menu.y=0;car_menu.buttons=0xff;} // (a button held while getting in doesn't pick)
         // tests (DRTC_TEST_GUEST_WALK=ms): the guest walks right, down, left, up, each for that long
         if(static const char *walk=getenv("DRTC_TEST_GUEST_WALK");walk&&!panel::opened&&!vote_showing()){
             int ms=std::max(500,atoi(walk));int leg=int((now/ms)%4);
             const int8_t dx[4]={127,0,-127,0},dy[4]={0,127,0,-127};v.x=dx[leg];v.y=dy[leg];
-            if(now%ms<120)v.buttons|=4; // (a tap of use at each turn: gets out of the car)
         }
         if(!send_packet(peers[0],Type::MissionInput,&v,sizeof(v)))leave();
     }else if(!party_active&&replica.shown.header.number)clear_view();

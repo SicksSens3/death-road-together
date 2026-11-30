@@ -32,7 +32,7 @@ struct Actor {
 };
 struct Actors { uint32_t number; uint8_t count; Actor values[Batch]; };
 struct Input { uint32_t epoch; int8_t x,y; uint8_t buttons; uint16_t aim=0; int8_t weapon_steps=0; }; // 0 uses native aiming; 1..3600 encode tenths of a degree.
-enum MenuAction:uint8_t {OpenMenu=1,CloseMenu,SwapGear};
+enum MenuAction:uint8_t {OpenMenu=1,CloseMenu,SwapGear,CarMenu}; // CarMenu: a guest's own car menu pick (target = the item)
 struct MenuCommand {uint32_t epoch,revision;uint8_t action,target,from,to,target_id=0;};
 // One local roster position, including independent gear/status data for NPCs.
 struct CrewEntry {
@@ -102,6 +102,7 @@ struct Receiver {
 inline bool valid_input(const Input &v){return v.epoch&&v.x!=-128&&v.y!=-128&&(v.buttons&~15)==0&&v.aim<=3600&&v.weapon_steps>=-5&&v.weapon_steps<=5;}
 inline bool valid_menu_command(const MenuCommand &v){
     if(!v.epoch)return false;
+    if(v.action==CarMenu)return !v.revision&&v.target<4&&!v.from&&!v.to&&!v.target_id;
     if(v.action==SwapGear)return v.revision&&v.target<12&&bool(v.target_id)==(v.target>=4)&&v.from<3&&v.to<3;
     return (v.action==OpenMenu||v.action==CloseMenu)&&!v.revision&&!v.target&&!v.target_id&&!v.from&&!v.to;
 }

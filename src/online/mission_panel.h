@@ -174,6 +174,7 @@ static bool receive(Peer &p,const drnet::Packet &packet){
     if(packet.type==Type::MenuCommand){
         auto cmd=mission_value<MenuCommand>(packet);
         if(!hosting||!valid_menu_command(cmd)||!p.mission_epoch||cmd.epoch>p.mission_epoch)return false;
+        if(cmd.action==CarMenu){if(active&&p.has_view&&cmd.epoch==epoch)car_menu_pick(1+int(&p-peers),cmd.target);return true;}
         if(active&&p.has_view&&cmd.epoch==epoch&&(cmd.action!=SwapGear||(in_mission()&&!vote_showing())))apply(1+int(&p-peers),cmd);
         return true;
     }

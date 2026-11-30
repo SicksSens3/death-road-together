@@ -106,6 +106,16 @@ and LEAVE THE PARTY (op 74: only them; they no longer send the whole party back)
 the bench (DRTC_TEST_KILL_GUEST / DRTC_TEST_KILL_HOST / DRTC_TEST_RESTART): the new run starts for both and
 the guest gets the new world. One dead player spectates (tested before). Bench note: two_copies copies only
 the DLL; after changing overlay scripts, sync the test "Online Mod" from target/online/stage (package.py).
+Car menu, per player (replaces the shared one): the host keeps the game's own menu; each guest in the car
+has its own (drawn at the bottom like the game's: " ITEM "), items as car-menu-setup builds them
+(LET'S BOOGIE while arriving / until the guest has been out once, START THE CAR or FLOOR IT!, HONK, GET
+OUT), only while |car vel.x| <= 1 (not during the drive-in). A pick goes as MenuCommand CarMenu (target =
+word: car-get-out / car-start / car-go / car-honk) and runs on the host as that guest (as_player). Leaving
+is personal: tested, the host leaving left the guest in the car ("P1 left the vehicle", no P2 line). The
+follower logic (0x4694a0, a follower gets in/out with its leader) is skipped for players' survivors
+(follow_car_stub; it never fired for them anyway: 0 skips) so only bots follow. Tested: a guest's pick
+runs ("P2 car menu: car-go"). GET OUT by a guest not seen on the bench (five runs without a car stop).
+Test switches: DRTC_TEST_CAR_PICK=ms (guest picks GET OUT), host log "Pn is in / left the vehicle".
 Small gaps left: the red EXIT arrow (not in 0x44bc20; not 0x475770 = UI dialogs; maybe 0x44bbe0's
 struct at 0x7cc320: no, a UI control; not the layer -3 pass 0x44c790 either: a screen transition); a faint figure outside the room drawn on the host only.
 Missing on the guest (the HUD layer, 0x44c020 after the world draw): the red EXIT arrow pointing the way
