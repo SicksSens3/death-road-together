@@ -119,6 +119,7 @@ static bool sound_receive(const drnet::Packet &);
 static bool light_receive(const drnet::Packet &);
 static void light_tick();
 static void light_reset();
+static void update_tick();
 static void sound_tick();
 static void sound_reset();
 static void vote_tick();
@@ -523,7 +524,7 @@ extern "C" __declspec(dllexport) void __cdecl dr_online_tick(){
     }else command=0;
     test_eval();
     test_autoplay();
-    if(game_mode){update_online_ui();seat_tick();progression_tick();vote_tick();mission_tick();sound_tick();light_tick();party_frame();text_size::menu_button_gaps();}
+    if(game_mode){update_online_ui();seat_tick();progression_tick();vote_tick();mission_tick();sound_tick();light_tick();update_tick();party_frame();text_size::menu_button_gaps();}
     static uint64_t last_report;if(now-last_report>1000){report();last_report=now;}
 }
 // Values 1..5 are local UI actions. The network parser never evaluates strings
@@ -549,6 +550,7 @@ int dr_pointer(float*,float*);
 float dr_mouse_edge(float,float);
 }
 #include "update.h"
+static void update_tick(){update::tick();}
 #include "party_game.h"
 #include "light_sync.h"
 static bool light_receive(const drnet::Packet &p){return light::receive(p);}
@@ -605,6 +607,8 @@ static void test_pick(int choice){
 #include "progression.h"
 #include "mission_panel.h"
 #include "run_ui.h"
+static void ui_update_label(void *vm){FN(0x424b80,void,void*,const char*)(vm,update::menu_label());}
+static void ui_update_now(void *){update::menu_choose();}
 static void bind_online_vm(){
     bind_party();void *vm=(void*)0xa3fb20;
     FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-online-command-native",(void*)ui_command,0);
@@ -612,6 +616,9 @@ static void bind_online_vm(){
     FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-online-lobby-native",(void*)ui_lobby,0);
     FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-online-pack-native",(void*)ui_pack,0);
     FN(0x48fb60,void,const char*)("' dr-online-command-native to dr-online-command ' dr-online-status-native to dr-online-status ' dr-online-lobby-native to dr-online-lobby ' dr-online-pack-native to dr-online-pack");
+    FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-update-label-native",(void*)ui_update_label,0);
+    FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-update-now-native",(void*)ui_update_now,0);
+    FN(0x48fb60,void,const char*)("\"dr-update-now\" find if drop ' dr-update-label-native to dr-update-label ' dr-update-now-native to dr-update-now then");
 }
 static int __cdecl load_online_boot(const char *path){
     int result=FN(0x48fc20,int,const char*)(path);

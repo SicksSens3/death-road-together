@@ -54,7 +54,10 @@ static std::vector<char> http_get(const wchar_t *url){
     if(r)WinHttpCloseHandle(r);if(c)WinHttpCloseHandle(c);WinHttpCloseHandle(s);
     body.push_back(0);return body;
 }
-static DWORD WINAPI check(void *){
+static volatile LONG checking,checked;static bool asked; // (the EXTRA menu's UPDATE: a check on request)
+static DWORD WINAPI check_now(void *);
+static DWORD WINAPI check(void *arg){DWORD r=check_now(arg);InterlockedExchange(&checked,1);InterlockedExchange(&checking,0);return r;}
+static DWORD WINAPI check_now(void *){
     const char *api=getenv("DRTC_UPDATE_API");
     wchar_t url[512];
     if(api&&*api)MultiByteToWideChar(CP_UTF8,0,api,-1,url,512);
@@ -81,6 +84,7 @@ static void begin(){
     FILE *f=fopen(path,"rb");if(!f)return;
     char text[4096]{};fread(text,1,sizeof(text)-1,f);fclose(f);
     if(!json_string(text,"version",nullptr,installed,sizeof(installed)))return;
+    InterlockedExchange(&checking,1);
     if(HANDLE t=CreateThread(nullptr,0,check,nullptr,0,nullptr))CloseHandle(t);
 }
 static bool available(){AcquireSRWLockShared(&lock);bool r=ready&&!started_script;ReleaseSRWLockShared(&lock);return r;}
@@ -108,5 +112,30 @@ static void clicked(){
     set_status("The update installs when you quit. The game restarts by itself.");
     // the game's own quit: SDL_QUIT, which shows its QUIT? prompt
     if(auto push=resolve<int(__cdecl*)(void*)>(GetModuleHandleA("SDL2.dll"),"SDL_PushEvent")){uint8_t e[56]{};uint32_t type=0x100;memcpy(e,&type,4);push(e);}
+}
+// The EXTRA menu's UPDATE entry: its label, and what choosing it does.
+static const char *menu_label(){
+    static char text[64];
+    if(available()){AcquireSRWLockShared(&lock);const char *v=latest;while(*v&&(*v<'0'||*v>'9'))v++;
+        snprintf(text,sizeof(text),"UPDATE TO %.24s",*v?v:latest);ReleaseSRWLockShared(&lock);
+        for(char *c=text;*c;c++)if(*c>='a'&&*c<='z')*c-=32;return text;}
+    return "CHECK FOR UPDATES";
+}
+static void menu_choose(){
+    if(available()){clicked();return;}
+    if(!installed[0]){set_status("This install has no version information.");eval_local("dr-online-status topmsg");return;}
+    if(!InterlockedCompareExchange(&checking,1,0)){
+        InterlockedExchange(&checked,0);asked=true;
+        if(HANDLE t=CreateThread(nullptr,0,check,nullptr,0,nullptr))CloseHandle(t);else InterlockedExchange(&checking,0);
+    }
+    set_status("Checking GitHub for a new version...");eval_local("dr-online-status topmsg");
+}
+// Every tick: the answer to a check the player asked for.
+static void tick(){
+    if(!asked||!InterlockedCompareExchange(&checked,0,0))return;
+    asked=false;char text[160];
+    if(available())snprintf(text,sizeof(text),"New version %s found. Choose UPDATE in EXTRA (or on the title) to install it.",latest);
+    else snprintf(text,sizeof(text),"You have the newest version (%s).",installed);
+    set_status(text);eval_local("dr-online-status topmsg");
 }
 }

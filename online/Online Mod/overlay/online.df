@@ -11,6 +11,12 @@ defer dr-online-lobby
 defer dr-online-pack
 : dr-online-pack-unavailable "Mod pack ID: UNVERIFIED" ;
 ' dr-online-pack-unavailable to dr-online-pack
+defer dr-update-label
+: dr-update-label-unavailable "UPDATE" ;
+' dr-update-label-unavailable to dr-update-label
+defer dr-update-now
+: dr-update-now-unavailable "Updates need the online add-on." topmsg ;
+' dr-update-now-unavailable to dr-update-now
 defer dr-online-self-picker
 defer dr-open-friend-list
 defer dr-multiplayer-settings
@@ -41,6 +47,7 @@ defer dr-upgrade-warning
    else choice( "MAP / TILESET BUILDER" )choice: dr-extra-open-map then
   then
  then
+ choice( dr-update-label )choice: dr-update-now
  choice( "JOIN DISCORD" )choice: dr-extra-discord
  choice( "INFO / CREDITS" )choice: dr-extra-info
  choice( "BACK" )choice: dr-close back-esc ;
