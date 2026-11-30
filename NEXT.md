@@ -1,5 +1,45 @@
 # Where we left off
 
+## The merge with moki's DR2C Online (branch merge-moki, started 2026-11-30)
+
+The owner chose to merge, with moki's OK: his mod is the base, our best parts go into it. His tree is
+under `online/` (his LICENSE kept). Build: `online/tools/build_dll.sh` (Zig 0.14.1 in ~/tools, Steamworks
+headers rlabrecque/SteamworksSDK@df2baab in ~/tools/steamworks) -> `target/online/dr_online.dll`; it runs
+his protocol tests first.
+
+**Tested on the owner's PC (2026-11-30), in test copies only (moki_test/, fresh profiles):**
+- His launcher accepts the owner's game (same prog.exe as his: sha256 aba4ff1b...; one script, UVULA.df, is
+  newer in his build and doesn't block it). His DLL builds from source with our toolchain.
+- His smoke test: the online parts pass (native callbacks bound, pack ID); it stops at "Vehicle capacities"
+  (his vehicle-seats feature). His title test stops at a rare-portrait check (his rare feature). Not online.
+- Steam's modern networking on the owner's account: authentication and relay both current (100).
+- His title-screen lobby renders (LEADER 1 + BUDDY 2-4, INVITE FRIENDS, OPEN LOBBY).
+- The merged package (`target/online/DR2C-Online-merged-test.zip`, version 0.4.29+drt.1) installs through
+  his own launcher (manifest hash updated).
+
+**How his works:** host-only simulation; the guest's game has no map loader/AI/RNG and draws what the host
+sends for its seat (tile sprite rows around it + actor records), so rooms and cameras are per player.
+ISteamNetworkingSockets (relay, authenticated) with fixed, validated records; private lobby; invites grant
+access; Steam friends only. Loaded by his patched prog.exe + `r5-bridge.dll` (his feature pack's closed
+runtime, copied as dr_rare_unlocks.dll), which calls dr_online_start/tick/key/stop.
+
+**Merged so far:**
+1. The d20 tie-break: any tie for the most votes -> the host rolls a d20 per tied choice (ties at the top
+   reroll), sends VoteRoll (protocol 15, so everyone needs the merged build), everyone sees our dice
+   animation on the tied buttons (his sprite pipeline). Tests in tests/protocol_test.cpp.
+   `DRTC_TEST_DICE=1` opens his EXTRA menu after 8 s and loops a fake roll-off (for screenshots).
+
+**Next, in order:**
+2. Two-PC test of the merged build (the owner + Ryan or moki), both on 0.4.29+drt.1.
+3. Our GitHub auto-update and the UPDATE button, in his launcher and title menu.
+4. Guest sound (his README: guest audio missing, a repeating ring in Zombo Town): the host sends play-sound
+   records, the guest plays them and mutes its own.
+5. A local two-copy test bench for his Steam-sockets code (one Steam account can't be two lobby members:
+   needs a test steam_api shim or an IP test mode).
+6. Packaging: his GameCache copy + patched exe + closed bridge, or our SDL2.dll proxy calling his DLL on the
+   stock game (no closed parts). Decide with moki.
+Our own lockstep/host-authoritative code (src/) stays as reference.
+
 ## The direction now: host-authoritative, like moki's mod (the owner decided 2026-11-29)
 
 **One PC (the host) runs the real game. The guests' games become screens and controllers:**
