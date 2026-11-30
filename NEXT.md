@@ -68,7 +68,16 @@ loss pauses the game: side-by-side windows), DRTC_TEST_DICE.
    - Tested end to end with a local fake release (DRTC_UPDATE_API=http://127.0.0.1:8765/latest.json,
      DRTC_UPDATE_NO_RESTART=1, test command `!update`): 0.4.29+drt.1 -> drt.2 installed.
    - Lesson: PowerShell started with DETACHED_PROCESS never ran; CREATE_NO_WINDOW works.
-5. Guest sound. Findings so far: effects are synthesized "voices" (fields .voice.pitch/.duty/.vol/.flo/
+5. Guest sound: WORKS (2026-11-30, src/online/sound_sync.h, protocol 16 `Sound`). Voices: array 0x6a8180,
+   0xa8 each, count at 0x4d1050; +0 generator (0 = free), +0xc start frame, +0x14 priority, +0x18 = -1
+   releases; 0x4090b0(generator, priority) starts one (0x408e10 picks the slot). The host sends each new
+   voice (slot, generator, bytes 0x10..0xa8, after the script set them; max 60/s) and each release/end;
+   the guest starts it with 0x4090b0 (its own fresh playback state) and releases it with the host's.
+   Only the 26 synth generators (0x4aa000-0x4af000, from every 0x4090b0 call site) are accepted.
+   Sound counts in the guests' world budget (the ~29/s limiter for other messages disconnected them).
+   Bench: host sent 1160, guest played 1159, no disconnect. Not done: volume by the guest's own distance;
+   sampled sounds (generators 0x404310, 0x4047d0, 0x446150, 0x4bb300 are left out). Listen in a real test.
+   Old notes: effects are synthesized "voices" (fields .voice.pitch/.duty/.vol/.flo/
    .fhi/.q/.k/.ex; struct 3 in docs/re/struct_fields.txt), built by `sfx{ <preset> ... }` in the scripts
    (presets: crunch, zombie, bite, glass, thump, ...); only music uses SDL_mixer. Plan: find the native
    that starts a voice, capture each new voice's parameters on the host, send them, start the same voice

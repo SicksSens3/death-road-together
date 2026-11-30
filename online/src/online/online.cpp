@@ -115,6 +115,9 @@ static void extract_survivor(int);
 static unsigned living_seats();
 static void seat_tick();
 
+static bool sound_receive(const drnet::Packet &);
+static void sound_tick();
+static void sound_reset();
 static void vote_tick();
 static bool vote_receive(Peer &,const drnet::Packet &);
 static void vote_reset();
@@ -226,6 +229,7 @@ static void leave(){
     clear_preview();reset_run_navigation();removed_guests.clear();
     vote_reset();
     mission_reset();
+    sound_reset();
     for(auto &p:peers)close_connection(p,"Session closed");
     memset(guests,0,sizeof(guests));clear_party();owner_from_invite=0;want_open=open_lobby=invite_after_create=false;approved_host=accepted_lobby=0;
     if(listener){sockets->CloseListenSocket(listener);listener=0;}
@@ -342,7 +346,8 @@ static void poll_messages(Peer &peer,uint64_t now){
                    message->m_cbSize>=0&&drnet::decode(message->m_pData,size_t(message->m_cbSize),packet)&&session.accept(packet);
         if(valid){
             if(!hosting&&((packet.type>=Type::MissionFrame&&packet.type<=Type::MissionActors)||packet.type==Type::VoteText||
-                         packet.type==Type::CrewEntry||packet.type==Type::Resident||packet.type==Type::Appearance||packet.type==Type::MenuState)){
+                         packet.type==Type::CrewEntry||packet.type==Type::Resident||packet.type==Type::Appearance||packet.type==Type::MenuState||
+                         packet.type==Type::Sound)){
                 if(now-peer.world_window>=1000){peer.world_window=now;peer.world_packets=0;}
                 // Ten full 63-row scenes plus actor batches per second, with room for roster updates.
                 valid=++peer.world_packets<=1536;
@@ -379,6 +384,7 @@ static void poll_messages(Peer &peer,uint64_t now){
                 if(valid&&party_active)received_award(packet.body[0],packet.body[1]);}
             else if(packet.type==Type::LivingSeats)valid=mission_receive(peer,packet);
             else if(packet.type==Type::StatGain)valid=shared_progress(packet);
+            else if(packet.type==Type::Sound)valid=sound_receive(packet);
             else if(packet.type>=Type::VoteOpen)valid=vote_receive(peer,packet);
             else if(packet.type>=Type::MissionFrame)valid=mission_receive(peer,packet);
         }
@@ -512,7 +518,7 @@ extern "C" __declspec(dllexport) void __cdecl dr_online_tick(){
     }else command=0;
     test_eval();
     test_autoplay();
-    if(game_mode){update_online_ui();seat_tick();progression_tick();vote_tick();mission_tick();party_frame();text_size::menu_button_gaps();}
+    if(game_mode){update_online_ui();seat_tick();progression_tick();vote_tick();mission_tick();sound_tick();party_frame();text_size::menu_button_gaps();}
     static uint64_t last_report;if(now-last_report>1000){report();last_report=now;}
 }
 // Values 1..5 are local UI actions. The network parser never evaluates strings
@@ -542,6 +548,14 @@ float dr_mouse_edge(float,float);
 static void test_update(){update::clicked();}
 #include "mission_game.h"
 #include "vote_game.h"
+#include "sound_sync.h"
+static bool sound_receive(const drnet::Packet &p){return sound::receive(p);}
+static void sound_tick(){
+    sound::tick();
+    static uint64_t at;auto now=GetTickCount64();
+    if(party_active&&now-at>10000){at=now;char t[96];snprintf(t,sizeof(t),"sound: sent %u, received %u, played %u",sound::sent,sound::received,sound::played);log_line(t);}
+}
+static void sound_reset(){sound::reset();memset(sound::local,0,sizeof(sound::local));}
 // Tests: DRTC_TEST_AUTOPLAY=1 on the host votes for the first choice of every event after 3 s and
 // closes the road's pause, status and gear panels after 3 s (what Esc does), so a run moves on alone.
 static void test_autoplay(){
