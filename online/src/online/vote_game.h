@@ -84,7 +84,7 @@ static int choice_button(void *ptr,int event){
             float rise=std::clamp(height*.5f-border-gap-radius,0.f,size*.65f);
             paint_sprite(particles+148,i,start+(dest-start)*t,y-4*t*(1-t)*rise,size/23.f);
         }else{
-            paint::splat(particles+63,i,dest,y,pixel);
+            paint::tag(particles+63,i,dest,y,pixel,uint64_t(i+1)*1000003u+uint64_t(marks.id)*7919u+uint64_t(choice)*31u);
         }
     }
     memcpy((void*)0x4d10c0,saved,sizeof(saved));
@@ -406,7 +406,19 @@ static void vote_tick(){
     lock_controls();
     if(!mission::installed)return;
     sound_impacts();
-    if(!hosting){if(displayed&&modal())decorate_choices();return;}
+    if(!hosting){
+        if(displayed&&modal())decorate_choices();
+        // tests: DRTC_TEST_GUEST_VOTE=N votes for choice N (or the last) once per event, 1.5 s after it shows
+        static const char *test_vote=getenv("DRTC_TEST_GUEST_VOTE");static uint32_t voted;static uint64_t shown_at;
+        if(test_vote&&displayed&&prompt.id&&prompt.id!=voted&&prompt.count>1){
+            if(!shown_at)shown_at=GetTickCount64();
+            else if(GetTickCount64()-shown_at>1500){
+                voted=prompt.id;shown_at=0;Pick p{prompt.id,uint8_t(std::min<int>(atoi(test_vote),prompt.count-1))};
+                send_packet(peers[0],Type::VotePick,&p,sizeof(p));
+            }
+        }
+        return;
+    }
     if(!modal()){mission::dialogue_seat=-1;local_menu=administrative=false;close_host();return;}
     if((!in_shared_run&&!town_session)||!party_active||local_menu){close_host();return;}
     if(resolving){
