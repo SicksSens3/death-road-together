@@ -17,8 +17,8 @@ jobs:
           unzip -q zig.zip -d "$RUNNER_TEMP"
       - name: Steamworks headers
         run: |
-          git clone -q --filter=blob:none --no-checkout https://github.com/rlabrecque/SteamworksSDK "$RUNNER_TEMP/sdk"
-          cd "$RUNNER_TEMP/sdk" && git checkout -q df2baabf574a738ef1ea90a7e89339107fc0a279 -- public/steam
+          curl -sSL -o sdk.zip https://github.com/rlabrecque/SteamworksSDK/archive/df2baabf574a738ef1ea90a7e89339107fc0a279.zip
+          unzip -q sdk.zip -d "$RUNNER_TEMP" && mv "$RUNNER_TEMP/SteamworksSDK-df2baabf574a738ef1ea90a7e89339107fc0a279" "$RUNNER_TEMP/sdk"
       - name: Build the DLL (runs the protocol tests first)
         env:
           ZIG: ${{ runner.temp }}/zig-x86_64-windows-0.14.1/zig.exe
