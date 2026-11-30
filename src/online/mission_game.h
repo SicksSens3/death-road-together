@@ -893,6 +893,13 @@ static void mission_tick(){
             if(done_epoch!=epoch&&now-since>uint64_t(atoi(kill))){done_epoch=epoch;
                 if(auto ch=FN(0x45c500,uint8_t*,void*)(survivor[1]))*(int*)(ch+0x140)=0;log_line("test: the guest's survivor's health set to 0");}
         }
+        // tests (DRTC_TEST_KILL_HOST=ms): the same for the host's survivor
+        if(static const char *killh=getenv("DRTC_TEST_KILL_HOST");killh&&survivor[0]){
+            static uint32_t done_h;static uint64_t since_h;static uint32_t since_he;
+            if(since_he!=epoch){since_he=epoch;since_h=now;}
+            if(done_h!=epoch&&now-since_h>uint64_t(atoi(killh))){done_h=epoch;
+                if(auto ch=FN(0x45c500,uint8_t*,void*)(survivor[0]))*(int*)(ch+0x140)=0;log_line("test: the host's survivor's health set to 0");}
+        }
         // tests (DRTC_TEST_SAY=text): the host's survivor says it every 4 s (the game's own speech text)
         if(static const char *say=getenv("DRTC_TEST_SAY");say&&survivor[0]){
             static uint64_t said;if(now-said>4000){said=now;FN(0x44f9a0,void,void*,const char*,int)(survivor[0],say,240);} // (4 s on screen)

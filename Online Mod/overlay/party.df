@@ -166,9 +166,11 @@ last to dr-peer-cheat-page
 : dr-show-victory
  dr-panel "YOU MADE IT TO CANADA!" cyoa-title!
  choice( "QUIT TO MAIN MENU" )choice: dr-return-party ;
+: dr-leave-party 0 74 dr-party-action drop dr-close ;
 : dr-show-defeat
  dr-panel "YOU HAVE DIED" cyoa-title!
- choice( "QUIT TO MAIN MENU" )choice: dr-return-party ;
+ "Everyone is down. The host can restart the run or end it." text!
+ choice( "LEAVE THE PARTY" )choice: dr-leave-party ;
 
 : dr-online-riders
  "dr-feature-vehicle-seats" find if execute else 0 then 0= if 0 0 0 0 exit then

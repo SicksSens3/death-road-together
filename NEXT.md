@@ -98,6 +98,14 @@ The world draw runs as the mission screen (particle layer -1 goes at the camera 
 in a car location on the bench (two runs were indoor); the owner tests it as the guest.
 The arrival fade on the host (black) isn't the guest's: a screen transition (0xa11050/0xa11054,
 drawn by 0x44c790 in the main loop), not mirrored yet.
+Everyone dead: the host's game-over (0x4d13f0) has RESTART RUN above QUIT TO MAIN MENU (an action button
+placed from the QUIT button's geometry: +16/+20 place, +0x20/+0x24 size). RESTART RUN: back to the lobby
+(quit-to-title), 1.5 s later enter_run, 0.8 s later "cyoa{ start-the-actual-game-here }" (same save slot,
+past New Game / slot). Guests' game-over panel: "Everyone is down. The host can restart the run or end it."
+and LEAVE THE PARTY (op 74: only them; they no longer send the whole party back). Tested twice in a row on
+the bench (DRTC_TEST_KILL_GUEST / DRTC_TEST_KILL_HOST / DRTC_TEST_RESTART): the new run starts for both and
+the guest gets the new world. One dead player spectates (tested before). Bench note: two_copies copies only
+the DLL; after changing overlay scripts, sync the test "Online Mod" from target/online/stage (package.py).
 Small gaps left: the red EXIT arrow (not in 0x44bc20; not 0x475770 = UI dialogs; maybe 0x44bbe0's
 struct at 0x7cc320: no, a UI control; not the layer -3 pass 0x44c790 either: a screen transition); a faint figure outside the room drawn on the host only.
 Missing on the guest (the HUD layer, 0x44c020 after the world draw): the red EXIT arrow pointing the way

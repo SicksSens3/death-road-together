@@ -77,6 +77,8 @@ static bool preview_busy();
 static int selected_seat;
 static unsigned run_ending,shown_ending;
 static bool return_requested,quit_requested;
+static bool restart_requested; // host: everyone died, RESTART RUN: back to the lobby, then a new run at once
+static uint64_t restart_at;
 static bool receive_activity(unsigned);
 static bool receive_return(unsigned);
 // Published only while the native campaign is driving or its road menu is open.

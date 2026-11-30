@@ -148,9 +148,24 @@ static void update_online_ui(){
         else if(!hosting)eval_local("dr-show-defeat");
     }
     if(hosting&&run_ending==4&&state()==0x4d13f0){
+        // everyone is down: the host can end the run (QUIT TO MAIN MENU: the lobby) or RESTART RUN (the
+        // same party, a new run straight away)
+        uint8_t *quit=nullptr;
         for(int i=0;i<*(int*)0x6ca2e0;i++){
             auto b=btn(i);
-            if(*(int*)(b+0xe0)==0x4d147c)*(const char**)(b+0xc8)="QUIT TO MAIN MENU";
+            if(*(int*)(b+0xe0)==0x4d147c){*(const char**)(b+0xc8)="QUIT TO MAIN MENU";quit=b;}
+        }
+        auto restart=title_control((void*)restart_run);
+        if(!restart&&quit)restart=action_button("RESTART RUN",restart_run);
+        if(restart&&quit){
+            const float sw=FN(0x404e00,float,void)(),sh=FN(0x404e20,float,void)();
+            float qx=*(float*)(quit+16),qy=*(float*)(quit+20),qw=*(float*)(quit+0x20),qh=*(float*)(quit+0x24);
+            if(sw>0&&sh>0&&qw>0&&qh>0)position(restart,qx/sw,(qy-qh*1.25f)/sh,qw/sw,qh/sh);
+        }
+        // tests (DRTC_TEST_RESTART=1): the host presses RESTART RUN after 3 s
+        if(static const bool tr=getenv("DRTC_TEST_RESTART")!=nullptr;tr&&restart){
+            static uint64_t seen;auto now=GetTickCount64();if(!seen)seen=now;
+            if(now-seen>3000){seen=0;restart_run();}
         }
     }
     if(hosting&&return_requested){

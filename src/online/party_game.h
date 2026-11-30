@@ -226,6 +226,11 @@ static void enter_run(){
     clean_title_history();
     FN(0x471fe0,void,void)();
 }
+static uint64_t restart_start_at;
+static void restart_run(){
+    if(!hosting||!lobby_id||!party_active)return;
+    restart_requested=true;restart_at=0;return_requested=true;log_line("RESTART RUN: back to the lobby, then a new run.");
+}
 static int progress_baseline[128];
 static void received_award(unsigned key,unsigned amount){
     if(!game_mode)return;
@@ -295,6 +300,7 @@ static void party_number(void *vm){
         FN(0x424b00,void,void*,int)(vm,enabled);return;
     }
     if(op==51){FN(0x424b00,void,void*,int)(vm,arg>=0&&arg<16?guest_rule(9+arg):0);return;}
+    if(op==74){if(lobby_id&&!pending_call&&!hosting)leave();FN(0x424b00,void,void*,int)(vm,0);return;} // a guest leaves the party
     if(op>=70&&op<=73){ // inviting: Steam's overlay, copy / refresh the friend code, join with a code
         int r=op==70?invite_code::overlay():op==71?invite_code::copy(false):op==72?invite_code::copy(true):invite_code::join();
         FN(0x424b00,void,void*,int)(vm,r);return;
@@ -650,6 +656,11 @@ static void party_frame(){
         return;
     }
     if(edit_pending>=0&&state()==0x4d1270)load_lobby_draft();
+    // RESTART RUN, second step: past the game's start screen (New Game > slot > start), in the same save slot
+    if(restart_start_at&&GetTickCount64()>=restart_start_at){
+        restart_start_at=0;
+        if(hosting&&lobby_id&&!at_title())eval_local("cyoa{ start-the-actual-game-here }");
+    }
     if(!at_title()){
         if(party_active)left_title=true;
         if(hosting&&party_active&&GetTickCount64()-sample_time>1000){sample_time=GetTickCount64();eval_local("dr-sample-unlocks");}
@@ -662,6 +673,14 @@ static void party_frame(){
     if(!party_active)memset(progress_baseline,-1,sizeof(progress_baseline));
     static bool library_loaded;if(!library_loaded){library_loaded=true;eval_local("gstats{ load } filesave{ load-custchars }");}
     title_layout();
+    if(restart_requested){
+        if(!hosting||!lobby_id){restart_requested=false;restart_at=0;}
+        else if(!party_active){
+            auto now=GetTickCount64();
+            if(!restart_at)restart_at=now+1500;
+            else if(now>=restart_at){restart_at=0;restart_requested=false;log_line("Restarting the run.");enter_run();restart_start_at=now+800;}
+        }
+    }
     if(picker_pending>=0){
         int seat=picker_pending;picker_pending=-1;
         if(editable(seat)){
