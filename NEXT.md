@@ -8,7 +8,7 @@ Next releases: bump the version in `tools/package.py <version>`, `gh release cre
 three files (asset names without spaces). Owner's PC is on 1.0.0.
 
 Guest view, round 2 (after 1.0.0, on main, not released yet):
-- particles (blood etc.) stream to guests (protocol 19, particle_sync.h) - in 1.0.0? NO: added after.
+- (particles / blood on guests, protocol 19, are already in 1.0.0)
 - white blob = an NPC inside the car: things inside vehicles / invisible / unseen aren't streamed any more
   (players' survivors always are); NPC looks are resent every 3 s; a look not yet known isn't drawn.
 - Still open on the guest's view: a lamp's light glow drawn as a solid grey circle; the EXIT sign; some
