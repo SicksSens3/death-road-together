@@ -31,12 +31,14 @@ defer dr-library
 last to dr-library
 : dr-custom-library 0 to dr-library-mode 0 to dr-library-page dr-library ;
 : dr-rare-library 1 to dr-library-mode 0 to dr-library-page dr-library ;
+: dr-remove-bot 0 7 dr-party-action 57 dr-party-action drop dr-close ;
 : dr-picker-screen
  dr-panel "CHOOSE SURVIVOR" cyoa-title!
  0 7 dr-party-action dup 0 dr-party-label text! 1 dr-party-label +crtext
  choice( "LOAD CUSTOM CHARACTER" )choice: dr-custom-library
  choice( "ROLL RANDOM" )choice: dr-pick-random
  choice( "UNLOCKED RARES" )choice: dr-rare-library
+ 0 7 dr-party-action 53 dr-party-action if choice( "REMOVE BOT" )choice: dr-remove-bot then
  0 7 dr-party-action 46 dr-party-action if
   choice( "EDIT IN CHARACTER MAKER" )choice: dr-edit-pick
   choice( "SAVE A LOCAL COPY" )choice: dr-save-pick

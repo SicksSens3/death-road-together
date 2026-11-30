@@ -36,7 +36,9 @@ static void toggle_bot(int i){
     if(is_bot(i))seats[i]={};else{seats[i]={};seats[i].character=roll();}
     if(hosting)push_roster();
 }
-static bool editable(int i){return occupied(i)&&!party_active&&(hosting||i==local_slot());}
+static bool is_bot(int i);
+// a seat its player can change; a bot's, the host's (or a solo player's)
+static bool editable(int i){return !party_active&&((occupied(i)&&(hosting||i==local_slot()))||(is_bot(i)&&(!lobby_id||hosting)));}
 static bool engine_valid(const Character &c){
     if(!content_catalog.appearance(c))return false;
     if(game_mode&&c.name[0]){
@@ -346,12 +348,13 @@ static void party_number(void *vm){
         FN(0x424b00,void,void*,int)(vm,r);return;
     }
     // bots and game modes (before the >=35 range below, which is the progression's)
-    if(op>=53&&op<=56){
+    if(op>=53&&op<=57){
         int r=0;
         if(op==53)r=is_bot(arg);
         if(op==54)r=pick_game_mode(arg);
         if(op==55)r=game_mode_count();
-        if(op==56){eval_local("dr-close");enter_run_native();} // MORE OPTIONS: the game's own start menu (continue, slots)
+        if(op==56){eval_local("dr-close");enter_run_native();} // the game's own start menu (continue, slots)
+        if(op==57&&is_bot(arg)&&(!lobby_id||hosting)&&!party_active){seats[arg]={};if(hosting)push_roster();} // REMOVE BOT
         FN(0x424b00,void,void*,int)(vm,r);return;
     }
     if(op>=35){FN(0x424b00,void,void*,int)(vm,progress_action(op,arg));return;}
@@ -416,7 +419,7 @@ static void party_number(void *vm){
 static const char *persona(uint64_t id){return available&&id?(id==self_id?p_SteamAPI_ISteamFriends_GetPersonaName(friends_api):p_SteamAPI_ISteamFriends_GetFriendPersonaName(friends_api,id)):"You";}
 static void party_label(void *vm){
     int op=FN(0x425560,int,void*)(vm),i=FN(0x425560,int,void*)(vm);const char *s="";
-    if(op==0&&i>=0&&i<4)s=occupied(i)?persona(seats[i].id):"Empty seat";
+    if(op==0&&i>=0&&i<4)s=occupied(i)?persona(seats[i].id):is_bot(i)?"Bot":"Empty seat";
     if(op==1&&i>=0&&i<4)s=seats[i].character.name[0]?seats[i].character.name:"?";
     if(op==2&&i>=0&&i<96&&engine_valid(describe(custom(i+2))))s=(char*)custom(i+2)+28;
     Character entry{};if(op==3&&i>=0&&i<library_size()){entry=library_character(i);if(engine_valid(entry))s=entry.name;}
@@ -544,6 +547,7 @@ static int card(void *button,int event){
     }
     return FN(0x47acf0,int,void*,int)(b,event);
 }
+static void test_seat_click(int i){if(i<0||i>3)return;if(editable(i))picker_pending=i;else toggle_bot(i);}
 static void leave_lobby(){if(lobby_id&&!pending_call)leave();}
 static void open_extra(){eval_local("dr-extra");}
 static void invite(){if(guest_on_road&&!hosting){road_pause_key();return;}command=3;}
