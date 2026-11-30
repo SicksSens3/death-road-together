@@ -61,6 +61,7 @@ static uint32_t *map_header(int k){return (uint32_t*)(Maps+k*MapBytes);}
 static bool dims(const uint32_t *h,int &w,int &hh){w=int(h[2]);hh=int(h[3]);if(!h[1]||w<=0||hh<=0||w>MaxSide||hh>MaxSide||w*hh>65535){w=hh=0;return false;}return true;}
 
 // ---- host ----
+static std::map<uint64_t,std::pair<uint32_t,uint32_t>> particle_kinds; // (update<<32|draw) -> (count, words)
 static uint64_t tag_bytes[16];static uint32_t thing_word_changes[ThingWords],tile_word_changes[TileWords]; // (the bandwidth log)
 struct Writer {
     Packet p{};uint32_t epoch=0;size_t bytes=0;bool ok=true;
@@ -86,7 +87,13 @@ struct Host {
     uint32_t epoch=0;size_t cursor=0;uint64_t sent_at=0;bool started=false;unsigned guests=0;
     uint64_t bytes=0,since=0;uint32_t cycles=0;
     uint32_t text[TextBytes/4];                       // the text ring as the guests have it
-    uint64_t born[PartCount];                         // each ring slot's (index, frame made): a new particle changes it
+    uint64_t born[PartCount];
+    // labels that follow a thing (update 0x446e50): the game makes a new one every frame for a standing
+    // label ("2 / 2 INSIDE CAR"); only changes (or every 8 frames) go, and a label replaced by the next
+    // one needs no kill (the guest's new one replaces it the same way)
+    uint32_t frame_no=0;
+    struct LabelSent{uint64_t key=0;uint32_t frame=0;} label_sent[600];
+    uint16_t label_target[PartCount]{};bool label_sent_slot[PartCount]{};                         // each ring slot's (index, frame made): a new particle changes it
     std::vector<std::vector<uint32_t>> new_particles; // seen since the last send: slot, then its words
     std::vector<uint16_t> dead_particles;              // gone since the last send (killed early, e.g. a redrawn label)
 };
@@ -98,13 +105,26 @@ static void host_restart(){
     host.cursor=0;host.started=false;host.new_particles.clear();host.dead_particles.clear();memset(host.text,0,sizeof(host.text));
 }
 // host, every frame: the particles made since the last frame
+static uint64_t label_key(const uint32_t *p){
+    uint64_t h=1469598103934665603ull;auto mix=[&](uint32_t v){h=(h^v)*1099511628211ull;};
+    mix(p[0xd8/4]);for(int w=0x84/4;w<=0x90/4;w++)mix(p[w]);mix(p[0x68/4]);
+    uint32_t t=p[0xdc/4];
+    if(t>=TextRing&&t<TextRing+TextBytes)for(auto c=(const uint8_t*)uintptr_t(t);*c&&c<(const uint8_t*)(TextRing+TextBytes);c++)mix(*c);
+    return h;
+}
 static void host_particles(){
     if(!hosting||!host.epoch)return;
+    ++host.frame_no;
+    uint16_t died_label_slot[64];int died_labels=0;bool relabelled[600]{};
     for(int i=0;i<PartCount;i++){
         auto p=(const uint32_t*)(Ring+i*PartBytes);
         if(!p[0xd4/4]){
             if(host.born[i]){
                 host.born[i]=0;
+                if(host.label_target[i]){ // a label: decided below (replaced this frame, or really gone)
+                    if(died_labels<64)died_label_slot[died_labels++]=uint16_t(i);
+                    continue;
+                }
                 // born and gone before it was sent (a label redrawn every frame, a flash): it goes, but lives on
                 // the guest only until about the next send (3 frames), so redrawn copies don't pile up
                 bool unsent=false;
@@ -115,7 +135,13 @@ static void host_particles(){
         }
         uint64_t key=uint64_t(p[1])<<32|p[0];
         if(key==host.born[i])continue;
-        host.born[i]=key;
+        host.born[i]=key;host.label_target[i]=0;host.label_sent_slot[i]=false;
+        if(p[0xd4/4]==0x446e50&&p[0x10/4]&&p[0x10/4]<600){
+            unsigned tg=p[0x10/4];host.label_target[i]=uint16_t(tg);relabelled[tg]=true;
+            uint64_t lk=label_key(p);auto &ls=host.label_sent[tg];
+            if(ls.key==lk&&host.frame_no-ls.frame<8)continue; // (the same label again: the guest's copy stands)
+            ls={lk,host.frame_no};host.label_sent_slot[i]=true;
+        }
         if(host.new_particles.size()>=512)continue; // (a flood: drop the rest)
         std::vector<uint32_t> rec(1+PartWords);rec[0]=uint32_t(i);memcpy(&rec[1],p,PartBytes);
         if(static const bool sl=getenv("DRTC_TEST_STRING_LOG")!=nullptr;sl){ // tests: particles that point at text
@@ -128,6 +154,15 @@ static void host_particles(){
                 char t[200];int n=snprintf(t,sizeof(t),"text out @%x:",p[0xdc/4]);
                 for(auto c=(const uint8_t*)uintptr_t(p[0xdc/4]);*c&&n<190;c++)n+=snprintf(t+n,sizeof(t)-n," %02x",*c);log_line(t);}}
         host.new_particles.push_back(std::move(rec));
+    }
+    for(int k=0;k<died_labels;k++){
+        uint16_t i=died_label_slot[k];unsigned tg=host.label_target[i];bool sent=host.label_sent_slot[i];
+        host.label_target[i]=0;host.label_sent_slot[i]=false;
+        if(relabelled[tg])continue; // (replaced by this frame's label)
+        host.label_sent[tg]={};
+        bool unsent=false;
+        for(auto it=host.new_particles.begin();it!=host.new_particles.end();++it)if((*it)[0]==i){host.new_particles.erase(it);unsent=true;break;}
+        if(sent&&!unsent&&host.dead_particles.size()<2048)host.dead_particles.push_back(i);
     }
 }
 // unit order: things, characters, then each map (its header and its tiles as one unit per 64 tiles)
@@ -167,6 +202,7 @@ static void host_tick(uint32_t mission_epoch,bool running){
         uint8_t pi[PartWords];uint32_t pv[PartWords];size_t n=0;
         for(size_t w=0;w<PartWords;w++)if(rec[1+w]){pi[n]=uint8_t(w);pv[n]=rec[1+w];++n;}
         if(!n)continue;
+        {auto &k=particle_kinds[uint64_t(rec[1+0xd4/4])<<32|rec[1+0xd8/4]];++k.first;k.second+=uint32_t(n);}
         uint8_t head[5]={TagParticle,uint8_t(rec[0]),uint8_t(rec[0]>>8),0,0};
         // one record each (the guest needs the whole particle at once)
         if(out.p.used+5+n*5>DataBytes)out.flush();
@@ -238,6 +274,9 @@ static void host_tick(uint32_t mission_epoch,bool running){
             for(int k=0;k<10;k++){size_t best=0;for(size_t w=1;w<ThingWords;w++)if(thing_word_changes[w]>thing_word_changes[best])best=w;
                 if(!thing_word_changes[best])break;n+=snprintf(t+n,sizeof(t)-n," +0x%zx:%u",best*4,thing_word_changes[best]/5);thing_word_changes[best]=0;}
             log_line(t);
+            n=snprintf(t,sizeof(t),"particle kinds/s:");
+            for(auto &[key,v]:particle_kinds)if(v.first>=25&&n<380)n+=snprintf(t+n,sizeof(t)-n," %llx/%llx:%u(%uw)",key>>32,key&0xffffffff,v.first/5,v.second/v.first);
+            particle_kinds.clear();log_line(t);
             n=snprintf(t,sizeof(t),"busiest tile words:");
             for(int k=0;k<8;k++){size_t best=0;for(size_t w=1;w<TileWords;w++)if(tile_word_changes[w]>tile_word_changes[best])best=w;
                 if(!tile_word_changes[best])break;n+=snprintf(t+n,sizeof(t)-n," +0x%zx:%u",best*4,tile_word_changes[best]/5);tile_word_changes[best]=0;}
@@ -340,7 +379,11 @@ static bool receive(const drnet::Packet &pk){
             memcpy((void*)(Ring+slot*PartBytes),rec,PartBytes);
             // a label that follows a thing (0x446e50): it's that thing's current one now (the thing's own
             // +0x88 is the host's, which would make the older labels on our side kill the newer)
-            if(rec[0xd4/4]==0x446e50&&rec[0x10/4]&&rec[0x10/4]<600)guest.label[rec[0x10/4]]=uint32_t(Ring+slot*PartBytes);
+            if(rec[0xd4/4]==0x446e50&&rec[0x10/4]&&rec[0x10/4]<600){
+                uint32_t &cur=guest.label[rec[0x10/4]],now_=uint32_t(Ring+slot*PartBytes);
+                if(cur&&cur!=now_&&*(uint32_t*)(cur+0xd4))FN(0x41f0e0,void,void*)((void*)uintptr_t(cur)); // (as the game does)
+                cur=now_;
+            }
             if(static const bool tl=getenv("DRTC_TEST_TEXT_LOG")!=nullptr;tl&&rec[0xd8/4]==0x44a520){
                 static uint64_t at;if(GetTickCount64()-at>3000){at=GetTickCount64();
                     char t[200];int n=snprintf(t,sizeof(t),"text in @%x:",rec[0xdc/4]);

@@ -65,8 +65,11 @@ cursor and a selection frame: not used.) "2 / 2 INSIDE CAR" on the guest: clean 
 DRTC_TEST_GUEST_WALK=ms walks the guest in a square: its own camera follows it, the exit vote works.
 Responsiveness: the guest's controls go every frame (was every 55 ms; the host gives MissionInput its own
 allowance, 90/s, apart from the 29/s rate), the world 30 times a second (was 20). Bandwidth then: indoors
-~30-45 KB/s; a rainy outdoor stop ~88 KB/s (things 36, rain particles 30, text 4). Next to cut: rain
-(2000 particles/s, each sent once), thing words +0x74/+0x40 (change every frame; counters?).
+~30-45 KB/s; a rainy outdoor stop ~88 KB/s (things 36, rain particles 30, text 4). It wasn't rain: the
+cost was floating text, ~210/s (labels the game makes every frame, 120/s, and other text, 90/s). A label
+(update 0x446e50) now goes only when its text/colour changes or every 8 frames; one replaced by the
+next the same frame needs no kill; on the guest a new label for a thing ends its old one (as the game
+does). Next to cut: thing words +0x74/+0x40 (change every frame; counters?).
 Small gaps left: the red EXIT arrow (not in 0x44bc20; not 0x475770 = UI dialogs; maybe 0x44bbe0's
 struct at 0x7cc320: no, a UI control; not the layer -3 pass 0x44c790 either: a screen transition); a faint figure outside the room drawn on the host only.
 Missing on the guest (the HUD layer, 0x44c020 after the world draw): the red EXIT arrow pointing the way

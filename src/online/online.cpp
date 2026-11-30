@@ -1,6 +1,7 @@
 /* Steam lobby and host-authoritative co-op for the isolated online runtime. */
 #define WIN32_LEAN_AND_MEAN
 #include <set>
+#include <map>
 #include <windows.h>
 #include <GL/gl.h>
 #include <bcrypt.h>
