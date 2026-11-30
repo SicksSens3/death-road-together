@@ -610,9 +610,24 @@ static const char *ready_label(){return ready::label();}
 static bool ready_receive(Peer &p,const drnet::Packet &k){return ready::receive(p,k);}
 static void ready_tick(){ready::tick();}
 static void ready_reset(){ready::reset();}
+// The mod's version and protocol, tiny in the title screen's top-left corner ("v1.2.0  p22"), so everyone
+// can see they're on the same build (the version is the installed package's, overlay-manifest.json).
+// Drawn from the first lobby card's draw: the title paints over anything drawn earlier.
+static void version_label(){
+    char text[64];snprintf(text,sizeof(text),"v%s  p%s",update::installed[0]?update::installed:"?",drnet::VersionText);
+    const float native=*(float*)0x4d14ac,scale=native*.6f;
+    uint8_t keep[96];memcpy(keep,(void*)0x4d10c0,sizeof(keep));
+    mission::set_position(0,0,scale);
+    float width=FN(0x4039f0,float,void*,const char*)((void*)0xa3fb04,text); // (drawn centred; this is its width)
+    mission::set_position(width*.5f+3.f*native,5.f*native,scale);
+    FN(0x409d20,void,float,float,float,float)(.8f,.8f,.8f,.7f);
+    FN(0x474b80,void,const char*,int)(text,0);
+    memcpy((void*)0x4d10c0,keep,sizeof(keep));
+}
 // a seat's vote tag on its lobby card: right end, vertically centred, the same shape every time
 static void lobby_tag(uint8_t *card,int seat){
     if(seat<0||seat>3)return;
+    if(seat==0&&at_title())version_label();
     eventvote::load_paint();if(!eventvote::particles)return;
     float x=*(float*)(card+0x10),y=*(float*)(card+0x14),w=*(float*)(card+0x20),h=*(float*)(card+0x24);
     float pixel=std::max(1.f,std::floor(h/26.f));

@@ -32,6 +32,13 @@ work stands: read the top of it, and add to it when you learn something.
 
 ## Rules that break things if forgotten
 
+- **Every release gets a new version number**, always, even for a one-line fix: `tools/package.py <x.y.z>`
+  sets it, and the title screen shows it tiny in the top-left corner with the protocol number
+  ("v1.2.0  p22"). Before playing or testing together, check everyone's corner shows the same thing.
+  Use `x.y.z` for releases (bump `z` for fixes, `y` for features, `x` for big changes) and
+  `x.y.z-something` (e.g. `1.3.0-moki1`) for builds you hand to the other developer to test, so a test
+  build is never mistaken for a release.
+
 - **Protocol version.** If you change anything that goes over the network (a packet type, a record's size
   or meaning, `world_mirror.h` records, validation in `protocol.h` / `mission_wire.h`), bump `Version` and
   `VersionText` in `src/online/protocol.h` and say so in the pull request title ("protocol 22"). Two
@@ -69,7 +76,8 @@ Before release, also do a real two-PC test over Steam.
 
 ## Releasing
 
-1. On an up-to-date `main` that both have tested: `python tools/package.py <x.y.z>`.
+1. On an up-to-date `main` that both have tested: `python tools/package.py <x.y.z>` with a **new** version
+   number (never reuse one; the in-game updater compares them, and the title screen shows it).
 2. Install the zip into a test game copy: `install.ps1 -Zip target/online/Online-Mod.zip -GameDir <copy> -NoPause`.
 3. `gh release create v<x.y.z> target/online/Online-Mod.zip install.ps1 Install-Death-Road-Together.cmd`
    with notes written for players (what changed for them; "everyone needs x.y.z" if the protocol changed).
