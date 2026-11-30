@@ -499,9 +499,15 @@ static void render(){
     const int y0=std::clamp(int(std::floor(-oy/span))-s.header.top-2,0,Rows);
     const int y1=std::clamp(int(std::ceil((h-oy)/span))-s.header.top+2,0,Rows);
     unsigned tiles=0,zombies=0;
+    static const unsigned skip_layers=getenv("DRTC_TEST_SKIP_LAYERS")?unsigned(atoi(getenv("DRTC_TEST_SKIP_LAYERS"))):0u; // tests
     for(int layer=0;layer<5;layer++){
-        for(int y=y0;y<y1;y++)for(int x=x0;x<x1;x++)if(auto id=s.tiles[y].sprite[x][layer]){
-            set_position(ox+((x+s.header.left)*16+8)*scale,oy+((y+s.header.top)*16+8)*scale,scale);
+        for(int y=y0;y<y1;y++)for(int x=x0;x<x1;x++)if(auto id=s.tiles[y].sprite[x][layer])if(!(skip_layers>>layer&1)){
+            // Whole-pixel tile edges: at a fractional scale, independently rounded tiles leave hairline
+            // gaps between rows. Each tile fills exactly from its edge to its neighbour's.
+            float l=std::round(ox+(x+s.header.left)*16*scale),r=std::round(ox+(x+s.header.left+1)*16*scale);
+            float t=std::round(oy+(y+s.header.top)*16*scale),b=std::round(oy+(y+s.header.top+1)*16*scale);
+            set_position((l+r)*.5f,(t+b)*.5f,scale);
+            FN(0x409d00,void,double)((r-l)/16.);FN(0x409d10,void,double)((b-t)/16.);
             draw_sprite(id,0);++tiles;
         }
         if(layer!=3)continue;

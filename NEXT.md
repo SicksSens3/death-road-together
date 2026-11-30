@@ -47,7 +47,13 @@ loss pauses the game: side-by-side windows), DRTC_TEST_DICE.
   thin horizontal lines between streamed tile rows; a white dot (a missing sprite?). Actors track.
 
 **Next, in order:**
-2. Guest view parity: lighting, decals, labels, row seams (the bench shows them side by side).
+2. Guest view parity: lighting, decals, labels (the bench shows them side by side).
+   - FIXED: hairline gaps between streamed tile rows (fractional scale: each tile now spans exactly from
+     its whole-pixel edge to the next, mission_game.h render()).
+   - Open: faint grey lines along some building/sidewalk tile edges on the guest only (outdoor maps).
+     `DRTC_TEST_SKIP_LAYERS=<bitmask>` skips streamed tile layers on a guest (layer 4 = top overlay,
+     e.g. fences); `-Env "2:NAME=value;3:..."` sets variables per copy. Locations are random per run.
+   - A 4-player session (-Players 4) on one PC works: all three guests join and enter the location.
 3. Two-PC test of the merged build (the owner + Ryan or moki), both on 0.4.29+drt.1.
 4. Our GitHub auto-update and the UPDATE button, in his launcher and title menu.
 5. Guest sound (his README: guest audio missing, a repeating ring in Zombo Town): the host sends play-sound
