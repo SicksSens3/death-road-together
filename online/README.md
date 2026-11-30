@@ -38,12 +38,13 @@ Built on DR2C Online with moki's OK. Everything below is in `src/online`, `Onlin
   sent with its parameters and started with the game's own allocator; releases follow the host's.
 - **UPDATE button.** The title screen offers UPDATE when GitHub has a newer release; it downloads
   `Online-Mod.zip`, checks GitHub's SHA-256, installs it, reruns setup and restarts the game.
-- **Sharper guest view.** Streamed tiles no longer leave hairline gaps between rows at fractional scales.
+- **Guest view.** The host's lighting (night tint, light falloff around your survivor) on the guest's own
+  view, and no hairline gaps between streamed tile rows at fractional scales.
 - **Test bench.** `tests/fake_steam` + `tests/two_copies.ps1` run two to four copies on one PC, each a
   different fake Steam user (lobby, invites and connections are faked locally; nothing else changes),
   with an autopilot that plays a run from the title into a location.
 
-Protocol version 16: everyone in a lobby needs the same build.
+Protocol version 17: everyone in a lobby needs the same build.
 
 ## Build
 

@@ -499,6 +499,11 @@ static void render(){
     const int y0=std::clamp(int(std::floor(-oy/span))-s.header.top-2,0,Rows);
     const int y1=std::clamp(int(std::ceil((h-oy)/span))-s.header.top+2,0,Rows);
     unsigned tiles=0,zombies=0;
+    // the host's lighting, centred on our own survivor (light_sync.h)
+    const bool lit=light::apply(hero->x*.25f,hero->y*.25f);
+    static uint64_t light_log;if(getenv("DRTC_TEST_LIGHT_LOG")&&GetTickCount64()-light_log>5000){light_log=GetTickCount64();
+        set_position(0,0,1);light::tile(hero->x*.25f+64,hero->y*.25f);float*c=(float*)0x4d1110;int mode=*(int*)0x9d62cc;
+        char t[160];snprintf(t,sizeof(t),"light: have %d mode %d lit %d gloom %.2f size %d colour %.2f %.2f %.2f",light::have,mode,lit,*(float*)0x9d62c0,*(int*)0x9d62c8,c[0],c[1],c[2]);log_line(t);}
     static const unsigned skip_layers=getenv("DRTC_TEST_SKIP_LAYERS")?unsigned(atoi(getenv("DRTC_TEST_SKIP_LAYERS"))):0u; // tests
     for(int layer=0;layer<5;layer++){
         for(int y=y0;y<y1;y++)for(int x=x0;x<x1;x++)if(auto id=s.tiles[y].sprite[x][layer])if(!(skip_layers>>layer&1)){
@@ -508,13 +513,14 @@ static void render(){
             float t=std::round(oy+(y+s.header.top)*16*scale),b=std::round(oy+(y+s.header.top+1)*16*scale);
             set_position((l+r)*.5f,(t+b)*.5f,scale);
             FN(0x409d00,void,double)((r-l)/16.);FN(0x409d10,void,double)((b-t)/16.);
+            if(lit)light::tile(float((x+s.header.left)*16+8),float((y+s.header.top)*16+8));
             draw_sprite(id,0);++tiles;
         }
         if(layer!=3)continue;
         for(int i=0;i<s.header.count;i++){
             const auto &a=s.actors[i];if(a.room!=hero->room)continue;
             set_position(ox+a.x*.25f*scale,oy+(a.y-a.z)*.25f*scale,scale);
-            if(a.kind==3){draw_sprite(a.visual,a.facing);continue;}
+            if(a.kind==3){if(lit)light::tile(a.x*.25f,a.y*.25f);draw_sprite(a.visual,a.facing);continue;}
             // Construct only local renderer inputs. Never deserialize native structures.
             alignas(4) uint8_t model[0x304]{};
             field(model,0)=601;model[8]=a.facing;model[0x152]=a.step;

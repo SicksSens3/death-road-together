@@ -57,6 +57,13 @@ loss pauses the game: side-by-side windows), DRTC_TEST_DICE.
 
 **Next, in order:**
 2. Guest view parity: lighting, decals, labels (the bench shows them side by side).
+   - LIGHTING: WORKS (2026-11-30, src/online/light_sync.h, protocol 17 `Light`): the host sends the block
+     0x9d62b0..0x9d6360 when it changes (<= 4/s); the guest copies it, puts the light centre (0xa10340/44)
+     on its own survivor and lights each streamed tile and prop with the game's 0x44acb0(x, y) (light at a
+     point times the draw colour) and 0x449c70 (time-of-day tint). Bench: the guest's room now has the
+     host's tone and falloff. Per tile, so the gradient is blockier than the host's (per-vertex later).
+     light_mode (0x9d62cc) only marks the special dark events; normal lighting runs at mode 0.
+     Debug: DRTC_TEST_LIGHT_LOG=1 logs the guest's light state every 5 s.
    - Lighting findings: scripts set it with light_mode! (0x9d62cc), gloom_lighting! (radius, float
      0x9d62c0), 0x9d62b0 (another float), tint_near!/tint_far! (0x499490/0x4994d0 -> 0x46fd70: stores the
      new RGB and keeps the previous one for a fade), tint_tile_near!/far!, tint_thing_near!/far!; the whole
