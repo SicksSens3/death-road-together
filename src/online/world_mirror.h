@@ -215,6 +215,7 @@ static void host_tick(uint32_t mission_epoch,bool running){
     auto diff=[&](const uint32_t *now_,uint32_t *had,size_t n,size_t &count,bool tile=false){
         count=0;for(size_t w=0;w<n;w++)if(now_[w]!=had[w]){
             if(tile&&w>=0x84/4&&w<0xb4/4)continue; // (a tile's +0x84..+0xb0: small decaying values for the AI, not drawn)
+            if(!tile&&n==ThingWords&&w>=0x1f0/4&&w<0x200/4)continue; // (a thing's .targetpos/.destpos: the AI's, not drawn)
             idx[count]=uint8_t(w);val[count]=now_[w];had[w]=now_[w];++count;}
     };
     // map tile units: per map, ceil(tiles/64) units after its header
@@ -426,7 +427,11 @@ static void write(){
         auto dst=(uint32_t*)(Things+id*ThingBytes);const uint32_t *src=&guest.things[id*ThingWords];
         // a kind the game has a handler for (0x7ccd48: 12 bytes a kind), or a free slot
         unsigned kind=(src[0]>>16)&0xff;
-        if(kind&&(kind>=32||!*(uint32_t*)(0x7ccd48+kind*12))){memset(dst,0,ThingBytes);continue;}
+        if(kind&&(kind>=32||!*(uint32_t*)(0x7ccd48+kind*12))){
+            memset(dst,0,ThingBytes);
+            static uint32_t said[32];if(kind<32&&!said[kind]++){char t[96];snprintf(t,sizeof(t),"world: a thing of kind %u isn't known here (dropped)",kind);log_line(t);}
+            continue;
+        }
         memcpy(dst,src,ThingBytes);
     }
     if(ch)for(int c=0;c<CharCount;c++){
