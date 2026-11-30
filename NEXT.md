@@ -1,5 +1,18 @@
 # Where we left off
 
+**2026-11-30 (afternoon), done and tested on the bench (screenshots shown to the owner):**
+- Inviting: INVITE FRIENDS -> INVITE (Steam overlay; friends who join a private lobby are admitted),
+  COPY FRIEND CODE / REFRESH FRIEND CODE (DRT-<lobby base36>-<secret>; the joiner's secret goes in its lobby
+  member data "drt-code", the host admits matching members; the lobby becomes Invisible = joinable by ID),
+  JOIN WITH FRIEND CODE (JOIN A FRIEND, multiplayer settings). src/online/invite_code.h; party actions 70-73.
+- Each lobby card shows its player's vote tag; faded until READY UP (4th button in the lobby row) makes it
+  solid. Everyone ready (2+): 5 s countdown on every screen, then the host's game goes on as START GAME
+  (enter_run). src/online/ready_up.h, protocol 18 (ReadyUp guest->host, ReadyState host->guests).
+- NEW UPDATE: its own pulsing (blue<->gold) button in the title's bottom-right corner, in no menu.
+- install.ps1 / "Install Death Road Together.cmd": one-click install and update (tested: old -> new, update).
+- Next: guest blood/decals (particles, notes below), item labels and the EXIT sign on the guest's view;
+  then the two-PC test; then the first release (the installer needs one).
+
 **2026-11-30: the merged online version is the new main.** The old Death Road Together code (Rust proxy
 SDL2.dll, lockstep, our host-authoritative rebuild, the old installer and guide) is kept privately in
 github.com/SicksSens3/death-road-together-legacy (main = the old main, tag `legacy-final`; it also has the
