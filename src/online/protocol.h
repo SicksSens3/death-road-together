@@ -9,11 +9,11 @@
 
 namespace drnet {
 constexpr uint32_t Magic = 0x4f325244;
-constexpr uint16_t Version = 18;
-constexpr const char *VersionText = "18";
+constexpr uint16_t Version = 19;
+constexpr const char *VersionText = "19";
 constexpr size_t HeaderBytes = 32, FingerprintBytes = 32, MaxPacketBytes = 704;
 // Closed set of fixed game records. No file, URL, path, script or blob message.
-enum class Type : uint8_t { Challenge=1, Hello=2, Ready=3, Ping=4, Pong=5, Pick=6, SeatUpdate=7, Activity=8, Award=9, Collect=10, MissionFrame, MissionTiles, MissionActors, MissionInput, MissionEnd, Appearance, Resident, MenuCommand, MenuState, CrewEntry, VoteOpen, VoteText, VotePick, VoteMarks, VoteClose, LobbyRules, StatGain, LivingSeats, ReturnLobby, RoadPause, VoteRoll, Sound, Light, ReadyUp, ReadyState };
+enum class Type : uint8_t { Challenge=1, Hello=2, Ready=3, Ping=4, Pong=5, Pick=6, SeatUpdate=7, Activity=8, Award=9, Collect=10, MissionFrame, MissionTiles, MissionActors, MissionInput, MissionEnd, Appearance, Resident, MenuCommand, MenuState, CrewEntry, VoteOpen, VoteText, VotePick, VoteMarks, VoteClose, LobbyRules, StatGain, LivingSeats, ReturnLobby, RoadPause, VoteRoll, Sound, Light, ReadyUp, ReadyState, Particles };
 enum class Phase { AwaitChallenge, AwaitHello, AwaitReady, Ready, Closed };
 struct Packet { Type type; uint32_t seq; uint8_t nonce[16]; const uint8_t *body; size_t size; };
 inline uint32_t rd32(const uint8_t *b){return uint32_t(b[0])|uint32_t(b[1])<<8|uint32_t(b[2])<<16|uint32_t(b[3])<<24;}
@@ -27,7 +27,13 @@ struct Sound {uint8_t slot,op;uint16_t pad;uint32_t generator;uint8_t params[0xa
 static_assert(sizeof(Sound)==160);
 // The host's mission lighting block (light_sync.h): 0x9d62b0..0x9d6360.
 struct Light {uint8_t block[0xb0];};
-inline bool type_valid(Type t){return t>=Type::Challenge&&t<=Type::ReadyState;}
+// The host's showing particles (particle_sync.h), 36 to a packet.
+#pragma pack(push,1)
+struct ParticleRec {uint16_t sprite;int16_t x,y,z;uint8_t rgba[4];int16_t angle;uint8_t sx,sy,layer,flip;};
+struct Particles {uint32_t frame;uint8_t part,parts,count,pad;ParticleRec recs[36];};
+#pragma pack(pop)
+static_assert(sizeof(ParticleRec)==18&&sizeof(Particles)==656);
+inline bool type_valid(Type t){return t>=Type::Challenge&&t<=Type::Particles;}
 inline size_t body_bytes(Type t){
     switch(t){
     case Type::MissionFrame:return sizeof(drmission::Frame);
@@ -47,6 +53,7 @@ inline size_t body_bytes(Type t){
     case Type::Light:return sizeof(Light);
     case Type::ReadyUp:return 1;
     case Type::ReadyState:return 2;
+    case Type::Particles:return sizeof(Particles);
     case Type::RoadPause:case Type::ReturnLobby:case Type::LivingSeats:return 1;
     case Type::StatGain:return 5;
     case Type::VoteClose:return 4;
@@ -98,7 +105,7 @@ struct Session {
                 if(host ? (p.type!=Type::Pick&&p.type!=Type::MissionInput&&p.type!=Type::VotePick&&p.type!=Type::MenuCommand&&p.type!=Type::ReturnLobby&&p.type!=Type::ReadyUp) :
                    (p.type!=Type::SeatUpdate&&p.type!=Type::Activity&&p.type!=Type::Award&&p.type!=Type::Collect&&
                     p.type!=Type::MissionFrame&&p.type!=Type::MissionTiles&&p.type!=Type::MissionActors&&p.type!=Type::MissionEnd&&
-                    p.type!=Type::Appearance&&p.type!=Type::Resident&&p.type!=Type::CrewEntry&&p.type!=Type::VoteOpen&&p.type!=Type::VoteText&&p.type!=Type::MenuState&&p.type!=Type::VoteMarks&&p.type!=Type::VoteClose&&p.type!=Type::LobbyRules&&p.type!=Type::StatGain&&p.type!=Type::LivingSeats&&p.type!=Type::VoteRoll&&p.type!=Type::Sound&&p.type!=Type::Light&&p.type!=Type::ReadyState))return false;
+                    p.type!=Type::Appearance&&p.type!=Type::Resident&&p.type!=Type::CrewEntry&&p.type!=Type::VoteOpen&&p.type!=Type::VoteText&&p.type!=Type::MenuState&&p.type!=Type::VoteMarks&&p.type!=Type::VoteClose&&p.type!=Type::LobbyRules&&p.type!=Type::StatGain&&p.type!=Type::LivingSeats&&p.type!=Type::VoteRoll&&p.type!=Type::Sound&&p.type!=Type::Light&&p.type!=Type::ReadyState&&p.type!=Type::Particles))return false;
             }
         }
         rx=p.seq;return true;

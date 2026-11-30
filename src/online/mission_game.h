@@ -517,6 +517,7 @@ static void render(){
             draw_sprite(id,0);++tiles;
         }
         if(layer!=3)continue;
+        particle_draw(0,3,ox,oy,scale,lit); // the host's blood and floor particles, under the people
         for(int i=0;i<s.header.count;i++){
             const auto &a=s.actors[i];if(a.room!=hero->room)continue;
             set_position(ox+a.x*.25f*scale,oy+(a.y-a.z)*.25f*scale,scale);
@@ -539,6 +540,7 @@ static void render(){
             }
         }
     }
+    particle_draw(4,255,ox,oy,scale,lit); // and the ones above them
     if(s.header.spectator)spectator_hud(panel::freeze()||vote_showing());
     memcpy((void*)0x4d10c0,turtle,96);
     FN(0x47c7d0,void,void)();++rendered_frames;rendered_tiles=tiles;rendered_zombies=zombies;

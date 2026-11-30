@@ -213,7 +213,7 @@ int main(){
             unsigned seen=0;for(int i=0;i<2000;i++){int w=roll_off(0b11,rolls,[]{return rand()%20+1;});CHECK(w==0||w==1);seen|=1u<<w;CHECK(rolls[w]>rolls[1-w]);}
             CHECK(seen==3);
         }
-        CHECK(body_bytes(Type::Sound)==160&&type_valid(Type::Sound)&&body_bytes(Type::Light)==0xb0&&type_valid(Type::Light)&&body_bytes(Type::ReadyUp)==1&&body_bytes(Type::ReadyState)==2&&!type_valid(Type(int(Type::ReadyState)+1)));
+        CHECK(body_bytes(Type::Sound)==160&&type_valid(Type::Sound)&&body_bytes(Type::Light)==0xb0&&type_valid(Type::Light)&&body_bytes(Type::ReadyUp)==1&&body_bytes(Type::ReadyState)==2&&body_bytes(Type::Particles)==656&&!type_valid(Type(int(Type::Particles)+1)));
         char badText[]={'a',0,'b',0};CHECK(!plain(badText));CHECK(plain("Food\nfound"));CHECK(!plain("bad\ttext"));
     }
     printf("PASS: %d protocol/access/content/mission/vote checks; 100000 malformed packets; 10000 structured hostile payloads\n",checks);return 0;

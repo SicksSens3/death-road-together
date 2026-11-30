@@ -117,6 +117,10 @@ static void seat_tick();
 
 static bool sound_receive(const drnet::Packet &);
 static void ready_toggle();
+static bool particles_receive(const drnet::Packet &);
+static void particles_tick();
+static void particles_reset();
+static void particle_draw(int,int,float,float,float,bool);
 static const char *ready_label();
 static bool ready_receive(Peer &,const drnet::Packet &);
 static void ready_tick();
@@ -242,6 +246,7 @@ static void leave(){
     mission_reset();
     sound_reset();
     ready_reset();
+    particles_reset();
     light_reset();
     for(auto &p:peers)close_connection(p,"Session closed");
     memset(guests,0,sizeof(guests));clear_party();owner_from_invite=0;want_open=open_lobby=invite_after_create=false;approved_host=accepted_lobby=0;
@@ -367,7 +372,7 @@ static void poll_messages(Peer &peer,uint64_t now){
         if(valid){
             if(!hosting&&((packet.type>=Type::MissionFrame&&packet.type<=Type::MissionActors)||packet.type==Type::VoteText||
                          packet.type==Type::CrewEntry||packet.type==Type::Resident||packet.type==Type::Appearance||packet.type==Type::MenuState||
-                         packet.type==Type::Sound||packet.type==Type::Light)){
+                         packet.type==Type::Sound||packet.type==Type::Light||packet.type==Type::Particles)){
                 if(now-peer.world_window>=1000){peer.world_window=now;peer.world_packets=0;}
                 // Ten full 63-row scenes plus actor batches per second, with room for roster updates.
                 valid=++peer.world_packets<=1536;
@@ -406,6 +411,7 @@ static void poll_messages(Peer &peer,uint64_t now){
             else if(packet.type==Type::StatGain)valid=shared_progress(packet);
             else if(packet.type==Type::Sound)valid=sound_receive(packet);
             else if(packet.type==Type::Light)valid=light_receive(packet);
+            else if(packet.type==Type::Particles)valid=particles_receive(packet);
             else if(packet.type==Type::ReadyUp||packet.type==Type::ReadyState)valid=ready_receive(peer,packet);
             else if(packet.type>=Type::VoteOpen)valid=vote_receive(peer,packet);
             else if(packet.type>=Type::MissionFrame)valid=mission_receive(peer,packet);
@@ -542,7 +548,7 @@ extern "C" __declspec(dllexport) void __cdecl dr_online_tick(){
     }else command=0;
     test_eval();
     test_autoplay();
-    if(game_mode){update_online_ui();seat_tick();progression_tick();vote_tick();mission_tick();sound_tick();light_tick();update_tick();ready_tick();party_frame();text_size::menu_button_gaps();}
+    if(game_mode){update_online_ui();seat_tick();progression_tick();vote_tick();mission_tick();sound_tick();light_tick();update_tick();ready_tick();particles_tick();party_frame();text_size::menu_button_gaps();}
     static uint64_t last_report;if(now-last_report>1000){report();last_report=now;}
 }
 // Values 1..5 are local UI actions. The network parser never evaluates strings
@@ -579,6 +585,11 @@ static void test_update(){update::clicked();}
 #include "vote_game.h"
 #include "sound_sync.h"
 #include "ready_up.h"
+#include "particle_sync.h"
+static bool particles_receive(const drnet::Packet &p){return particles::receive(p);}
+static void particles_tick(){particles::tick();}
+static void particles_reset(){particles::reset();}
+static void particle_draw(int lo,int hi,float ox,float oy,float sc,bool lit){particles::draw(lo,hi,ox,oy,sc,lit);}
 static void ready_toggle(){ready::toggle();}
 static const char *ready_label(){return ready::label();}
 static bool ready_receive(Peer &p,const drnet::Packet &k){return ready::receive(p,k);}
@@ -597,7 +608,20 @@ static void lobby_tag(uint8_t *card,int seat){
     memcpy((void*)0x4d10c0,keep,sizeof(keep));
 }
 static bool sound_receive(const drnet::Packet &p){return sound::receive(p);}
+// Tests: DRTC_TEST_PARTICLES=1 logs a few live particles every 5 s (to learn their layout)
+static void particle_probe(){
+    static const bool on=getenv("DRTC_TEST_PARTICLES")!=nullptr;static uint64_t at;
+    if(!on||GetTickCount64()-at<5000)return;at=GetTickCount64();
+    int shown=0;
+    for(int i=0;i<1024&&shown<4;i++){
+        auto p=(uint32_t*)(0x6e3de0+i*0xe8);if(!p[0xd4/4])continue;
+        char line[1400];int n=snprintf(line,sizeof(line),"particle %d:",i);
+        for(int w=0;w<0xe8/4&&n<(int)sizeof(line)-12;w++)n+=snprintf(line+n,sizeof(line)-n," %x",p[w]);
+        log_line(line);++shown;
+    }
+}
 static void sound_tick(){
+    particle_probe();
     sound::tick();
     static uint64_t at;auto now=GetTickCount64();
     if(party_active&&now-at>10000){at=now;char t[96];snprintf(t,sizeof(t),"sound: sent %u, received %u, played %u",sound::sent,sound::received,sound::played);log_line(t);}
