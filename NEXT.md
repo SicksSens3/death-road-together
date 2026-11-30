@@ -1,5 +1,13 @@
 # Where we left off
 
+**2026-11-30: the merged online version is the new main.** The old Death Road Together code (Rust proxy
+SDL2.dll, lockstep, our host-authoritative rebuild, the old installer and guide) is kept privately in
+github.com/SicksSens3/death-road-together-legacy (main = the old main, tag `legacy-final`; it also has the
+merge-moki branch). In this repo the merged project now sits at the root: what the notes below call
+`online/src`, `online/tools`, `online/tests` is now `src`, `tools`, `tests`. Note: the root .gitignore is a
+whitelist (moki's): new files must be added to it or they are silently not committed.
+
+
 ## The merge with moki's DR2C Online (branch merge-moki, started 2026-11-30)
 
 The owner chose to merge, with moki's OK: his mod is the base, our best parts go into it. His tree is
