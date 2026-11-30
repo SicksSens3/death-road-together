@@ -54,6 +54,11 @@ ROSTER, LEAVE LOBBY), not the main menu or NEW UPDATE. Calling the whole mission
 guest is wrong: its tail draws the guest's own title buttons. Test logs: DRTC_TEST_TEXT_LOG (guest live
 texts), DRTC_TEST_STRING_LOG (host: particles pointing at strings outside the text ring: none seen).
 Seen once, not reproduced: a death quip on the host but not the guest.
+Bandwidth: was ~125 KB/s, 85 of it tiles: a tile's +0x84..+0xb0 (12 small decaying floats, ~1e-4, an AI
+scent/noise field, not drawn) changed on ~1300 tiles/s. Not sent now: 25-40 KB/s a guest (things ~17,
+particles 2-12). The host logs a breakdown every 5 s ("world bytes/s", busiest thing/tile words).
+Small gaps left: the red EXIT arrow (not in 0x44bc20; not 0x475770 = UI dialogs; maybe 0x44bbe0's
+struct at 0x7cc320, unverified); a faint figure outside the room drawn on the host only.
 Missing on the guest (the HUD layer, 0x44c020 after the world draw): the red EXIT arrow pointing the way
 out, "2 / 2 INSIDE CAR", LET'S BOOGIE, the clock.
 Next: the guest's HUD; drop the old tile-row stream once this has been on a real

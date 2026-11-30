@@ -59,6 +59,7 @@ static uint32_t *map_header(int k){return (uint32_t*)(Maps+k*MapBytes);}
 static bool dims(const uint32_t *h,int &w,int &hh){w=int(h[2]);hh=int(h[3]);if(!h[1]||w<=0||hh<=0||w>MaxSide||hh>MaxSide||w*hh>65535){w=hh=0;return false;}return true;}
 
 // ---- host ----
+static uint64_t tag_bytes[16];static uint32_t thing_word_changes[ThingWords],tile_word_changes[TileWords]; // (the bandwidth log)
 struct Writer {
     Packet p{};uint32_t epoch=0;size_t bytes=0;bool ok=true;
     void flush(){if(!p.used)return;p.epoch=epoch;broadcast(Type::World,(uint8_t*)&p,sizeof(p));bytes+=sizeof(p)+32;p=Packet{};}
@@ -70,7 +71,7 @@ struct Writer {
         do{
             if(p.used+N+5>DataBytes)flush();
             size_t fit=std::min<size_t>(n-i,(DataBytes-p.used-N)/5);
-            uint8_t *r=room(N+fit*5);memcpy(r,head,N);r[N-1]=uint8_t(fit);
+            uint8_t *r=room(N+fit*5);memcpy(r,head,N);r[N-1]=uint8_t(fit);tag_bytes[head[0]&15]+=N+fit*5;
             if(first&&full)r[N-2]|=1; // (the flags byte sits just before the count)
             for(size_t k=0;k<fit;k++){r[N+k*5]=idx[i+k];memcpy(r+N+k*5+1,&val[i+k],4);}
             i+=fit;first=false;
@@ -172,8 +173,10 @@ static void host_tick(uint32_t mission_epoch,bool running){
 
     const size_t budget=12*1024; // per 50 ms: ~240 KB/s at most, a few KB/s once copied
     uint8_t idx[256];uint32_t val[256];
-    auto diff=[&](const uint32_t *now_,uint32_t *had,size_t n,size_t &count){
-        count=0;for(size_t w=0;w<n;w++)if(now_[w]!=had[w]){idx[count]=uint8_t(w);val[count]=now_[w];had[w]=now_[w];++count;}
+    auto diff=[&](const uint32_t *now_,uint32_t *had,size_t n,size_t &count,bool tile=false){
+        count=0;for(size_t w=0;w<n;w++)if(now_[w]!=had[w]){
+            if(tile&&w>=0x84/4&&w<0xb4/4)continue; // (a tile's +0x84..+0xb0: small decaying values for the AI, not drawn)
+            idx[count]=uint8_t(w);val[count]=now_[w];had[w]=now_[w];++count;}
     };
     // map tile units: per map, ceil(tiles/64) units after its header
     int map_w[MapCount],map_h[MapCount];size_t map_units[MapCount],map_first[MapCount];size_t total=ThingCount+CharCount;
@@ -192,7 +195,7 @@ static void host_tick(uint32_t mission_epoch,bool running){
         if(u<size_t(ThingCount)){
             auto now_=(const uint32_t*)(Things+u*ThingBytes);
             diff(now_,&host.things[u*ThingWords],ThingWords,count);
-            if(count){uint8_t head[5]={TagThing,uint8_t(u),uint8_t(u>>8),0,0};out.words(head,idx,val,count,false);}
+            if(count){for(size_t k=0;k<count;k++)++thing_word_changes[idx[k]];uint8_t head[5]={TagThing,uint8_t(u),uint8_t(u>>8),0,0};out.words(head,idx,val,count,false);}
             return;
         }
         if(u<size_t(ThingCount+CharCount)){
@@ -212,8 +215,8 @@ static void host_tick(uint32_t mission_epoch,bool running){
         }
         size_t n=size_t(map_w[k])*map_h[k];auto tiles=(const uint32_t*)uintptr_t(h[1]);if(!tiles||!n)return;
         for(size_t t=(v-1)*64;t<std::min(n,v*64);t++){
-            diff(tiles+t*TileWords,&host.tiles[k][t*TileWords],TileWords,count);
-            if(count){uint8_t head[6]={TagTile,uint8_t(k),uint8_t(t),uint8_t(t>>8),0,0};out.words(head,idx,val,count,false);}
+            diff(tiles+t*TileWords,&host.tiles[k][t*TileWords],TileWords,count,true);
+            if(count){for(size_t q=0;q<count;q++)++tile_word_changes[idx[q]];uint8_t head[6]={TagTile,uint8_t(k),uint8_t(t),uint8_t(t>>8),0,0};out.words(head,idx,val,count,false);}
         }
     };
     size_t visited=0;
@@ -225,7 +228,20 @@ static void host_tick(uint32_t mission_epoch,bool running){
     out.flush();
     host.bytes+=out.bytes;
     if(now-host.since>=5000){
-        if(host.since)log_line(("world: sent "+std::to_string(host.bytes/1024/5)+" KB/s, cycle "+std::to_string(host.cycles)).c_str());
+        if(host.since){
+            log_line(("world: sent "+std::to_string(host.bytes/1024/5)+" KB/s, cycle "+std::to_string(host.cycles)).c_str());
+            char t[400];int n=snprintf(t,sizeof(t),"world bytes/s: things %llu chars %llu tiles %llu particles %llu text %llu; busiest thing words:",
+                tag_bytes[TagThing]/5,tag_bytes[TagChar]/5,tag_bytes[TagTile]/5,tag_bytes[TagParticle]/5,tag_bytes[TagText]/5);
+            for(int k=0;k<10;k++){size_t best=0;for(size_t w=1;w<ThingWords;w++)if(thing_word_changes[w]>thing_word_changes[best])best=w;
+                if(!thing_word_changes[best])break;n+=snprintf(t+n,sizeof(t)-n," +0x%zx:%u",best*4,thing_word_changes[best]/5);thing_word_changes[best]=0;}
+            log_line(t);
+            n=snprintf(t,sizeof(t),"busiest tile words:");
+            for(int k=0;k<8;k++){size_t best=0;for(size_t w=1;w<TileWords;w++)if(tile_word_changes[w]>tile_word_changes[best])best=w;
+                if(!tile_word_changes[best])break;n+=snprintf(t+n,sizeof(t)-n," +0x%zx:%u",best*4,tile_word_changes[best]/5);tile_word_changes[best]=0;}
+            log_line(t);
+        }
+        memset(tile_word_changes,0,sizeof(tile_word_changes));
+        memset(tag_bytes,0,sizeof(tag_bytes));memset(thing_word_changes,0,sizeof(thing_word_changes));
         host.since=now;host.bytes=0;
     }
 }
