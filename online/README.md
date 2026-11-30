@@ -27,6 +27,24 @@ This repository is for Online co-op. The other mod projects will stay private. T
 - Longer campaigns, shared save/resume, reconnect recovery, and sustained sieges.
 - More live sessions with three or four players and verification of guest progression across game modes.
 
+## Death Road Together additions (merge branch)
+
+Built on DR2C Online with moki's OK. Everything below is in `src/online`, `Online Mod` and `tests`:
+
+- **d20 tie-breaks.** Any tie for the most votes is settled by a d20 per tied choice (ties at the top roll
+  again), rolled by the host and shown to everyone on the tied buttons: the dice spin and land, the winner
+  glows gold under a beam of light from its side of the screen, the losers crack and shatter.
+- **Guest sound.** The host's sound effects play on the guests (`sound_sync.h`): each new synth voice is
+  sent with its parameters and started with the game's own allocator; releases follow the host's.
+- **UPDATE button.** The title screen offers UPDATE when GitHub has a newer release; it downloads
+  `Online-Mod.zip`, checks GitHub's SHA-256, installs it, reruns setup and restarts the game.
+- **Sharper guest view.** Streamed tiles no longer leave hairline gaps between rows at fractional scales.
+- **Test bench.** `tests/fake_steam` + `tests/two_copies.ps1` run two to four copies on one PC, each a
+  different fake Steam user (lobby, invites and connections are faked locally; nothing else changes),
+  with an autopilot that plays a run from the title into a location.
+
+Protocol version 16: everyone in a lobby needs the same build.
+
 ## Build
 
 Use Windows, Python 3.10+, Zig 0.14.1, and the Steamworks SDK C++ headers. This version was built with the headers at revision `df2baabf574a738ef1ea90a7e89339107fc0a279` of [SteamworksSDK](https://github.com/rlabrecque/SteamworksSDK/tree/df2baabf574a738ef1ea90a7e89339107fc0a279/public/steam).
@@ -35,7 +53,8 @@ Use Windows, Python 3.10+, Zig 0.14.1, and the Steamworks SDK C++ headers. This 
 python build.py --headers "C:\SDK\public\steam"
 ```
 
-Use `--zig` to specify a Zig executable outside PATH. The build runs the protocol tests, compiles the online DLL, Steam entry point and cloud helper, and refreshes the installer hashes. Install the resulting `Online Mod` folder on every PC.
+Use `--zig` to specify a Zig executable outside PATH. (Death Road Together builds with
+`tools/build_dll.sh`, which runs the protocol tests first, and packages with `tools/package.py <version>`.) The build runs the protocol tests, compiles the online DLL, Steam entry point and cloud helper, and refreshes the installer hashes. Install the resulting `Online Mod` folder on every PC.
 
 Native co-op code is in `src/online`. Game scripts and the edits applied to the installed game are in `Online Mod/overlay`.
 
