@@ -29,13 +29,29 @@ runtime, copied as dr_rare_unlocks.dll), which calls dr_online_start/tick/key/st
    animation on the tied buttons (his sprite pipeline). Tests in tests/protocol_test.cpp.
    `DRTC_TEST_DICE=1` opens his EXTRA menu after 8 s and loops a fake roll-off (for screenshots).
 
+**Test bench (2026-11-30): two to four copies on one PC.** `online/tests/fake_steam` (build.sh) makes a
+test-only steam_api.dll: DRTC_FAKE_STEAM=1..4 gives each copy its own fake Steam user; lobbies in shared
+memory, invites like Steam's, the modern sockets over local UDP (big buffers: Steam's reliable messages
+never drop); all else forwards to the real DLL (steam_api_real.dll). `online/tests/two_copies.ps1`:
+fresh profiles, `-SkipTutorial`, `-Autoplay` (the host votes for choice 1 and goes through panels by
+itself), `-HostEval "ms:words|..."` (`!road`, `!close`, `!pick N` too), `-Shots` screenshots. Test-only
+switches in the DLL: DRTC_TEST_HOST, DRTC_TEST_EVAL, DRTC_TEST_AUTOPLAY, DRTC_TEST_KEEP_FOCUS (a focus
+loss pauses the game: side-by-side windows), DRTC_TEST_DICE.
+- Results: lobby + invite + upgrade check + join; the trip starts for both; road events and votes show
+  on both (the host's paint mark on the guest's screen); both enter the location (screen 0x4d1400).
+- Run: `-Seconds 140 -SkipTutorial -Autoplay -HostEval "14000:0 saveslot! cyoa{ start-the-actual-game-here }"`
+- Native finds: screen 0x4d14fc = pre-mission gear check (`to-pre-mission`), 0x4d1400 = mission,
+  0x4d1344 = event menu, 0x4d14ec = road popups (0x87b164: 0x4b4420 pause, 0x4b4640, 0x4b4530).
+- **Guest view gaps seen (his README's "effects parity"), side by side with the host:** no lighting
+  (the room's night tint / light cone), no blood or decals, no item labels ("Metal Pipe"), no EXIT sign;
+  thin horizontal lines between streamed tile rows; a white dot (a missing sprite?). Actors track.
+
 **Next, in order:**
-2. Two-PC test of the merged build (the owner + Ryan or moki), both on 0.4.29+drt.1.
-3. Our GitHub auto-update and the UPDATE button, in his launcher and title menu.
-4. Guest sound (his README: guest audio missing, a repeating ring in Zombo Town): the host sends play-sound
+2. Guest view parity: lighting, decals, labels, row seams (the bench shows them side by side).
+3. Two-PC test of the merged build (the owner + Ryan or moki), both on 0.4.29+drt.1.
+4. Our GitHub auto-update and the UPDATE button, in his launcher and title menu.
+5. Guest sound (his README: guest audio missing, a repeating ring in Zombo Town): the host sends play-sound
    records, the guest plays them and mutes its own.
-5. A local two-copy test bench for his Steam-sockets code (one Steam account can't be two lobby members:
-   needs a test steam_api shim or an IP test mode).
 6. Packaging: his GameCache copy + patched exe + closed bridge, or our SDL2.dll proxy calling his DLL on the
    stock game (no closed parts). Decide with moki.
 Our own lockstep/host-authoritative code (src/) stays as reference.

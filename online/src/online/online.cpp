@@ -444,7 +444,10 @@ static void test_host(){
     }
 }
 static void eval_local(const char *);
-// Tests: DRTC_TEST_EVAL="ms:words|ms:words" runs those game script words that many ms after the first tick.
+static void test_pick(int);
+static void test_autoplay();
+// Tests: DRTC_TEST_EVAL="ms:words|ms:words" runs those game script words that many ms after the first tick
+// ("!road": the road pause key; "!close": close the native popup; "!pick N": the host votes for choice N).
 static void test_eval(){
     static const char *spec=getenv("DRTC_TEST_EVAL");static uint64_t start;static int done;
     if(!spec||!game_mode)return;
@@ -455,7 +458,12 @@ static void test_eval(){
         char item[512];snprintf(item,sizeof(item),"%.*s",int(len<511?len:511),p);
         char *colon=strchr(item,':');
         if(colon&&i>=done&&GetTickCount64()-start>=strtoull(item,nullptr,10)){
-            done=i+1;char line[600];snprintf(line,sizeof(line),"test: eval %s",colon+1);log_line(line);eval_local(colon+1);return;
+            done=i+1;char line[600];snprintf(line,sizeof(line),"test: eval %s",colon+1);log_line(line);
+            if(!strcmp(colon+1,"!road"))road_pause_key(); // the host's Space/Esc on the road: pause or drive on
+            else if(!strcmp(colon+1,"!close"))((void (__cdecl *)())0x4749f0)(); // close the open native popup (Esc)
+            else if(!strncmp(colon+1,"!pick ",6))test_pick(atoi(colon+7)); // the host votes for choice N
+            else eval_local(colon+1);
+            return;
         }
         if(i>=done)return;
         p=bar?bar+1:p+len;
@@ -501,6 +509,7 @@ extern "C" __declspec(dllexport) void __cdecl dr_online_tick(){
         }
     }else command=0;
     test_eval();
+    test_autoplay();
     if(game_mode){update_online_ui();seat_tick();progression_tick();vote_tick();mission_tick();party_frame();text_size::menu_button_gaps();}
     static uint64_t last_report;if(now-last_report>1000){report();last_report=now;}
 }
@@ -529,6 +538,43 @@ float dr_mouse_edge(float,float);
 #include "party_game.h"
 #include "mission_game.h"
 #include "vote_game.h"
+// Tests: DRTC_TEST_AUTOPLAY=1 on the host votes for the first choice of every event after 3 s and
+// closes the road's pause, status and gear panels after 3 s (what Esc does), so a run moves on alone.
+static void test_autoplay(){
+    static const bool on=getenv("DRTC_TEST_AUTOPLAY")!=nullptr;
+    if(!on||!hosting||!game_mode)return;
+    static uint32_t seen_ballot;static uint64_t ballot_at,popup_at;
+    auto now=GetTickCount64();
+    if(eventvote::ballot.id!=seen_ballot){seen_ballot=eventvote::ballot.id;ballot_at=now;}
+    if(seen_ballot&&eventvote::ballot.picks[0]<0&&now-ballot_at>3000&&eventvote::ballot.pick(0,0))log_line("test: autoplay voted 1");
+    int popup=*(int*)0x87b164;
+    static uint64_t logged;if(now-logged>10000){logged=now;char t[96];snprintf(t,sizeof(t),"test: screen %x popup %x",state(),popup);log_line(t);}
+    bool closable=state()==0x4d14ec&&(popup==0x4b4420||popup==0x4b4640||popup==0x4b4530);
+    if(!closable)popup_at=0;
+    else if(!popup_at)popup_at=now;
+    else if(now-popup_at>3000){popup_at=0;FN(0x4749f0,void,void)();log_line("test: autoplay closed a panel");}
+    // the pre-mission gear screen (0x4d14fc, to-pre-mission) goes on with its top-right button: clicked
+    // through the GUI widget table (0x6ca300, 0x150 each, count at 0x6ca2e0; centre +0x10/+0x14,
+    // handler +0xe4 called with event 3 = click)
+    static uint64_t gear_at;
+    if(state()!=0x4d14fc)gear_at=0;
+    else if(!gear_at)gear_at=now;
+    else if(now-gear_at>3000){
+        gear_at=0;uint8_t *best=nullptr;float score=-1e9f;
+        for(int i=0;i<*(int*)0x6ca2e0&&i<300;i++){
+            uint8_t *b=(uint8_t*)0x6ca300+i*0x150;
+            if(!*(uintptr_t*)(b+0xe4))continue;
+            float x=*(float*)(b+0x10),y=*(float*)(b+0x14),v=x-y;
+            if(v>score){score=v;best=b;}
+        }
+        if(best){((int(__cdecl*)(void*,int))*(uintptr_t*)(best+0xe4))(best,3);log_line("test: autoplay clicked the pre-mission go button");}
+    }
+}
+static void test_pick(int choice){
+    if(!hosting||!eventvote::ballot.id)return;
+    bool ok=eventvote::ballot.pick(0,unsigned(choice));
+    log_line(ok?"test: the host voted":"test: the host's vote was refused");
+}
 #include "progression.h"
 #include "mission_panel.h"
 #include "run_ui.h"
@@ -592,6 +638,9 @@ extern "C" __declspec(dllexport) int __cdecl dr_online_start(const char *game,co
 extern "C" __declspec(dllexport) int __cdecl dr_online_key(uint8_t *event){
     uint32_t type,scan;
     memcpy(&type,event,4);memcpy(&scan,event+16,4);
+    // Tests (several copies side by side): DRTC_TEST_KEEP_FOCUS hides focus losses, which pause the game.
+    static const bool keep_focus=getenv("DRTC_TEST_KEEP_FOCUS")!=nullptr;
+    if(keep_focus&&type==0x200&&event[12]==13)return 1;
     if(type>=0x200&&type<=0x403)
         dr_mouse_event(event,mission::replica_control(),mission::local_weapon_control());
     if(type==0x400||type==0x401||type==0x402){
