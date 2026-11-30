@@ -29,6 +29,18 @@ Guest view, round 2 (after 1.0.0, on main, not released yet):
 - Next: guest blood/decals (particles, notes below), item labels and the EXIT sign on the guest's view;
   then the two-PC test; then the first release (the installer needs one).
 
+**2026-11-30: the guest draws the host's real world (protocol 20, src/online/world_mirror.h).** The host
+sends its THING table (0x9632e0), characters ([0x4d1424]) and maps/tiles (0x86dbc0) as word diffs
+(Type::World, reliable, 12 KB per 50 ms budget, a cursor carries on; pauses while >48 KB is queued). The
+guest keeps copies, writes them into its own game when changed, and calls the game's own world draw
+(0x44bc20) with the current map (0x9d6294) and camera (0xa10340/44) on its own survivor. Script handler
+fields are cleared, map tileset pointers must be in the game image, unknown thing kinds dropped, invalid
+looks blanked. Bench: the guest's screen matches the host's (EXIT sign, items, bodies, blood, cars,
+lighting) outside and inside; ~116 KB/s. DRTC_TEST_NO_WORLD=1 goes back to the old sketch renderer.
+Next: particles into the guest's own ring (0x6e3de0, active list 0x6e2dc0 / count 0x6e3dc0) so sparks
+and muzzle flashes show; the guest's HUD; drop the old tile-row stream once this has been on a real
+two-PC test; cut bandwidth (send rate, skip far rooms). Bench windows now go on the secondary monitor.
+
 **2026-11-30: the merged online version is the new main.** The old Death Road Together code (Rust proxy
 SDL2.dll, lockstep, our host-authoritative rebuild, the old installer and guide) is kept privately in
 github.com/SicksSens3/death-road-together-legacy (main = the old main, tag `legacy-final`; it also has the

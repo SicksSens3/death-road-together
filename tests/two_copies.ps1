@@ -1,4 +1,4 @@
-param([int]$Seconds = 40, [int]$Players = 2, [string]$Shots = "", [int]$ShotEvery = 0, [string]$Root = "$HOME\Desktop\projects\online_test",
+﻿param([int]$Seconds = 40, [int]$Players = 2, [string]$Shots = "", [int]$ShotEvery = 0, [string]$Root = "$HOME\Desktop\projects\online_test",
       [string]$Keys = "", [string]$HostEval = "", [string]$GuestEval = "", [switch]$SkipTutorial, [switch]$Autoplay, [string]$Env = "", [switch]$NoHost)
 # NoHost: copy 1 doesn't create a lobby (plain title screens).
 # Env: extra variables per copy, "n:NAME=value;n:NAME=value".
@@ -41,6 +41,7 @@ for ($n = 1; $n -le $Players; $n++) {
     $ev['SteamAppId'] = '252610'; $ev['SteamGameId'] = '252610'
     $ev['DRTC_START_WINDOWED'] = '1'
     $ev['SDL_AUDIODRIVER'] = 'dummy'
+    $ev['SDL_WINDOW_ACTIVATE_WHEN_SHOWN'] = '0'   # don't take focus from whatever the owner is doing
     $ev['ComSpec'] = 'C:/no-shell-for-test-copies/cmd.exe'   # test copies never open web pages
     $ev['DRTC_FAKE_STEAM'] = "$n"
     $ev['DRTC_TEST_KEEP_FOCUS'] = '1'   # side-by-side windows: a focus loss would pause the game
@@ -49,6 +50,7 @@ for ($n = 1; $n -le $Players; $n++) {
     if ($n -eq 1 -and $Autoplay) { $ev['DRTC_TEST_AUTOPLAY'] = '1' }
     foreach ($item in @(if ($Env) { $Env -split ';' })) { $who, $kv = $item -split ':', 2; if ([int]$who -eq $n) { $k, $v = $kv -split '=', 2; $ev[$k] = $v } }
     if ($n -gt 1 -and $GuestEval) { $ev['DRTC_TEST_EVAL'] = $GuestEval }
+    $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Minimized
     $procs += [System.Diagnostics.Process]::Start($psi)
     Start-Sleep -Milliseconds 1500
 }
@@ -66,6 +68,14 @@ public class TwoSnap {
     System.Threading.Thread.Sleep(60);
     PostMessage(h, 0x101, (IntPtr)vk, (IntPtr)(1 | (sc << 16) | (1u << 30) | (1u << 31)));
   }
+  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint f);
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  // move a window without activating it (SWP_NOACTIVATE | SWP_NOZORDER); restore a minimized one without focus
+  public static void Place(IntPtr h, int x, int y, int w, int hh) {
+    if (IsIconic(h)) ShowWindow(h, 4); // SW_SHOWNOACTIVATE
+    SetWindowPos(h, IntPtr.Zero, x, y, w, hh, 0x0010 | 0x0004);
+  }
   public static void Save(IntPtr h, string path) {
     RECT r; GetWindowRect(h, out r); if (r.R - r.L < 10) return;
     var bmp = new Bitmap(r.R - r.L, r.B - r.T);
@@ -76,9 +86,28 @@ public class TwoSnap {
 "@
 $vk = @{ enter = 13; esc = 27; space = 32; left = 37; up = 38; right = 39; down = 40 }
 $presses = @(if ($Keys) { $Keys -split ',' | ForEach-Object { $p, $rest = $_.Trim() -split ':'; $k, $at = $rest -split '@'; [pscustomobject]@{ Player = [int]$p; Key = $k; At = [int]$at } } })
+# the copies go on a secondary monitor (the owner may be using the main one), stacked, never focused
+Add-Type -AssemblyName System.Windows.Forms
+$screen = [System.Windows.Forms.Screen]::AllScreens | Where-Object { -not $_.Primary } | Select-Object -First 1
+if (-not $screen) { $screen = [System.Windows.Forms.Screen]::PrimaryScreen }
+$b = $screen.WorkingArea
+$cols = if ($Players -gt 3 -or $b.Width -gt $b.Height) { 2 } else { 1 }
+$cw = [int]($b.Width / $cols); $ch = [int][Math]::Min($cw * 9 / 16, $b.Height / [Math]::Ceiling($Players / $cols))
+$placed = @{}
+function Place-Copies {
+    for ($n = 1; $n -le $Players; $n++) {
+        if ($placed[$n]) { continue }
+        $pr = $procs[$n - 1]; $pr.Refresh()
+        if ($pr.HasExited -or $pr.MainWindowHandle -eq [IntPtr]::Zero) { continue }
+        $i = $n - 1; $x = $b.X + ($i % $cols) * $cw; $y = $b.Y + [Math]::Floor($i / $cols) * $ch
+        [TwoSnap]::Place($pr.MainWindowHandle, $x, $y, $cw, $ch); $placed[$n] = $true; if ($t -le 1) { Write-Host "placed copy $n at $x,$y" }
+    }
+}
+Place-Copies
 $t = 0
 while ($t -lt $Seconds) {
     Start-Sleep -Seconds 1; $t++
+    if ($t -le 20 -or ($t % 10) -eq 0) { $placed = @{}; Place-Copies }
     foreach ($k in ($presses | Where-Object { $_.At -eq $t })) {
         $code = if ($vk.ContainsKey($k.Key)) { $vk[$k.Key] } else { [int][char]$k.Key.ToUpper() }
         $proc = $procs[$k.Player - 1]; $proc.Refresh(); [TwoSnap]::Key($proc.MainWindowHandle, $code)

@@ -120,6 +120,8 @@ static void ready_toggle();
 static bool particles_receive(const drnet::Packet &);
 static void particles_tick();
 static void particles_reset();
+static bool world_receive(const drnet::Packet &);
+static void world_reset();
 static void particle_draw(int,int,float,float,float,bool);
 static const char *ready_label();
 static bool ready_receive(Peer &,const drnet::Packet &);
@@ -248,6 +250,7 @@ static void leave(){
     ready_reset();
     particles_reset();
     light_reset();
+    world_reset();
     for(auto &p:peers)close_connection(p,"Session closed");
     memset(guests,0,sizeof(guests));clear_party();owner_from_invite=0;want_open=open_lobby=invite_after_create=false;approved_host=accepted_lobby=0;
     if(listener){sockets->CloseListenSocket(listener);listener=0;}
@@ -372,7 +375,7 @@ static void poll_messages(Peer &peer,uint64_t now){
         if(valid){
             if(!hosting&&((packet.type>=Type::MissionFrame&&packet.type<=Type::MissionActors)||packet.type==Type::VoteText||
                          packet.type==Type::CrewEntry||packet.type==Type::Resident||packet.type==Type::Appearance||packet.type==Type::MenuState||
-                         packet.type==Type::Sound||packet.type==Type::Light||packet.type==Type::Particles)){
+                         packet.type==Type::Sound||packet.type==Type::Light||packet.type==Type::Particles||packet.type==Type::World)){
                 if(now-peer.world_window>=1000){peer.world_window=now;peer.world_packets=0;}
                 // Ten full 63-row scenes plus actor batches per second, with room for roster updates.
                 valid=++peer.world_packets<=1536;
@@ -412,6 +415,7 @@ static void poll_messages(Peer &peer,uint64_t now){
             else if(packet.type==Type::Sound)valid=sound_receive(packet);
             else if(packet.type==Type::Light)valid=light_receive(packet);
             else if(packet.type==Type::Particles)valid=particles_receive(packet);
+            else if(packet.type==Type::World)valid=world_receive(packet);
             else if(packet.type==Type::ReadyUp||packet.type==Type::ReadyState)valid=ready_receive(peer,packet);
             else if(packet.type>=Type::VoteOpen)valid=vote_receive(peer,packet);
             else if(packet.type>=Type::MissionFrame)valid=mission_receive(peer,packet);
@@ -581,6 +585,7 @@ static bool light_receive(const drnet::Packet &p){return light::receive(p);}
 static void light_tick(){light::tick();}
 static void light_reset(){light::reset();}
 static void test_update(){update::clicked();}
+#include "world_mirror.h"
 #include "mission_game.h"
 #include "vote_game.h"
 #include "sound_sync.h"
@@ -590,6 +595,8 @@ static bool particles_receive(const drnet::Packet &p){return particles::receive(
 static void particles_tick(){particles::tick();}
 static void particles_reset(){particles::reset();}
 static void particle_draw(int lo,int hi,float ox,float oy,float sc,bool lit){particles::draw(lo,hi,ox,oy,sc,lit);}
+static bool world_receive(const drnet::Packet &p){return world::receive(p);}
+static void world_reset(){world::reset();}
 static void ready_toggle(){ready::toggle();}
 static const char *ready_label(){return ready::label();}
 static bool ready_receive(Peer &p,const drnet::Packet &k){return ready::receive(p,k);}
@@ -624,11 +631,14 @@ static void particle_probe(){
 static void thing_probe(){
     static const bool on=getenv("DRTC_TEST_THINGS")!=nullptr;static uint64_t at;
     if(!on||GetTickCount64()-at<10000||state()!=0x4d1400)return;at=GetTickCount64();
-    char line[1600];int n=snprintf(line,sizeof(line),"things:");
-    for(int id=1;id<=599&&n<1500;id++){
-        auto t=(uint8_t*)(0x9632e0+id*0x304);if(*(uint16_t*)t!=id)continue;
-        if(t[2]==1)continue;
-        n+=snprintf(line+n,sizeof(line)-n," [%d t%d.%d r%d spr%x st%x/%x zs%x hp%d rot%.2f]",id,t[2],t[3],t[4],*(uint16_t*)(t+0xd8),t[0x23a],t[0x23b],t[0x288],*(int*)(t+0x254),*(float*)(t+0x48));
+    char line[2000];int n=snprintf(line,sizeof(line),"things near P1:");
+    float px=0,py=0;int room=-1;
+    for(int id=1;id<=599;id++){auto t=(uint8_t*)(0x9632e0+id*0x304);if(*(uint16_t*)t==id&&t[2]==1){px=*(float*)(t+0x2c);py=*(float*)(t+0x30);room=t[4];break;}}
+    for(int id=1;id<=599&&n<1900;id++){
+        auto t=(uint8_t*)(0x9632e0+id*0x304);if(*(uint16_t*)t!=id||t[2]==1||t[4]!=room)continue;
+        float dx=*(float*)(t+0x2c)-px,dy=*(float*)(t+0x30)-py;if(dx*dx+dy*dy>120*120)continue;
+        n+=snprintf(line+n,sizeof(line)-n," [%d t%d.%d spr%x it%x ai%x ii%x glow%d lay%d inv%d uns%d in%d d%.0f,%.0f]",id,t[2],t[3],*(uint16_t*)(t+0xd8),*(uint16_t*)(t+0xdc),
+            *(int*)(t+0xa4),*(int*)(t+0xa8),t[0x70],t[0x0b],t[0x13],t[0x12],*(uint16_t*)(t+0x54),dx,dy);
     }
     log_line(line);
 }

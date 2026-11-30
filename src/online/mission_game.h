@@ -478,6 +478,30 @@ static uint16_t pointer_angle(){
     int tenths=int(std::lround(FN(0x41d4e0,float,float,float)(dx,dy)*10));
     return uint16_t(1+(tenths+3600)%3600);
 }
+// The host's world, drawn by the game's own mission renderer (world_mirror.h), camera on our survivor.
+static bool native_view(const Actor &hero,float w,float h){
+    static const bool off=getenv("DRTC_TEST_NO_WORLD")!=nullptr; // tests: the sketch renderer
+    float x,y;int map;
+    if(off||!world::survivor(hero.id,x,y,map))return false;
+    world::write();
+    uint8_t turtle[96];memcpy(turtle,(void*)0x4d10c0,96);
+    const float scale=*(float*)0x4d14ac;
+    replica_pan(hero,w,h,scale);
+    light::apply(x,y);
+    *(int*)0x9d6294=map;
+    *(float*)0xa10340=x+pan_x;*(float*)0xa10344=y+pan_y;
+    FN(0x44bc20,void,void)();
+    const float ox=w*.5f-(x+pan_x)*scale,oy=h*.5f-(y+pan_y)*scale;
+    // (blood and decals are the game's own now; the old particle overlay drew loose sprites over them)
+    static const bool overlay=getenv("DRTC_TEST_PARTICLE_OVERLAY")!=nullptr; // tests
+    if(overlay)particle_draw(0,255,ox,oy,scale,light::have);
+    if(replica.shown.header.spectator)spectator_hud(panel::freeze()||vote_showing());
+    memcpy((void*)0x4d10c0,turtle,96);
+    FN(0x47c7d0,void,void)();++rendered_frames;
+    static uint64_t said;if(GetTickCount64()-said>10000){said=GetTickCount64();
+        char t[128];snprintf(t,sizeof(t),"world: drawing the host's world natively (map %d at %.0f,%.0f)",map,x,y);log_line(t);}
+    return true;
+}
 static void render(){
     // A native mission updates global_scale through main_update_with_buttons.
     // The guest owns a separate state and must service live window resizes too.
@@ -492,6 +516,7 @@ static void render(){
     for(int i=0;i<s.header.count;i++)if(s.actors[i].kind==1&&s.actors[i].seat==s.header.seat)hero=&s.actors[i];
     if(!hero)return;
     const float w=FN(0x404e00,float,void)(),h=FN(0x404e20,float,void)();
+    if(native_view(*hero,w,h))return;
     const float scale=replica_scale(w,h);
     replica_pan(*hero,w,h,scale);
     const float ox=w*.5f-(hero->x*.25f+pan_x)*scale,oy=h*.5f-(hero->y*.25f+pan_y)*scale;
@@ -593,6 +618,7 @@ static void clear_view(){
     panel::reset();
     if(exit_replica){FN(0x474760,void,void)();FN(0x474780,void,int)(0x4d147c);}
     memset(&replica,0,sizeof(replica));
+    world::reset();
 }
 }
 static const char *road_crew_name(int i){return i>=0&&i<8&&mission::crew[i].id?(const char*)mission::crew[i].look:"";}
@@ -771,6 +797,7 @@ static void mission_tick(){
             panel::background=false;
             if(!panel::native_menu())return;
         }
+        world::host_tick(epoch,true);
         if(now-sent_at<100)return;
         sent_at=now;++frame;int count=collect();
         for(int i=0;i<4;i++)if(survivor[i]){
