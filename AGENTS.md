@@ -13,8 +13,9 @@ work stands: read the top of it, and add to it when you learn something.
 
 ## How we work together
 
-1. **`main` is protected.** Nobody pushes to it directly, not even the owner. Every change goes in by pull
-   request, and the **build** check (it builds the DLL and runs the protocol tests on Windows) must pass.
+1. **`main` only takes code that passed the build check** (it builds the DLL and runs the protocol tests on
+   Windows). So work on a branch, push it, open a pull request, and merge it yourself once the check is
+   green. **No approval from the other developer is needed**: both of you can merge your own work.
 2. **One branch per piece of work**, named `<who>/<what>`, e.g. `moki/vehicle-seats`, `sicks/car-menu`.
    Moki works in a fork or in branches here, either is fine. Keep branches short-lived (days, not weeks).
 3. **Say what you're working on** before starting: open an issue (or a draft pull request) titled with the
@@ -24,8 +25,8 @@ work stands: read the top of it, and add to it when you learn something.
 4. **Before opening a pull request:** merge the latest `main` into your branch (or rebase), build
    (`tools/build_dll.sh`), and test on the bench (below). Say in the pull request what you tested and how,
    with screenshots for anything visible.
-5. **The other developer looks at it** when it touches shared files or the protocol, then whoever opened it
-   merges. Small, self-contained fixes can be merged by their author once the check passes.
+5. **Merge your own pull request** once the check passes. If it touches shared files or the protocol, give
+   the other developer a heads-up (a comment or a message) so they can look, but don't wait on them.
 6. **Releases ("prod") only from `main`**, only after both have tested what's in it, and only one person
    does it (say so first). See "Releasing".
 

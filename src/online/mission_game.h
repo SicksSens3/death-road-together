@@ -990,6 +990,8 @@ static void mission_tick(){
         if(static const char *walk=getenv("DRTC_TEST_GUEST_WALK");walk&&!panel::opened&&!vote_showing()){
             int ms=std::max(500,atoi(walk));int leg=int((now/ms)%4);
             const int8_t dx[4]={127,0,-127,0},dy[4]={0,127,0,-127};v.x=dx[leg];v.y=dy[leg];
+            // DRTC_TEST_GUEST_MELEE=1 too: swings (the attack button) a few times a second while walking
+            if(static const bool melee=getenv("DRTC_TEST_GUEST_MELEE")!=nullptr;melee&&now%400<120)v.buttons|=1;
         }
         if(!send_packet(peers[0],Type::MissionInput,&v,sizeof(v)))leave();
     }else if(!party_active&&replica.shown.header.number)clear_view();
