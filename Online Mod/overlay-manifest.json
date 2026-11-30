@@ -10,13 +10,13 @@
   },
   "files": {
     "steam-entry.exe": "168dadafc21c15c48e7a43fa234d8e69356ce6799ca4ddcf739486e4928f7478",
-    "dr_online.dll": "5fc7061d67aee5d14b4ac4c609b3addbf2b46dbc15dd41eccf78340525393e6f",
+    "dr_online.dll": "2a4fff695c93364385410b700617ae02a205c6238fbf5926268beddb7f371cb5",
     "online-probe.exe": "cc3a26c440b319f436a309a34df57c2c67d57c589f8297b4a77f703e76d86e40",
     "r5-bridge.dll": "a7563479c42597f117d8fa8ad2b2eaa2d4a468be54ee0f2a354ba4887c4e513f",
     "script-edits.json": "6990201ab196265e7e4afa244f3e1295e340d9d1208643ad879f215bd5d77234",
     "stock-runtime.json": "05e666b5e59d21175c5800181ba6ee4d9c64aeef3457898ae6d0fbc2bc4ae972",
     "vanilla-files.json": "2287bcbc86c2f018739ed4ae508fcda6ff40f5ceaf20303bc4e6ddff34125a27",
-    "online.df": "3d5fa949d331c4fbcdb765534dc83d16279113715db8c9c5dedd96472cfe9516",
+    "online.df": "69faa0d16bcd936b3eb83bd2dfc29b4714ff40bb41ed960564ad3f97c67735e4",
     "party.df": "5a0fc58057233b83dc80e8f8214fd40a1911344ea90d903f3ef59cbea61f8e60"
   }
 }

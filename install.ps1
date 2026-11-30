@@ -87,7 +87,7 @@ try{
     Say ''
     Say "  Death Road Together $version is installed." 'Green'
     Say '  Press Play on Death Road to Canada in Steam. Invite friends from the title screen.' 'Green'
-    Say '  Later updates: the game shows an UPDATE button (title screen, and EXTRA > UPDATE).' 'Green'
+    Say '  Later updates: a NEW UPDATE button shows in the title screen's bottom-right corner.' 'Green'
 }catch{
     Say ''
     Say "  Couldn't install: $($_.Exception.Message)" 'Red'
