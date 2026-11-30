@@ -297,11 +297,11 @@
     "deathforth/game-start.df": [
       {
         "old": "\t}\n;\n\n",
-        "new": "\t}\n;\n\n : dr-recruit-party-member depth 2 - args( chara slot before )\n    <- chara character# 40 dr-party-action drop\n    <- chara .recruit\n    <- chara character# 41 dr-party-action drop\n    <- slot team_charid@ 0= if\n        4 for i 1- team_charid@ <- chara character# = if\n            0 i 1- team_charid! <- chara character# <- slot team_charid!\n        then next\n    then\n    <- chara .specialtype@ 0= if\n        <- chara .perk@ perk-find if <- chara .applyperk then\n        <- chara .trait@ trait-find if <- chara .applytrait then\n    then\n    depth <- before - 0 max for drop next ;\n"
+        "new": "\t}\n;\n\n : dr-recruit-party-member depth 2 - args( chara slot before )\n    <- chara character# 40 dr-party-action drop\n    <- chara .recruit\n    <- chara character# 41 dr-party-action drop\n    <- slot team_charid@ 0= if\n        4 for i 1- team_charid@ <- chara character# = if\n            0 i 1- team_charid! <- chara character# <- slot team_charid!\n        then next\n    then\n    <- chara .specialtype@ 0= if\n        <- chara .perk@ perk-find if <- chara .applyperk then\n        <- chara .trait@ trait-find if <- chara .applytrait then\n    then\n    depth <- before - 0 max for drop next ;\n : dr-recruit-bot args( chara )\n    <- chara character# 40 dr-party-action drop\n    <- chara .recruit\n    <- chara character# 41 dr-party-action drop\n    <- chara .specialtype@ 0= if\n        <- chara .perk@ perk-find if <- chara .applyperk then\n        <- chara .trait@ trait-find if <- chara .applytrait then\n    then ;\n"
       },
       {
         "old": "\t1 new-cyoa-car\n",
-        "new": "\t1 new-cyoa-car\n    dr-practice-start 0= 0 32 dr-party-action or if 0 14 dr-party-action else 0 then if\n        4 for 4 i - dup 12 dr-party-action if\n            dup 13 dr-party-action dup if #character swap dr-recruit-party-member else 2drop then\n        else drop then next\n        car-nut-me exit\n    then\n"
+        "new": "\t1 new-cyoa-car\n    dr-practice-start 0= 0 32 dr-party-action or if 0 14 dr-party-action else 0 then if\n        4 for 4 i - dup 12 dr-party-action if\n            dup 13 dr-party-action dup if #character swap dup 53 dr-party-action if drop dr-recruit-bot else dr-recruit-party-member then else 2drop then\n        else drop then next\n        car-nut-me exit\n    then\n"
       },
       {
         "old": "\tstart-the-game\n",

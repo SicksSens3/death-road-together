@@ -167,6 +167,25 @@ last to dr-peer-cheat-page
  dr-panel "YOU MADE IT TO CANADA!" cyoa-title!
  choice( "QUIT TO MAIN MENU" )choice: dr-return-party ;
 : dr-leave-party 0 74 dr-party-action drop dr-close ;
+\ GAME MODE (the title's START GAME button): pick the mode. The modes are the game's own (gamedef{ modedefs }),
+\ locked ones marked. In a lobby, picking only sets it: everyone readying up starts the run in it.
+0 value dr-mode-offset
+defer dr-mode-page
+: dr-mode-pick choicenum dr-mode-offset + 54 dr-party-action if dr-close then ;
+: dr-mode-next dr-mode-offset 5 + to dr-mode-offset dr-mode-page ;
+: dr-mode-prev dr-mode-offset 5 - 0 max to dr-mode-offset dr-mode-page ;
+: dr-mode-choice args( n ) <- n 0 55 dr-party-action < if choice( <- n 8 dr-party-label )choice: dr-mode-pick then ;
+: dr-mode-page-native
+ gamedef{ modedefs }
+ dr-panel "PICK A GAME MODE" cyoa-title!
+ "Now: " 0 9 dr-party-label .. text!
+ "Pick a mode, invite friends or add bots (click an empty BUDDY), then everyone readies up." +crtext
+ 5 for 5 i - dr-mode-offset + dr-mode-choice next
+ dr-mode-offset 5 + 0 55 dr-party-action < if choice( "NEXT" )choice: dr-mode-next then
+ dr-mode-offset if choice( "PREVIOUS" )choice: dr-mode-prev then
+ choice( "BACK" )choice back-esc ;
+' dr-mode-page-native to dr-mode-page
+: dr-mode-screen 0 to dr-mode-offset dr-mode-page ;
 : dr-show-defeat
  dr-panel "YOU HAVE DIED" cyoa-title!
  "Everyone is down. The host can restart the run or end it." text!

@@ -27,6 +27,15 @@ static int local_slot(){
     return -1;
 }
 static bool occupied(int i){return i>=0&&i<4&&(seats[i].id||(!lobby_id&&i==0));}
+// A bot: a buddy seat (2-4) with a character but no player. It joins the run as an AI party member.
+static bool is_bot(int i){return i>=1&&i<4&&!seats[i].id&&seats[i].character.name[0];}
+static Character roll();static void push_roster();
+// an empty buddy seat: a bot joins (a random character); clicking the bot again takes it away
+static void toggle_bot(int i){
+    if(i<1||i>3||occupied(i)||(lobby_id&&!hosting)||party_active)return;
+    if(is_bot(i))seats[i]={};else{seats[i]={};seats[i].character=roll();}
+    if(hosting)push_roster();
+}
 static bool editable(int i){return occupied(i)&&!party_active&&(hosting||i==local_slot());}
 static bool engine_valid(const Character &c){
     if(!content_catalog.appearance(c))return false;
@@ -135,19 +144,19 @@ static void prepare_run_setup(){
         run_setup.players[i]=seats[i].id;
         int slot=run_draft_slots[i];
         memcpy(run_setup.old_drafts[i],custom(slot),sizeof(run_setup.old_drafts[i]));
-        if(occupied(i)&&seats[i].character.name[0]){
+        if((occupied(i)||is_bot(i))&&seats[i].character.name[0]){
             FN(0x42c6b0,void,int)(slot);
             apply_character(custom(slot),seats[i].character,true);
         }
     }
     *(void**)0x71e0f4=perk;*(void**)0x71e0f0=trait;
-    if(lobby_id||occupied(1))solo_start=!occupied(1);
+    if(lobby_id||occupied(1)||is_bot(1))solo_start=!(occupied(1)||is_bot(1));
 }
 static bool has_run_draft(int i){
     return i>=0&&i<2&&run_setup.prepared&&run_setup.lobby==lobby_id&&run_setup.players[i]==seats[i].id;
 }
 static bool starting_slot(int i){
-    return occupied(i)||(i==1&&!lobby_id&&has_run_draft(i)&&!solo_start);
+    return occupied(i)||is_bot(i)||(i==1&&!lobby_id&&has_run_draft(i)&&!solo_start);
 }
 static int create_starting_character(int i){
     if(!starting_slot(i))return 0;
@@ -182,7 +191,7 @@ static void broadcast(Type type,const uint8_t *data,size_t size){
 }
 static bool freeze_party(){
     // Validate every local/remote pick again before applying any of them to a run.
-    for(int i=0;i<4;i++)if(occupied(i)){
+    for(int i=0;i<4;i++)if(occupied(i)||is_bot(i)){
         if(i<2&&has_run_draft(i)&&!engine_valid(describe(custom(run_draft_slots[i])))){
             set_status("The setup character uses cosmetics outside this mod pack. Choose a supported character.");return false;
         }
@@ -198,6 +207,26 @@ static bool freeze_party(){
     return true;
 }
 static int edit_pending=-1, draft_seat=-1, picker_pending=-1;
+static uint64_t mode_start_at; // host: a game mode was picked: start the run (a moment later, after the panel closes)
+static int game_mode_count(){int n=*(int*)0x7d1980;return n<0?0:n>36?36:n;}
+static uint8_t *game_mode_entry(int i){return i>=0&&i<game_mode_count()?(uint8_t*)0x7ceda0+i*0x138:nullptr;}
+static void game_mode_name(int i,char *out,size_t cap){
+    out[0]=0;auto e=game_mode_entry(i);if(!e)return;size_t n=0;
+    for(int k=0;k<40&&e[k]&&n+1<cap;k++)if(e[k]>=32&&e[k]<127)out[n++]=char(e[k]); // (the colour codes left out)
+    out[n]=0;
+    if(*(int*)(e+0x130)&&n+10<cap)strcat(out," (LOCKED)");
+}
+static int selected_game_mode(){return *(int*)0xa3f6b8;}
+static int pick_game_mode(int i){
+    auto e=game_mode_entry(i);
+    if(!e||(lobby_id&&!hosting))return 0;
+    if(*(int*)(e+0x130)){set_status("That mode is locked: win the modes it needs first.");return 0;}
+    *(int*)0xa3f6b8=i;
+    char t[128];char name[64];game_mode_name(i,name,sizeof(name));
+    if(lobby_id){snprintf(t,sizeof(t),"Game mode: %s. Ready up to start.",name);set_status(t);log_line(t);eval_local("dr-online-status topmsg");}
+    else{mode_start_at=GetTickCount64()+300;snprintf(t,sizeof(t),"Starting: %s",name);log_line(t);}
+    return 1;
+}
 static Character edit_source;
 static bool in_lobby_picker;
 static void clean_title_history(){
@@ -221,12 +250,23 @@ static void enter_town(){
     uint8_t mode=1;if(hosting)broadcast(Type::Activity,&mode,1);
     town_session=true;FN(0x472010,void,void)();
 }
+static void enter_run_native();
+// START GAME: pick a game mode (the characters are the lobby's), then the run starts in that mode.
 static void enter_run(){
+    if(lobby_id&&!hosting)return;
+    eval_local("dr-mode-screen");
+}
+static uint64_t restart_start_at;
+static void start_selected_run(){
+    if(lobby_id&&!hosting)return;
+    if(!at_title())eval_local("dr-close");
+    enter_run_native();restart_start_at=GetTickCount64()+800;
+}
+static void enter_run_native(){
     if(lobby_id&&!hosting)return;
     clean_title_history();
     FN(0x471fe0,void,void)();
 }
-static uint64_t restart_start_at;
 static void restart_run(){
     if(!hosting||!lobby_id||!party_active)return;
     restart_requested=true;restart_at=0;return_requested=true;log_line("RESTART RUN: back to the lobby, then a new run.");
@@ -305,6 +345,15 @@ static void party_number(void *vm){
         int r=op==70?invite_code::overlay():op==71?invite_code::copy(false):op==72?invite_code::copy(true):invite_code::join();
         FN(0x424b00,void,void*,int)(vm,r);return;
     }
+    // bots and game modes (before the >=35 range below, which is the progression's)
+    if(op>=53&&op<=56){
+        int r=0;
+        if(op==53)r=is_bot(arg);
+        if(op==54)r=pick_game_mode(arg);
+        if(op==55)r=game_mode_count();
+        if(op==56){eval_local("dr-close");enter_run_native();} // MORE OPTIONS: the game's own start menu (continue, slots)
+        FN(0x424b00,void,void*,int)(vm,r);return;
+    }
     if(op>=35){FN(0x424b00,void,void*,int)(vm,progress_action(op,arg));return;}
     switch(op){
     case 0: result=local_slot();break;
@@ -324,7 +373,7 @@ static void party_number(void *vm){
     case 10: result=lobby_id?(hosting?1:2):0;break;
     case 11: result=open_lobby;break;
     case 12: result=starting_slot(arg);break;
-    case 13: result=create_starting_character(arg);mission_character(arg,result);break;
+    case 13: result=create_starting_character(arg);if(!is_bot(arg))mission_character(arg,result);break; // (a bot isn't a player's survivor)
     case 14: if((!lobby_id||hosting)&&(lobby_id||seats[0].character.name[0])){
         result=party_active||freeze_party();if(result&&!town_session&&!in_shared_run){
             in_shared_run=true;uint8_t activity=2;if(hosting)broadcast(Type::Activity,&activity,1);
@@ -375,7 +424,9 @@ static void party_label(void *vm){
     if(op==5)s=vote_setting_text();
     if(op==6)s=warning_label();
     if(op==7)s=road_crew_name(i);
-    char safe[40];portable_text(safe,sizeof(safe),s);FN(0x424b80,void,void*,const char*)(vm,safe);
+    char mode_name[64];if(op==8){game_mode_name(i,mode_name,sizeof(mode_name));s=mode_name;}
+    if(op==9){game_mode_name(selected_game_mode(),mode_name,sizeof(mode_name));s=mode_name;}
+    char safe[64];portable_text(safe,sizeof(safe),s);FN(0x424b80,void,void*,const char*)(vm,safe);
 }
 static void qa_arm_title(void*);
 static void qa_seats(void *vm){
@@ -483,7 +534,7 @@ static int card(void *button,int event){
     if(event==3){
         FN(0x47acf0,int,void*,int)(b,event);
         if(editable(i))picker_pending=i;
-        else if(!occupied(i)&&(!lobby_id||hosting))command=3;
+        else toggle_bot(i);
         return 1;
     }
     if(event==7&&tag<4){
@@ -551,6 +602,7 @@ static void title_layout(){
     for(int j=0;j<n;j++){
         auto b=btn(j);
         if(*(uintptr_t*)(b+0xe8)==0x471fe0)*(void**)(b+0xe8)=(void*)enter_run;
+        if(*(uintptr_t*)(b+0xe8)==(uintptr_t)enter_run)*(const char**)(b+0xc8)="GAME MODE"; // (START GAME: picks the mode; ready-up starts)
         if(*(uintptr_t*)(b+0xe8)==0x472010)*(void**)(b+0xe8)=(void*)enter_town;
     }
     static bool extra_in_menu;
@@ -656,10 +708,15 @@ static void party_frame(){
         return;
     }
     if(edit_pending>=0&&state()==0x4d1270)load_lobby_draft();
+    if(mode_start_at&&GetTickCount64()>=mode_start_at){
+        mode_start_at=0;
+        if((!lobby_id||hosting)&&at_title()){eval_local("dr-close");enter_run_native();restart_start_at=GetTickCount64()+800;}
+    }
     // RESTART RUN, second step: past the game's start screen (New Game > slot > start), in the same save slot
     if(restart_start_at&&GetTickCount64()>=restart_start_at){
         restart_start_at=0;
-        if(hosting&&lobby_id&&!at_title())eval_local("cyoa{ start-the-actual-game-here }");
+        // (the mode's own settings first: the game's setup screen would do this, and it's skipped here)
+        if((hosting||!lobby_id)&&!at_title()){eval_local("gamemode_applyword execute");eval_local("cyoa{ start-the-actual-game-here }");}
     }
     if(!at_title()){
         if(party_active)left_title=true;
@@ -678,7 +735,7 @@ static void party_frame(){
         else if(!party_active){
             auto now=GetTickCount64();
             if(!restart_at)restart_at=now+1500;
-            else if(now>=restart_at){restart_at=0;restart_requested=false;log_line("Restarting the run.");enter_run();restart_start_at=now+800;}
+            else if(now>=restart_at){restart_at=0;restart_requested=false;log_line("Restarting the run.");enter_run_native();restart_start_at=now+800;}
         }
     }
     if(picker_pending>=0){
@@ -692,7 +749,7 @@ static void party_frame(){
     title_check();
     static uint64_t refresh;uint64_t now=GetTickCount64();if(now-refresh<100)return;refresh=now;
     for(int i=0;i<4;i++){
-        char nick[20];portable_text(nick,sizeof(nick),occupied(i)?persona(seats[i].id):"EMPTY");
+        char nick[20];portable_text(nick,sizeof(nick),occupied(i)?persona(seats[i].id):is_bot(i)?"BOT":"EMPTY");
         snprintf(name_labels[i],sizeof(name_labels[i]),"%s %d  %.15s",i?"BUDDY":"LEADER",i+1,nick);
         snprintf(character_labels[i],sizeof(character_labels[i]),"%.17s",seats[i].character.name[0]?seats[i].character.name:"?");
         uppercase_title_label(name_labels[i]);

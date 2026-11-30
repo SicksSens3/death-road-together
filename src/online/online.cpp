@@ -493,6 +493,7 @@ static void eval_local(const char *);
 static void test_pick(int);
 static void test_update();
 static void test_autoplay();
+static void toggle_bot(int);static void enter_run();
 // Tests: DRTC_TEST_EVAL="ms:words|ms:words" runs those game script words that many ms after the first tick
 // ("!road": the road pause key; "!close": close the native popup; "!pick N": the host votes for choice N).
 static void test_eval(){
@@ -511,6 +512,8 @@ static void test_eval(){
             else if(!strncmp(colon+1,"!pick ",6))test_pick(atoi(colon+7)); // the host votes for choice N
             else if(!strcmp(colon+1,"!update"))test_update(); // the title's UPDATE button
             else if(!strcmp(colon+1,"!ready"))ready_toggle(); // READY UP
+            else if(!strncmp(colon+1,"!bot ",5))toggle_bot(atoi(colon+6)); // a bot in that seat (1-3)
+            else if(!strcmp(colon+1,"!start"))enter_run(); // START GAME (the mode picker)
             else eval_local(colon+1);
             return;
         }

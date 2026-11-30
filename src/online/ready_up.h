@@ -35,15 +35,16 @@ static bool receive(Peer &peer,const drnet::Packet &p){
 static void tick(){
     if(!lobby_id){reset();return;}
     if(!hosting)return;
+    // everyone in the lobby ready (bots always are: only players are counted) starts the run in the picked mode
     uint8_t here=0;int players=0;for(int i=0;i<4;i++)if(occupied(i)){here|=uint8_t(1u<<i);++players;}
     mask&=here;
-    bool all=players>=2&&mask==here&&!party_active;
+    bool all=players>=1&&mask==here&&!party_active;
     auto now=GetTickCount64();
     if(!all){count_start=0;seconds=0;}
     else{
         if(!count_start)count_start=now;
         uint64_t gone=now-count_start;
-        if(gone>=5000){count_start=0;seconds=0;mask=0;log_line("Everyone is ready: starting.");if(!at_title())eval_local("dr-close");enter_run();}
+        if(gone>=5000){count_start=0;seconds=0;mask=0;log_line("Everyone is ready: starting.");start_selected_run();}
         else seconds=uint8_t(5-gone/1000);
     }
     if(mask!=sent_mask||seconds!=sent_seconds){
