@@ -443,6 +443,24 @@ static void test_host(){
         stage=2;
     }
 }
+static void eval_local(const char *);
+// Tests: DRTC_TEST_EVAL="ms:words|ms:words" runs those game script words that many ms after the first tick.
+static void test_eval(){
+    static const char *spec=getenv("DRTC_TEST_EVAL");static uint64_t start;static int done;
+    if(!spec||!game_mode)return;
+    if(!start)start=GetTickCount64();
+    int i=0;
+    for(const char *p=spec;*p;i++){
+        const char *bar=strchr(p,'|');size_t len=bar?size_t(bar-p):strlen(p);
+        char item[512];snprintf(item,sizeof(item),"%.*s",int(len<511?len:511),p);
+        char *colon=strchr(item,':');
+        if(colon&&i>=done&&GetTickCount64()-start>=strtoull(item,nullptr,10)){
+            done=i+1;char line[600];snprintf(line,sizeof(line),"test: eval %s",colon+1);log_line(line);eval_local(colon+1);return;
+        }
+        if(i>=done)return;
+        p=bar?bar+1:p+len;
+    }
+}
 extern "C" __declspec(dllexport) void __cdecl dr_online_tick(){
     if(!started||GetCurrentThreadId()!=main_thread)return;
     uint64_t now=GetTickCount64();
@@ -482,6 +500,7 @@ extern "C" __declspec(dllexport) void __cdecl dr_online_tick(){
             else if(action==5)load_access();
         }
     }else command=0;
+    test_eval();
     if(game_mode){update_online_ui();seat_tick();progression_tick();vote_tick();mission_tick();party_frame();text_size::menu_button_gaps();}
     static uint64_t last_report;if(now-last_report>1000){report();last_report=now;}
 }
