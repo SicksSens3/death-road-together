@@ -329,6 +329,8 @@ static int collect(){
     for(int id=1;id<=Capacity;id++){
         auto t=thing(id);
         if(field(t,0)!=id||t[4]>=200)continue;
+        // not shown on the host either: inside a vehicle (.inside_id), invisible or unseen
+        if((field(t,0x54)||t[0x13]||t[0x12])&&!(t[2]==1&&seat_of(t)>=0))continue; // (players' own survivors always go)
         Actor a{};a.id=id;a.generation=life[id]?life[id]:1;a.room=t[4];
         a.x=coordinate(t,0x2c);a.y=coordinate(t,0x30);a.z=coordinate(t,0x34);
         a.facing=t[8]!=0;
@@ -343,8 +345,10 @@ static int collect(){
             }else if(seat<0){
                 auto look=describe(c);if(!look.name[0]||!engine_valid(look))continue;
                 auto &r=residents[id];
-                if(r.epoch!=epoch||r.generation!=a.generation||memcmp(&look,&r.look,sizeof(look))){
-                    r={epoch,a.generation,look};
+                static uint64_t resident_sent[Capacity+1];
+                // (and every 3 s again: a guest that missed it, or joined later, still gets the look)
+                if(r.epoch!=epoch||r.generation!=a.generation||memcmp(&look,&r.look,sizeof(look))||GetTickCount64()-resident_sent[id]>3000){
+                    r={epoch,a.generation,look};resident_sent[id]=GetTickCount64();
                     uint8_t wire[10+sizeof(Character)];drnet::wr32(wire,epoch);drnet::wr32(wire+4,a.generation);
                     memcpy(wire+8,&a.id,2);memcpy(wire+10,&look,sizeof(look));
                     broadcast(Type::Resident,wire,sizeof(wire));
@@ -501,6 +505,11 @@ static void render(){
     unsigned tiles=0,zombies=0;
     // the host's lighting, centred on our own survivor (light_sync.h)
     const bool lit=light::apply(hero->x*.25f,hero->y*.25f);
+    static uint64_t near_log;if(getenv("DRTC_TEST_NEAR_LOG")&&GetTickCount64()-near_log>5000){near_log=GetTickCount64();
+        char t[900];int n=snprintf(t,sizeof(t),"near hero:");
+        for(int i=0;i<s.header.count&&n<850;i++){auto &a=s.actors[i];float dx=(a.x-hero->x)*.25f,dy=(a.y-hero->y)*.25f;
+            if(dx*dx+dy*dy<40*40)n+=snprintf(t+n,sizeof(t)-n," [id%d k%d vis%x up%d st%d po%d z%d d%.0f,%.0f]",a.id,a.kind,a.visual,a.upper,a.step,a.pose,a.z,dx,dy);}
+        log_line(t);}
     static uint64_t light_log;if(getenv("DRTC_TEST_LIGHT_LOG")&&GetTickCount64()-light_log>5000){light_log=GetTickCount64();
         set_position(0,0,1);light::tile(hero->x*.25f+64,hero->y*.25f);float*c=(float*)0x4d1110;int mode=*(int*)0x9d62cc;
         char t[160];snprintf(t,sizeof(t),"light: have %d mode %d lit %d gloom %.2f size %d colour %.2f %.2f %.2f",light::have,mode,lit,*(float*)0x9d62c0,*(int*)0x9d62c8,c[0],c[1],c[2]);log_line(t);}
@@ -529,6 +538,10 @@ static void render(){
                 field(model,0x14c)=a.visual;model[0x14e]=a.upper;model[0x153]=a.step;
                 model[0x23a]=a.pose;FN(0x4c17f0,void,void*,int)(model,0);++zombies;
             }else{
+                // an NPC whose look hasn't arrived would draw as a blank (a white blob): skip it until it does
+                if(a.kind==4&&!a.upper){auto &r=residents[a.id];if(r.epoch!=s.header.epoch||r.generation!=a.generation){
+                    static uint64_t said;if(GetTickCount64()-said>10000){said=GetTickCount64();log_line("guest: an NPC's look hasn't arrived; not drawing it yet");}
+                    continue;}}
                 auto ch=FN(0x428ae0,uint8_t*,int)(255);
                 uint8_t original[0x2e0];memcpy(original,ch,sizeof(original));memset(ch,0,sizeof(original));
                 if(a.upper){field(ch,0x96)=a.upper;field(ch,0xbc)=a.visual;}

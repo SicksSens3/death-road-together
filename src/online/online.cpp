@@ -620,8 +620,20 @@ static void particle_probe(){
         log_line(line);++shown;
     }
 }
+// Tests: DRTC_TEST_THINGS=1 logs non-people things and zombies' animation fields every 10 s
+static void thing_probe(){
+    static const bool on=getenv("DRTC_TEST_THINGS")!=nullptr;static uint64_t at;
+    if(!on||GetTickCount64()-at<10000||state()!=0x4d1400)return;at=GetTickCount64();
+    char line[1600];int n=snprintf(line,sizeof(line),"things:");
+    for(int id=1;id<=599&&n<1500;id++){
+        auto t=(uint8_t*)(0x9632e0+id*0x304);if(*(uint16_t*)t!=id)continue;
+        if(t[2]==1)continue;
+        n+=snprintf(line+n,sizeof(line)-n," [%d t%d.%d r%d spr%x st%x/%x zs%x hp%d rot%.2f]",id,t[2],t[3],t[4],*(uint16_t*)(t+0xd8),t[0x23a],t[0x23b],t[0x288],*(int*)(t+0x254),*(float*)(t+0x48));
+    }
+    log_line(line);
+}
 static void sound_tick(){
-    particle_probe();
+    particle_probe();thing_probe();
     sound::tick();
     static uint64_t at;auto now=GetTickCount64();
     if(party_active&&now-at>10000){at=now;char t[96];snprintf(t,sizeof(t),"sound: sent %u, received %u, played %u",sound::sent,sound::received,sound::played);log_line(t);}
