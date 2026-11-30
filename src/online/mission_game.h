@@ -521,7 +521,11 @@ static bool native_view(const Actor &hero,float w,float h){
     light::apply(x,y);
     *(int*)0x9d6294=map;
     *(float*)0xa10340=x+pan_x;*(float*)0xa10344=y+pan_y;
+    // the followed player is our own survivor while drawing (the exit hint and the like are drawn for it)
+    int keep_follow=*(int*)0x9e223c;uintptr_t keep_slot=*(uintptr_t*)0x9e20e8;
+    if(hero.id>0&&hero.id<world::ThingCount){*(int*)0x9e223c=0;*(uintptr_t*)0x9e20e8=world::Things+size_t(hero.id)*world::ThingBytes;}
     FN(0x44bc20,void,void)();
+    *(int*)0x9e223c=keep_follow;*(uintptr_t*)0x9e20e8=keep_slot;
     guest_clock();
     const float ox=w*.5f-(x+pan_x)*scale,oy=h*.5f-(y+pan_y)*scale;
     // (blood and decals are the game's own now; the old particle overlay drew loose sprites over them)
@@ -831,6 +835,13 @@ static void mission_tick(){
         }
         world::host_tick(epoch,true);
         world::host_particles();
+        // tests (DRTC_TEST_KILL_GUEST=ms): the first guest's survivor loses all its health that long into the location
+        if(static const char *kill=getenv("DRTC_TEST_KILL_GUEST");kill&&survivor[1]){
+            static uint32_t done_epoch;static uint64_t since;static uint32_t since_epoch;
+            if(since_epoch!=epoch){since_epoch=epoch;since=now;}
+            if(done_epoch!=epoch&&now-since>uint64_t(atoi(kill))){done_epoch=epoch;
+                if(auto ch=FN(0x45c500,uint8_t*,void*)(survivor[1]))*(int*)(ch+0x140)=0;log_line("test: the guest's survivor's health set to 0");}
+        }
         // tests (DRTC_TEST_SAY=text): the host's survivor says it every 4 s (the game's own speech text)
         if(static const char *say=getenv("DRTC_TEST_SAY");say&&survivor[0]){
             static uint64_t said;if(now-said>4000){said=now;FN(0x44f9a0,void,void*,const char*,int)(survivor[0],say,240);} // (4 s on screen)

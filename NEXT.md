@@ -73,6 +73,10 @@ cost was floating text, ~210/s (labels the game makes every frame, 120/s, and ot
 (update 0x446e50) now goes only when its text/colour changes or every 8 frames; one replaced by the
 next the same frame needs no kill; on the guest a new label for a thing ends its old one (as the game
 does). Next to cut: thing words +0x74/+0x40 (change every frame; counters?).
+After 1.1.0 (main): AI navigation fields (+0x1f0..+0x1fc) not sent; the guest's own survivor is the
+"followed player" (0x9e20e8[0x9e223c]) while it draws (a try for the exit hint; not yet seen on screen);
+DRTC_TEST_KILL_GUEST=ms (host): the guest's survivor's health to 0: the guest then spectates the host's
+world correctly (tested). Thing kinds dropped on the guest: none seen (logged if any).
 Small gaps left: the red EXIT arrow (not in 0x44bc20; not 0x475770 = UI dialogs; maybe 0x44bbe0's
 struct at 0x7cc320: no, a UI control; not the layer -3 pass 0x44c790 either: a screen transition); a faint figure outside the room drawn on the host only.
 Missing on the guest (the HUD layer, 0x44c020 after the world draw): the red EXIT arrow pointing the way
