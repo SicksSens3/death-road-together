@@ -580,13 +580,23 @@ static void title_layout(){
         }
     };
     if(!extra_in_menu)hide(extra);
-    // UPDATE (a newer release on GitHub): its own button, shown in the action row outside a lobby
+    // NEW UPDATE (a newer release on GitHub): its own button in the title's bottom-right corner, out of the
+    // way and in no menu, pulsing gold so it gets noticed; only while an update is waiting
     auto update_button=title_control((void*)update::clicked);
-    if(update::available()&&!update_button&&n<287)update_button=action_button(update::label(),update::clicked);
-    if(update_button){*(const char**)(update_button+0xc8)=update::label();hide(update_button);}
+    if(update::available()&&!update_button&&n<287)update_button=action_button("NEW UPDATE",update::clicked);
+    if(update_button){
+        if(update::available()){
+            show(update_button,.912f,.963f,.15f,.045f);
+            float t=float(GetTickCount64()%1400)/1400.f,k=.5f-.5f*std::cos(t*6.2831853f);
+            float *face=(float*)(update_button+0x30),*shade=(float*)(update_button+0x40);
+            static float base_face[3],base_shade[3];static bool saved;
+            if(!saved){memcpy(base_face,face,12);memcpy(base_shade,shade,12);saved=true;}
+            const float gold[3]={1.f,.72f,.16f};
+            for(int c=0;c<3;c++){face[c]=base_face[c]+(gold[c]-base_face[c])*k*.75f;shade[c]=base_shade[c]+(gold[c]*.55f-base_shade[c])*k*.75f;}
+        }else hide(update_button);
+    }
     uint8_t *actions[]={title_control((void*)invite),title_control((void*)toggle),title_control((void*)leave_lobby)};
     for(auto b:actions)hide(b);
-    if(!lobby_id&&update_button&&update::available())actions[2]=update_button;
     float offset=0;
     while(offset<.72f&&!free_area(.5f,.18475f+offset,3*lobby_column_pitch+lobby_column_width,.21f))offset+=.035f;
     bool full=offset<.72f;
@@ -594,7 +604,7 @@ static void title_layout(){
         if(full)show(b,lobby_column_center(j%4,4),(j<4?.18425f:.102f)+offset,lobby_column_width,j<4?.10f:.044f);
         else hide(b);
     }
-    const int count=lobby_id||actions[2]==update_button&&update_button?3:2;
+    const int count=lobby_id?3:2;
     constexpr float action_height=.045f;
     float action_y=.267f+offset;
     bool row_fits=full;

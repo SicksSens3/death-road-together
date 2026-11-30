@@ -47,7 +47,6 @@ defer dr-upgrade-warning
    else choice( "MAP / TILESET BUILDER" )choice: dr-extra-open-map then
   then
  then
- choice( dr-update-label )choice: dr-update-now
  choice( "JOIN DISCORD" )choice: dr-extra-discord
  choice( "INFO / CREDITS" )choice: dr-extra-info
  choice( "BACK" )choice: dr-close back-esc ;
