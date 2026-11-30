@@ -24,6 +24,8 @@ static bool parse(const char *text,uint64_t &lobby,char *code){
     CSteamID id(lobby);return id.IsValid()&&id.IsLobby();
 }
 static bool clipboard_set(const char *text){
+    // the test bench (fake Steam) never touches the real clipboard: it's the PC owner's
+    if(getenv("DRTC_FAKE_STEAM")){char t[96];snprintf(t,sizeof(t),"test: (not copied to the clipboard) %s",text);log_line(t);return true;}
     if(!OpenClipboard(nullptr))return false;EmptyClipboard();
     size_t n=strlen(text)+1;HGLOBAL h=GlobalAlloc(GMEM_MOVEABLE,n);
     if(h){memcpy(GlobalLock(h),text,n);GlobalUnlock(h);if(!SetClipboardData(CF_TEXT,h))GlobalFree(h);}
