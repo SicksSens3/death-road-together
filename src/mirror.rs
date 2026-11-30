@@ -31,8 +31,8 @@ const ROTATE: usize = 20;            // full slots per send
 /// Words that are pointers into each game's own memory (found by diffing two identical runs' tables).
 const LOCAL: [usize; 2] = [0x94 / 4, 0x98 / 4];
 
-struct Host { last: Vec<[u32; WORDS]>, rot: usize, sends: u32, bytes: u64 }
-struct Guest { shadow: Vec<[u32; WORDS]>, known: Vec<bool>, frame: u32, frame_parts: u16, frame_seen: u16, packets: u32 }
+struct Host { last: Vec<[u32; WORDS]>, rot: usize, sends: u32, bytes: u64, level: crate::level::Host }
+struct Guest { shadow: Vec<[u32; WORDS]>, known: Vec<bool>, frame: u32, frame_parts: u16, frame_seen: u16, packets: u32, level: crate::level::Guest, level_logged: u32 }
 
 /// Where mirror packets go: our own socket (tests without net) or the session's connection.
 enum Link { Udp { socket: UdpSocket, peer: String, port: u16, host_addr: Option<std::net::SocketAddr> }, Net }
@@ -76,8 +76,8 @@ fn start() {
     crate::log::line(&format!("mirror: {role} ({}), player {me}, from frame {from}, every {every} frames", if host { "host" } else { "guest" }));
     *M.lock().unwrap() = Some(Mirror {
         link, is_host: host, from, every, me, remote: None, remote_count: 0, inbox: Vec::new(),
-        host: host.then(|| Host { last: vec![[0; WORDS]; SLOTS], rot: 0, sends: 0, bytes: 0 }),
-        guest: (!host).then(|| Guest { shadow: vec![[0; WORDS]; SLOTS], known: vec![false; SLOTS], frame: 0, frame_parts: 0, frame_seen: 0, packets: 0 }),
+        host: host.then(|| Host { last: vec![[0; WORDS]; SLOTS], rot: 0, sends: 0, bytes: 0, level: crate::level::Host::new() }),
+        guest: (!host).then(|| Guest { shadow: vec![[0; WORDS]; SLOTS], known: vec![false; SLOTS], frame: 0, frame_parts: 0, frame_seen: 0, packets: 0, level: crate::level::Guest::new(), level_logged: 0 }),
     });
 }
 
@@ -140,7 +140,7 @@ fn survivors() -> String {
     }
 }
 
-// Packet: frame u32, part u16, parts u16 (0 = not known yet), then records:
+// Packet: b'T', frame u32, part u16, parts u16, then records:
 //   id u16 (bit 15: a full slot, zero the words not listed), count u8, count x (word index u8, value u32)
 fn send_frame(m: &mut Mirror, h: &mut Host, n: u32) {
     let mut records: Vec<Vec<u8>> = Vec::new();
@@ -170,16 +170,22 @@ fn send_frame(m: &mut Mirror, h: &mut Host, n: u32) {
     // pack into packets
     let mut packets: Vec<Vec<u8>> = vec![Vec::new()];
     for r in records {
-        if packets.last().unwrap().len() + r.len() > MTU - 8 { packets.push(Vec::new()); }
+        if packets.last().unwrap().len() + r.len() > MTU - 9 { packets.push(Vec::new()); }
         packets.last_mut().unwrap().extend_from_slice(&r);
     }
     let parts = packets.len() as u16;
     for (i, body) in packets.into_iter().enumerate() {
-        let mut p = Vec::with_capacity(body.len() + 8);
+        let mut p = Vec::with_capacity(body.len() + 9);
+        p.push(b'T');
         p.extend_from_slice(&n.to_le_bytes());
         p.extend_from_slice(&(i as u16).to_le_bytes());
         p.extend_from_slice(&parts.to_le_bytes());
         p.extend_from_slice(&body);
+        h.bytes += p.len() as u64;
+        m.send(&p);
+    }
+    // the level
+    for p in crate::level::send(&mut h.level, n, MTU) {
         h.bytes += p.len() as u64;
         m.send(&p);
     }
@@ -189,10 +195,12 @@ fn send_frame(m: &mut Mirror, h: &mut Host, n: u32) {
 fn apply(g: &mut Guest, packets: Vec<Vec<u8>>) {
     for p in packets {
         let len = p.len();
-        if len < 8 || p[0] == b'I' && len == INPUT_LEN { continue; }
+        if len > 0 && p[0] == b'L' { crate::level::receive(&mut g.level, &p); continue; }
+        if len < 9 || p[0] != b'T' { continue; }
+        let p = &p[1..];
+        let len = len - 1;
         let frame = u32::from_le_bytes(p[0..4].try_into().unwrap());
         let parts = u16::from_le_bytes(p[6..8].try_into().unwrap());
-        if g.packets < 5 || g.packets % 600 == 0 { crate::log::line(&format!("mirror: packet {} for host frame {frame} ({} bytes, part {} of {parts}), newest {}", g.packets, len, u16::from_le_bytes([p[4], p[5]]), g.frame)); }
         if frame < g.frame { continue; } // late
         if frame > g.frame { g.frame = frame; g.frame_parts = parts; g.frame_seen = 0; }
         g.frame_seen += 1;
@@ -240,12 +248,21 @@ pub fn frame(n: u32) {
             send_frame(m, h, n);
             if n % 60 == 0 {
                 crate::log::line(&format!("mirror hash @ host frame {n}: {:08x} (host; {} sends, {} KB/s)", hash(|id| unsafe { read_slot(id) }), h.sends, h.bytes * 60 / 1024 / (h.sends as u64 * m.every as u64).max(1)));
+                crate::log::line(&format!("level hash @ host frame {n}: {:08x} (host)", crate::level::hash_live()));
             }
         }
     }
     if let Some(gst) = guest.as_mut() {
+        crate::level::wreck(n);
         let packets = m.receive();
         apply(gst, packets);
+        crate::level::write(&mut gst.level);
+        let lf = crate::level::newest(&gst.level);
+        if lf % 60 == 0 && lf != gst.level_logged {
+            gst.level_logged = lf;
+            crate::log::line(&format!("level hash @ host frame {lf}: {:08x} (guest, {} maps ready)", crate::level::hash_guest(&gst.level), crate::level::ready_maps(&gst.level)));
+        }
+        if n % 60 == 0 { crate::log::line(&format!("level hash @ guest frame {n}: {:08x} (our own level)", crate::level::hash_live())); }
         // the host's world over ours, for every slot we know
         for id in 1..SLOTS {
             if !gst.known[id] { continue; }

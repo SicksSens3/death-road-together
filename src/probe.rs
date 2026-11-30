@@ -361,3 +361,31 @@ pub fn dump_handles(n: u32) {
     }
     crate::log::line(&format!("handles @ {n}: {} globals near: {}", near.len(), near.iter().take(80).cloned().collect::<Vec<_>>().join(" ")));
 }
+
+/// Maps: a table at 0x86dbc0 (0x34 bytes each, up to 255; the current one's index at 0x86dba4, its
+/// address at 0x4d14b0). A map: +4 its tiles (heap), +8 width, +0xc height; a tile is 0x110 bytes
+/// (struct 4 in docs/re/struct_fields.txt), tile (x, y) at tiles + (y * w + x) * 0x110.
+pub const MAPS: usize = 0x86dbc0;
+pub const MAP_SIZE: usize = 0x34;
+pub const TILE_SIZE: usize = 0x110;
+
+/// Tests (dump_maps = frame): log every map in use and write maps.bin (the table, then each map's tiles).
+pub fn dump_maps(n: u32) {
+    let at: u32 = match crate::config::get("dump_maps").and_then(|v| v.trim().parse().ok()) { Some(v) => v, None => return };
+    if n != at { return; }
+    let mut out = Vec::new();
+    let mut said = Vec::new();
+    unsafe {
+        out.extend_from_slice(std::slice::from_raw_parts(MAPS as *const u8, 255 * MAP_SIZE));
+        for k in 0..255 {
+            let m = MAPS + k * MAP_SIZE;
+            let (tiles, w, h) = (*((m + 4) as *const u32) as usize, *((m + 8) as *const i32), *((m + 0xc) as *const i32));
+            if tiles == 0 || w <= 0 || h <= 0 || w > 4096 || h > 4096 { continue; }
+            said.push(format!("#{k}: {w}x{h} at {tiles:x}"));
+            out.extend_from_slice(&(k as u32).to_le_bytes());
+            out.extend_from_slice(std::slice::from_raw_parts(tiles as *const u8, (w * h) as usize * TILE_SIZE));
+        }
+        crate::log::line(&format!("maps @ {n}: current #{} ; {}", *(0x86dba4 as *const u32), said.join(", ")));
+    }
+    let _ = std::fs::write("maps.bin", out);
+}

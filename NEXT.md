@@ -37,7 +37,13 @@ This is what allows separate rooms and cameras, per-player menus, and no lockste
 - the host hits play, or invites someone into a slot; each player picks their own character;
 - menus are never synced (each player's own); only in-game event votes are shared, shown as tags (no cursors).
 - So the guest must load the host's run without lockstep: send the host's starting state (seed, characters) and have the guest start the same run, then mirror. Open question: the map. Find where the level's tiles live and mirror them, or seed the guest's level generation with the host's RNG state at each new location.
-3. **Guest mode.**
+2e. **The level (maps and tiles): WORKS (2026-11-29).** `level.rs`. Maps: table at 0x86dbc0 (0x34 each, 8 used; current index 0x86dba4, its address at 0x4d14b0): +0 tileset (static), +4 tiles (heap), +8 w, +0xc h, then tile size 16x16, scale, pixel size. A tile is 0x110 bytes (struct 4), (x, y) at tiles + (y*w + x)*0x110. Pick a map: 0x47d2e0(k) (returns the old index); resize the picked one: 0x47d380(w, h) (frees, allocates, clears). Two identical runs differ only in the +4 pointer (no tile had script handles).
+   - The host sends headers every send and tile word changes, plus each map's tiles in full over ~2 s; the guest sizes its maps with the game's own resize and writes the host's tiles every frame. Everything together: ~104 KB/s.
+   - Test: the guest's map 0 wrecked on purpose (5x5, cleared) after the switch; 2 s later it was 46x22 again; level hashes matched at every check after that (27 of 29; the two misses are before the rebuild); no crash.
+   - Seen: each game shows its own menus (host in its pause screen, guest elsewhere) - good. But the guest's own sim still opens events (it sees the same triggers as the host, with the host's positions), and its picks would act locally (e.g. "go back to the title screen").
+   - The owner's start flow: everyone picks or tweaks their own character, readies up; when all are ready a 5 s countdown (game font, middle of the screen) starts the run. Ready-up is the method for everything shared (event votes already are).
+3. **Events (next).** On the guest, its event menu shows but its pick never applies locally: the pick is sent to the host as a vote (vote.rs tags/d20 carry over); the host applies the winner; the guest's menu then takes the host's pick. Hooks: cyoa picked 0x962a44, confirm countdown 0x962a40, cursor 0x962a3c, count 0x96285c, title 0x961460.
+4. **Guest mode.**
    - The guest's game stops simulating its world (hold its simulation step, or move its things to the snapshot) and draws the host's world around its own survivor.
    - The guest's own camera follows its survivor (`camera.pos`).
 4. **Guest input.** The guest's pad goes to the host, which applies it to that guest's survivor (the fake controller there).
