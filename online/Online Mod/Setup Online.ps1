@@ -1,0 +1,26 @@
+param([string]$GameFolder,[switch]$Verify,[switch]$Remove)
+$ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'Sync Online.ps1')
+if(!$GameFolder -and (Test-Path -LiteralPath (Join-Path $directGame 'prog.exe'))){$GameFolder=$directGame}
+if(-not $GameFolder){
+    try{$GameFolder=Online-Source}
+    catch{if($Verify){throw};$GameFolder=Read-Host 'Paste the clean UVULA or feature-mod game folder containing prog.exe'}
+}
+$lock=Online-Lock
+try{
+    $direct=(Online-Source $GameFolder) -eq $directGame
+    if($Remove){Online-Detach;Write-Host 'Online overlay removed. Steam Play starts the underlying game.';return}
+    if($direct -and $Verify){$null=Online-InstalledGame;Write-Host 'Steam installation verified.';return}
+    if($direct){Online-DirectStopped;Online-Detach}
+    $state=Sync-OnlineGame -GameFolder $GameFolder -Verify:$Verify
+    if(-not $Verify){
+        $example=Join-Path $onlineRoot 'config/access.example.ini'
+        $access=Join-Path $onlineRoot 'config/access.ini'
+        if((Test-Path -LiteralPath $example) -and !(Test-Path -LiteralPath $access)){[IO.File]::Copy($example,$access)}
+        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $onlineSourceFile))
+        [IO.File]::WriteAllText($onlineSourceFile,$state.Source,$utf8)
+    }
+    if($direct){Online-InstallDirect $state;Write-Host 'Online co-op installed. Launch Death Road to Canada with Steam Play.';return}
+    Write-Host 'Online prototype verified. Use Play Online Prototype.cmd to launch it.'
+}finally{$lock.Dispose()}
+

@@ -1,0 +1,352 @@
+{
+  "patches": {
+    "deathforth/boot.df": [
+      {
+        "old": "USES filesave.df\n",
+        "new": "USES filesave.df\ndefer dr-peer-cheat-page\n' noop to dr-peer-cheat-page\ndefer dr-party-action\n: dr-action-offline 2drop 0 ;\n' dr-action-offline to dr-party-action\ndefer dr-extract-survivor\n' drop to dr-extract-survivor\n: dr-navigate-lobby 0 48 dr-party-action drop ;\n"
+      },
+      {
+        "old": "USES music.df\n",
+        "new": "USES music.df\n512 array var dr-party-event-map\n: dr-map-event args( callback index ) dr-party-event-map <- index <- callback poke drop ;\n: dr-install-event-refs args( receiver ) 512 for dr-party-event-map i 1- peek nip dup if i 1- <- receiver execute else drop then next ;\n"
+      },
+      {
+        "old": "\"GAME-MARKER\" $anew",
+        "new": "load mods/online.df\nload mods/party.df\n\"GAME-MARKER\" $anew"
+      }
+    ],
+    "deathforth/charmisc.df": [
+      {
+        "old": "\t\t15 <- chara .thing@ .fade!\n\tthen\n;\n",
+        "new": "\t\t15 <- chara .thing@ .fade!\n\tthen\n;\n' drac-main-events 82 dr-map-event\n\n"
+      },
+      {
+        "old": "\t' dogman-main-events <- chara .main_events!\n;\n",
+        "new": "\t' dogman-main-events <- chara .main_events!\n;\n' dogman-main-events 22 dr-map-event\n\n"
+      },
+      {
+        "old": "\tnext \n\n;\n",
+        "new": "\tnext \n\n;\n' catlady-main-events 11 dr-map-event\n\n"
+      },
+      {
+        "old": "\t' lynn-main-events <- chara .main_events!\n;\n",
+        "new": "\t' lynn-main-events <- chara .main_events!\n;\n' lynn-main-events 79 dr-map-event\n\n"
+      },
+      {
+        "old": "\t' fireman-main-events <- chara .main_events!\n;\n",
+        "new": "\t' fireman-main-events <- chara .main_events!\n;\n' fireman-main-events 90 dr-map-event\n\n"
+      },
+      {
+        "old": "\t' moodguy-main-events <- chara .main_events!\n;\n",
+        "new": "\t' moodguy-main-events <- chara .main_events!\n;\n' moodguy-main-events 101 dr-map-event\n\n"
+      },
+      {
+        "old": "\t' pirate-main-events <- chara .main_events!\n;\n",
+        "new": "\t' pirate-main-events <- chara .main_events!\n;\n' pirate-main-events 108 dr-map-event\n\n"
+      },
+      {
+        "old": "\t' cupid-main-events <- chara .main_events!\n;\n",
+        "new": "\t' cupid-main-events <- chara .main_events!\n;\n' cupid-main-events 107 dr-map-event\n\n"
+      },
+      {
+        "old": "\t' barbar-main-events <- chara .main_events!\n;\n",
+        "new": "\t' barbar-main-events <- chara .main_events!\n;\n' barbar-main-events 100 dr-map-event\n\n"
+      },
+      {
+        "old": "\t' roadpuncher-events <- chara .main_events!\n;\n",
+        "new": "\t' roadpuncher-events <- chara .main_events!\n;\n' roadpuncher-events 71 dr-map-event\n\n"
+      },
+      {
+        "old": "\t\t' gnomey-main-events over .main_events!\n\tdrop\n;\n",
+        "new": "\t\t' gnomey-main-events over .main_events!\n\tdrop\n;\n' gnomey-main-events 33 dr-map-event\n\n"
+      },
+      {
+        "old": "\t' propain-main-events <- chara .main_events!\n;\n",
+        "new": "\t' propain-main-events <- chara .main_events!\n;\n' propain-main-events 116 dr-map-event\n\n"
+      },
+      {
+        "old": "\t' hheck-main-events <- chara .main_events!\n;\n",
+        "new": "\t' hheck-main-events <- chara .main_events!\n;\n' hheck-main-events 115 dr-map-event\n\n"
+      },
+      {
+        "old": "\t' efudd-main-events <- chara .main_events!\n\t\n;\n",
+        "new": "\t' efudd-main-events <- chara .main_events!\n\t\n;\n' efudd-main-events 118 dr-map-event\n\n"
+      },
+      {
+        "old": "\t' jackham-main-events <- chara .main_events!\n;\n",
+        "new": "\t' jackham-main-events <- chara .main_events!\n;\n' jackham-main-events 89 dr-map-event\n\n"
+      },
+      {
+        "old": "\t\t2drop\n\tthen\n;\n",
+        "new": "\t\t2drop\n\tthen\n;\n' brck-main-events 125 dr-map-event\n\n"
+      }
+    ],
+    "deathforth/charstatmods.df": [
+      {
+        "old": "//\t.swapspecial // TODO: later, maybe special throws?\n;\n",
+        "new": "//\t.swapspecial // TODO: later, maybe special throws?\n;\n' wrestler-main-events 8 dr-map-event\n\n"
+      },
+      {
+        "old": "\t' madsci-main-events <- chara .main_events!\n;\n",
+        "new": "\t' madsci-main-events <- chara .main_events!\n;\n' madsci-main-events 10 dr-map-event\n\n"
+      }
+    ],
+    "deathforth/cheevos.df": [
+      {
+        "old": "0 value cheevcharval\n\n",
+        "new": "0 value cheevcharval\n\ndefer dr-shared-check\n' drop to dr-shared-check\n: dr-record-event args( ch )\n cheevo-list depths for i picks <- ch v= if drop exit then next\n <- ch shove drop save 0 44 dr-party-action 0= if <- ch >name cheevo_post then ;\n"
+      },
+      {
+        "old": "\t<- ch >voc ' cheevo{ v= not if <- ch >name \" \" swap .. \" \" .. \"quoted \" is not a cheevo\" .. $abort then;\n\n",
+        "new": "\t<- ch >voc ' cheevo{ v= not if <- ch >name \" \" swap .. \" \" .. \"quoted \" is not a cheevo\" .. $abort then;\n\n\t0 43 dr-party-action if <- ch dr-shared-check then\n"
+      },
+      {
+        "old": "\t<- ch >name cheevo_post\n",
+        "new": "\t0 44 dr-party-action 0= if <- ch >name cheevo_post then\n"
+      },
+      {
+        "old": "' cheevo-freechicken to freechicken-cheevo\n\n",
+        "new": "' cheevo-freechicken to freechicken-cheevo\n\n: dr-report-achievement args( ch ) cheevo{\n<- ch ' TLB v= if <- ch execute if 0 42 dr-party-action drop then exit then\n<- ch ' fencer v= if <- ch execute if 1 42 dr-party-action drop then exit then\n<- ch ' mason v= if <- ch execute if 2 42 dr-party-action drop then exit then\n<- ch ' santa v= if <- ch execute if 3 42 dr-party-action drop then exit then\n<- ch ' alvis v= if <- ch execute if 4 42 dr-party-action drop then exit then\n<- ch ' elsatan v= if <- ch execute if 5 42 dr-party-action drop then exit then\n<- ch ' boxer v= if <- ch execute if 6 42 dr-party-action drop then exit then\n<- ch ' clown v= if <- ch execute if 7 42 dr-party-action drop then exit then\n<- ch ' valkyrie v= if <- ch execute if 8 42 dr-party-action drop then exit then\n<- ch ' turkey v= if <- ch execute if 9 42 dr-party-action drop then exit then\n<- ch ' horse v= if <- ch execute if 10 42 dr-party-action drop then exit then\n<- ch ' gnomey v= if <- ch execute if 11 42 dr-party-action drop then exit then\n<- ch ' panda v= if <- ch execute if 12 42 dr-party-action drop then exit then\n<- ch ' gordo v= if <- ch execute if 13 42 dr-party-action drop then exit then\n<- ch ' witch v= if <- ch execute if 14 42 dr-party-action drop then exit then\n<- ch ' wizard v= if <- ch execute if 15 42 dr-party-action drop then exit then\n<- ch ' vampire v= if <- ch execute if 16 42 dr-party-action drop then exit then\n<- ch ' garf v= if <- ch execute if 17 42 dr-party-action drop then exit then\n<- ch ' lnk v= if <- ch execute if 18 42 dr-party-action drop then exit then\n<- ch ' catlady v= if <- ch execute if 19 42 dr-party-action drop then exit then\n<- ch ' debutante v= if <- ch execute if 20 42 dr-party-action drop then exit then\n<- ch ' sumo v= if <- ch execute if 21 42 dr-party-action drop then exit then\n<- ch ' fairy v= if <- ch execute if 22 42 dr-party-action drop then exit then\n<- ch ' rollerderby v= if <- ch execute if 23 42 dr-party-action drop then exit then\n<- ch ' hermit v= if <- ch execute if 24 42 dr-party-action drop then exit then\n<- ch ' caaarl v= if <- ch execute if 25 42 dr-party-action drop then exit then\n<- ch ' americaday v= if <- ch execute if 26 42 dr-party-action drop then exit then\n<- ch ' canadaday v= if <- ch execute if 27 42 dr-party-action drop then exit then\n<- ch ' piratecap v= if <- ch execute if 28 42 dr-party-action drop then exit then\n<- ch ' caveman v= if <- ch execute if 29 42 dr-party-action drop then exit then\n<- ch ' renbard v= if <- ch execute if 30 42 dr-party-action drop then exit then\n<- ch ' madsci v= if <- ch execute if 31 42 dr-party-action drop then exit then\n<- ch ' skeletons v= if <- ch execute if 32 42 dr-party-action drop then exit then\n<- ch ' berserker v= if <- ch execute if 33 42 dr-party-action drop then exit then\n<- ch ' fullteam v= if <- ch execute if 34 42 dr-party-action drop then exit then\n<- ch ' dogsquad v= if <- ch execute if 35 42 dr-party-action drop then exit then\n<- ch ' catattack v= if <- ch execute if 36 42 dr-party-action drop then exit then\n<- ch ' goatwin v= if <- ch execute if 37 42 dr-party-action drop then exit then\n<- ch ' pigwin v= if <- ch execute if 38 42 dr-party-action drop then exit then\n<- ch ' allsolo v= if <- ch execute if 39 42 dr-party-action drop then exit then\n<- ch ' nodeaths v= if <- ch execute if 40 42 dr-party-action drop then exit then\n<- ch ' alvis-leftbuilding v= if <- ch execute if 41 42 dr-party-action drop then exit then\n<- ch ' cooling-it v= if <- ch execute if 42 42 dr-party-action drop then exit then\n<- ch ' anime-boom v= if <- ch execute if 43 42 dr-party-action drop then exit then\n<- ch ' knight-leave v= if <- ch execute if 44 42 dr-party-action drop then exit then\n<- ch ' clown-swarm v= if <- ch execute if 45 42 dr-party-action drop then exit then\n<- ch ' pm-killer v= if <- ch execute if 46 42 dr-party-action drop then exit then\n<- ch ' ramcrossing v= if <- ch execute if 47 42 dr-party-action drop then exit then\n<- ch ' freechicken v= if <- ch execute if 48 42 dr-party-action drop then exit then\n<- ch ' ghostfound v= if <- ch execute if 49 42 dr-party-action drop then exit then\n} ;\ncheevo{ ' dr-report-achievement to dr-shared-check }\n: dr-earned-achievement args( key ) cheevo{\n<- key 0 = if ' TLB dr-record-event exit then\n<- key 1 = if ' fencer dr-record-event exit then\n<- key 2 = if ' mason dr-record-event exit then\n<- key 3 = if ' santa dr-record-event exit then\n<- key 4 = if ' alvis dr-record-event exit then\n<- key 5 = if ' elsatan dr-record-event exit then\n<- key 6 = if ' boxer dr-record-event exit then\n<- key 7 = if ' clown dr-record-event exit then\n<- key 8 = if ' valkyrie dr-record-event exit then\n<- key 9 = if ' turkey dr-record-event exit then\n<- key 10 = if ' horse dr-record-event exit then\n<- key 11 = if ' gnomey dr-record-event exit then\n<- key 12 = if ' panda dr-record-event exit then\n<- key 13 = if ' gordo dr-record-event exit then\n<- key 14 = if ' witch dr-record-event exit then\n<- key 15 = if ' wizard dr-record-event exit then\n<- key 16 = if ' vampire dr-record-event exit then\n<- key 17 = if ' garf dr-record-event exit then\n<- key 18 = if ' lnk dr-record-event exit then\n<- key 19 = if ' catlady dr-record-event exit then\n<- key 20 = if ' debutante dr-record-event exit then\n<- key 21 = if ' sumo dr-record-event exit then\n<- key 22 = if ' fairy dr-record-event exit then\n<- key 23 = if ' rollerderby dr-record-event exit then\n<- key 24 = if ' hermit dr-record-event exit then\n<- key 25 = if ' caaarl dr-record-event exit then\n<- key 26 = if ' americaday dr-record-event exit then\n<- key 27 = if ' canadaday dr-record-event exit then\n<- key 28 = if ' piratecap dr-record-event exit then\n<- key 29 = if ' caveman dr-record-event exit then\n<- key 30 = if ' renbard dr-record-event exit then\n<- key 31 = if ' madsci dr-record-event exit then\n<- key 32 = if ' skeletons dr-record-event exit then\n<- key 33 = if ' berserker dr-record-event exit then\n<- key 34 = if ' fullteam dr-record-event exit then\n<- key 35 = if ' dogsquad dr-record-event exit then\n<- key 36 = if ' catattack dr-record-event exit then\n<- key 37 = if ' goatwin dr-record-event exit then\n<- key 38 = if ' pigwin dr-record-event exit then\n<- key 39 = if ' allsolo dr-record-event exit then\n<- key 40 = if ' nodeaths dr-record-event exit then\n<- key 41 = if ' alvis-leftbuilding dr-record-event exit then\n<- key 42 = if ' cooling-it dr-record-event exit then\n<- key 43 = if ' anime-boom dr-record-event exit then\n<- key 44 = if ' knight-leave dr-record-event exit then\n<- key 45 = if ' clown-swarm dr-record-event exit then\n<- key 46 = if ' pm-killer dr-record-event exit then\n<- key 47 = if ' ramcrossing dr-record-event exit then\n<- key 48 = if ' freechicken dr-record-event exit then\n<- key 49 = if ' ghostfound dr-record-event exit then\n} ;\n"
+      }
+    ],
+    "deathforth/dayplan.df": [
+      {
+        "old": "\tchoice( \"DANG IT\" )choice: quit-to-title ;\n",
+        "new": "\tchoice( 0 50 dr-party-action if \"QUIT TO MAIN MENU\" else \"DANG IT\" then )choice: quit-to-title ;\n"
+      },
+      {
+        "old": "\t\t\t\tchoice( petnodrivetext )choice: quit-to-title\n",
+        "new": "\t\t\t\tchoice( 0 50 dr-party-action if \"QUIT TO MAIN MENU\" else petnodrivetext then )choice: quit-to-title\n"
+      },
+      {
+        "old": "\t\tchoice( \"DANG IT\" )choice: quit-to-title\n",
+        "new": "\t\tchoice( 0 50 dr-party-action if \"QUIT TO MAIN MENU\" else \"DANG IT\" then )choice: quit-to-title\n"
+      }
+    ],
+    "deathforth/events/common/DRTC_Q_UPDATE.df": [
+      {
+        "old": "\t3 LOOT_MEDICAL <- chara .lootamt! \n;\n",
+        "new": "\t3 LOOT_MEDICAL <- chara .lootamt! \n;\n' rohoa-main-events 132 dr-map-event\n\n"
+      },
+      {
+        "old": "\t20 LOOT_GAS <- chara .lootamt! \n;\n",
+        "new": "\t20 LOOT_GAS <- chara .lootamt! \n;\n' licht-main-events 133 dr-map-event\n\n"
+      },
+      {
+        "old": "\t2 <- chara .creature_size! \\ determines creature stats, damage, size, speed \n\n;\n",
+        "new": "\t2 <- chara .creature_size! \\ determines creature stats, damage, size, speed \n\n;\n' echocondor-events 134 dr-map-event\n\n"
+      }
+    ],
+    "deathforth/events/common/LIVER.df": [
+      {
+        "old": "\t' rom-main-events <- chara .main_events!\n;\n",
+        "new": "\t' rom-main-events <- chara .main_events!\n;\n' rom-main-events 111 dr-map-event\n\n"
+      }
+    ],
+    "deathforth/events/common/MANDIBLE.df": [
+      {
+        "old": "\t<- chara .thing@ punchbot-thing-init\n;\n",
+        "new": "\t<- chara .thing@ punchbot-thing-init\n;\n' punchbot-main-events 120 dr-map-event\n\n"
+      },
+      {
+        "old": "\t' speedbot-main-events <- chara .main_events!\n;\n",
+        "new": "\t' speedbot-main-events <- chara .main_events!\n;\n' speedbot-main-events 119 dr-map-event\n\n"
+      }
+    ],
+    "deathforth/events/common/PANCREAS.df": [
+      {
+        "old": "\t6 <- chara .attitude!\n\t0 <- chara .female!\n;\n",
+        "new": "\t6 <- chara .attitude!\n\t0 <- chara .female!\n;\n' rosettagf-main-events 130 dr-map-event\n\n"
+      },
+      {
+        "old": "\t2 STAT_SHOOTING <- chara .bonus!\n;\n",
+        "new": "\t2 STAT_SHOOTING <- chara .bonus!\n;\n' dualwielder-main-events 129 dr-map-event\n\n"
+      }
+    ],
+    "deathforth/events/common/RETINA.df": [
+      {
+        "old": "\t\n; \n",
+        "new": "\t\n; \n' paladin-main-events 144 dr-map-event\n\n"
+      },
+      {
+        "old": "\t' chronomancerreal-main-events <- chara .main_events!\n\n; \n",
+        "new": "\t' chronomancerreal-main-events <- chara .main_events!\n\n; \n' chronomancerreal-main-events 145 dr-map-event\n\n"
+      },
+      {
+        "old": "\t\n\n; \n",
+        "new": "\t\n\n; \n' echoxeres-events 146 dr-map-event\n\n"
+      }
+    ],
+    "deathforth/events/common/STOMACH.df": [
+      {
+        "old": "\t\"Vampire Survivor\" <- chara .trait! \n\t\n; \n",
+        "new": "\t\"Vampire Survivor\" <- chara .trait! \n\t\n; \n' bayonet-main-events 148 dr-map-event\n\n"
+      },
+      {
+        "old": "\t\"Chiselled\" <- chara .trait! \n\t\n; \n",
+        "new": "\t\"Chiselled\" <- chara .trait! \n\t\n; \n' zeus-main-events 149 dr-map-event\n\n"
+      },
+      {
+        "old": "\t1 weather! \\ Rain follows Merenja wherever she goes \n; \n",
+        "new": "\t1 weather! \\ Rain follows Merenja wherever she goes \n; \n' merenja-main-events 150 dr-map-event\n\n"
+      },
+      {
+        "old": "\t\"Magus\" <- chara .name! \n; \n",
+        "new": "\t\"Magus\" <- chara .name! \n; \n' never_drop_things 151 dr-map-event\n\n"
+      },
+      {
+        "old": "\t\"Pewter\" <- chara .name! \n; \n",
+        "new": "\t\"Pewter\" <- chara .name! \n; \n' familyguy-main-events 152 dr-map-event\n\n"
+      }
+    ],
+    "deathforth/events/common/TRACHEA.df": [
+      {
+        "old": "\t' mobster-main-events <- chara .main_events! \n; \n",
+        "new": "\t' mobster-main-events <- chara .main_events! \n; \n' mobster-main-events 154 dr-map-event\n\n"
+      },
+      {
+        "old": "\t' stig-main-events <- chara .main_events! \n\t\n; \n",
+        "new": "\t' stig-main-events <- chara .main_events! \n\t\n; \n' stig-main-events 155 dr-map-event\n\n"
+      },
+      {
+        "old": "\t157 <- chara .specialtype!\n; \n",
+        "new": "\t157 <- chara .specialtype!\n; \n' ragdoll-main-events 157 dr-map-event\n\n"
+      },
+      {
+        "old": "\t' smith-main-events <- chara .main_events! \n\n\t\n; \n",
+        "new": "\t' smith-main-events <- chara .main_events! \n\n\t\n; \n' smith-main-events 159 dr-map-event\n\n"
+      },
+      {
+        "old": "\t' firstmate-main-events <- chara .main_events! \n\n\t\n; \n",
+        "new": "\t' firstmate-main-events <- chara .main_events! \n\n\t\n; \n' firstmate-main-events 158 dr-map-event\n\n"
+      },
+      {
+        "old": "; \t\n",
+        "new": "; \t\n' fireman-main-events 165 dr-map-event\n\n"
+      },
+      {
+        "old": "\t<- chara .nocanshoot\n;\n",
+        "new": "\t<- chara .nocanshoot\n;\n' ronin-main-events 162 dr-map-event\n\n"
+      }
+    ],
+    "deathforth/events/common/UVULA.df": [
+      {
+        "old": "\t\n \n; \n",
+        "new": "\t\n \n; \n' vapour-main-events 166 dr-map-event\n\n"
+      },
+      {
+        "old": "\t167 <- chara .specialtype! \n;",
+        "new": "\t167 <- chara .specialtype! \n;\n' drbase-main-events 167 dr-map-event\n"
+      }
+    ],
+    "deathforth/events/despair/argue.df": [
+      {
+        "old": "\tchoice( \"DANG IT\" )choice: quit-to-title \n",
+        "new": "\tchoice( 0 50 dr-party-action if \"QUIT TO MAIN MENU\" else \"DANG IT\" then )choice: quit-to-title \n"
+      }
+    ],
+    "deathforth/events/despair/solo.df": [
+      {
+        "old": "\tchoice( \"DANG IT\" )choice: quit-to-title \n",
+        "new": "\tchoice( 0 50 dr-party-action if \"QUIT TO MAIN MENU\" else \"DANG IT\" then )choice: quit-to-title \n"
+      }
+    ],
+    "deathforth/events/despair/sort.df": [
+      {
+        "old": "\t\tchoice( \"CATS DON'T LISTEN\" )choice: quit-to-title\n",
+        "new": "\t\tchoice( 0 50 dr-party-action if \"QUIT TO MAIN MENU\" else \"CATS DON'T LISTEN\" then )choice: quit-to-title\n"
+      }
+    ],
+    "deathforth/events/exterior/region/canada-crossing-region.df": [
+      {
+        "old": "\tchoice( \"DANG IT\" )choice: quit-to-title\n",
+        "new": "\tchoice( 0 50 dr-party-action if \"QUIT TO MAIN MENU\" else \"DANG IT\" then )choice: quit-to-title\n"
+      }
+    ],
+    "deathforth/events/finale/end-of-the-road.df": [
+      {
+        "old": "\t' noop to main-event-road-periodic quit-to-title ( go back to title )\n",
+        "new": "\t' noop to main-event-road-periodic 0 47 dr-party-action 0= if quit-to-title then ( return after the ending )\n"
+      }
+    ],
+    "deathforth/events/unlock/ztown-npc.df": [
+      {
+        "old": "cyoa: deletedata\n",
+        "new": "cyoa: deletedata\n 0 33 dr-party-action drop\n"
+      }
+    ],
+    "deathforth/game-save.df": [
+      {
+        "old": "\t\t\troad{ road-trip-days } best-endless > if \t\n",
+        "new": "\t\t\troad{ road-trip-days } dup 45 dr-party-action drop best-endless > if \t\n"
+      }
+    ],
+    "deathforth/game-select.df": [
+      {
+        "old": "\t: start-the-actual-game-here\n",
+        "new": "\t: start-the-actual-game-here\n        0 10 dr-party-action 2 = if \"The host starts the trip.\" topmsg exit then\n"
+      },
+      {
+        "old": "\t: continue-the-saved-game-here\n",
+        "new": "\t: continue-the-saved-game-here\n        0 10 dr-party-action 2 = if \"The host starts the trip.\" topmsg exit then\n"
+      },
+      {
+        "old": "\tcyoa-choice: new-gamestart\n\t\tchoicenum saveslot!\n",
+        "new": "\tcyoa-choice: new-gamestart\n\t\tchoicenum saveslot!\n\t\t0 10 dr-party-action 2 = if \"The host starts the trip.\" topmsg exit then\n\t\t0 26 dr-party-action drop\n"
+      }
+    ],
+    "deathforth/game-start.df": [
+      {
+        "old": "\t}\n;\n\n",
+        "new": "\t}\n;\n\n : dr-recruit-party-member depth 2 - args( chara slot before )\n    <- chara character# 40 dr-party-action drop\n    <- chara .recruit\n    <- chara character# 41 dr-party-action drop\n    <- slot team_charid@ 0= if\n        4 for i 1- team_charid@ <- chara character# = if\n            0 i 1- team_charid! <- chara character# <- slot team_charid!\n        then next\n    then\n    <- chara .specialtype@ 0= if\n        <- chara .perk@ perk-find if <- chara .applyperk then\n        <- chara .trait@ trait-find if <- chara .applytrait then\n    then\n    depth <- before - 0 max for drop next ;\n"
+      },
+      {
+        "old": "\t1 new-cyoa-car\n",
+        "new": "\t1 new-cyoa-car\n    dr-practice-start 0= 0 32 dr-party-action or if 0 14 dr-party-action else 0 then if\n        4 for 4 i - dup 12 dr-party-action if\n            dup 13 dr-party-action dup if #character swap dr-recruit-party-member else 2drop then\n        else drop then next\n        car-nut-me exit\n    then\n"
+      },
+      {
+        "old": "\tstart-the-game\n",
+        "new": "\tstart-the-game\n\t0 27 dr-party-action drop\n"
+      }
+    ],
+    "deathforth/gstats.df": [
+      {
+        "old": ": zombop+! args( num )\n",
+        "new": ": zombop+! args( num )\n <- num 0 > if <- num 18 dr-party-action drop then\n"
+      }
+    ],
+    "deathforth/mission-events.df": [
+      {
+        "old": "\t\"QUIT?\" cyoa-title!\n\n",
+        "new": "\t\"QUIT?\" cyoa-title!\n 0 49 dr-party-action if choice( \"QUIT TO MAIN MENU\" )choice: dr-navigate-lobby then;\n 0 10 dr-party-action 2 = 0 15 dr-party-action and if\n  0 30 dr-party-action drop\n  \"Ask the host to return the party to the lobby?\" cyoa-text!\n  choice( \"NO\" )choice back-esc choice( \"ASK HOST\" )choice: dr-navigate-lobby\n then;\n"
+      },
+      {
+        "old": ": handle-esc\n",
+        "new": ": handle-esc\n 0 10 dr-party-action 2 = 0 15 dr-party-action and if handle-quit then;\n"
+      },
+      {
+        "old": ": event-buddy-offmap args( self )\n",
+        "new": ": event-buddy-offmap args( self )\n <- self .character@ character# 31 dr-party-action if then;\n"
+      }
+    ],
+    "deathforth/mission.df": [
+      {
+        "old": ": mission-summary-cyoa\n",
+        "new": ": mission-summary-cyoa\n ZOMBOTOWN 0= if 0 10 dr-party-action 1 = if ' dr-extract-survivor foreach-active-thing then then\n"
+      }
+    ],
+    "deathforth/mods/cheats.df": [
+      {
+        "old": ": dr-panel cyoa-start 1 cyoa-fade! 1 cyoa-clickspeed! 0 cyoa-char-icon! 0 to choicechar# 0 to cyoaicon ;\n",
+        "new": ": dr-panel cyoa-start 0 30 dr-party-action drop 1 cyoa-fade! 1 cyoa-clickspeed! 0 cyoa-char-icon! 0 to choicechar# 0 to cyoaicon ;\n"
+      },
+      {
+        "old": ": dr-cheat-screen\n",
+        "new": ": dr-cheat-screen\n 0 10 dr-party-action 2 = if dr-peer-cheat-page exit then\n"
+      }
+    ]
+  },
+  "added": {
+    "deathforth/mods/online.df": "online.df",
+    "deathforth/mods/party.df": "party.df"
+  }
+}

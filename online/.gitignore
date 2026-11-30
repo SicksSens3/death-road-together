@@ -1,0 +1,43 @@
+# Only contributor files and the installable overlay belong in Git.
+*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/LICENSE
+!/build.py
+!/src/
+!/src/**/
+!/src/**/*.c
+!/src/**/*.cpp
+!/src/**/*.h
+!/tests/
+!/tests/protocol_test.cpp
+!/tests/steam_lobby_loopback.h
+!/Online Mod/
+!/Online Mod/Cloud Profile.ps1
+!/Online Mod/Content Catalog.ps1
+!/Online Mod/Feature Settings.ps1
+!/Online Mod/Installed Online.ps1
+!/Online Mod/Launch Online Vanilla.cmd
+!/Online Mod/Launch Online.ps1
+!/Online Mod/Play Online Prototype.cmd
+!/Online Mod/Remove Online.cmd
+!/Online Mod/Setup Online.cmd
+!/Online Mod/Setup Online.ps1
+!/Online Mod/Sync Online.ps1
+!/Online Mod/overlay-manifest.json
+!/Online Mod/overlay/
+!/Online Mod/overlay/steam-entry.exe
+!/Online Mod/overlay/online-probe.exe
+!/Online Mod/overlay/dr_online.dll
+!/Online Mod/overlay/r5-bridge.dll
+!/Online Mod/overlay/stock-runtime.json
+!/Online Mod/overlay/vanilla-files.json
+!/Online Mod/overlay/script-edits.json
+!/Online Mod/overlay/party.df
+!/Online Mod/overlay/online.df
+!/Online Mod/config/
+!/Online Mod/config/access.example.ini
+!/Online Mod/tests/
+!/Online Mod/tests/title.df
+!/Online Mod/tests/smoke.df

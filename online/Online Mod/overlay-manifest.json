@@ -1,0 +1,22 @@
+{
+  "version": "0.4.29",
+  "shared_feature_pack": "DRTC-UVULA-1.3.0-r44",
+  "main_online_abi": 1,
+  "steam_build": 26930053,
+  "stock_exe": "aba4ff1b8ea669b8831d4085c8703c46bdb98e80ddaf35f02bad111637cea105",
+  "r5": {
+    "exe": "520d9301b6e7051132b834f75a8acef5030e80dbf1d44cf639901dfd4d0eb0c6",
+    "addon": "6dfabe73d4f252aeb7c2265fc74627346e1a5bba2b03d818f61004a0482db5ad"
+  },
+  "files": {
+    "steam-entry.exe": "168dadafc21c15c48e7a43fa234d8e69356ce6799ca4ddcf739486e4928f7478",
+    "dr_online.dll": "9ae712e44e295ce9caef98eab708d6a227a30f7c799216dce26f18bb605520e4",
+    "online-probe.exe": "cc3a26c440b319f436a309a34df57c2c67d57c589f8297b4a77f703e76d86e40",
+    "r5-bridge.dll": "a7563479c42597f117d8fa8ad2b2eaa2d4a468be54ee0f2a354ba4887c4e513f",
+    "script-edits.json": "6990201ab196265e7e4afa244f3e1295e340d9d1208643ad879f215bd5d77234",
+    "stock-runtime.json": "05e666b5e59d21175c5800181ba6ee4d9c64aeef3457898ae6d0fbc2bc4ae972",
+    "vanilla-files.json": "2287bcbc86c2f018739ed4ae508fcda6ff40f5ceaf20303bc4e6ddff34125a27",
+    "online.df": "dde724e48ae0baf78c40534cbaa6bfa743477d1ef15859bcae87dde9c5e1bc20",
+    "party.df": "2baf93d2d834d2336a2756e7ae50088ab1a47691bb5d0cfe4b94e5adc1b04a1f"
+  }
+}

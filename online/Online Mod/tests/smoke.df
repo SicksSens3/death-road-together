@@ -1,0 +1,54 @@
+0 value online-smoke-count
+: online-expect args( yes description )
+ <- yes 0= if <- description "online-smoke-failed.txt" $swrite "ONLINE SMOKE TEST FAILED" $abort then
+ ' online-smoke-count ++
+;
+: online-seating-test
+ dr-qa-seats filesave{ start-game1 }
+ team-count 4 = "Four starting survivors materialized" online-expect
+ 4 for 4 i - dup 1 dr-party-label swap #teamchar .name@ $= "Lobby survivor kept assigned role" online-expect next
+ dr-clear-riders 23 vehicle.which! 4 for char-gen .recruit next
+ team-count 4 = dr-rider-count 4 = and dr-travel-count 8 = and "Eight aboard bus" online-expect
+ char-gen .recruit dr-travel-count 8 = "Ninth refused" online-expect
+ 2 dr-fit-car 23 = "Oversized crew keeps bus" online-expect
+ 0 dr-rider@ 2 team_charid@ 0 2 dr-swap-rider 0 dr-rider@ = swap 2 team_charid@ = and "Switch passenger and active buddy" online-expect
+ filesave{ save-start dumpchars dumpteam dumpstate save-end "seats-smoke.save" $strbuf-write }
+ dr-clear-riders "seats-smoke.save" filesave{ $load-savefile }
+ dr-travel-count 8 = 0 dr-rider@ #character .name@ $len 0 > and "Eight survive actual save and load" online-expect
+;
+: online-smoke-test
+ depth args( before )
+ dr-online-status $len 0 > "Online status native callback is bound" online-expect
+ dr-online-lobby $len 0 > "Online lobby native callback is bound" online-expect
+ dr-online-status "Networking addon unavailable. See the online log." $= not "Online callback is not the unavailable fallback" online-expect
+ dr-online-pack $len 70 > "Installed mod pack ID is available" online-expect
+ dr-qa-content "Cosmetic allowlist, invalid local references and large head roundtrip" online-expect
+ 23 dr-seat-count 8 = 28 dr-seat-count 6 = and 13 dr-seat-count 5 = and 5 dr-seat-count 4 = and "Vehicle capacities" online-expect
+ 0 1 dr-party-action "Local leader editable" online-expect
+ 0 2 dr-party-action "Random survivor selected" online-expect
+ 0 1 dr-party-label $len 1 > "Rolled survivor named" online-expect
+ dr-party-picker dr-rare-library dr-custom-library dr-friends
+ 0 21 dr-party-action dup 0 > "Save custom into an empty local slot" online-expect
+ 1- 4 dr-party-action "Load saved custom from local library" online-expect
+ char-gen dup .wrestify dup "Wrestler" swap .name! dup .recruit TEAM_STATUS_GOOD_LEFT swap .decruit
+ 0 5 dr-party-action "Load local rare collection pick" online-expect
+ 0 13 dr-party-action #character dup .main_events@ ' wrestler-main-events = "Rare keeps local ability callback" online-expect
+ .fitness@ 4 = "Rare keeps combat stats" online-expect
+ dr-qa-foreign #character dup .main_events@ ' wrestler-main-events = "Imported rare resolves its locally installed ability" online-expect
+ .fitness@ 4 = "Imported rare retains fitness" online-expect
+ gstats{ 0 to zombo-point 1 to perk-healthcare }
+ 0 2 dr-party-award 1 3 dr-party-award 1 2 dr-party-award
+ gstats{ load zombo-point 2 = perk-healthcare 3 = and } "Guest rewards persist and preserve higher unlocks" online-expect
+ dr-multiplayer-settings
+ depth <- before = "Online screens leave the Forth stack balanced" online-expect
+ 0 dr-online-command 99 dr-online-command
+ depth <- before = "Invalid local command codes are consumed safely" online-expect
+ dr-menu dr-next-recruit dr-road-settings
+ depth <- before = "Stable cheat screens still balance the Forth stack" online-expect
+ char-gen dup 3 filesave{ dr-recruit-party-member } dup character# 3 team_charid@ = 1 team_charid@ 0= and "Fourth slot survives a vacant second slot" online-expect
+ TEAM_STATUS_GOOD_LEFT swap .decruit
+ online-seating-test
+ depth <- before = "Vehicle roster operations balance stack" online-expect
+ ($ "PASS: " .. online-smoke-count .. " native addon/menu integration checks. " .. dr-online-status $) "online-smoke-passed.txt" $swrite
+;
+online-smoke-test

@@ -1,0 +1,491 @@
+defer dr-party-label
+: dr-label-offline 2drop "" ;
+' dr-label-offline to dr-party-label
+defer dr-friends
+defer dr-party-picker
+defer dr-library
+0 value dr-library-page
+0 value dr-library-mode
+0 value dr-friend-offset
+0 value dr-joining-friend
+: dr-pick-random 0 2 dr-party-action drop ;
+: dr-pick-auto 0 3 dr-party-action drop ;
+: dr-pick-edited 0 9 dr-party-action 0= if "Character unavailable in this mod pack. No files can be transferred." topmsg then ;
+: dr-edit-pick 0 8 dr-party-action drop ;
+: dr-save-pick 0 21 dr-party-action args( slot ) <- slot if ($ "Saved to custom slot " .. <- slot $) else "Custom character pages are full." then topmsg ;
+: dr-library-size dr-library-mode if 0 6 dr-party-action else 96 then ;
+: dr-library-name dr-library-mode if 3 else 2 then dr-party-label ;
+: dr-library-load cyoa-chosen-num dr-library-mode if 5 else 4 then dr-party-action 0= if "Character unavailable in this mod pack. No files can be transferred." topmsg then ;
+: dr-library-prev dr-library-page 1- 0 max to dr-library-page dr-library ;
+: dr-library-next dr-library-page 1+ to dr-library-page dr-library ;
+: dr-library-screen
+ dr-panel dr-library-mode if "UNLOCKED RARES" else "CUSTOM CHARACTERS" then cyoa-title!
+ ($ "Page " .. dr-library-page 1+ .. " / " .. dr-library-size 4 + 5 / >int 1 max $) text!
+ "Only characters using this mod pack's cosmetics are listed." +crtext
+ 5 for dr-library-page 5 * 5 i - + dup dr-library-size < if
+   dup dr-library-name dup $len if cyoa-add-choice cyoa-choice-text! cyoa-choice-num! ' dr-library-load cyoa-choice-handler! else 2drop then
+ else drop then next
+ dr-library-page if choice( "PREVIOUS" )choice: dr-library-prev then
+ dr-library-page 1+ 5 * dr-library-size < if choice( "NEXT" )choice: dr-library-next then
+ choice( "BACK" )choice: dr-party-picker back-esc ;
+last to dr-library
+: dr-custom-library 0 to dr-library-mode 0 to dr-library-page dr-library ;
+: dr-rare-library 1 to dr-library-mode 0 to dr-library-page dr-library ;
+: dr-picker-screen
+ dr-panel "CHOOSE SURVIVOR" cyoa-title!
+ 0 7 dr-party-action dup 0 dr-party-label text! 1 dr-party-label +crtext
+ choice( "LOAD CUSTOM CHARACTER" )choice: dr-custom-library
+ choice( "ROLL RANDOM" )choice: dr-pick-random
+ choice( "UNLOCKED RARES" )choice: dr-rare-library
+ 0 7 dr-party-action 46 dr-party-action if
+  choice( "EDIT IN CHARACTER MAKER" )choice: dr-edit-pick
+  choice( "SAVE A LOCAL COPY" )choice: dr-save-pick
+ then
+ 0 25 dr-party-action if
+  choice( "USE CHARACTER MAKER RESULT" )choice: dr-pick-edited
+ then
+ choice( "LET THE GAME PICK" )choice: dr-pick-auto
+ choice( "BACK" )choice back-esc ;
+last to dr-party-picker
+: dr-pick-self 0 0 dr-party-action 0 max 1 dr-party-action if dr-party-picker then ;
+last to dr-online-self-picker
+ : dr-invite-one cyoa-chosen-num dr-joining-friend if 24 else 16 then dr-party-action drop dr-friends ;
+: dr-join-friend 1 to dr-joining-friend 0 to dr-friend-offset dr-friends ;
+: dr-invite-friends 0 to dr-joining-friend 0 to dr-friend-offset dr-friends ;
+: dr-friends-prev dr-friend-offset 1- 0 max to dr-friend-offset dr-friends ;
+: dr-friends-next dr-friend-offset 1+ to dr-friend-offset dr-friends ;
+: dr-friends-screen
+ dr-panel dr-joining-friend if "JOIN A STEAM FRIEND" else "INVITE STEAM FRIENDS" then cyoa-title! dr-online-status text!
+ dr-friend-offset 17 dr-party-action args( total )
+ 5 for 5 i - dup 4 dr-party-label dup $len if
+  cyoa-add-choice cyoa-choice-text! cyoa-choice-num! ' dr-invite-one cyoa-choice-handler!
+ else 2drop then next
+ dr-friend-offset if choice( "PREVIOUS" )choice: dr-friends-prev then
+ dr-friend-offset 1+ 5 * <- total < if choice( "NEXT" )choice: dr-friends-next then
+ choice( "BACK" )choice back-esc ;
+last to dr-friends
+' dr-join-friend to dr-open-friend-list
+ : dr-toggle-join-warning 0 38 dr-party-action drop dr-multiplayer-settings ;
+: dr-cloud-toggle 1 52 dr-party-action drop dr-multiplayer-settings ;
+: dr-consent 1 37 dr-party-action drop ;
+: dr-cancel-consent 0 37 dr-party-action drop ;
+: dr-accept-quietly 2 37 dr-party-action drop ;
+: dr-show-upgrade-warning
+ dr-panel "DIFFERENT UNLOCKS UPGRADES" cyoa-title!
+ "Joining permanently adds any missing host Unlocks upgrades to your online profile. You keep your higher upgrades. Zombo Points and rare characters are earned during play." text!
+ choice( "OK - JOIN" )choice: dr-consent
+ choice( "JOIN AND DO NOT WARN AGAIN" )choice: dr-accept-quietly
+ choice( "CANCEL" )choice: dr-cancel-consent back-esc ;
+last to dr-upgrade-warning
+: dr-check-extract args( body )
+ <- body .typeid@ THING_HUMAN <> if exit then
+ <- body .absent? if exit then
+ <- body .character@ dup if dup .alive? if character# 39 dr-party-action drop exit then then drop ;
+last to dr-extract-survivor
+: dr-feature-editable 0 10 dr-party-action 2 <> 0 15 dr-party-action 0= and ;
+: dr-bind-optional-settings
+ "dr-rare-recruit-editable" find if ' dr-feature-editable swap <to then ;
+dr-bind-optional-settings
+0 value dr-feature-pages
+0 value dr-feature-page
+defer dr-feature-screen
+: dr-feature-open 0 to dr-feature-page dr-feature-screen ;
+: dr-feature-prev dr-feature-page 1- 0 max to dr-feature-page dr-feature-screen ;
+: dr-feature-next dr-feature-page 1+ dr-feature-pages 1- min to dr-feature-page dr-feature-screen ;
+: dr-feature-navigation
+ dr-feature-page if choice( "PREVIOUS" )choice: dr-feature-prev then
+ dr-feature-page 1+ dr-feature-pages < if choice( "NEXT" )choice: dr-feature-next then
+ choice( "BACK" )choice: dr-multiplayer-settings back-esc ;
+: dr-feature-remote? 0 10 dr-party-action 2 = 8 34 dr-party-action and ;
+: dr-multiplayer-settings-screen
+ dr-panel "MULTIPLAYER SETTINGS" cyoa-title!
+ 0 5 dr-party-label text!
+ "Timed voting resolves when everyone agrees or the timer expires. Most votes wins. The host breaks a tie." +crtext
+ 0 10 dr-party-action 2 = if "The host controls these settings." +crtext then
+ 0 10 dr-party-action 0= 0 15 dr-party-action 0= and if choice( "JOIN A FRIEND" )choice: dr-join-friend then
+ choice( "CHANGE EVENT MODE" )choice: dr-change-vote-mode
+ choice( "FIVE SECONDS LESS" )choice: dr-vote-shorter
+ choice( "FIVE SECONDS MORE" )choice: dr-vote-longer
+ choice( 0 6 dr-party-label )choice: dr-toggle-join-warning
+ choice( 0 52 dr-party-action if "Steam Cloud: ON" else "Steam Cloud: OFF" then )choice: dr-cloud-toggle
+ dr-feature-pages if choice( "FEATURE SETTINGS" )choice: dr-feature-open then
+ choice( "BACK" )choice: dr-close back-esc ;
+last to dr-multiplayer-settings
+
+// Feature revisions before seasonal starts omit dr-start-season.
+: dr-online-read-rules
+ dr-god if 1 else 0 then dr-stamina if 2 else 0 then + dr-freeze if 4 else 0 then +
+ dr-car-enabled if 8 else 0 then + dr-prechoice if 16 else 0 then + dr-rare-recruit-enabled if 32 else 0 then +
+ dr-car-id "dr-start-season" find if execute else 0 then ;
+: dr-rule 34 dr-party-action ;
+: dr-locked-setting noop ;
+: dr-guest-road-rules
+ dr-panel "ROAD CHOICES" cyoa-title!
+ "The host controls these settings." text!
+ choice( "Prechoice Pick: " .. 4 dr-rule dr-onoff )choice: dr-locked-setting
+ choice( "Next Event / Location" )choice: dr-locked-setting
+ "dr-start-season" find if drop
+ choice( "Seasonal Events: " .. 7 dr-rule "dr-season-name" find if execute else drop "Use Calendar" then )choice: dr-locked-setting then
+ "dr-game-rare-recruit-enabled" find if drop else
+  "dr-feature-rare-recruitment" find if execute else 1 then if
+   choice( "Rare Recruitment: " .. 5 dr-rule dr-onoff )choice: dr-locked-setting
+  then
+ then
+ choice( "BACK" )choice: dr-menu back-esc ;
+: dr-online-mod-menu
+ dr-panel "DEATH ROAD CHEATS" cyoa-title!
+ "The host controls these settings." text!
+ 8 dr-rule 0= if "Waiting for host settings." +crtext else
+ choice( "God Mode: " .. 0 dr-rule dr-onoff )choice: dr-locked-setting
+ choice( "Infinite Stamina: " .. 1 dr-rule dr-onoff )choice: dr-locked-setting
+ choice( "Time Freeze: " .. 2 dr-rule dr-onoff )choice: dr-locked-setting
+ choice( "Choose Car: " .. 3 dr-rule dr-onoff .. " / " .. 6 dr-rule dr-car-name )choice: dr-locked-setting
+ choice( "Spawn Resources / Weapons" )choice: dr-locked-setting
+ choice( "Next Recruit: Perk / Trait" )choice: dr-locked-setting
+ choice( "Road Choices" )choice: dr-guest-road-rules
+ then
+ choice( "BACK TO GAME" )choice: dr-close back-esc ;
+last to dr-peer-cheat-page
+
+: dr-return-party 0 48 dr-party-action drop ;
+: dr-show-victory
+ dr-panel "YOU MADE IT TO CANADA!" cyoa-title!
+ choice( "QUIT TO MAIN MENU" )choice: dr-return-party ;
+: dr-show-defeat
+ dr-panel "YOU HAVE DIED" cyoa-title!
+ choice( "QUIT TO MAIN MENU" )choice: dr-return-party ;
+
+: dr-online-riders
+ "dr-feature-vehicle-seats" find if execute else 0 then 0= if 0 0 0 0 exit then
+ "dr-rider@" find if args( reader ) 0 <- reader execute 1 <- reader execute 2 <- reader execute 3 <- reader execute else 0 0 0 0 then ;
+0 value dr-road-offset
+defer dr-road-page
+: dr-road-first 0 to dr-road-offset dr-road-page ;
+: dr-road-second 4 to dr-road-offset dr-road-page ;
+: dr-road-roster-screen
+ dr-panel "ROAD ROSTER" cyoa-title! "Traveling with the host" text!
+ 4 for 4 i - dr-road-offset + 7 dr-party-label dup $len if +crtext else drop then next
+ dr-road-offset if choice( "PREVIOUS" )choice: dr-road-first else
+ 4 7 dr-party-label $len if choice( "NEXT" )choice: dr-road-second then then
+ choice( "BACK" )choice back-esc ;
+last to dr-road-page
+: dr-road-roster dr-road-first ;
+
+: dr-party-award args( key amount )
+gstats{
+<- key 0= if <- amount zombop+! save exit then
+<- key 1 = if <- amount perk-healthcare max to perk-healthcare save perkdef{ defperks } exit then
+<- key 2 = if <- amount perk-mechanic max to perk-mechanic save perkdef{ defperks } exit then
+<- key 3 = if <- amount perk-athlete max to perk-athlete save perkdef{ defperks } exit then
+<- key 4 = if <- amount perk-fighter max to perk-fighter save perkdef{ defperks } exit then
+<- key 5 = if <- amount perk-surgeon max to perk-surgeon save perkdef{ defperks } exit then
+<- key 6 = if <- amount perk-gungineer max to perk-gungineer save perkdef{ defperks } exit then
+<- key 7 = if <- amount perk-guncrazy max to perk-guncrazy save perkdef{ defperks } exit then
+<- key 8 = if <- amount perk-carnut max to perk-carnut save perkdef{ defperks } exit then
+<- key 9 = if <- amount perk-megabuff max to perk-megabuff save perkdef{ defperks } exit then
+<- key 10 = if <- amount perk-ultrafit max to perk-ultrafit save perkdef{ defperks } exit then
+<- key 11 = if <- amount perk-bruiser max to perk-bruiser save perkdef{ defperks } exit then
+<- key 12 = if <- amount perk-martialartist max to perk-martialartist save perkdef{ defperks } exit then
+<- key 13 = if <- amount perk-dogfriend max to perk-dogfriend save perkdef{ defperks } exit then
+<- key 14 = if <- amount perk-explorer max to perk-explorer save perkdef{ defperks } exit then
+<- key 15 = if <- amount perk-pathfinder max to perk-pathfinder save perkdef{ defperks } exit then
+<- key 16 = if <- amount perk-haggler max to perk-haggler save perkdef{ defperks } exit then
+<- key 17 = if <- amount perk-hiddenpotential max to perk-hiddenpotential save perkdef{ defperks } exit then
+<- key 18 = if <- amount perk-exwrestler max to perk-exwrestler save perkdef{ defperks } exit then
+<- key 19 = if <- amount perk-trademark max to perk-trademark save perkdef{ defperks } exit then
+<- key 20 = if <- amount perk-naturalshot max to perk-naturalshot save perkdef{ defperks } exit then
+<- key 21 = if <- amount perk-tstc max to perk-tstc save perkdef{ defperks } exit then
+<- key 22 = if <- amount perk-shieldofhope max to perk-shieldofhope save perkdef{ defperks } exit then
+<- key 23 = if <- amount perk-archer max to perk-archer save perkdef{ defperks } exit then
+<- key 24 = if <- amount perk-pyro max to perk-pyro save perkdef{ defperks } exit then
+<- key 25 = if <- amount perk-barbarian max to perk-barbarian save perkdef{ defperks } exit then
+<- key 26 = if <- amount perk-homerun max to perk-homerun save perkdef{ defperks } exit then
+<- key 27 = if <- amount perk-fierce max to perk-fierce save perkdef{ defperks } exit then
+<- key 28 = if <- amount perk-support max to perk-support save perkdef{ defperks } exit then
+<- key 29 = if <- amount perk-jackall max to perk-jackall save perkdef{ defperks } exit then
+<- key 30 = if <- amount perk-tavern max to perk-tavern save perkdef{ defperks } exit then
+<- key 31 = if <- amount perk-kensai max to perk-kensai save perkdef{ defperks } exit then
+<- key 32 = if <- amount perk-ranger max to perk-ranger save perkdef{ defperks } exit then
+<- key 33 = if <- amount perk-fencer max to perk-fencer save perkdef{ defperks } exit then
+<- key 34 = if <- amount perk-bigshot max to perk-bigshot save perkdef{ defperks } exit then
+<- key 35 = if <- amount trait-specialist max to trait-specialist save perkdef{ defperks } exit then
+<- key 36 = if <- amount trait-animefan max to trait-animefan save perkdef{ defperks } exit then
+<- key 37 = if <- amount trait-travellight max to trait-travellight save perkdef{ defperks } exit then
+<- key 38 = if <- amount trait-grappler max to trait-grappler save perkdef{ defperks } exit then
+<- key 39 = if <- amount trait-herotype max to trait-herotype save perkdef{ defperks } exit then
+<- key 40 = if <- amount trait-soundsleep max to trait-soundsleep save perkdef{ defperks } exit then
+<- key 41 = if <- amount trait-cityseek max to trait-cityseek save perkdef{ defperks } exit then
+<- key 42 = if <- amount trait-tinyeat max to trait-tinyeat save perkdef{ defperks } exit then
+<- key 43 = if <- amount trait-gourmand max to trait-gourmand save perkdef{ defperks } exit then
+<- key 44 = if <- amount trait-phoenix max to trait-phoenix save perkdef{ defperks } exit then
+<- key 45 = if <- amount trait-fireproof max to trait-fireproof save perkdef{ defperks } exit then
+<- key 46 = if <- amount trait-fastlearn max to trait-fastlearn save perkdef{ defperks } exit then
+<- key 47 = if <- amount trait-rand max to trait-rand save perkdef{ defperks } exit then
+<- key 48 = if <- amount trait-backwall max to trait-backwall save perkdef{ defperks } exit then
+<- key 49 = if <- amount ugnome-unlocks max to ugnome-unlocks save perkdef{ defperks } exit then
+<- key 50 = if <- amount ugnome-found max to ugnome-found save perkdef{ defperks } exit then
+<- key 51 = if <- amount ugnome-jerkstore max to ugnome-jerkstore save perkdef{ defperks } exit then
+<- key 52 = if <- amount ugnome-trader max to ugnome-trader save perkdef{ defperks } exit then
+<- key 53 = if <- amount ugnome-toilet max to ugnome-toilet save perkdef{ defperks } exit then
+<- key 54 = if <- amount ugnome-extraZP max to ugnome-extraZP save perkdef{ defperks } exit then
+<- key 55 = if <- amount ugnome-raretrader max to ugnome-raretrader save perkdef{ defperks } exit then
+<- key 56 = if <- amount ugnome-rarelocs max to ugnome-rarelocs save perkdef{ defperks } exit then
+<- key 57 = if <- amount ugnome-tnomemax max to ugnome-tnomemax save perkdef{ defperks } exit then
+<- key 58 = if <- amount ZOMBOP_CAP max to ZOMBOP_CAP save perkdef{ defperks } exit then
+<- key 59 = if <- amount challenge-statue1 max to challenge-statue1 save perkdef{ defperks } exit then
+<- key 60 = if <- amount tutorial-done max to tutorial-done save perkdef{ defperks } exit then
+} ;
+: dr-sample-unlocks gstats{
+128 perk-healthcare 0 max 99 min + 20 dr-party-action drop
+256 perk-mechanic 0 max 99 min + 20 dr-party-action drop
+384 perk-athlete 0 max 99 min + 20 dr-party-action drop
+512 perk-fighter 0 max 99 min + 20 dr-party-action drop
+640 perk-surgeon 0 max 99 min + 20 dr-party-action drop
+768 perk-gungineer 0 max 99 min + 20 dr-party-action drop
+896 perk-guncrazy 0 max 99 min + 20 dr-party-action drop
+1024 perk-carnut 0 max 99 min + 20 dr-party-action drop
+1152 perk-megabuff 0 max 99 min + 20 dr-party-action drop
+1280 perk-ultrafit 0 max 99 min + 20 dr-party-action drop
+1408 perk-bruiser 0 max 99 min + 20 dr-party-action drop
+1536 perk-martialartist 0 max 99 min + 20 dr-party-action drop
+1664 perk-dogfriend 0 max 99 min + 20 dr-party-action drop
+1792 perk-explorer 0 max 99 min + 20 dr-party-action drop
+1920 perk-pathfinder 0 max 99 min + 20 dr-party-action drop
+2048 perk-haggler 0 max 99 min + 20 dr-party-action drop
+2176 perk-hiddenpotential 0 max 99 min + 20 dr-party-action drop
+2304 perk-exwrestler 0 max 99 min + 20 dr-party-action drop
+2432 perk-trademark 0 max 99 min + 20 dr-party-action drop
+2560 perk-naturalshot 0 max 99 min + 20 dr-party-action drop
+2688 perk-tstc 0 max 99 min + 20 dr-party-action drop
+2816 perk-shieldofhope 0 max 99 min + 20 dr-party-action drop
+2944 perk-archer 0 max 99 min + 20 dr-party-action drop
+3072 perk-pyro 0 max 99 min + 20 dr-party-action drop
+3200 perk-barbarian 0 max 99 min + 20 dr-party-action drop
+3328 perk-homerun 0 max 99 min + 20 dr-party-action drop
+3456 perk-fierce 0 max 99 min + 20 dr-party-action drop
+3584 perk-support 0 max 99 min + 20 dr-party-action drop
+3712 perk-jackall 0 max 99 min + 20 dr-party-action drop
+3840 perk-tavern 0 max 99 min + 20 dr-party-action drop
+3968 perk-kensai 0 max 99 min + 20 dr-party-action drop
+4096 perk-ranger 0 max 99 min + 20 dr-party-action drop
+4224 perk-fencer 0 max 99 min + 20 dr-party-action drop
+4352 perk-bigshot 0 max 99 min + 20 dr-party-action drop
+4480 trait-specialist 0 max 99 min + 20 dr-party-action drop
+4608 trait-animefan 0 max 99 min + 20 dr-party-action drop
+4736 trait-travellight 0 max 99 min + 20 dr-party-action drop
+4864 trait-grappler 0 max 99 min + 20 dr-party-action drop
+4992 trait-herotype 0 max 99 min + 20 dr-party-action drop
+5120 trait-soundsleep 0 max 99 min + 20 dr-party-action drop
+5248 trait-cityseek 0 max 99 min + 20 dr-party-action drop
+5376 trait-tinyeat 0 max 99 min + 20 dr-party-action drop
+5504 trait-gourmand 0 max 99 min + 20 dr-party-action drop
+5632 trait-phoenix 0 max 99 min + 20 dr-party-action drop
+5760 trait-fireproof 0 max 99 min + 20 dr-party-action drop
+5888 trait-fastlearn 0 max 99 min + 20 dr-party-action drop
+6016 trait-rand 0 max 99 min + 20 dr-party-action drop
+6144 trait-backwall 0 max 99 min + 20 dr-party-action drop
+6272 ugnome-unlocks 0 max 99 min + 20 dr-party-action drop
+6400 ugnome-found 0 max 99 min + 20 dr-party-action drop
+6528 ugnome-jerkstore 0 max 99 min + 20 dr-party-action drop
+6656 ugnome-trader 0 max 99 min + 20 dr-party-action drop
+6784 ugnome-toilet 0 max 99 min + 20 dr-party-action drop
+6912 ugnome-extraZP 0 max 99 min + 20 dr-party-action drop
+7040 ugnome-raretrader 0 max 99 min + 20 dr-party-action drop
+7168 ugnome-rarelocs 0 max 99 min + 20 dr-party-action drop
+7296 ugnome-tnomemax 0 max 99 min + 20 dr-party-action drop
+7424 ZOMBOP_CAP 0 max 99 min + 20 dr-party-action drop
+7552 challenge-statue1 0 max 99 min + 20 dr-party-action drop
+7680 tutorial-done 0 max 99 min + 20 dr-party-action drop
+} ;
+: dr-read-shop gstats{
+0 perk-healthcare 0 max 99 min + 35 dr-party-action drop
+128 perk-mechanic 0 max 99 min + 35 dr-party-action drop
+256 perk-athlete 0 max 99 min + 35 dr-party-action drop
+384 perk-fighter 0 max 99 min + 35 dr-party-action drop
+512 perk-surgeon 0 max 99 min + 35 dr-party-action drop
+640 perk-gungineer 0 max 99 min + 35 dr-party-action drop
+768 perk-guncrazy 0 max 99 min + 35 dr-party-action drop
+896 perk-carnut 0 max 99 min + 35 dr-party-action drop
+1024 perk-megabuff 0 max 99 min + 35 dr-party-action drop
+1152 perk-ultrafit 0 max 99 min + 35 dr-party-action drop
+1280 perk-bruiser 0 max 99 min + 35 dr-party-action drop
+1408 perk-martialartist 0 max 99 min + 35 dr-party-action drop
+1536 perk-dogfriend 0 max 99 min + 35 dr-party-action drop
+1664 perk-explorer 0 max 99 min + 35 dr-party-action drop
+1792 perk-pathfinder 0 max 99 min + 35 dr-party-action drop
+1920 perk-haggler 0 max 99 min + 35 dr-party-action drop
+2048 perk-hiddenpotential 0 max 99 min + 35 dr-party-action drop
+2176 perk-exwrestler 0 max 99 min + 35 dr-party-action drop
+2304 perk-trademark 0 max 99 min + 35 dr-party-action drop
+2432 perk-naturalshot 0 max 99 min + 35 dr-party-action drop
+2560 perk-tstc 0 max 99 min + 35 dr-party-action drop
+2688 perk-shieldofhope 0 max 99 min + 35 dr-party-action drop
+2816 perk-archer 0 max 99 min + 35 dr-party-action drop
+2944 perk-pyro 0 max 99 min + 35 dr-party-action drop
+3072 perk-barbarian 0 max 99 min + 35 dr-party-action drop
+3200 perk-homerun 0 max 99 min + 35 dr-party-action drop
+3328 perk-fierce 0 max 99 min + 35 dr-party-action drop
+3456 perk-support 0 max 99 min + 35 dr-party-action drop
+3584 perk-jackall 0 max 99 min + 35 dr-party-action drop
+3712 perk-tavern 0 max 99 min + 35 dr-party-action drop
+3840 perk-kensai 0 max 99 min + 35 dr-party-action drop
+3968 perk-ranger 0 max 99 min + 35 dr-party-action drop
+4096 perk-fencer 0 max 99 min + 35 dr-party-action drop
+4224 perk-bigshot 0 max 99 min + 35 dr-party-action drop
+4352 trait-specialist 0 max 99 min + 35 dr-party-action drop
+4480 trait-animefan 0 max 99 min + 35 dr-party-action drop
+4608 trait-travellight 0 max 99 min + 35 dr-party-action drop
+4736 trait-grappler 0 max 99 min + 35 dr-party-action drop
+4864 trait-herotype 0 max 99 min + 35 dr-party-action drop
+4992 trait-soundsleep 0 max 99 min + 35 dr-party-action drop
+5120 trait-cityseek 0 max 99 min + 35 dr-party-action drop
+5248 trait-tinyeat 0 max 99 min + 35 dr-party-action drop
+5376 trait-gourmand 0 max 99 min + 35 dr-party-action drop
+5504 trait-phoenix 0 max 99 min + 35 dr-party-action drop
+5632 trait-fireproof 0 max 99 min + 35 dr-party-action drop
+5760 trait-fastlearn 0 max 99 min + 35 dr-party-action drop
+5888 trait-rand 0 max 99 min + 35 dr-party-action drop
+6016 trait-backwall 0 max 99 min + 35 dr-party-action drop
+6144 ugnome-unlocks 0 max 99 min + 35 dr-party-action drop
+6272 ugnome-jerkstore 0 max 99 min + 35 dr-party-action drop
+6400 ugnome-trader 0 max 99 min + 35 dr-party-action drop
+6528 ugnome-toilet 0 max 99 min + 35 dr-party-action drop
+6656 ugnome-extraZP 0 max 99 min + 35 dr-party-action drop
+6784 ugnome-raretrader 0 max 99 min + 35 dr-party-action drop
+6912 ugnome-rarelocs 0 max 99 min + 35 dr-party-action drop
+7040 ugnome-tnomemax 0 max 99 min + 35 dr-party-action drop
+7168 ZOMBOP_CAP 0 max 99 min + 35 dr-party-action drop
+7296 challenge-statue1 0 max 99 min + 35 dr-party-action drop
+} ;
+: dr-merge-shop gstats{
+0 36 dr-party-action perk-healthcare max to perk-healthcare
+1 36 dr-party-action perk-mechanic max to perk-mechanic
+2 36 dr-party-action perk-athlete max to perk-athlete
+3 36 dr-party-action perk-fighter max to perk-fighter
+4 36 dr-party-action perk-surgeon max to perk-surgeon
+5 36 dr-party-action perk-gungineer max to perk-gungineer
+6 36 dr-party-action perk-guncrazy max to perk-guncrazy
+7 36 dr-party-action perk-carnut max to perk-carnut
+8 36 dr-party-action perk-megabuff max to perk-megabuff
+9 36 dr-party-action perk-ultrafit max to perk-ultrafit
+10 36 dr-party-action perk-bruiser max to perk-bruiser
+11 36 dr-party-action perk-martialartist max to perk-martialartist
+12 36 dr-party-action perk-dogfriend max to perk-dogfriend
+13 36 dr-party-action perk-explorer max to perk-explorer
+14 36 dr-party-action perk-pathfinder max to perk-pathfinder
+15 36 dr-party-action perk-haggler max to perk-haggler
+16 36 dr-party-action perk-hiddenpotential max to perk-hiddenpotential
+17 36 dr-party-action perk-exwrestler max to perk-exwrestler
+18 36 dr-party-action perk-trademark max to perk-trademark
+19 36 dr-party-action perk-naturalshot max to perk-naturalshot
+20 36 dr-party-action perk-tstc max to perk-tstc
+21 36 dr-party-action perk-shieldofhope max to perk-shieldofhope
+22 36 dr-party-action perk-archer max to perk-archer
+23 36 dr-party-action perk-pyro max to perk-pyro
+24 36 dr-party-action perk-barbarian max to perk-barbarian
+25 36 dr-party-action perk-homerun max to perk-homerun
+26 36 dr-party-action perk-fierce max to perk-fierce
+27 36 dr-party-action perk-support max to perk-support
+28 36 dr-party-action perk-jackall max to perk-jackall
+29 36 dr-party-action perk-tavern max to perk-tavern
+30 36 dr-party-action perk-kensai max to perk-kensai
+31 36 dr-party-action perk-ranger max to perk-ranger
+32 36 dr-party-action perk-fencer max to perk-fencer
+33 36 dr-party-action perk-bigshot max to perk-bigshot
+34 36 dr-party-action trait-specialist max to trait-specialist
+35 36 dr-party-action trait-animefan max to trait-animefan
+36 36 dr-party-action trait-travellight max to trait-travellight
+37 36 dr-party-action trait-grappler max to trait-grappler
+38 36 dr-party-action trait-herotype max to trait-herotype
+39 36 dr-party-action trait-soundsleep max to trait-soundsleep
+40 36 dr-party-action trait-cityseek max to trait-cityseek
+41 36 dr-party-action trait-tinyeat max to trait-tinyeat
+42 36 dr-party-action trait-gourmand max to trait-gourmand
+43 36 dr-party-action trait-phoenix max to trait-phoenix
+44 36 dr-party-action trait-fireproof max to trait-fireproof
+45 36 dr-party-action trait-fastlearn max to trait-fastlearn
+46 36 dr-party-action trait-rand max to trait-rand
+47 36 dr-party-action trait-backwall max to trait-backwall
+48 36 dr-party-action ugnome-unlocks max to ugnome-unlocks
+49 36 dr-party-action ugnome-jerkstore max to ugnome-jerkstore
+50 36 dr-party-action ugnome-trader max to ugnome-trader
+51 36 dr-party-action ugnome-toilet max to ugnome-toilet
+52 36 dr-party-action ugnome-extraZP max to ugnome-extraZP
+53 36 dr-party-action ugnome-raretrader max to ugnome-raretrader
+54 36 dr-party-action ugnome-rarelocs max to ugnome-rarelocs
+55 36 dr-party-action ugnome-tnomemax max to ugnome-tnomemax
+56 36 dr-party-action ZOMBOP_CAP max to ZOMBOP_CAP
+57 36 dr-party-action challenge-statue1 max to challenge-statue1
+save perkdef{ defperks } } ;
+: dr-read-counters gstats{
+total-kills 64 dr-party-action drop
+total-med+ 65 dr-party-action drop
+total-mech+ 66 dr-party-action drop
+total-shoot+ 67 dr-party-action drop
+total-fit+ 68 dr-party-action drop
+total-str+ 69 dr-party-action drop
+total-heal 70 dr-party-action drop
+toilets-opened 71 dr-party-action drop
+total-losses 72 dr-party-action drop
+total-dead 73 dr-party-action drop
+wins-normal 74 dr-party-action drop
+wins-long 75 dr-party-action drop
+wins-special 76 dr-party-action drop
+wins-family 77 dr-party-action drop
+wins-specialEX 78 dr-party-action drop
+wins-familyEX 79 dr-party-action drop
+wins-kepa 80 dr-party-action drop
+wins-short 81 dr-party-action drop
+wins-marathon 82 dr-party-action drop
+wins-deadlier 83 dr-party-action drop
+wins-endless 84 dr-party-action drop
+wins-opp 85 dr-party-action drop
+wins-quickdeath 86 dr-party-action drop
+wins-4jerks 87 dr-party-action drop
+wins-4jerksEX 88 dr-party-action drop
+wins-weathermode 89 dr-party-action drop
+wins-sceptermode 90 dr-party-action drop
+wins-rpgmode 91 dr-party-action drop
+wins-infectionmode 92 dr-party-action drop
+wins-mutationmode 93 dr-party-action drop
+wins-mutationmodeEX 94 dr-party-action drop
+wins-horrormode 95 dr-party-action drop
+wins-infectionmodeEX 96 dr-party-action drop
+wyk-highscore 97 dr-party-action drop
+} ;
+: dr-add-counter args( key delta ) gstats{
+<- key 0 = if <- delta ' total-kills +! cheevo: zomb100k save exit then
+<- key 1 = if <- delta ' total-med+ +! cheevo: medtotal save exit then
+<- key 2 = if <- delta ' total-mech+ +! cheevo: mechtotal save exit then
+<- key 3 = if <- delta ' total-shoot+ +! cheevo: shoottotal save exit then
+<- key 4 = if <- delta ' total-fit+ +! cheevo: fittotal save exit then
+<- key 5 = if <- delta ' total-str+ +! cheevo: strtotal save exit then
+<- key 6 = if <- delta ' total-heal +! cheevo: healtotal save exit then
+<- key 7 = if <- delta ' toilets-opened +! cheevo: toilettotal save exit then
+<- key 8 = if <- delta ' total-losses +! 0 to wins-streak 0 to wins-mutationmode-streak 0 to wins-mutationmodeEX-streak 0 to wins-horrormode-streak 0 to wins-infectionmodeEX-streak 0 to wins-normal-streak 0 to wins-long-streak 0 to wins-special-streak 0 to wins-family-streak 0 to wins-specialEX-streak 0 to wins-familyEX-streak 0 to wins-kepa-streak 0 to wins-short-streak 0 to wins-marathon-streak 0 to wins-deadlier-streak 0 to wins-endless-streak 0 to wins-opp-streak 0 to wins-quickdeath-streak 0 to wins-4jerks-streak 0 to wins-4jerksEX-streak 0 to wins-weathermode-streak 0 to wins-sceptermode-streak 0 to wins-rpgmode-streak 0 to wins-infectionmode-streak save exit then
+<- key 9 = if <- delta ' total-dead +!  save exit then
+<- key 10 = if <- delta ' wins-normal +! <- delta ' wins-streak +! <- delta ' wins-normal-streak +! 0 wins-normal-streak 0 > if 1+ then wins-long-streak 0 > if 1+ then wins-special-streak 0 > if 1+ then wins-family-streak 0 > if 1+ then wins-specialEX-streak 0 > if 1+ then wins-familyEX-streak 0 > if 1+ then wins-kepa-streak 0 > if 1+ then wins-short-streak 0 > if 1+ then wins-marathon-streak 0 > if 1+ then wins-deadlier-streak 0 > if 1+ then wins-endless-streak 0 > if 1+ then wins-opp-streak 0 > if 1+ then wins-quickdeath-streak 0 > if 1+ then wins-4jerks-streak 0 > if 1+ then wins-4jerksEX-streak 0 > if 1+ then wins-weathermode-streak 0 > if 1+ then wins-sceptermode-streak 0 > if 1+ then wins-rpgmode-streak 0 > if 1+ then wins-infectionmode-streak 0 > if 1+ then best-gamemode-streak max to best-gamemode-streak cheevcheck-mode save exit then
+<- key 11 = if <- delta ' wins-long +! <- delta ' wins-streak +! <- delta ' wins-long-streak +! 0 wins-normal-streak 0 > if 1+ then wins-long-streak 0 > if 1+ then wins-special-streak 0 > if 1+ then wins-family-streak 0 > if 1+ then wins-specialEX-streak 0 > if 1+ then wins-familyEX-streak 0 > if 1+ then wins-kepa-streak 0 > if 1+ then wins-short-streak 0 > if 1+ then wins-marathon-streak 0 > if 1+ then wins-deadlier-streak 0 > if 1+ then wins-endless-streak 0 > if 1+ then wins-opp-streak 0 > if 1+ then wins-quickdeath-streak 0 > if 1+ then wins-4jerks-streak 0 > if 1+ then wins-4jerksEX-streak 0 > if 1+ then wins-weathermode-streak 0 > if 1+ then wins-sceptermode-streak 0 > if 1+ then wins-rpgmode-streak 0 > if 1+ then wins-infectionmode-streak 0 > if 1+ then best-gamemode-streak max to best-gamemode-streak cheevcheck-mode save exit then
+<- key 12 = if <- delta ' wins-special +! <- delta ' wins-streak +! <- delta ' wins-special-streak +! 0 wins-normal-streak 0 > if 1+ then wins-long-streak 0 > if 1+ then wins-special-streak 0 > if 1+ then wins-family-streak 0 > if 1+ then wins-specialEX-streak 0 > if 1+ then wins-familyEX-streak 0 > if 1+ then wins-kepa-streak 0 > if 1+ then wins-short-streak 0 > if 1+ then wins-marathon-streak 0 > if 1+ then wins-deadlier-streak 0 > if 1+ then wins-endless-streak 0 > if 1+ then wins-opp-streak 0 > if 1+ then wins-quickdeath-streak 0 > if 1+ then wins-4jerks-streak 0 > if 1+ then wins-4jerksEX-streak 0 > if 1+ then wins-weathermode-streak 0 > if 1+ then wins-sceptermode-streak 0 > if 1+ then wins-rpgmode-streak 0 > if 1+ then wins-infectionmode-streak 0 > if 1+ then best-gamemode-streak max to best-gamemode-streak cheevcheck-mode save exit then
+<- key 13 = if <- delta ' wins-family +! <- delta ' wins-streak +! <- delta ' wins-family-streak +! 0 wins-normal-streak 0 > if 1+ then wins-long-streak 0 > if 1+ then wins-special-streak 0 > if 1+ then wins-family-streak 0 > if 1+ then wins-specialEX-streak 0 > if 1+ then wins-familyEX-streak 0 > if 1+ then wins-kepa-streak 0 > if 1+ then wins-short-streak 0 > if 1+ then wins-marathon-streak 0 > if 1+ then wins-deadlier-streak 0 > if 1+ then wins-endless-streak 0 > if 1+ then wins-opp-streak 0 > if 1+ then wins-quickdeath-streak 0 > if 1+ then wins-4jerks-streak 0 > if 1+ then wins-4jerksEX-streak 0 > if 1+ then wins-weathermode-streak 0 > if 1+ then wins-sceptermode-streak 0 > if 1+ then wins-rpgmode-streak 0 > if 1+ then wins-infectionmode-streak 0 > if 1+ then best-gamemode-streak max to best-gamemode-streak cheevcheck-mode save exit then
+<- key 14 = if <- delta ' wins-specialEX +! <- delta ' wins-streak +! <- delta ' wins-specialEX-streak +! 0 wins-normal-streak 0 > if 1+ then wins-long-streak 0 > if 1+ then wins-special-streak 0 > if 1+ then wins-family-streak 0 > if 1+ then wins-specialEX-streak 0 > if 1+ then wins-familyEX-streak 0 > if 1+ then wins-kepa-streak 0 > if 1+ then wins-short-streak 0 > if 1+ then wins-marathon-streak 0 > if 1+ then wins-deadlier-streak 0 > if 1+ then wins-endless-streak 0 > if 1+ then wins-opp-streak 0 > if 1+ then wins-quickdeath-streak 0 > if 1+ then wins-4jerks-streak 0 > if 1+ then wins-4jerksEX-streak 0 > if 1+ then wins-weathermode-streak 0 > if 1+ then wins-sceptermode-streak 0 > if 1+ then wins-rpgmode-streak 0 > if 1+ then wins-infectionmode-streak 0 > if 1+ then best-gamemode-streak max to best-gamemode-streak cheevcheck-mode save exit then
+<- key 15 = if <- delta ' wins-familyEX +! <- delta ' wins-streak +! <- delta ' wins-familyEX-streak +! 0 wins-normal-streak 0 > if 1+ then wins-long-streak 0 > if 1+ then wins-special-streak 0 > if 1+ then wins-family-streak 0 > if 1+ then wins-specialEX-streak 0 > if 1+ then wins-familyEX-streak 0 > if 1+ then wins-kepa-streak 0 > if 1+ then wins-short-streak 0 > if 1+ then wins-marathon-streak 0 > if 1+ then wins-deadlier-streak 0 > if 1+ then wins-endless-streak 0 > if 1+ then wins-opp-streak 0 > if 1+ then wins-quickdeath-streak 0 > if 1+ then wins-4jerks-streak 0 > if 1+ then wins-4jerksEX-streak 0 > if 1+ then wins-weathermode-streak 0 > if 1+ then wins-sceptermode-streak 0 > if 1+ then wins-rpgmode-streak 0 > if 1+ then wins-infectionmode-streak 0 > if 1+ then best-gamemode-streak max to best-gamemode-streak cheevcheck-mode save exit then
+<- key 16 = if <- delta ' wins-kepa +! <- delta ' wins-streak +! <- delta ' wins-kepa-streak +! 0 wins-normal-streak 0 > if 1+ then wins-long-streak 0 > if 1+ then wins-special-streak 0 > if 1+ then wins-family-streak 0 > if 1+ then wins-specialEX-streak 0 > if 1+ then wins-familyEX-streak 0 > if 1+ then wins-kepa-streak 0 > if 1+ then wins-short-streak 0 > if 1+ then wins-marathon-streak 0 > if 1+ then wins-deadlier-streak 0 > if 1+ then wins-endless-streak 0 > if 1+ then wins-opp-streak 0 > if 1+ then wins-quickdeath-streak 0 > if 1+ then wins-4jerks-streak 0 > if 1+ then wins-4jerksEX-streak 0 > if 1+ then wins-weathermode-streak 0 > if 1+ then wins-sceptermode-streak 0 > if 1+ then wins-rpgmode-streak 0 > if 1+ then wins-infectionmode-streak 0 > if 1+ then best-gamemode-streak max to best-gamemode-streak cheevcheck-mode save exit then
+<- key 17 = if <- delta ' wins-short +! <- delta ' wins-streak +! <- delta ' wins-short-streak +! 0 wins-normal-streak 0 > if 1+ then wins-long-streak 0 > if 1+ then wins-special-streak 0 > if 1+ then wins-family-streak 0 > if 1+ then wins-specialEX-streak 0 > if 1+ then wins-familyEX-streak 0 > if 1+ then wins-kepa-streak 0 > if 1+ then wins-short-streak 0 > if 1+ then wins-marathon-streak 0 > if 1+ then wins-deadlier-streak 0 > if 1+ then wins-endless-streak 0 > if 1+ then wins-opp-streak 0 > if 1+ then wins-quickdeath-streak 0 > if 1+ then wins-4jerks-streak 0 > if 1+ then wins-4jerksEX-streak 0 > if 1+ then wins-weathermode-streak 0 > if 1+ then wins-sceptermode-streak 0 > if 1+ then wins-rpgmode-streak 0 > if 1+ then wins-infectionmode-streak 0 > if 1+ then best-gamemode-streak max to best-gamemode-streak cheevcheck-mode save exit then
+<- key 18 = if <- delta ' wins-marathon +! <- delta ' wins-streak +! <- delta ' wins-marathon-streak +! 0 wins-normal-streak 0 > if 1+ then wins-long-streak 0 > if 1+ then wins-special-streak 0 > if 1+ then wins-family-streak 0 > if 1+ then wins-specialEX-streak 0 > if 1+ then wins-familyEX-streak 0 > if 1+ then wins-kepa-streak 0 > if 1+ then wins-short-streak 0 > if 1+ then wins-marathon-streak 0 > if 1+ then wins-deadlier-streak 0 > if 1+ then wins-endless-streak 0 > if 1+ then wins-opp-streak 0 > if 1+ then wins-quickdeath-streak 0 > if 1+ then wins-4jerks-streak 0 > if 1+ then wins-4jerksEX-streak 0 > if 1+ then wins-weathermode-streak 0 > if 1+ then wins-sceptermode-streak 0 > if 1+ then wins-rpgmode-streak 0 > if 1+ then wins-infectionmode-streak 0 > if 1+ then best-gamemode-streak max to best-gamemode-streak cheevcheck-mode save exit then
+<- key 19 = if <- delta ' wins-deadlier +! <- delta ' wins-streak +! <- delta ' wins-deadlier-streak +! 0 wins-normal-streak 0 > if 1+ then wins-long-streak 0 > if 1+ then wins-special-streak 0 > if 1+ then wins-family-streak 0 > if 1+ then wins-specialEX-streak 0 > if 1+ then wins-familyEX-streak 0 > if 1+ then wins-kepa-streak 0 > if 1+ then wins-short-streak 0 > if 1+ then wins-marathon-streak 0 > if 1+ then wins-deadlier-streak 0 > if 1+ then wins-endless-streak 0 > if 1+ then wins-opp-streak 0 > if 1+ then wins-quickdeath-streak 0 > if 1+ then wins-4jerks-streak 0 > if 1+ then wins-4jerksEX-streak 0 > if 1+ then wins-weathermode-streak 0 > if 1+ then wins-sceptermode-streak 0 > if 1+ then wins-rpgmode-streak 0 > if 1+ then wins-infectionmode-streak 0 > if 1+ then best-gamemode-streak max to best-gamemode-streak cheevcheck-mode save exit then
+<- key 20 = if <- delta ' wins-endless +! <- delta ' wins-streak +! <- delta ' wins-endless-streak +! 0 to best-endless 0 wins-normal-streak 0 > if 1+ then wins-long-streak 0 > if 1+ then wins-special-streak 0 > if 1+ then wins-family-streak 0 > if 1+ then wins-specialEX-streak 0 > if 1+ then wins-familyEX-streak 0 > if 1+ then wins-kepa-streak 0 > if 1+ then wins-short-streak 0 > if 1+ then wins-marathon-streak 0 > if 1+ then wins-deadlier-streak 0 > if 1+ then wins-endless-streak 0 > if 1+ then wins-opp-streak 0 > if 1+ then wins-quickdeath-streak 0 > if 1+ then wins-4jerks-streak 0 > if 1+ then wins-4jerksEX-streak 0 > if 1+ then wins-weathermode-streak 0 > if 1+ then wins-sceptermode-streak 0 > if 1+ then wins-rpgmode-streak 0 > if 1+ then wins-infectionmode-streak 0 > if 1+ then best-gamemode-streak max to best-gamemode-streak cheevcheck-mode save exit then
+<- key 21 = if <- delta ' wins-opp +! <- delta ' wins-opp-streak +! 0 wins-normal-streak 0 > if 1+ then wins-long-streak 0 > if 1+ then wins-special-streak 0 > if 1+ then wins-family-streak 0 > if 1+ then wins-specialEX-streak 0 > if 1+ then wins-familyEX-streak 0 > if 1+ then wins-kepa-streak 0 > if 1+ then wins-short-streak 0 > if 1+ then wins-marathon-streak 0 > if 1+ then wins-deadlier-streak 0 > if 1+ then wins-endless-streak 0 > if 1+ then wins-opp-streak 0 > if 1+ then wins-quickdeath-streak 0 > if 1+ then wins-4jerks-streak 0 > if 1+ then wins-4jerksEX-streak 0 > if 1+ then wins-weathermode-streak 0 > if 1+ then wins-sceptermode-streak 0 > if 1+ then wins-rpgmode-streak 0 > if 1+ then wins-infectionmode-streak 0 > if 1+ then best-gamemode-streak max to best-gamemode-streak cheevcheck-mode save exit then
+<- key 22 = if <- delta ' wins-quickdeath +! <- delta ' wins-streak +! <- delta ' wins-quickdeath-streak +! 0 wins-normal-streak 0 > if 1+ then wins-long-streak 0 > if 1+ then wins-special-streak 0 > if 1+ then wins-family-streak 0 > if 1+ then wins-specialEX-streak 0 > if 1+ then wins-familyEX-streak 0 > if 1+ then wins-kepa-streak 0 > if 1+ then wins-short-streak 0 > if 1+ then wins-marathon-streak 0 > if 1+ then wins-deadlier-streak 0 > if 1+ then wins-endless-streak 0 > if 1+ then wins-opp-streak 0 > if 1+ then wins-quickdeath-streak 0 > if 1+ then wins-4jerks-streak 0 > if 1+ then wins-4jerksEX-streak 0 > if 1+ then wins-weathermode-streak 0 > if 1+ then wins-sceptermode-streak 0 > if 1+ then wins-rpgmode-streak 0 > if 1+ then wins-infectionmode-streak 0 > if 1+ then best-gamemode-streak max to best-gamemode-streak cheevcheck-mode save exit then
+<- key 23 = if <- delta ' wins-4jerks +! <- delta ' wins-streak +! <- delta ' wins-4jerks-streak +! 0 wins-normal-streak 0 > if 1+ then wins-long-streak 0 > if 1+ then wins-special-streak 0 > if 1+ then wins-family-streak 0 > if 1+ then wins-specialEX-streak 0 > if 1+ then wins-familyEX-streak 0 > if 1+ then wins-kepa-streak 0 > if 1+ then wins-short-streak 0 > if 1+ then wins-marathon-streak 0 > if 1+ then wins-deadlier-streak 0 > if 1+ then wins-endless-streak 0 > if 1+ then wins-opp-streak 0 > if 1+ then wins-quickdeath-streak 0 > if 1+ then wins-4jerks-streak 0 > if 1+ then wins-4jerksEX-streak 0 > if 1+ then wins-weathermode-streak 0 > if 1+ then wins-sceptermode-streak 0 > if 1+ then wins-rpgmode-streak 0 > if 1+ then wins-infectionmode-streak 0 > if 1+ then best-gamemode-streak max to best-gamemode-streak cheevcheck-mode save exit then
+<- key 24 = if <- delta ' wins-4jerksEX +! <- delta ' wins-streak +! <- delta ' wins-4jerksEX-streak +! 0 wins-normal-streak 0 > if 1+ then wins-long-streak 0 > if 1+ then wins-special-streak 0 > if 1+ then wins-family-streak 0 > if 1+ then wins-specialEX-streak 0 > if 1+ then wins-familyEX-streak 0 > if 1+ then wins-kepa-streak 0 > if 1+ then wins-short-streak 0 > if 1+ then wins-marathon-streak 0 > if 1+ then wins-deadlier-streak 0 > if 1+ then wins-endless-streak 0 > if 1+ then wins-opp-streak 0 > if 1+ then wins-quickdeath-streak 0 > if 1+ then wins-4jerks-streak 0 > if 1+ then wins-4jerksEX-streak 0 > if 1+ then wins-weathermode-streak 0 > if 1+ then wins-sceptermode-streak 0 > if 1+ then wins-rpgmode-streak 0 > if 1+ then wins-infectionmode-streak 0 > if 1+ then best-gamemode-streak max to best-gamemode-streak cheevcheck-mode save exit then
+<- key 25 = if <- delta ' wins-weathermode +! <- delta ' wins-streak +! <- delta ' wins-weathermode-streak +! 0 wins-normal-streak 0 > if 1+ then wins-long-streak 0 > if 1+ then wins-special-streak 0 > if 1+ then wins-family-streak 0 > if 1+ then wins-specialEX-streak 0 > if 1+ then wins-familyEX-streak 0 > if 1+ then wins-kepa-streak 0 > if 1+ then wins-short-streak 0 > if 1+ then wins-marathon-streak 0 > if 1+ then wins-deadlier-streak 0 > if 1+ then wins-endless-streak 0 > if 1+ then wins-opp-streak 0 > if 1+ then wins-quickdeath-streak 0 > if 1+ then wins-4jerks-streak 0 > if 1+ then wins-4jerksEX-streak 0 > if 1+ then wins-weathermode-streak 0 > if 1+ then wins-sceptermode-streak 0 > if 1+ then wins-rpgmode-streak 0 > if 1+ then wins-infectionmode-streak 0 > if 1+ then best-gamemode-streak max to best-gamemode-streak cheevcheck-mode save exit then
+<- key 26 = if <- delta ' wins-sceptermode +! <- delta ' wins-streak +! <- delta ' wins-sceptermode-streak +! 0 wins-normal-streak 0 > if 1+ then wins-long-streak 0 > if 1+ then wins-special-streak 0 > if 1+ then wins-family-streak 0 > if 1+ then wins-specialEX-streak 0 > if 1+ then wins-familyEX-streak 0 > if 1+ then wins-kepa-streak 0 > if 1+ then wins-short-streak 0 > if 1+ then wins-marathon-streak 0 > if 1+ then wins-deadlier-streak 0 > if 1+ then wins-endless-streak 0 > if 1+ then wins-opp-streak 0 > if 1+ then wins-quickdeath-streak 0 > if 1+ then wins-4jerks-streak 0 > if 1+ then wins-4jerksEX-streak 0 > if 1+ then wins-weathermode-streak 0 > if 1+ then wins-sceptermode-streak 0 > if 1+ then wins-rpgmode-streak 0 > if 1+ then wins-infectionmode-streak 0 > if 1+ then best-gamemode-streak max to best-gamemode-streak cheevcheck-mode save exit then
+<- key 27 = if <- delta ' wins-rpgmode +! <- delta ' wins-streak +! <- delta ' wins-rpgmode-streak +! 0 wins-normal-streak 0 > if 1+ then wins-long-streak 0 > if 1+ then wins-special-streak 0 > if 1+ then wins-family-streak 0 > if 1+ then wins-specialEX-streak 0 > if 1+ then wins-familyEX-streak 0 > if 1+ then wins-kepa-streak 0 > if 1+ then wins-short-streak 0 > if 1+ then wins-marathon-streak 0 > if 1+ then wins-deadlier-streak 0 > if 1+ then wins-endless-streak 0 > if 1+ then wins-opp-streak 0 > if 1+ then wins-quickdeath-streak 0 > if 1+ then wins-4jerks-streak 0 > if 1+ then wins-4jerksEX-streak 0 > if 1+ then wins-weathermode-streak 0 > if 1+ then wins-sceptermode-streak 0 > if 1+ then wins-rpgmode-streak 0 > if 1+ then wins-infectionmode-streak 0 > if 1+ then best-gamemode-streak max to best-gamemode-streak cheevcheck-mode save exit then
+<- key 28 = if <- delta ' wins-infectionmode +! <- delta ' wins-streak +! <- delta ' wins-infectionmode-streak +! 0 wins-normal-streak 0 > if 1+ then wins-long-streak 0 > if 1+ then wins-special-streak 0 > if 1+ then wins-family-streak 0 > if 1+ then wins-specialEX-streak 0 > if 1+ then wins-familyEX-streak 0 > if 1+ then wins-kepa-streak 0 > if 1+ then wins-short-streak 0 > if 1+ then wins-marathon-streak 0 > if 1+ then wins-deadlier-streak 0 > if 1+ then wins-endless-streak 0 > if 1+ then wins-opp-streak 0 > if 1+ then wins-quickdeath-streak 0 > if 1+ then wins-4jerks-streak 0 > if 1+ then wins-4jerksEX-streak 0 > if 1+ then wins-weathermode-streak 0 > if 1+ then wins-sceptermode-streak 0 > if 1+ then wins-rpgmode-streak 0 > if 1+ then wins-infectionmode-streak 0 > if 1+ then best-gamemode-streak max to best-gamemode-streak cheevcheck-mode save exit then
+<- key 29 = if <- delta ' wins-mutationmode +! <- delta ' wins-streak +! <- delta ' wins-mutationmode-streak +! 0 wins-normal-streak 0 > if 1+ then wins-long-streak 0 > if 1+ then wins-special-streak 0 > if 1+ then wins-family-streak 0 > if 1+ then wins-specialEX-streak 0 > if 1+ then wins-familyEX-streak 0 > if 1+ then wins-kepa-streak 0 > if 1+ then wins-short-streak 0 > if 1+ then wins-marathon-streak 0 > if 1+ then wins-deadlier-streak 0 > if 1+ then wins-endless-streak 0 > if 1+ then wins-opp-streak 0 > if 1+ then wins-quickdeath-streak 0 > if 1+ then wins-4jerks-streak 0 > if 1+ then wins-4jerksEX-streak 0 > if 1+ then wins-weathermode-streak 0 > if 1+ then wins-sceptermode-streak 0 > if 1+ then wins-rpgmode-streak 0 > if 1+ then wins-infectionmode-streak 0 > if 1+ then best-gamemode-streak max to best-gamemode-streak cheevcheck-mode save exit then
+<- key 30 = if <- delta ' wins-mutationmodeEX +! <- delta ' wins-streak +! <- delta ' wins-mutationmodeEX-streak +! 0 wins-normal-streak 0 > if 1+ then wins-long-streak 0 > if 1+ then wins-special-streak 0 > if 1+ then wins-family-streak 0 > if 1+ then wins-specialEX-streak 0 > if 1+ then wins-familyEX-streak 0 > if 1+ then wins-kepa-streak 0 > if 1+ then wins-short-streak 0 > if 1+ then wins-marathon-streak 0 > if 1+ then wins-deadlier-streak 0 > if 1+ then wins-endless-streak 0 > if 1+ then wins-opp-streak 0 > if 1+ then wins-quickdeath-streak 0 > if 1+ then wins-4jerks-streak 0 > if 1+ then wins-4jerksEX-streak 0 > if 1+ then wins-weathermode-streak 0 > if 1+ then wins-sceptermode-streak 0 > if 1+ then wins-rpgmode-streak 0 > if 1+ then wins-infectionmode-streak 0 > if 1+ then best-gamemode-streak max to best-gamemode-streak cheevcheck-mode save exit then
+<- key 31 = if <- delta ' wins-horrormode +! <- delta ' wins-streak +! <- delta ' wins-horrormode-streak +! 0 wins-normal-streak 0 > if 1+ then wins-long-streak 0 > if 1+ then wins-special-streak 0 > if 1+ then wins-family-streak 0 > if 1+ then wins-specialEX-streak 0 > if 1+ then wins-familyEX-streak 0 > if 1+ then wins-kepa-streak 0 > if 1+ then wins-short-streak 0 > if 1+ then wins-marathon-streak 0 > if 1+ then wins-deadlier-streak 0 > if 1+ then wins-endless-streak 0 > if 1+ then wins-opp-streak 0 > if 1+ then wins-quickdeath-streak 0 > if 1+ then wins-4jerks-streak 0 > if 1+ then wins-4jerksEX-streak 0 > if 1+ then wins-weathermode-streak 0 > if 1+ then wins-sceptermode-streak 0 > if 1+ then wins-rpgmode-streak 0 > if 1+ then wins-infectionmode-streak 0 > if 1+ then best-gamemode-streak max to best-gamemode-streak cheevcheck-mode save exit then
+<- key 32 = if <- delta ' wins-infectionmodeEX +! <- delta ' wins-streak +! <- delta ' wins-infectionmodeEX-streak +! 0 wins-normal-streak 0 > if 1+ then wins-long-streak 0 > if 1+ then wins-special-streak 0 > if 1+ then wins-family-streak 0 > if 1+ then wins-specialEX-streak 0 > if 1+ then wins-familyEX-streak 0 > if 1+ then wins-kepa-streak 0 > if 1+ then wins-short-streak 0 > if 1+ then wins-marathon-streak 0 > if 1+ then wins-deadlier-streak 0 > if 1+ then wins-endless-streak 0 > if 1+ then wins-opp-streak 0 > if 1+ then wins-quickdeath-streak 0 > if 1+ then wins-4jerks-streak 0 > if 1+ then wins-4jerksEX-streak 0 > if 1+ then wins-weathermode-streak 0 > if 1+ then wins-sceptermode-streak 0 > if 1+ then wins-rpgmode-streak 0 > if 1+ then wins-infectionmode-streak 0 > if 1+ then best-gamemode-streak max to best-gamemode-streak cheevcheck-mode save exit then
+<- key 33 = if <- delta ' wyk-highscore +!  save exit then
+} ;

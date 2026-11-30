@@ -1,0 +1,2 @@
+char-gen dup .wrestify dup "Wrestler" swap .name! dup .recruit TEAM_STATUS_GOOD_LEFT swap .decruit
+dr-qa-title

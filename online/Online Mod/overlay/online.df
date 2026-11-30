@@ -1,0 +1,46 @@
+// Loaded by the Online Mod game copy only.
+defer dr-online-command
+: dr-online-command-unavailable drop ;
+' dr-online-command-unavailable to dr-online-command
+defer dr-online-status
+: dr-online-status-unavailable "Networking addon unavailable. See the online log." ;
+' dr-online-status-unavailable to dr-online-status
+defer dr-online-lobby
+: dr-online-lobby-unavailable "No online lobby." ;
+' dr-online-lobby-unavailable to dr-online-lobby
+defer dr-online-pack
+: dr-online-pack-unavailable "Mod pack ID: UNVERIFIED" ;
+' dr-online-pack-unavailable to dr-online-pack
+defer dr-online-self-picker
+defer dr-open-friend-list
+defer dr-multiplayer-settings
+defer dr-upgrade-warning
+: dr-change-vote-mode 0 28 dr-party-action drop dr-multiplayer-settings ;
+: dr-vote-shorter -5 29 dr-party-action drop dr-multiplayer-settings ;
+: dr-vote-longer 5 29 dr-party-action drop dr-multiplayer-settings ;
+: dr-extra-discord news{ b1_url } ;
+: dr-extra-info cyoa{ gameinfo } ;
+: dr-extra-open-map "dr-open-map-builder" find if execute then ;
+: dr-extra-open-tileset "dr-open-tileset-builder" find if execute then ;
+: dr-extra-mods
+ dr-panel "MODS" cyoa-title!
+ "Installed mod menus." text!
+ "dr-feature-cheats" find if execute else 1 then if
+  choice( "CHEATS" )choice: dr-menu
+ else "No mod menus are enabled." text! then
+ choice( "BACK TO GAME" )choice: dr-close back-esc ;
+: dr-extra
+ dr-panel "EXTRA" cyoa-title!
+ "Mod menus, community links, and game credits." text!
+ choice( "MODS" )choice: dr-extra-mods
+ "dr-feature-map-builder" find if execute else 0 then if
+  "dr-open-map-builder" find if drop
+   "dr-open-tileset-builder" find if drop
+    choice( "MAP MAKER" )choice: dr-extra-open-map
+    choice( "TILESET MAKER" )choice: dr-extra-open-tileset
+   else choice( "MAP / TILESET BUILDER" )choice: dr-extra-open-map then
+  then
+ then
+ choice( "JOIN DISCORD" )choice: dr-extra-discord
+ choice( "INFO / CREDITS" )choice: dr-extra-info
+ choice( "BACK" )choice: dr-close back-esc ;
