@@ -1,5 +1,21 @@
 # Where we left off
 
+**2026-11-30 evening: v1.0.0 RELEASED** (github.com/SicksSens3/death-road-together/releases/tag/v1.0.0):
+Online-Mod.zip, install.ps1, Install-Death-Road-Together.cmd (the one download: it fetches install.ps1 from
+the newest release). Tested against real GitHub: the .cmd alone installed 1.0.0 on the owner's PC
+(checksum OK, setup verified); an older copy saw v1.0.0 and showed the pulsing NEW UPDATE button.
+Next releases: bump the version in `tools/package.py <version>`, `gh release create vX.Y.Z` with the same
+three files (asset names without spaces). Owner's PC is on 1.0.0.
+
+Guest view, round 2 (after 1.0.0, on main, not released yet):
+- particles (blood etc.) stream to guests (protocol 19, particle_sync.h) - in 1.0.0? NO: added after.
+- white blob = an NPC inside the car: things inside vehicles / invisible / unseen aren't streamed any more
+  (players' survivors always are); NPC looks are resent every 3 s; a look not yet known isn't drawn.
+- Still open on the guest's view: a lamp's light glow drawn as a solid grey circle; the EXIT sign; some
+  items (a blue pickup) missing; dead zombies' poses (unconfirmed). Probes: DRTC_TEST_THINGS=1 (host: things
+  near P1 with type/sprite/itemtype/action icons), DRTC_TEST_NEAR_LOG=1 (guest: streamed actors near its
+  survivor), DRTC_TEST_PARTICLES=1. Locations are random per run, so a probe run may not show the case.
+
 **2026-11-30 (afternoon), done and tested on the bench (screenshots shown to the owner):**
 - Inviting: INVITE FRIENDS -> INVITE (Steam overlay; friends who join a private lobby are admitted),
   COPY FRIEND CODE / REFRESH FRIEND CODE (DRT-<lobby base36>-<secret>; the joiner's secret goes in its lobby
