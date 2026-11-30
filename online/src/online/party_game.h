@@ -574,8 +574,13 @@ static void title_layout(){
         }
     };
     if(!extra_in_menu)hide(extra);
+    // UPDATE (a newer release on GitHub): its own button, shown in the action row outside a lobby
+    auto update_button=title_control((void*)update::clicked);
+    if(update::available()&&!update_button&&n<287)update_button=action_button(update::label(),update::clicked);
+    if(update_button){*(const char**)(update_button+0xc8)=update::label();hide(update_button);}
     uint8_t *actions[]={title_control((void*)invite),title_control((void*)toggle),title_control((void*)leave_lobby)};
     for(auto b:actions)hide(b);
+    if(!lobby_id&&update_button&&update::available())actions[2]=update_button;
     float offset=0;
     while(offset<.72f&&!free_area(.5f,.18475f+offset,3*lobby_column_pitch+lobby_column_width,.21f))offset+=.035f;
     bool full=offset<.72f;
@@ -583,7 +588,7 @@ static void title_layout(){
         if(full)show(b,lobby_column_center(j%4,4),(j<4?.18425f:.102f)+offset,lobby_column_width,j<4?.10f:.044f);
         else hide(b);
     }
-    const int count=lobby_id?3:2;
+    const int count=lobby_id||actions[2]==update_button&&update_button?3:2;
     constexpr float action_height=.045f;
     float action_y=.267f+offset;
     bool row_fits=full;
