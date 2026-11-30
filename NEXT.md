@@ -48,6 +48,13 @@ loss pauses the game: side-by-side windows), DRTC_TEST_DICE.
 
 **Next, in order:**
 2. Guest view parity: lighting, decals, labels (the bench shows them side by side).
+   - Lighting findings: scripts set it with light_mode! (0x9d62cc), gloom_lighting! (radius, float
+     0x9d62c0), 0x9d62b0 (another float), tint_near!/tint_far! (0x499490/0x4994d0 -> 0x46fd70: stores the
+     new RGB and keeps the previous one for a fade), tint_tile_near!/far!, tint_thing_near!/far!; the whole
+     block is 0x9d62b0..0x9d6360 (lighting.df: dbright, scarydark, toodark...). The mission renderer reads
+     it around 0x449b60-0x44a490 (per tile/thing tint by distance). Plan: the host sends the block (176
+     bytes) when it changes; the guest tints each streamed tile/actor by its distance from its own
+     survivor the same way (needs the exact formula from 0x449b..).
    - FIXED: hairline gaps between streamed tile rows (fractional scale: each tile now spans exactly from
      its whole-pixel edge to the next, mission_game.h render()).
    - Open: faint grey lines along some building/sidewalk tile edges on the guest only (outdoor maps).
