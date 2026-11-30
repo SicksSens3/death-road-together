@@ -425,11 +425,29 @@ static bool init_steam(){
     netutils->InitRelayNetworkAccess();sockets->InitAuthentication();
     set_status("Steam ready. Invite a friend or open the lobby.");return true;
 }
+// Tests (two copies on one PC with tests/fake_steam): DRTC_TEST_HOST=1 makes this copy create a lobby
+// 6 s after the title and invite every friend (the other fake testers). The guests accept the invite.
+static void test_host(){
+    static const bool on=getenv("DRTC_TEST_HOST")!=nullptr;
+    static uint64_t at;static int stage;
+    if(!on||!available||!game_mode)return;
+    if(!at)at=GetTickCount64()+6000;
+    if(GetTickCount64()<at)return;
+    if(stage==0&&!lobby_id&&!pending_call&&!command){command=1;stage=1;log_line("test: creating a lobby");}
+    else if(stage==1&&lobby_id&&hosting&&private_listener_created){
+        int n=p_SteamAPI_ISteamFriends_GetFriendCount(friends_api,k_EFriendFlagImmediate);
+        for(int i=0;i<n;i++){
+            uint64_t id=p_SteamAPI_ISteamFriends_GetFriendByIndex(friends_api,i,k_EFriendFlagImmediate);
+            if(id&&grant(id)&&p_SteamAPI_ISteamMatchmaking_InviteUserToLobby(matchmaking,lobby_id,id))log_line("test: invited a friend");
+        }
+        stage=2;
+    }
+}
 extern "C" __declspec(dllexport) void __cdecl dr_online_tick(){
     if(!started||GetCurrentThreadId()!=main_thread)return;
     uint64_t now=GetTickCount64();
     if(available){
-        p_SteamAPI_RunCallbacks();sockets->RunCallbacks();poll_lobby();
+        p_SteamAPI_RunCallbacks();sockets->RunCallbacks();poll_lobby();test_host();
         if(game_mode){pump_invite();preview_tick();}
         SteamNetAuthenticationStatus_t auth{};SteamRelayNetworkStatus_t relay{};
         auth_status=sockets->GetAuthenticationStatus(&auth);relay_status=netutils->GetRelayNetworkStatus(&relay);
