@@ -478,6 +478,35 @@ static uint16_t pointer_angle(){
     int tenths=int(std::lround(FN(0x41d4e0,float,float,float)(dx,dy)*10));
     return uint16_t(1+(tenths+3600)%3600);
 }
+// The mission clock, top left, as the game draws it (0x44c020): the host's time of day (0x9e20fc, seconds)
+// as h:mm with A/P, minutes in fives, and " L<day>" (the leaf) when 0x9d62b8 is set.
+static void guest_clock(){
+    int secs=*(int*)0x9e20fc;if(secs<=0||*(int*)0xa1164c||*(int*)0x9d6394)return;
+    int hours=secs/3600,h24=hours%24,h12=hours%12;if(!h12)h12=12;int minute=(secs/60)%60/5*5;
+    char text[32];int n=snprintf(text,sizeof(text),"%d:%02d%s",h12,minute,h24>11?"P":"A");
+    if(int day=*(int*)0x9d62b8)snprintf(text+n,sizeof(text)-n," L%d",day);
+    // the clock's own glyphs: digits shifted into the digital set, A/P, the leaf (L), a blank, the colon
+    const uint8_t colon=(*(int*)0x7cba40&0x40)?0xc1:0xcd;
+    for(char *c=text;*c;c++){uint8_t v=uint8_t(*c);
+        *c=char(v==' '?0xc1:v=='A'?0xce:v=='P'?0xcf:v=='L'?0xd6:v==':'?colon:uint8_t(v-0x6d));}
+    const float native=*(float*)0x4d14ac;
+    uint8_t keep[96];memcpy(keep,(void*)0x4d10c0,sizeof(keep));
+    set_position(0,0,native);
+    float width=FN(0x4039f0,float,void*,const char*)((void*)0xa3fb04,text);
+    FN(0x409c70,void,double,double)(int(width)/native*.5+8.,11.);
+    FN(0x409d20,void,float,float,float,float)(.6f,.2f,.2f,1.f);
+    FN(0x474b80,void,const char*,int)(text,1);
+    // the glow: two additive passes, a little smaller and then a little larger, dimmed (flickering)
+    int mode=*(int*)0x86db24;FN(0x474a70,void,int)(1);
+    float k=.25f+.05f*std::sin(float(GetTickCount64()%1000)*.00628f);
+    FN(0x409d20,void,float,float,float,float)(.6f*k,.2f*k,.2f*k,1.f);
+    *(double*)0x4d10d8*=.9;*(double*)0x4d10e0*=.9;
+    FN(0x474b80,void,const char*,int)(text,1);
+    *(double*)0x4d10d8/=.8571428344363258;*(double*)0x4d10e0/=.8571428344363258;
+    FN(0x474b80,void,const char*,int)(text,1);
+    FN(0x474a70,void,int)(mode);
+    memcpy((void*)0x4d10c0,keep,sizeof(keep));
+}
 // The host's world, drawn by the game's own mission renderer (world_mirror.h), camera on our survivor.
 static bool native_view(const Actor &hero,float w,float h){
     static const bool off=getenv("DRTC_TEST_NO_WORLD")!=nullptr; // tests: the sketch renderer
@@ -493,6 +522,7 @@ static bool native_view(const Actor &hero,float w,float h){
     *(int*)0x9d6294=map;
     *(float*)0xa10340=x+pan_x;*(float*)0xa10344=y+pan_y;
     FN(0x44bc20,void,void)();
+    guest_clock();
     const float ox=w*.5f-(x+pan_x)*scale,oy=h*.5f-(y+pan_y)*scale;
     // (blood and decals are the game's own now; the old particle overlay drew loose sprites over them)
     static const bool overlay=getenv("DRTC_TEST_PARTICLE_OVERLAY")!=nullptr; // tests
@@ -828,6 +858,11 @@ static void mission_tick(){
         if(replica_control()){v.aim=pointer_angle();v.buttons|=dr_replica_mouse_buttons();v.weapon_steps=int8_t(dr_take_weapon_steps());}
         if(panel::opened||vote_showing()){v.x=v.y=0;v.buttons=0;v.aim=0;v.weapon_steps=0;}
         if(switch_requested){v.buttons|=8;switch_requested=false;}
+        // tests (DRTC_TEST_GUEST_WALK=ms): the guest walks right, down, left, up, each for that long
+        if(static const char *walk=getenv("DRTC_TEST_GUEST_WALK");walk&&!panel::opened&&!vote_showing()){
+            int ms=std::max(500,atoi(walk));int leg=int((now/ms)%4);
+            const int8_t dx[4]={127,0,-127,0},dy[4]={0,127,0,-127};v.x=dx[leg];v.y=dy[leg];
+        }
         if(!send_packet(peers[0],Type::MissionInput,&v,sizeof(v)))leave();
     }else if(!party_active&&replica.shown.header.number)clear_view();
 }

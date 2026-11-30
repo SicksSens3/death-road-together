@@ -29,6 +29,8 @@ static_assert(sizeof(Packet)==668);
 enum Tag:uint8_t {TagThing=1,TagChar=2,TagHeader=3,TagTile=4,TagStart=5,TagCycle=6,TagParticle=7,TagText=8,TagKill=9,TagFade=10};
 // the screen fades (arriving, leaving): two counters the world draw darkens by
 constexpr uintptr_t FadeA=0x9d629c,FadeB=0x9d62a4;
+// and the mission clock (0x9e20fc, the time of day) with the two flags its draw checks
+constexpr uintptr_t Clock=0x9e20fc,ClockOffA=0xa1164c,ClockOffB=0x9d6394;
 // Floating text (names, speech, item labels) is a particle (draw 0x44a520) whose +0xdc points into the
 // game's text ring at 0x7ccd80 (8 KB, 0x44e030 copies each string in). The ring is at the same address in
 // every game, so it's mirrored as is (8 chunks of 1 KB), before the particles that use it.
@@ -145,7 +147,8 @@ static void host_tick(uint32_t mission_epoch,bool running){
     host.sent_at=now;
     Writer out;out.epoch=host.epoch;
     if(!host.started){uint8_t *r=out.room(1);r[0]=TagStart;host.started=true;}
-    {uint8_t *r=out.room(9);r[0]=TagFade;memcpy(r+1,(void*)FadeA,4);memcpy(r+5,(void*)FadeB,4);}
+    {uint8_t *r=out.room(21);r[0]=TagFade;memcpy(r+1,(void*)FadeA,4);memcpy(r+5,(void*)FadeB,4);
+     memcpy(r+9,(void*)Clock,4);memcpy(r+13,(void*)ClockOffA,4);memcpy(r+17,(void*)ClockOffB,4);}
     // the particles that died (the guest ends them too: a label redrawn every frame would otherwise pile up)
     for(size_t k=0;k<host.dead_particles.size();){
         size_t left=DataBytes-out.p.used;if(left<4){out.flush();continue;}
@@ -263,7 +266,7 @@ static void code_probe(){
 // ---- guest ----
 struct Guest {
     std::vector<uint32_t> things,characters,headers;std::vector<std::vector<uint32_t>> tiles;
-    uint32_t epoch=0;bool started=false,ready=false,dirty=false;uint32_t packets=0,particles=0;int32_t fade[2]{};
+    uint32_t epoch=0;bool started=false,ready=false,dirty=false;uint32_t packets=0,particles=0;int32_t fade[2]{};int32_t clock[3]{};
     uint32_t label[600]{}; // each thing's current floating label (a particle address in our own ring)
     // the guest's own tables before we first wrote over them (put back when the run ends)
     std::vector<uint8_t> own_things,own_chars;bool wrote=false;
@@ -302,8 +305,9 @@ static bool receive(const drnet::Packet &pk){
             if(!words(&guest.characters[c*CharWords],CharWords,4,d+i,nullptr))return false;continue;
         }
         if(tag==TagFade){
-            if(i+9>p.used)return false;int32_t a,b;memcpy(&a,d+i+1,4);memcpy(&b,d+i+5,4);
-            guest.fade[0]=std::clamp(a,0,100000);guest.fade[1]=std::clamp(b,0,100000);i+=9;continue; // (clamped, never refused)
+            if(i+21>p.used)return false;int32_t a,b;memcpy(&a,d+i+1,4);memcpy(&b,d+i+5,4);
+            memcpy(&guest.clock[0],d+i+9,4);memcpy(&guest.clock[1],d+i+13,4);memcpy(&guest.clock[2],d+i+17,4);
+            guest.fade[0]=std::clamp(a,0,100000);guest.fade[1]=std::clamp(b,0,100000);i+=21;continue; // (clamped, never refused)
         }
         if(tag==TagKill){
             if(i+2>p.used)return false;size_t n=d[i+1];if(i+2+n*2>p.used)return false;
@@ -401,7 +405,8 @@ static void write(){
     }
 }
 // Guest, before drawing: the host's screen fade
-static void fade(){*(int32_t*)FadeA=guest.fade[0];*(int32_t*)FadeB=guest.fade[1];}
+static void fade(){*(int32_t*)FadeA=guest.fade[0];*(int32_t*)FadeB=guest.fade[1];
+    *(int32_t*)Clock=guest.clock[0];*(int32_t*)ClockOffA=guest.clock[1];*(int32_t*)ClockOffB=guest.clock[2];}
 // Guest, once a frame: the particles move on (the game's own update)
 static void particles_frame(){
     if(!ready())return;

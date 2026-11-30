@@ -57,6 +57,12 @@ Seen once, not reproduced: a death quip on the host but not the guest.
 Bandwidth: was ~125 KB/s, 85 of it tiles: a tile's +0x84..+0xb0 (12 small decaying floats, ~1e-4, an AI
 scent/noise field, not drawn) changed on ~1300 tiles/s. Not sent now: 25-40 KB/s a guest (things ~17,
 particles 2-12). The host logs a breakdown every 5 s ("world bytes/s", busiest thing/tile words).
+The guest's clock: drawn by us like 0x44c020 does (the host's 0x9e20fc time and its two flags go with
+TagFade; the clock glyphs: digits -0x6d, A 0xce, P 0xcf, L (leaf) 0xd6, space 0xc1, colon 0xcd/0xc1 by
+0x7cba40&0x40; centred at width/2+8, 11; one pass then two additive glow passes at 0.9x and 1.05x).
+Identical to the host's on the bench. (Calling all of 0x44c020 as the mission screen draws the guest's
+cursor and a selection frame: not used.) "2 / 2 INSIDE CAR" on the guest: clean now (confirmed).
+DRTC_TEST_GUEST_WALK=ms walks the guest in a square: its own camera follows it, the exit vote works.
 Small gaps left: the red EXIT arrow (not in 0x44bc20; not 0x475770 = UI dialogs; maybe 0x44bbe0's
 struct at 0x7cc320, unverified); a faint figure outside the room drawn on the host only.
 Missing on the guest (the HUD layer, 0x44c020 after the world draw): the red EXIT arrow pointing the way
