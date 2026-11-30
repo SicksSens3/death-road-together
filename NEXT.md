@@ -21,6 +21,13 @@ This is what allows separate rooms and cameras, per-player menus, and no lockste
    - Not tested yet: things created or removed on one side only (here both worlds still had the same things); the guest's own AI fighting the snapshots between updates; different maps.
    - Next: send thing creation/removal (full records for new ids; clear ids the host no longer has), then switch off the guest's own simulation of things (AI and spawning).
    - The original note for this step: **Snapshots.** Host to guest at about 10 per second (moki's rate): the things in the guest's room (id, position, sprite, angle, animation), plus the guest survivor's state.
+2b. **The whole thing table, created and removed things included: PASSED (2026-11-29).** `mirror.rs` v2:
+   - the host sends all 599 slots as word changes every 2 frames, plus 20 full slots per send in rotation (everything refreshed each second, so lost packets heal); about 35 KB/s;
+   - the guest keeps the host's table (the "shadow") and writes it over its own every frame, so its own AI and spawning can't drift;
+   - two words are pointers into each game's own memory: `.cyoa` (0x94) and `.events` (0x98) (found by diffing two identical runs' tables). Copying them crashed the guest (the game shows a crash as "DEATH ERROR: RISKY CODE"; it's SIGSEGV). The guest keeps its own (or 0 for a thing it doesn't have);
+   - test: the guest's bots re-seeded at frame 2400; table hashes matched at 60 of 60 checks over 60 s, no crash, survivors within 1 px, same picture on both screens;
+   - `probe::install_crash_log()` logs any access violation (where, registers, code on the stack); run_test.ps1 now saves each copy's console to `runs/<run>.out`.
+   - Still open: the game's other state (event menus, party, inventory, car, the map itself) isn't mirrored; the guest still runs its own sim for a frame between overwrites (things it spawns flash for a frame).
 3. **Guest mode.**
    - The guest's game stops simulating its world (hold its simulation step, or move its things to the snapshot) and draws the host's world around its own survivor.
    - The guest's own camera follows its survivor (`camera.pos`).
@@ -35,6 +42,9 @@ This is what allows separate rooms and cameras, per-player menus, and no lockste
 - the input and widget-table findings (0x6ca300);
 - the cyoa menu addresses.
 
+
+## Owner's request (2026-11-29): the lobby inside the game
+moki's mod puts the lobby on the game's own title screen: a row of LEADER 1 / BUDDY 2-4 boxes (name + character portrait, "?" when empty) and INVITE FRIENDS / OPEN LOBBY: OFF buttons, above the normal START GAME / CUSTOM CHARACTERS / UNLOCKS / EXTRA / EXIT menu. Copy it: draw ours on the title screen in the game's style (like the vote tags), clickable, instead of the Win32 lobby window before the game.
 
 ## First thing next session: the v0.3.5 real test (the owner + Ryan)
 

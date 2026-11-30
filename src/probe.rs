@@ -305,3 +305,59 @@ pub fn fingerprint(window: *mut c_void) -> Option<u64> {
         Some(hash)
     }
 }
+
+/// Logs the first access violations in prog.exe (the game turns them into its "DEATH ERROR: RISKY CODE"
+/// screen): where, which address, the registers and code addresses on the stack.
+pub fn install_crash_log() {
+    extern "system" { fn AddVectoredExceptionHandler(first: u32, f: unsafe extern "system" fn(*mut *mut u8) -> i32) -> *mut c_void; }
+    static SEEN: AtomicU32 = AtomicU32::new(0);
+    unsafe extern "system" fn handler(ptrs: *mut *mut u8) -> i32 {
+        let (rec, ctx) = (*ptrs, *ptrs.add(1));
+        let rd = |p: *mut u8, o: usize| std::ptr::read_unaligned(p.add(o) as *const u32);
+        let code = rd(rec, 0);
+        let eip = rd(ctx, 0xb8);
+        if code != 0xC000_0005 || SEEN.fetch_add(1, Ordering::Relaxed) >= 3 { return 0; }
+        let esp = rd(ctx, 0xc4) as usize;
+        let mut calls = Vec::new();
+        for k in 0..256 {
+            let v = std::ptr::read_unaligned((esp + k * 4) as *const u32);
+            if (0x401000..0x4d1000).contains(&v) || (0x6000_0000..0x8000_0000).contains(&v) { calls.push(format!("{v:x}")); if calls.len() >= 16 { break; } }
+        }
+        crate::log::line(&format!("CRASH at {eip:#x}: {} {:#x}; eax {:x} ebx {:x} ecx {:x} edx {:x} esi {:x} edi {:x} ebp {:x} esp {:x}; stack code: {}",
+            if rd(rec, 0x14) == 1 { "write" } else { "read" }, rd(rec, 0x18),
+            rd(ctx, 0xb0), rd(ctx, 0xa4), rd(ctx, 0xac), rd(ctx, 0xa8), rd(ctx, 0xa0), rd(ctx, 0x9c), rd(ctx, 0xb4), esp, calls.join(" ")));
+        0 // the game's own handler goes on
+    }
+    unsafe { AddVectoredExceptionHandler(1, handler); }
+}
+
+/// Tests (dump_handles = frame): at that frame, log the things' script handles (.fx .cyoa .events .action
+/// .user_word, 0x8c-0xa0) and every .bss word that points near them (to find the script heap's base).
+pub fn dump_handles(n: u32) {
+    let at: u32 = match crate::config::get("dump_handles").and_then(|v| v.trim().parse().ok()) { Some(v) => v, None => return };
+    if n != at { return; }
+    unsafe { let _ = std::fs::write("things.bin", std::slice::from_raw_parts(THINGS as *const u8, 600 * THING_SIZE)); }
+    let mut hs = Vec::new();
+    let (mut lo, mut hi) = (u32::MAX, 0u32);
+    for id in 1..=THING_MAX {
+        let b = THINGS + id * THING_SIZE;
+        unsafe {
+            if std::ptr::read_volatile(b as *const u16) == 0 { continue; }
+            let v: Vec<u32> = [0x8c, 0x94, 0x98, 0x9c, 0xa0].iter().map(|o| *((b + o) as *const u32)).collect();
+            for x in &v { if *x > 0x100000 { lo = lo.min(*x); hi = hi.max(*x); } }
+            if hs.len() < 12 { hs.push(format!("#{id}:{}", v.iter().map(|x| format!("{x:x}")).collect::<Vec<_>>().join(","))); }
+        }
+    }
+    crate::log::line(&format!("handles @ {n}: range {lo:x}..{hi:x}; {}", hs.join(" ")));
+    let mut near = Vec::new();
+    let (a, z) = (lo.saturating_sub(0x400000), hi.saturating_add(0x400000));
+    let mut addr = 0x4d1000usize;
+    while addr < 0xa42000 {
+        if addr == 0x50c000 { }
+        let v = unsafe { std::ptr::read_volatile(addr as *const u32) };
+        if v >= a && v <= z && !(THINGS..THINGS + 600 * THING_SIZE).contains(&addr) { near.push(format!("{addr:x}={v:x}")); }
+        addr += 4;
+        if addr == 0x4d2000 { addr = 0x50c000; }
+    }
+    crate::log::line(&format!("handles @ {n}: {} globals near: {}", near.len(), near.iter().take(80).cloned().collect::<Vec<_>>().join(" ")));
+}

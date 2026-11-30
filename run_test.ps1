@@ -49,9 +49,14 @@ for ($i = 0; $i -lt $Runs.Count; $i++) {
     # the game opens web pages with system("start <url>"): with no shell, test copies never can
     $psi.EnvironmentVariables["ComSpec"] = "C:/no-shell-for-test-copies/cmd.exe"   # no web pages from test copies
     if ($NoAudio) { $psi.EnvironmentVariables["SDL_AUDIODRIVER"] = "none" }
-    $psi.RedirectStandardOutput = $true   # the game's "file open failed" chatter: read and dropped
+    $psi.RedirectStandardOutput = $true   # the game's console (script errors): runs\<run>.out
     $psi.RedirectStandardError = $true
     $p = [System.Diagnostics.Process]::Start($psi)
+    $out = Join-Path $proj "runs\$($Runs[$i]).out"
+    Set-Content $out "" -Encoding ascii
+    $handler = { if ($EventArgs.Data) { Add-Content -Path $Event.MessageData -Value $EventArgs.Data -Encoding ascii } }
+    Register-ObjectEvent -InputObject $p -EventName OutputDataReceived -Action $handler -MessageData $out | Out-Null
+    Register-ObjectEvent -InputObject $p -EventName ErrorDataReceived -Action $handler -MessageData $out | Out-Null
     $p.BeginOutputReadLine(); $p.BeginErrorReadLine()
     $procs += $p
 }

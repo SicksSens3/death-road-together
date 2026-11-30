@@ -1,43 +1,156 @@
-//! Host-authoritative step 2, the snapshot test: the host sends its world's things (room, position,
-//! velocity, angle) about 10 times a second; the guest writes them over its own.
+//! Host-authoritative, step 2b: the guest's thing table becomes a copy of the host's.
+//!
+//! The host sends the whole THING table (all 599 slots, used or free) as word changes: every
+//! `mirror_every` frames it sends the words that changed since its last send, plus a few full slots in
+//! rotation (the whole table every ~1 s), so a lost packet heals by itself. Things created or removed on
+//! the host are created or removed on the guest the same way: the slot's words change.
+//!
+//! The guest keeps the host's table as it last heard it (the "shadow") and writes it over its own every
+//! frame, so its own AI and spawning can't drift away from the host's world.
 //!
 //! death_road_together.ini (tests, two local copies):
-//!   mirror = host | guest      mirror_port = 47400      mirror_from = 2400 (frame)
-//! The host sends to 127.0.0.1:mirror_port, the guest listens there. Every 60 frames both log the
-//! first two things (the survivors) so the runs can be compared.
+//!   mirror = host | guest   mirror_port = 47400   mirror_from = 2400 (frame)   mirror_every = 2
+//!   mirror_peer = 127.0.0.1 (the host sends there)
+//! Both log a hash of the table every 60 host frames ("mirror hash"), to compare the two logs.
 use std::net::UdpSocket;
 use std::sync::Mutex;
 use crate::probe::{THINGS, THING_SIZE, THING_MAX};
 
-struct Mirror { socket: UdpSocket, host: bool, from: u32, port: u16, applied: u32, missing: u32 }
+const WORDS: usize = THING_SIZE / 4; // 193
+const SLOTS: usize = THING_MAX + 1;  // slot 0 unused
+const MTU: usize = 1150;             // Steam P2P unreliable packets: keep under 1200
+const ROTATE: usize = 20;            // full slots per send
+/// Words that are pointers into each game's own memory (found by diffing two identical runs' tables).
+const LOCAL: [usize; 2] = [0x94 / 4, 0x98 / 4];
+
+struct Host { last: Vec<[u32; WORDS]>, rot: usize, sends: u32, bytes: u64 }
+struct Guest { shadow: Vec<[u32; WORDS]>, known: Vec<bool>, frame: u32, frame_parts: u16, frame_seen: u16, packets: u32 }
+
+struct Mirror { socket: UdpSocket, peer: String, port: u16, from: u32, every: u32, host: Option<Host>, guest: Option<Guest> }
 static M: Mutex<Option<Mirror>> = Mutex::new(None);
 static STARTED: std::sync::Once = std::sync::Once::new();
 
-const REC: usize = 2 + 1 + 4 * 7; // id, map, pos xyz, vel xyz, angle
-
 fn start() {
     let role = match crate::config::get("mirror") { Some(r) => r.trim().to_string(), None => return };
-    let port: u16 = crate::config::get("mirror_port").and_then(|v| v.trim().parse().ok()).unwrap_or(47400);
-    let from: u32 = crate::config::get("mirror_from").and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+    let num = |k: &str, d: u32| crate::config::get(k).and_then(|v| v.trim().parse().ok()).unwrap_or(d);
+    let port = num("mirror_port", 47400) as u16;
+    let peer = crate::config::get("mirror_peer").map(|s| s.trim().to_string()).unwrap_or("127.0.0.1".into());
     let host = role == "host";
-    let socket = if host { UdpSocket::bind("127.0.0.1:0") } else { UdpSocket::bind(("127.0.0.1", port)) };
+    let socket = if host { UdpSocket::bind("0.0.0.0:0") } else { UdpSocket::bind(("0.0.0.0", port)) };
     let Ok(socket) = socket else { crate::log::line("mirror: can't open the socket"); return };
     let _ = socket.set_nonblocking(true);
-    crate::log::line(&format!("mirror: {role}, from frame {from}, port {port}"));
-    *M.lock().unwrap() = Some(Mirror { socket, host, from, port, applied: 0, missing: 0 });
+    crate::probe::install_crash_log();
+    let (from, every) = (num("mirror_from", 0), num("mirror_every", 2).max(1));
+    crate::log::line(&format!("mirror: {role}, from frame {from}, every {every} frames, port {port}"));
+    *M.lock().unwrap() = Some(Mirror {
+        socket, peer, port, from, every,
+        host: host.then(|| Host { last: vec![[0; WORDS]; SLOTS], rot: 0, sends: 0, bytes: 0 }),
+        guest: (!host).then(|| Guest { shadow: vec![[0; WORDS]; SLOTS], known: vec![false; SLOTS], frame: 0, frame_parts: 0, frame_seen: 0, packets: 0 }),
+    });
 }
 
-unsafe fn base(id: usize) -> usize { THINGS + id * THING_SIZE }
-unsafe fn rd_u16(a: usize) -> u16 { std::ptr::read_volatile(a as *const u16) }
-unsafe fn rd_f(a: usize) -> f32 { std::ptr::read_volatile(a as *const f32) }
+fn slot(id: usize) -> *mut u32 { (THINGS + id * THING_SIZE) as *mut u32 }
+
+unsafe fn read_slot(id: usize) -> [u32; WORDS] {
+    let mut r = [0u32; WORDS];
+    std::ptr::copy_nonoverlapping(slot(id), r.as_mut_ptr(), WORDS);
+    r
+}
+
+/// FNV-1a over every slot (1..599), the same on both sides when the tables match.
+fn hash(table: impl Fn(usize) -> [u32; WORDS]) -> u32 {
+    let mut h: u32 = 0x811c9dc5;
+    for id in 1..SLOTS { for (i, w) in table(id).into_iter().enumerate() { if !LOCAL.contains(&i) { h = (h ^ w).wrapping_mul(0x01000193); } } }
+    h
+}
 
 /// The survivors' positions (things 1 and 2), for the log.
 fn survivors() -> String {
     unsafe {
         (1..=2).map(|id| {
-            let b = base(id);
-            format!("#{id} map {} at {:.1},{:.1}", *((b + 4) as *const u8), rd_f(b + 0x2c), rd_f(b + 0x30))
+            let b = THINGS + id * THING_SIZE;
+            format!("#{id} map {} at {:.1},{:.1}", *((b + 4) as *const u8), *((b + 0x2c) as *const f32), *((b + 0x30) as *const f32))
         }).collect::<Vec<_>>().join("  ")
+    }
+}
+
+// Packet: frame u32, part u16, parts u16 (0 = not known yet), then records:
+//   id u16 (bit 15: a full slot, zero the words not listed), count u8, count x (word index u8, value u32)
+fn send_frame(m: &Mirror, h: &mut Host, n: u32) {
+    let mut records: Vec<Vec<u8>> = Vec::new();
+    let full_from = h.rot;
+    let is_full = |id: usize| (id + SLOTS - full_from) % SLOTS < ROTATE;
+    for id in 1..SLOTS {
+        let now = unsafe { read_slot(id) };
+        let full = is_full(id);
+        let mut rec = Vec::new();
+        let mut count = 0u8;
+        for w in 0..WORDS {
+            if if full { now[w] != 0 } else { now[w] != h.last[id][w] } {
+                rec.push(w as u8);
+                rec.extend_from_slice(&now[w].to_le_bytes());
+                count += 1;
+            }
+        }
+        if count == 0 && !full { continue; }
+        let mut out = Vec::with_capacity(rec.len() + 3);
+        out.extend_from_slice(&((id as u16) | if full { 0x8000 } else { 0 }).to_le_bytes());
+        out.push(count);
+        out.extend_from_slice(&rec);
+        records.push(out);
+        h.last[id] = now;
+    }
+    h.rot = (h.rot + ROTATE) % SLOTS;
+    // pack into packets
+    let mut packets: Vec<Vec<u8>> = vec![Vec::new()];
+    for r in records {
+        if packets.last().unwrap().len() + r.len() > MTU - 8 { packets.push(Vec::new()); }
+        packets.last_mut().unwrap().extend_from_slice(&r);
+    }
+    let parts = packets.len() as u16;
+    for (i, body) in packets.into_iter().enumerate() {
+        let mut p = Vec::with_capacity(body.len() + 8);
+        p.extend_from_slice(&n.to_le_bytes());
+        p.extend_from_slice(&(i as u16).to_le_bytes());
+        p.extend_from_slice(&parts.to_le_bytes());
+        p.extend_from_slice(&body);
+        h.bytes += p.len() as u64;
+        let _ = m.socket.send_to(&p, (m.peer.as_str(), m.port));
+    }
+    h.sends += 1;
+}
+
+fn receive(m: &Mirror, g: &mut Guest) {
+    let mut buf = [0u8; 2048];
+    while let Ok((len, _)) = m.socket.recv_from(&mut buf) {
+        if len < 8 { continue; }
+        let p = &buf[..len];
+        let frame = u32::from_le_bytes(p[0..4].try_into().unwrap());
+        let parts = u16::from_le_bytes(p[6..8].try_into().unwrap());
+        if frame < g.frame { continue; } // late
+        if frame > g.frame { g.frame = frame; g.frame_parts = parts; g.frame_seen = 0; }
+        g.frame_seen += 1;
+        g.packets += 1;
+        let mut i = 8;
+        while i + 3 <= len {
+            let raw = u16::from_le_bytes([p[i], p[i + 1]]);
+            let (id, full, count) = ((raw & 0x7fff) as usize, raw & 0x8000 != 0, p[i + 2] as usize);
+            i += 3;
+            if i + count * 5 > len || id == 0 || id >= SLOTS { break; }
+            let s = &mut g.shadow[id];
+            if full { *s = [0; WORDS]; g.known[id] = true; }
+            for _ in 0..count {
+                let (w, v) = (p[i] as usize, u32::from_le_bytes(p[i + 1..i + 5].try_into().unwrap()));
+                if w < WORDS { s[w] = v; }
+                i += 5;
+            }
+            g.known[id] |= full;
+            // a changed word on a slot we never saw in full still counts: the rest was zero on the host
+            // only if the host never used it; so wait for the full refresh before trusting it
+        }
+        if g.frame_seen == g.frame_parts && g.frame % 60 == 0 {
+            crate::log::line(&format!("mirror hash @ host frame {}: {:08x} (guest, {} of {} slots known)", g.frame, hash(|id| g.shadow[id]), g.known.iter().filter(|k| **k).count(), SLOTS - 1));
+        }
     }
 }
 
@@ -46,38 +159,35 @@ pub fn frame(n: u32) {
     STARTED.call_once(start);
     let mut g = M.lock().unwrap();
     let Some(m) = g.as_mut() else { return };
-    if n % 60 == 0 { crate::log::line(&format!("mirror @ frame {n}: {}  (applied {}, missing on guest {})", survivors(), m.applied, m.missing)); }
+    if n % 60 == 0 { crate::log::line(&format!("mirror @ frame {n}: {}", survivors())); }
     if n < m.from { return; }
-    unsafe {
-        if m.host {
-            if n % 6 != 0 { return; }
-            // every thing in use, in packets of up to 40
-            let mut pkt: Vec<u8> = Vec::with_capacity(40 * REC);
-            for id in 1..=THING_MAX {
-                let b = base(id);
-                if rd_u16(b) == 0 { continue; }
-                pkt.extend_from_slice(&(id as u16).to_le_bytes());
-                pkt.push(*((b + 4) as *const u8));
-                for o in [0x2c, 0x30, 0x34, 0x38, 0x3c, 0x40, 0x44] { pkt.extend_from_slice(&rd_f(b + o).to_le_bytes()); }
-                if pkt.len() >= 40 * REC { let _ = m.socket.send_to(&pkt, ("127.0.0.1", m.port)); pkt.clear(); }
-            }
-            if !pkt.is_empty() { let _ = m.socket.send_to(&pkt, ("127.0.0.1", m.port)); }
-        } else {
-            let mut buf = [0u8; 2048];
-            while let Ok((len, _)) = m.socket.recv_from(&mut buf) {
-                for r in buf[..len].chunks_exact(REC) {
-                    let id = u16::from_le_bytes([r[0], r[1]]) as usize;
-                    if id == 0 || id > THING_MAX { continue; }
-                    let b = base(id);
-                    if rd_u16(b) == 0 { m.missing += 1; continue; } // not in use on our side
-                    *((b + 4) as *mut u8) = r[2];
-                    for (k, o) in [0x2c, 0x30, 0x34, 0x38, 0x3c, 0x40, 0x44].iter().enumerate() {
-                        let v = f32::from_le_bytes(r[3 + 4 * k..7 + 4 * k].try_into().unwrap());
-                        std::ptr::write_volatile((b + o) as *mut f32, v);
-                    }
-                    m.applied += 1;
-                }
+    let mut host = m.host.take();
+    let mut guest = m.guest.take();
+    if let Some(h) = host.as_mut() {
+        if n % m.every == 0 {
+            send_frame(m, h, n);
+            if n % 60 == 0 {
+                crate::log::line(&format!("mirror hash @ host frame {n}: {:08x} (host; {} sends, {} KB/s)", hash(|id| unsafe { read_slot(id) }), h.sends, h.bytes * 60 / 1024 / (n - m.from).max(1) as u64));
             }
         }
     }
+    if let Some(gst) = guest.as_mut() {
+        receive(m, gst);
+        // the host's world over ours, for every slot we know
+        for id in 1..SLOTS {
+            if !gst.known[id] { continue; }
+            unsafe {
+                // .cyoa (0x94) and .events (0x98) point at script words in each game's own memory: keep
+                // ours when our slot holds the same thing, else none
+                let p = slot(id);
+                let same = *p == gst.shadow[id][0];
+                let keep = if same { [*p.add(LOCAL[0]), *p.add(LOCAL[1])] } else { [0, 0] };
+                std::ptr::copy_nonoverlapping(gst.shadow[id].as_ptr(), p, WORDS);
+                *p.add(LOCAL[0]) = keep[0];
+                *p.add(LOCAL[1]) = keep[1];
+            }
+        }
+    }
+    m.host = host;
+    m.guest = guest;
 }
