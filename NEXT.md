@@ -64,6 +64,12 @@ loss pauses the game: side-by-side windows), DRTC_TEST_DICE.
      host's tone and falloff. Per tile, so the gradient is blockier than the host's (per-vertex later).
      light_mode (0x9d62cc) only marks the special dark events; normal lighting runs at mode 0.
      Debug: DRTC_TEST_LIGHT_LOG=1 logs the guest's light state every 5 s.
+   - Decals/blood (next): particles are a ring of 1024 at 0x6e3de0, 0xe8 bytes each (struct 6 fields:
+     +0x14 pos, +0x20 vel, +0x2c accel, +0x38 angle, +0x40 scale, +0x60 draw order, +0x70 frames,
+     +0x84 colour, +0xc8/+0xcc fades, +0xe4 layer; +0xd4 nonzero = in use); the next index at 0x6e3dd0
+     (allocation around 0x41efc0; 0x41ed60 compares draw order). Plan like sound: the host sends each new
+     particle's starting state; the guest puts it in its own ring and runs the game's particle update and
+     draw inside its replica render (find those functions and the camera globals they use).
    - Lighting findings: scripts set it with light_mode! (0x9d62cc), gloom_lighting! (radius, float
      0x9d62c0), 0x9d62b0 (another float), tint_near!/tint_far! (0x499490/0x4994d0 -> 0x46fd70: stores the
      new RGB and keeps the previous one for a fade), tint_tile_near!/far!, tint_thing_near!/far!; the whole
