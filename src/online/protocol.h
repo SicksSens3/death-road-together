@@ -9,8 +9,8 @@
 
 namespace drnet {
 constexpr uint32_t Magic = 0x4f325244;
-constexpr uint16_t Version = 20;
-constexpr const char *VersionText = "20";
+constexpr uint16_t Version = 21;
+constexpr const char *VersionText = "21";
 constexpr size_t HeaderBytes = 32, FingerprintBytes = 32, MaxPacketBytes = 704;
 // Closed set of fixed game records. No file, URL, path, script or blob message.
 enum class Type : uint8_t { Challenge=1, Hello=2, Ready=3, Ping=4, Pong=5, Pick=6, SeatUpdate=7, Activity=8, Award=9, Collect=10, MissionFrame, MissionTiles, MissionActors, MissionInput, MissionEnd, Appearance, Resident, MenuCommand, MenuState, CrewEntry, VoteOpen, VoteText, VotePick, VoteMarks, VoteClose, LobbyRules, StatGain, LivingSeats, ReturnLobby, RoadPause, VoteRoll, Sound, Light, ReadyUp, ReadyState, Particles, World };

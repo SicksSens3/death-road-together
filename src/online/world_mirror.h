@@ -182,8 +182,9 @@ static void host_tick(uint32_t mission_epoch,bool running){
     host.sent_at=now;
     Writer out;out.epoch=host.epoch;
     if(!host.started){uint8_t *r=out.room(1);r[0]=TagStart;host.started=true;}
-    {uint8_t *r=out.room(21);r[0]=TagFade;memcpy(r+1,(void*)FadeA,4);memcpy(r+5,(void*)FadeB,4);
-     memcpy(r+9,(void*)Clock,4);memcpy(r+13,(void*)ClockOffA,4);memcpy(r+17,(void*)ClockOffB,4);}
+    {uint8_t *r=out.room(29);r[0]=TagFade;memcpy(r+1,(void*)FadeA,4);memcpy(r+5,(void*)FadeB,4);
+     memcpy(r+9,(void*)Clock,4);memcpy(r+13,(void*)ClockOffA,4);memcpy(r+17,(void*)ClockOffB,4);
+     memcpy(r+21,(void*)0xa10340,8);} // (and the host's camera: a guest in the car sees what the host sees)
     // the particles that died (the guest ends them too: a label redrawn every frame would otherwise pile up)
     for(size_t k=0;k<host.dead_particles.size();){
         size_t left=DataBytes-out.p.used;if(left<4){out.flush();continue;}
@@ -306,7 +307,7 @@ static void code_probe(){
 // ---- guest ----
 struct Guest {
     std::vector<uint32_t> things,characters,headers;std::vector<std::vector<uint32_t>> tiles;
-    uint32_t epoch=0;bool started=false,ready=false,dirty=false;uint32_t packets=0,particles=0;int32_t fade[2]{};int32_t clock[3]{};
+    uint32_t epoch=0;bool started=false,ready=false,dirty=false;uint32_t packets=0,particles=0;int32_t fade[2]{};int32_t clock[3]{};float host_camera[2]{};
     uint32_t label[600]{}; // each thing's current floating label (a particle address in our own ring)
     // smoothing: the world comes ~30 times a second, the screen draws 60; each thing glides from where it
     // was shown to where the newest update puts it, over the time between updates
@@ -348,10 +349,11 @@ static bool receive(const drnet::Packet &pk){
             if(!words(&guest.characters[c*CharWords],CharWords,4,d+i,nullptr))return false;continue;
         }
         if(tag==TagFade){
-            if(i+21>p.used)return false;int32_t a,b;memcpy(&a,d+i+1,4);memcpy(&b,d+i+5,4);
+            if(i+29>p.used)return false;int32_t a,b;memcpy(&a,d+i+1,4);memcpy(&b,d+i+5,4);
+            {float c[2];memcpy(c,d+i+21,8);if(std::isfinite(c[0])&&std::isfinite(c[1])&&std::fabs(c[0])<1e6f&&std::fabs(c[1])<1e6f){guest.host_camera[0]=c[0];guest.host_camera[1]=c[1];}}
             memcpy(&guest.clock[0],d+i+9,4);memcpy(&guest.clock[1],d+i+13,4);memcpy(&guest.clock[2],d+i+17,4);
             {auto now=GetTickCount64();if(guest.update_at){float gap=float(now-guest.update_at);guest.interval=std::clamp(guest.interval*.8f+gap*.2f,16.f,120.f);}guest.update_at=now;}
-            guest.fade[0]=std::clamp(a,0,100000);guest.fade[1]=std::clamp(b,0,100000);i+=21;continue; // (clamped, never refused)
+            guest.fade[0]=std::clamp(a,0,100000);guest.fade[1]=std::clamp(b,0,100000);i+=29;continue; // (clamped, never refused)
         }
         if(tag==TagKill){
             if(i+2>p.used)return false;size_t n=d[i+1];if(i+2+n*2>p.used)return false;

@@ -88,6 +88,16 @@ Guests get out of the car: the game's GET OUT / LET'S BOOGIE menu (car-logic.df 
 when a guest in a vehicle presses any action button (tested: "P2 got out", 1 / 2 INSIDE CAR). In a car
 the guest's camera stays on its survivor's own place (as the host's does); only the room is the car's.
 Left: as the car drives in, the guest shows the car on black for a moment.
+Protocol 21 (main, not released): the car's mini menu (minimenu.df, car-logic.df) is everyone's: a guest
+in the car navigates it (up/down) and picks (any action) with player swapped to its survivor ("player" =
+the followed-player slot 0x9e20e8[0x9e223c], mission_game.h as_player); helper words dr-car-nav /
+dr-car-act guard menucount/menuticks, so nothing happens before the car has stopped (no getting out
+early). A guest pressing use within 40 px of the location's car gets in ("mission.vehicle@ cyoa-car" as
+that guest). In the car, the guest's camera is the host's camera (0xa10340, now in TagFade, 29 bytes).
+The world draw runs as the mission screen (particle layer -1 goes at the camera only then). NOT YET SEEN
+in a car location on the bench (two runs were indoor); the owner tests it as the guest.
+The arrival fade on the host (black) isn't the guest's: a screen transition (0xa11050/0xa11054,
+drawn by 0x44c790 in the main loop), not mirrored yet.
 Small gaps left: the red EXIT arrow (not in 0x44bc20; not 0x475770 = UI dialogs; maybe 0x44bbe0's
 struct at 0x7cc320: no, a UI control; not the layer -3 pass 0x44c790 either: a screen transition); a faint figure outside the room drawn on the host only.
 Missing on the guest (the HUD layer, 0x44c020 after the world draw): the red EXIT arrow pointing the way

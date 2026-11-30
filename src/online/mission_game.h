@@ -51,6 +51,14 @@ static int seat_of(uint8_t *t){
     return -1;
 }
 static int vote_buttons(int);
+// Run game script with "player" being another survivor (a guest's): the script word reads the followed
+// player slot, 0x9e20e8[0x9e223c]; it's swapped for the one call and put back.
+static void as_player(uint8_t *who,const char *script){
+    int idx=*(int*)0x9e223c;if(idx<0||idx>3)idx=0;
+    auto slot=(uint8_t**)0x9e20e8+idx;auto keep=*slot;
+    *slot=who;eval_local(script);*slot=keep;
+}
+static uint16_t mission_car; // the location's vehicle (a survivor's .inside_id at the start)
 static bool alive_on_team(int id);
 // Store the chosen player identity against the campaign character, so changing
 // seats or switching controlled bodies cannot transfer another NPC's orders.
@@ -179,6 +187,15 @@ static void read_human_input(uint8_t *t){
     // during human_update, and the native handler consumes exactly one item.
     const auto pressed=v.buttons&~*(uint32_t*)(t+0x264);
     const bool interact=(pressed&4)!=0;
+    if(interact&&!field(t,0x54)&&mission_car){
+        auto car=thing(mission_car);
+        float dx=*(float*)(car+0x2c)-*(float*)(t+0x2c),dy=*(float*)(car+0x30)-*(float*)(t+0x30);
+        if(field(car,0)==mission_car&&car[4]==t[4]&&dx*dx+dy*dy<40.f*40.f){
+            as_player(t,"mission.vehicle@ cyoa-car");
+            char l[48];snprintf(l,sizeof(l),"P%d got in the vehicle",seat+1);log_line(l);
+            return;
+        }
+    }
     if(interact){
         *(uint32_t*)(t+0x270)=0x8000a1feu;
         *(uint32_t*)(t+0x274)=*(uint32_t*)0x530320;
@@ -519,6 +536,8 @@ static bool native_view(const Actor &hero,float w,float h){
         auto ht=(uint8_t*)(world::Things+size_t(hero.id)*world::ThingBytes);
         float sx,sy;memcpy(&sx,ht+0x2c,4);memcpy(&sy,ht+0x30,4);
         if(*(uint16_t*)ht&&std::isfinite(sx)&&std::isfinite(sy)&&(sx!=0||sy!=0)){x=sx;y=sy;}
+        // in the car (arriving, waiting): what the host's camera shows, not the car
+        if(*(uint16_t*)(ht+0x54)&&(world::guest.host_camera[0]||world::guest.host_camera[1])){x=world::guest.host_camera[0];y=world::guest.host_camera[1];}
     }
     if(static const bool sl=getenv("DRTC_TEST_SMOOTH_LOG")!=nullptr;sl){ // tests: how often the shown position moves
         static float lx,ly;static unsigned frames,moved;static uint64_t at;
@@ -536,7 +555,10 @@ static bool native_view(const Actor &hero,float w,float h){
     // the followed player is our own survivor while drawing (the exit hint and the like are drawn for it)
     int keep_follow=*(int*)0x9e223c;uintptr_t keep_slot=*(uintptr_t*)0x9e20e8;
     if(hero.id>0&&hero.id<world::ThingCount){*(int*)0x9e223c=0;*(uintptr_t*)0x9e20e8=world::Things+size_t(hero.id)*world::ThingBytes;}
+    // drawn as the mission screen (the world draw puts particle layer -1 at the camera only then)
+    int keep_state=*(int*)0x4d1038;*(int*)0x4d1038=0x4d1400;
     FN(0x44bc20,void,void)();
+    *(int*)0x4d1038=keep_state;
     *(int*)0x9e223c=keep_follow;*(uintptr_t*)0x9e20e8=keep_slot;
     guest_clock();
     const float ox=w*.5f-(x+pan_x)*scale,oy=h*.5f-(y+pan_y)*scale;
@@ -835,7 +857,7 @@ static void mission_tick(){
             return;
         }
         bool entering=!active;
-        if(entering){active=true;if(!++epoch)++epoch;sent_at=0;memset(appearance,0,sizeof(appearance));}
+        if(entering){active=true;if(!++epoch)++epoch;sent_at=0;memset(appearance,0,sizeof(appearance));mission_car=0;}
         reconcile_team(entering);
         panel::refresh();
         if(panel::freeze())return;
@@ -847,16 +869,23 @@ static void mission_tick(){
         }
         world::host_tick(epoch,true);
         world::host_particles();
-        // a guest in a vehicle gets out with any action button (the game's GET OUT is a menu for the host's
-        // own survivor only): the host runs the same get-out for that guest's survivor
-        {static uint8_t was[4];
+        // the car's menu (LET'S BOOGIE, START THE CAR, HONK, GET OUT...) is everyone's: a guest in the car moves
+        // through it and picks with its own controls, and the pick runs as that guest (GET OUT gets that
+        // guest out). It only exists once the car has arrived and stopped, as for the host.
+        for(int i=0;i<4;i++)if(survivor[i]&&field(survivor[i],0x54))mission_car=field(survivor[i],0x54);
+        {static bool defined;static uint8_t was[4];static int8_t was_y[4];
+         if(!defined){defined=true;
+            eval_local(": dr-car-nav menucount if menunav else drop then ;");
+            eval_local(": dr-car-act menucount if menuticks 0 > 0= if menuact then then ;");}
          for(int i=1;i<4;i++){auto t_=survivor[i];auto &p=peers[i-1];
-            uint8_t b=(p.connection&&p.input.epoch==epoch&&now-p.input_at<350)?uint8_t(p.input.buttons&7):0;
+            bool fresh=p.connection&&p.input.epoch==epoch&&now-p.input_at<350;
+            uint8_t b=fresh?uint8_t(p.input.buttons&7):0;int8_t y=fresh?p.input.y:0;
             uint8_t pressed=b&~was[i];was[i]=b;
-            if(!t_||!pressed||!field(t_,0x54)||panel::view.opened&(1u<<i))continue;
-            char cmd[96];unsigned id=field(t_,0);
-            snprintf(cmd,sizeof(cmd),"%u #thing .inside_id@ #thing %u #thing .leave",id,id);eval_local(cmd);
-            char l[64];snprintf(l,sizeof(l),"P%d got out of the vehicle",i+1);log_line(l);}}
+            int nav=(y<-64&&was_y[i]>=-64)?-1:(y>64&&was_y[i]<=64)?1:0;was_y[i]=y;
+            if(!t_||!field(t_,0x54)||panel::view.opened&(1u<<i))continue;
+            if(nav)as_player(t_,nav<0?"-1 dr-car-nav":"1 dr-car-nav");
+            if(pressed){as_player(t_,"dr-car-act");char l[48];snprintf(l,sizeof(l),"P%d used the car menu",i+1);log_line(l);}
+         }}
         // tests (DRTC_TEST_KILL_GUEST=ms): the first guest's survivor loses all its health that long into the location
         if(static const char *kill=getenv("DRTC_TEST_KILL_GUEST");kill&&survivor[1]){
             static uint32_t done_epoch;static uint64_t since;static uint32_t since_epoch;
