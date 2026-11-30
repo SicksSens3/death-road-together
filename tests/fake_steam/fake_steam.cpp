@@ -48,7 +48,7 @@ static void flog(const char *fmt, ...) {
 
 // ------------------------------------------------------------------ shared lobby table
 constexpr int Keys = 16;
-struct Lobby { uint64_t id, owner; uint64_t members[4]; int count, type, joinable; char keys[Keys][32], values[Keys][160]; };
+struct Lobby { uint64_t id, owner; uint64_t members[4]; int count, type, joinable; char keys[Keys][32], values[Keys][160]; uint64_t data_of[4]; char member_code[4][16]; };
 struct Shared {
     uint32_t magic; uint32_t next_lobby;
     Lobby lobbies[4];
@@ -59,7 +59,7 @@ struct Shared {
 static Shared *shared() {
     static Shared *s;
     if (s) return s;
-    HANDLE m = CreateFileMappingA(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(Shared), "Local\\DRTC_FAKE_STEAM_v1");
+    HANDLE m = CreateFileMappingA(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(Shared), "Local\\DRTC_FAKE_STEAM_v2");
     s = (Shared *)MapViewOfFile(m, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(Shared));
     return s;
 }
@@ -211,6 +211,29 @@ bool fake_InviteUserToLobby(void *self_, uint64_t lobby, uint64_t user) {
     inv.lobby = lobby; inv.from = self(); inv.seq++;
     flog("invited tester %d to lobby %llu", n, (unsigned long long)lobby);
     return true;
+}
+
+// member data (only "drt-code", the friend code's secret), the overlay invite dialog, the overlay switch
+void fake_SetLobbyMemberData(void *self_, uint64_t lobby, const char *key, const char *value) {
+    if (!fake()) { real<void (*)(void *, uint64_t, const char *, const char *)>("SteamAPI_ISteamMatchmaking_SetLobbyMemberData")(self_, lobby, key, value); return; }
+    if (!key || strcmp(key, "drt-code") || !value || strlen(value) >= 16) return;
+    Lock lock; auto *l = find_lobby(lobby); if (!l) return;
+    for (int i = 0; i < 4; i++) if (l->data_of[i] == self() || !l->data_of[i]) { l->data_of[i] = self(); strcpy(l->member_code[i], value); return; }
+}
+const char *fake_GetLobbyMemberData(void *self_, uint64_t lobby, uint64_t user, const char *key) {
+    if (!fake()) return real<const char *(*)(void *, uint64_t, uint64_t, const char *)>("SteamAPI_ISteamMatchmaking_GetLobbyMemberData")(self_, lobby, user, key);
+    static char ring[8][16]; static int at; char *out = ring[at++ % 8]; out[0] = 0;
+    Lock lock; auto *l = find_lobby(lobby);
+    if (l && key && !strcmp(key, "drt-code")) for (int i = 0; i < 4; i++) if (l->data_of[i] == user) strcpy(out, l->member_code[i]);
+    return out;
+}
+bool fake_IsOverlayEnabled(void *self_) { return fake() ? true : real<bool (*)(void *)>("SteamAPI_ISteamUtils_IsOverlayEnabled")(self_); }
+void fake_ActivateGameOverlayInviteDialog(void *self_, uint64_t lobby) {
+    if (!fake()) { real<void (*)(void *, uint64_t)>("SteamAPI_ISteamFriends_ActivateGameOverlayInviteDialog")(self_, lobby); return; }
+    // (the tester "picks" every other tester in the overlay)
+    Lock lock;
+    for (int n = 1; n <= 4; n++) if (n != tester()) { auto &inv = shared()->invites[n]; inv.lobby = lobby; inv.from = self(); inv.seq++; }
+    flog("overlay invite dialog: invited every other tester to lobby %llu", (unsigned long long)lobby);
 }
 
 // ------------------------------------------------------------------ flat API: call results, callbacks

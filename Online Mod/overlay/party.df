@@ -51,7 +51,21 @@ last to dr-party-picker
 last to dr-online-self-picker
  : dr-invite-one cyoa-chosen-num dr-joining-friend if 24 else 16 then dr-party-action drop dr-friends ;
 : dr-join-friend 1 to dr-joining-friend 0 to dr-friend-offset dr-friends ;
-: dr-invite-friends 0 to dr-joining-friend 0 to dr-friend-offset dr-friends ;
+: dr-invite-list 0 to dr-joining-friend 0 to dr-friend-offset dr-friends ;
+defer dr-invite-screen
+: dr-invite-overlay 0 70 dr-party-action if dr-invite-screen else dr-invite-list then ;
+: dr-copy-code 0 71 dr-party-action drop dr-invite-screen ;
+: dr-new-code 0 72 dr-party-action drop dr-invite-screen ;
+: dr-join-code 0 73 dr-party-action drop dr-close dr-online-status topmsg ;
+: dr-invite-screen-native
+ dr-panel "INVITE FRIENDS" cyoa-title!
+ dr-online-status text!
+ choice( "INVITE" )choice: dr-invite-overlay
+ choice( "COPY FRIEND CODE" )choice: dr-copy-code
+ choice( "REFRESH FRIEND CODE" )choice: dr-new-code
+ choice( "BACK" )choice back-esc ;
+' dr-invite-screen-native to dr-invite-screen
+: dr-invite-friends dr-invite-screen ;
 : dr-friends-prev dr-friend-offset 1- 0 max to dr-friend-offset dr-friends ;
 : dr-friends-next dr-friend-offset 1+ to dr-friend-offset dr-friends ;
 : dr-friends-screen
@@ -60,6 +74,7 @@ last to dr-online-self-picker
  5 for 5 i - dup 4 dr-party-label dup $len if
   cyoa-add-choice cyoa-choice-text! cyoa-choice-num! ' dr-invite-one cyoa-choice-handler!
  else 2drop then next
+ dr-joining-friend if choice( "JOIN WITH FRIEND CODE" )choice: dr-join-code then
  dr-friend-offset if choice( "PREVIOUS" )choice: dr-friends-prev then
  dr-friend-offset 1+ 5 * <- total < if choice( "NEXT" )choice: dr-friends-next then
  choice( "BACK" )choice back-esc ;
@@ -100,9 +115,9 @@ defer dr-feature-screen
 : dr-multiplayer-settings-screen
  dr-panel "MULTIPLAYER SETTINGS" cyoa-title!
  0 5 dr-party-label text!
- "Timed voting resolves when everyone agrees or the timer expires. Most votes wins. The host breaks a tie." +crtext
+ "Timed voting resolves when everyone agrees or the timer expires. Most votes wins. A tie rolls a d20." +crtext
  0 10 dr-party-action 2 = if "The host controls these settings." +crtext then
- 0 10 dr-party-action 0= 0 15 dr-party-action 0= and if choice( "JOIN A FRIEND" )choice: dr-join-friend then
+ 0 10 dr-party-action 0= 0 15 dr-party-action 0= and if choice( "JOIN A FRIEND" )choice: dr-join-friend choice( "JOIN WITH FRIEND CODE" )choice: dr-join-code then
  choice( "CHANGE EVENT MODE" )choice: dr-change-vote-mode
  choice( "FIVE SECONDS LESS" )choice: dr-vote-shorter
  choice( "FIVE SECONDS MORE" )choice: dr-vote-longer

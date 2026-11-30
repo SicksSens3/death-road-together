@@ -40,6 +40,10 @@ The game closes, installs the update and starts again by itself. Running the ins
 
 ![The title screen lobby](docs/images/title-lobby.png)
 
+**Inviting:** **INVITE FRIENDS** → **INVITE** opens Steam's own invite window. Or **COPY FRIEND CODE** and send the code to a friend: they copy it and choose **JOIN WITH FRIEND CODE** (in *JOIN A FRIEND*, or EXTRA's multiplayer settings). **REFRESH FRIEND CODE** makes a new code, so old ones stop working. Your card shows your spray tag, so you know your colour.
+
+![The invite screen](docs/images/invite-screen.png)
+
 **Your own view.** Everyone has their own camera and controls. Guests hear the host's sounds and see the host's lighting around their own survivor.
 
 ![Host and guest in the same building](docs/images/host-and-guest.png)

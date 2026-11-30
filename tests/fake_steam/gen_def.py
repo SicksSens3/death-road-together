@@ -14,7 +14,9 @@ OWN = {'SteamAPI_ISteamUser_GetSteamID': 'fake_GetSteamID', 'SteamAPI_ISteamUser
        'SteamAPI_ISteamMatchmaking_InviteUserToLobby': 'fake_InviteUserToLobby', 'SteamAPI_ISteamUtils_IsAPICallCompleted': 'fake_IsAPICallCompleted',
        'SteamAPI_ISteamUtils_GetAPICallResult': 'fake_GetAPICallResult', 'SteamAPI_RegisterCallback': 'fake_RegisterCallback',
        'SteamAPI_UnregisterCallback': 'fake_UnregisterCallback', 'SteamAPI_RunCallbacks': 'fake_RunCallbacks',
-       'SteamAPI_ISteamClient_GetISteamGenericInterface': 'fake_GetISteamGenericInterface'}
+       'SteamAPI_ISteamClient_GetISteamGenericInterface': 'fake_GetISteamGenericInterface',
+       'SteamAPI_ISteamMatchmaking_SetLobbyMemberData': 'fake_SetLobbyMemberData', 'SteamAPI_ISteamMatchmaking_GetLobbyMemberData': 'fake_GetLobbyMemberData',
+       'SteamAPI_ISteamUtils_IsOverlayEnabled': 'fake_IsOverlayEnabled', 'SteamAPI_ISteamFriends_ActivateGameOverlayInviteDialog': 'fake_ActivateGameOverlayInviteDialog'}
 b = open(sys.argv[1], 'rb').read()
 pe = struct.unpack_from('<I', b, 0x3c)[0]
 opt = pe + 24

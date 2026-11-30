@@ -219,9 +219,11 @@ static bool granted(uint64_t id){for(auto g:guests)if(g&&g==id)return true;retur
 static bool friend_and_allowed(uint64_t id){
     return p_SteamAPI_ISteamFriends_GetFriendRelationship(friends_api,id)==k_EFriendRelationshipFriend;
 }
+#include "invite_code.h"
 static bool allowed(uint64_t id,bool authenticated){
-    return !removed(id) && access_valid && authenticated && drnet::individual_steam_id(id) && id!=self_id && member(id) && friend_and_allowed(id)
-        && (access.contains(id)||(hosting&&(open_lobby||granted(id)))||(!hosting&&id==approved_host));
+    return !removed(id) && access_valid && authenticated && drnet::individual_steam_id(id) && id!=self_id && member(id)
+        && (friend_and_allowed(id)||invite_code::holds_code(id)||(!hosting&&invite_code::joining[0]&&id==approved_host))
+        && (access.contains(id)||(hosting&&(open_lobby||granted(id)||invite_code::holds_code(id)||invite_code::overlay_used))||(!hosting&&id==approved_host));
 }
 static void close_connection(Peer &peer,const char *why,int reason=4001){
     auto connection=peer.connection;
@@ -239,7 +241,7 @@ static void leave(){
     memset(guests,0,sizeof(guests));clear_party();owner_from_invite=0;want_open=open_lobby=invite_after_create=false;approved_host=accepted_lobby=0;
     if(listener){sockets->CloseListenSocket(listener);listener=0;}
     if(lobby_id&&matchmaking)p_SteamAPI_ISteamMatchmaking_LeaveLobby(matchmaking,lobby_id);
-    lobby_id=host_id=0;hosting=false;set_status("Lobby closed.");
+    lobby_id=host_id=0;hosting=false;invite_code::reset();set_status("Lobby closed.");
 }
 static bool connection_authorized(const SteamNetConnectionInfo_t &info){
     uint64_t id=info.m_identityRemote.GetSteamID64();
@@ -285,6 +287,13 @@ static HSteamListenSocket listen_private(){
     opts[1].SetInt32(k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable,0); // SDR only; no direct-IP route
     return sockets->CreateListenSocketP2P(17,2,opts);
 }
+static void connect_host(){
+    SteamNetworkingIdentity identity{};identity.SetSteamID64(host_id);
+    SteamNetworkingConfigValue_t opts[2];opts[0].SetPtr(k_ESteamNetworkingConfig_Callback_ConnectionStatusChanged,(void*)on_connection);
+    opts[1].SetInt32(k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable,0);
+    auto &p=peers[0];p.peer_id=host_id;p.connection=sockets->ConnectP2P(identity,17,2,opts);p.connected_at=GetTickCount64();
+    if(!p.connection){leave();set_status("Steam relay connection failed.");}else set_status("Connecting to the authenticated lobby owner...");
+}
 static void poll_lobby(){
     if(!pending_call)return;bool failed=false;
     if(!p_SteamAPI_ISteamUtils_IsAPICallCompleted(utils,pending_call,&failed))return;
@@ -315,15 +324,15 @@ static void poll_lobby(){
             leave();set_status("Mod pack ID differs. Install the same mods and online version. No files will be downloaded.");return;
         }
         if(owner_from_invite==lobby_id&&!approved_host&&friend_and_allowed(host_id))approved_host=host_id;
+        if(invite_code::joining[0]&&!approved_host)approved_host=host_id; // (joined with a friend code)
         owner_from_invite=0;
         if((approved_host&&host_id!=approved_host)||!member(self_id)||!allowed(host_id,true)){
             leave();show_invite_status("Host is not allowed.");return;
         }
-        SteamNetworkingIdentity identity{};identity.SetSteamID64(host_id);
-        SteamNetworkingConfigValue_t opts[2];opts[0].SetPtr(k_ESteamNetworkingConfig_Callback_ConnectionStatusChanged,(void*)on_connection);
-        opts[1].SetInt32(k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable,0);
-        auto &p=peers[0];p.peer_id=host_id;p.connection=sockets->ConnectP2P(identity,17,2,opts);p.connected_at=GetTickCount64();
-        if(!p.connection){leave();set_status("Steam relay connection failed.");}else set_status("Connecting to the authenticated lobby owner...");
+        // with a friend code: our secret goes into our lobby member data first, and we connect once the
+        // host can see it (connect_host from the tick)
+        if(invite_code::joining[0]){invite_code::announce();invite_code::connect_at=GetTickCount64()+2000;set_status("Joining with the friend code...");return;}
+        connect_host();
     }
 }
 static void push_roster(){
@@ -488,6 +497,7 @@ extern "C" __declspec(dllexport) void __cdecl dr_online_tick(){
     uint64_t now=GetTickCount64();
     if(available){
         p_SteamAPI_RunCallbacks();sockets->RunCallbacks();poll_lobby();test_host();
+        if(invite_code::connect_at&&GetTickCount64()>=invite_code::connect_at){invite_code::connect_at=0;if(lobby_id&&!hosting&&!peers[0].connection)connect_host();}
         if(game_mode){pump_invite();preview_tick();}
         SteamNetAuthenticationStatus_t auth{};SteamRelayNetworkStatus_t relay{};
         auth_status=sockets->GetAuthenticationStatus(&auth);relay_status=netutils->GetRelayNetworkStatus(&relay);
@@ -560,6 +570,16 @@ static void test_update(){update::clicked();}
 #include "mission_game.h"
 #include "vote_game.h"
 #include "sound_sync.h"
+// a seat's vote tag on its lobby card: right end, vertically centred, the same shape every time
+static void lobby_tag(uint8_t *card,int seat){
+    if(seat<0||seat>3)return;
+    eventvote::load_paint();if(!eventvote::particles)return;
+    float x=*(float*)(card+0x10),y=*(float*)(card+0x14),w=*(float*)(card+0x20),h=*(float*)(card+0x24);
+    float pixel=std::max(1.f,std::floor(h/26.f));
+    uint8_t keep[96];memcpy(keep,(void*)0x4d10c0,sizeof(keep));
+    eventvote::paint::tag(eventvote::particles+63,seat,x+w*.5f-11*pixel,y-2*pixel,pixel,uint64_t(seat+1)*1000003u+4242u);
+    memcpy((void*)0x4d10c0,keep,sizeof(keep));
+}
 static bool sound_receive(const drnet::Packet &p){return sound::receive(p);}
 static void sound_tick(){
     sound::tick();

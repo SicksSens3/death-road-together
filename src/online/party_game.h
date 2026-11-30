@@ -295,6 +295,10 @@ static void party_number(void *vm){
         FN(0x424b00,void,void*,int)(vm,enabled);return;
     }
     if(op==51){FN(0x424b00,void,void*,int)(vm,arg>=0&&arg<16?guest_rule(9+arg):0);return;}
+    if(op>=70&&op<=73){ // inviting: Steam's overlay, copy / refresh the friend code, join with a code
+        int r=op==70?invite_code::overlay():op==71?invite_code::copy(false):op==72?invite_code::copy(true):invite_code::join();
+        FN(0x424b00,void,void*,int)(vm,r);return;
+    }
     if(op>=35){FN(0x424b00,void,void*,int)(vm,progress_action(op,arg));return;}
     switch(op){
     case 0: result=local_slot();break;
@@ -458,6 +462,7 @@ static void draw_head(const Character &character,int seat,double x,double y,doub
     memcpy(portrait,saved_character,sizeof(saved_character));
     memcpy(turtle,saved_turtle,sizeof(saved_turtle));
 }
+static void lobby_tag(uint8_t *card,int seat);
 static void draw_character_card(uint8_t *button,const Character &character,int seat){
     const double x=*(float*)(button+0x10),y=*(float*)(button+0x14);
     const double height=FN(0x404e20,float,void)()*.1;
@@ -478,6 +483,7 @@ static int card(void *button,int event){
     if(event==7&&tag<4){
         const auto &c=seats[i].character;
         if(occupied(i)&&c.name[0]&&engine_valid(c))draw_character_card(b,c,i);
+        if(occupied(i))lobby_tag(b,i); // your vote tag, on the right of your card
     }
     return FN(0x47acf0,int,void*,int)(b,event);
 }
