@@ -45,6 +45,14 @@ static STARTED: std::sync::Once = std::sync::Once::new();
 /// Online: the first host-authoritative frame (0 = not yet). The host sets it, guests hear it.
 static SWITCH: AtomicU32 = AtomicU32::new(0);
 
+/// We're a guest (mirror on, not the host).
+pub fn is_guest() -> bool { M.lock().unwrap().as_ref().map_or(false, |m| !m.is_host) }
+
+/// We're a guest, host-authoritative at frame n (vote.rs: our event menus wait for the host's picks).
+pub fn guest_now(n: u32) -> bool {
+    M.lock().unwrap().as_ref().map_or(false, |m| !m.is_host && m.on(n))
+}
+
 /// Frame f runs host-authoritative (lockstep doesn't wait for it).
 pub fn switched(f: u32) -> bool { let s = SWITCH.load(Ordering::Relaxed); s != 0 && f >= s }
 /// The switch frame to announce (the host, online), else 0.
@@ -184,6 +192,9 @@ fn send_frame(m: &mut Mirror, h: &mut Host, n: u32) {
         h.bytes += p.len() as u64;
         m.send(&p);
     }
+    // the vote (every frame it sends), and the open event's content now and then
+    m.send(&crate::vote::host_packet(n));
+    if let Some(e) = crate::vote::host_event_packet(n) { m.send(&e); }
     // the level
     for p in crate::level::send(&mut h.level, n, MTU) {
         h.bytes += p.len() as u64;
@@ -192,9 +203,11 @@ fn send_frame(m: &mut Mirror, h: &mut Host, n: u32) {
     h.sends += 1;
 }
 
-fn apply(g: &mut Guest, packets: Vec<Vec<u8>>) {
+fn apply(g: &mut Guest, packets: Vec<Vec<u8>>, n: u32) {
     for p in packets {
         let len = p.len();
+        if len > 0 && p[0] == b'V' { crate::vote::from_host(&p, n); continue; }
+        if len > 0 && p[0] == b'E' { crate::vote::event_from_host(&p); continue; }
         if len > 0 && p[0] == b'L' { crate::level::receive(&mut g.level, &p); continue; }
         if len < 9 || p[0] != b'T' { continue; }
         let p = &p[1..];
@@ -255,7 +268,7 @@ pub fn frame(n: u32) {
     if let Some(gst) = guest.as_mut() {
         crate::level::wreck(n);
         let packets = m.receive();
-        apply(gst, packets);
+        apply(gst, packets, n);
         crate::level::write(&mut gst.level);
         let lf = crate::level::newest(&gst.level);
         if lf % 60 == 0 && lf != gst.level_logged {

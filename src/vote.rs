@@ -131,6 +131,7 @@ pub fn decide(votes: &[u32], count: u32, seed: u64, rolls: &mut [u32; 4]) -> u32
 /// a vote is on, the game gets neutral pads and the vote gets the real ones.
 pub fn step(n: u32, players: usize, entry: &mut [Option<Pad>; MAX_FAKE]) {
     if players < 2 { return; }
+    if crate::mirror::guest_now(n) { guest_step(n, entry); return; }
     let mut s = STATE.lock().unwrap();
     // (the host's input is a key set when it plays the keyboard: read as a pad for the vote)
     let host_keys = crate::lockstep::host_keyboard();
@@ -149,6 +150,7 @@ pub fn step(n: u32, players: usize, entry: &mut [Option<Pad>; MAX_FAKE]) {
                 let speed = (std::ptr::read_volatile(CLICK_SPEED as *const u8) as u32).max(1);
                 std::ptr::write_volatile(CONFIRM as *mut u32, speed);
             }
+            record_click(w);
             s.view.click_at = 0;
             s.view.show_until = n + 60;
         }
@@ -176,6 +178,22 @@ pub fn step(n: u32, players: usize, entry: &mut [Option<Pad>; MAX_FAKE]) {
                 s.view = View { open: true, count, players, show_until: s.view.show_until, rolls: s.view.rolls, winner: s.view.winner, id: s.view.id + 1, ..Default::default() };
                 s.prev = s.input; // what was already held when the menu opened doesn't count as a press
                 crate::log::line(&format!("vote: open at frame {}, \"{}\", {count} choices, {players} players", n + 1, title()));
+                if crate::config::flag("dump_cyoa") {
+                    // the strings around the menu's data (to find the event text and the choices' labels)
+                    let mut out = Vec::new();
+                    let mut a = 0x961000usize;
+                    while a < 0x962c00 {
+                        let b = unsafe { std::slice::from_raw_parts(a as *const u8, 1) }[0];
+                        if b.is_ascii_graphic() || b == b' ' {
+                            let start = a;
+                            let mut t = String::new();
+                            while a < 0x962c00 { let c = unsafe { *(a as *const u8) }; if !(c.is_ascii_graphic() || c == b' ' || c == 10) { break; } t.push(c as char); a += 1; }
+                            if t.len() >= 4 { out.push(format!("{start:x}: {t:?}")); }
+                        }
+                        a += 1;
+                    }
+                    crate::log::line(&format!("cyoa strings: {}", out.join(" | ")));
+                }
             }
             let hold: u32 = crate::config::get("vote_test_hold").and_then(|v| v.trim().parse().ok()).unwrap_or(0);
             if hold > 0 {
@@ -253,6 +271,7 @@ pub fn step(n: u32, players: usize, entry: &mut [Option<Pad>; MAX_FAKE]) {
                         let speed = (std::ptr::read_volatile(CLICK_SPEED as *const u8) as u32).max(1);
                         std::ptr::write_volatile(CONFIRM as *mut u32, speed);
                     }
+                    record_click(w);
                 }
                 crate::log::line(&format!("vote: frame {}: votes {votes:?}, rolls {rolls:?}, choice {} wins", n + 1, w + 1));
                 s.view.open = false;
@@ -276,6 +295,162 @@ pub fn step(n: u32, players: usize, entry: &mut [Option<Pad>; MAX_FAKE]) {
 }
 
 pub fn view() -> View { STATE.lock().unwrap().view }
+
+// ---------------------------------------------------------------- host-authoritative (mirror.rs)
+//
+// The host runs the vote above with every player's pad (the guests' come over the network). Each frame
+// it sends the vote as the guests should draw it, and its picks: (a counter, the choice, the menu's
+// title). A guest's own event menu (its game sees the same triggers) never gets the guest's pads; when
+// the host picks, the guest's menu makes the same pick, so both games go the same way.
+
+/// The host's picks: (count, choice, title).
+static CLICK: Mutex<(u32, u32, String)> = Mutex::new((0, 0, String::new()));
+fn record_click(w: u32) {
+    let mut c = CLICK.lock().unwrap();
+    c.0 += 1;
+    c.1 = w;
+    c.2 = title();
+}
+
+/// Host: the vote for the guests (b'V' packet).
+pub fn host_packet(n: u32) -> Vec<u8> {
+    let v = STATE.lock().unwrap().view;
+    let c = CLICK.lock().unwrap().clone();
+    let mut b = vec![b'V'];
+    b.extend_from_slice(&n.to_le_bytes());
+    b.push(v.open as u8);
+    b.push(v.count as u8);
+    b.push(v.players as u8);
+    for k in 0..4 { b.push(v.cursor[k] as u8); }
+    for k in 0..4 { b.push(v.locked[k] as u8); }
+    for k in 0..4 { b.push(v.rolls[k] as u8); }
+    b.push(v.winner.map_or(255, |w| w as u8));
+    b.extend_from_slice(&v.id.to_le_bytes());
+    b.extend_from_slice(&(v.click_at.saturating_sub(n) as u16).to_le_bytes());
+    b.extend_from_slice(&(v.show_until.saturating_sub(n) as u16).to_le_bytes());
+    b.extend_from_slice(&(n.saturating_sub(v.roll_start).min(65535) as u16).to_le_bytes());
+    b.extend_from_slice(&c.0.to_le_bytes());
+    b.push(c.1 as u8);
+    let mut t = [0u8; 40];
+    let tb = c.2.as_bytes();
+    t[..tb.len().min(40)].copy_from_slice(&tb[..tb.len().min(40)]);
+    b.extend_from_slice(&t);
+    b
+}
+const V_LEN: usize = 1 + 4 + 3 + 12 + 1 + 4 + 6 + 4 + 1 + 40;
+
+/// An event as the guests draw it when their own game hasn't opened it: title, text, choices.
+#[derive(Clone, Default)]
+pub struct Event { pub id: u32, pub title: String, pub text: String, pub choices: Vec<String> }
+static EVENT: Mutex<Option<Event>> = Mutex::new(None);
+
+fn cstr(a: usize, max: usize) -> String {
+    let b = unsafe { std::slice::from_raw_parts(a as *const u8, max) };
+    let n = b.iter().position(|&c| c == 0).unwrap_or(max);
+    String::from_utf8_lossy(&b[..n]).into_owned()
+}
+
+/// Host: the open event's content (b'E'), while a vote is open: id u32, then title, text, choices as
+/// 0-ended strings (the text is at 0x9614bc, each choice's label at the start of its slot).
+pub fn host_event_packet(n: u32) -> Option<Vec<u8>> {
+    static SENT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let v = STATE.lock().unwrap().view;
+    if !v.open { return None; }
+    // when a vote opens, then every 10 frames
+    if SENT.swap(v.id, std::sync::atomic::Ordering::Relaxed) == v.id && n % 10 != 0 { return None; }
+    let mut b = vec![b'E'];
+    b.extend_from_slice(&v.id.to_le_bytes());
+    let mut put = |s: String, max: usize| { let s: String = s.chars().take(max).collect(); b.extend_from_slice(s.as_bytes()); b.push(0); };
+    put(title(), 40);
+    put(cstr(0x9614bc, 2000), 700);
+    for i in 0..v.count.min(4) as usize { put(cstr(0x962864 + i * 0x70, 0x60), 0x60); }
+    Some(b)
+}
+
+/// Guest: the host's event content.
+pub fn event_from_host(p: &[u8]) {
+    if p.len() < 6 || p[0] != b'E' { return; }
+    let id = u32::from_le_bytes(p[1..5].try_into().unwrap());
+    let mut parts = p[5..].split(|&c| c == 0).map(|s| String::from_utf8_lossy(s).into_owned());
+    let title = parts.next().unwrap_or_default();
+    let text = parts.next().unwrap_or_default();
+    let choices: Vec<String> = parts.filter(|s| !s.is_empty()).take(4).collect();
+    *EVENT.lock().unwrap() = Some(Event { id, title, text, choices });
+}
+
+/// Guest: the host's event to draw ourselves (our own game hasn't opened it).
+fn guest_event(v: &View) -> Option<Event> {
+    if !crate::mirror::is_guest() { return None; }
+    let e = EVENT.lock().unwrap().clone()?;
+    if e.id != v.id || e.choices.len() < 2 { return None; }
+    Some(e)
+}
+
+struct GuestVote { host_frame: u32, view: View, clicks: u32, pending: Option<(u32, String, u32)>, held_open: u32 }
+static GUEST: Mutex<GuestVote> = Mutex::new(GuestVote { host_frame: 0, held_open: 0, pending: None, clicks: 0,
+    view: View { open: false, count: 0, players: 0, cursor: [0; MAX_FAKE], locked: [false; MAX_FAKE], rolls: [0; 4], winner: None, show_until: 0, click_at: 0, roll_start: 0, held: 0, id: 0, open_frames: 0 } });
+
+/// Guest: the host's vote packet, at our frame n.
+pub fn from_host(p: &[u8], n: u32) {
+    if p.len() != V_LEN || p[0] != b'V' { return; }
+    let mut g = GUEST.lock().unwrap();
+    let hf = u32::from_le_bytes(p[1..5].try_into().unwrap());
+    if hf < g.host_frame { return; }
+    g.host_frame = hf;
+    let u16at = |i: usize| u16::from_le_bytes([p[i], p[i + 1]]) as u32;
+    let mut v = View { open: p[5] != 0, count: p[6] as u32, players: p[7] as usize, ..Default::default() };
+    for k in 0..4 { v.cursor[k] = p[8 + k] as u32; v.locked[k] = p[12 + k] != 0; v.rolls[k] = p[16 + k] as u32; }
+    v.winner = if p[20] == 255 { None } else { Some(p[20] as u32) };
+    v.id = u32::from_le_bytes(p[21..25].try_into().unwrap());
+    let (click_in, show_left, roll_age) = (u16at(25), u16at(27), u16at(29));
+    v.click_at = if click_in > 0 { n + click_in } else { 0 };
+    v.show_until = n + show_left;
+    v.roll_start = n.saturating_sub(roll_age);
+    g.view = v;
+    let clicks = u32::from_le_bytes(p[31..35].try_into().unwrap());
+    if clicks > g.clicks {
+        if g.clicks != 0 || clicks == 1 {
+            let t = &p[36..76];
+            let len = t.iter().position(|&c| c == 0).unwrap_or(40);
+            let title = String::from_utf8_lossy(&t[..len]).into_owned();
+            crate::log::line(&format!("vote (guest): the host picked choice {} of \"{title}\"", p[35] as u32 + 1));
+            g.pending = Some((p[35] as u32, title, n + 5 * 60));
+        }
+        g.clicks = clicks;
+    }
+}
+
+/// Guest: our own event menu waits for the host's pick (our pads never reach it); our view is the host's.
+fn guest_step(n: u32, entry: &mut [Option<Pad>; MAX_FAKE]) {
+    let mut g = GUEST.lock().unwrap();
+    STATE.lock().unwrap().view = g.view;
+    if let Some((_, _, until)) = g.pending { if n > until { crate::log::line("vote (guest): the host's pick came, but no matching menu here"); g.pending = None; } }
+    match menu_state() {
+        Some(Menu::Event(_)) => {
+            for k in 0..MAX_FAKE { entry[k] = Some(Pad::default()); }
+            g.held_open += 1;
+            let here = title();
+            if let Some((w, t, _)) = g.pending.clone() {
+                if t == here {
+                    unsafe {
+                        std::ptr::write_volatile(CURSOR as *mut u32, w);
+                        let speed = (std::ptr::read_volatile(CLICK_SPEED as *const u8) as u32).max(1);
+                        std::ptr::write_volatile(CONFIRM as *mut u32, speed);
+                    }
+                    crate::log::line(&format!("vote (guest): frame {}: picked choice {} of \"{here}\", as the host did", n + 1, w + 1));
+                    g.pending = None;
+                    g.held_open = 0;
+                }
+            }
+            if g.held_open == 10 * 60 { crate::log::line(&format!("vote (guest): our \"{here}\" has been open 10 s; the host has no such vote")); }
+        }
+        _ => {
+            g.held_open = 0;
+            // the host's vote is open (we draw it): our game waits too
+            if g.view.open || g.view.click_at != 0 { for k in 0..MAX_FAKE { entry[k] = Some(Pad::default()); } }
+        }
+    }
+}
 
 // ---------------------------------------------------------------- drawing (this copy only)
 type F0 = unsafe extern "system" fn();
@@ -339,6 +514,8 @@ unsafe fn menu_on_screen() -> bool {
 /// Draw the vote over the game's picture (before the swap): the game's GL state is saved and restored.
 pub unsafe fn draw(window: *mut std::ffi::c_void, frame: u32) {
     draw_inner(window, frame);
+    // tests: dump_after = frames, the picture with our drawing on it
+    if crate::config::get("dump_after").map_or(false, |l| l.split(',').any(|x| x.trim().parse::<u32>().ok() == Some(frame))) { crate::probe::dump_now(window, frame); }
     if DUMP_AT.load(std::sync::atomic::Ordering::Relaxed) == frame { crate::probe::dump_now(window, frame); }
 }
 
@@ -347,8 +524,10 @@ unsafe fn draw_inner(window: *mut std::ffi::c_void, frame: u32) {
     if v.players < 2 || v.count == 0 { return; }
     // nothing lingers: only while the game's menu is on screen (the result shows until it closes)
     if !v.open && frame > v.show_until { return; }
-    if !menu_on_screen() { return; }
-    let rects = button_rects(v.count);
+    let own = menu_on_screen() && !crate::config::flag("vote_force_overlay"); // (tests: draw our own panel)
+    let overlay = if own { None } else { guest_event(&v) };
+    if !own && overlay.is_none() { return; }
+    let mut rects = if own { button_rects(v.count) } else { [None; 4] };
     let gl = LoadLibraryA(c"opengl32.dll".as_ptr());
     macro_rules! g { ($t:ty, $n:expr) => {{ let p = GetProcAddress(gl, $n.as_ptr()); if p.is_null() { return; } std::mem::transmute::<_, $t>(p) }} }
     let push_attrib: F1 = g!(F1, c"glPushAttrib");
@@ -394,6 +573,65 @@ unsafe fn draw_inner(window: *mut std::ffi::c_void, frame: u32) {
         color(c.0, c.1, c.2, a);
         begin(7); vertex(x, y); vertex(x + ww, y); vertex(x + ww, y + hh); vertex(x, y + hh); end(); // GL_QUADS
     };
+    // the host's event, drawn like the game's own (a guest whose game didn't open it)
+    if let Some(e) = &overlay {
+        let glyphs = crate::lobby_ui::glyphs();
+        let text_w = |s: &str| s.bytes().map(|b| glyphs.get(b as usize).map_or(4.0, |g| g.0 as f32 + 1.0)).sum::<f32>();
+        let text = |x: f32, y: f32, s: &str, col: (f32, f32, f32)| { // x, y in game pixels
+            for (ox, oy, c) in [(1.0, 1.0, (0.03, 0.03, 0.05)), (0.0, 0.0, col)] {
+                let mut cx = x + ox;
+                for b in s.bytes() {
+                    let (gw, rows) = glyphs.get(b as usize).copied().unwrap_or((3, [0; 8]));
+                    for (r, bits) in rows.iter().enumerate() {
+                        for k in 0..8 { if bits & (0x80 >> k) != 0 { rect(((cx + k as f32) * u).round(), ((y + oy + r as f32) * u).round(), u.ceil(), u.ceil(), c, 1.0); } }
+                    }
+                    cx += gw as f32 + 1.0;
+                }
+            }
+        };
+        let gw = w as f32 / u; // the screen's width in game pixels
+        let panel = |x: f32, y: f32, pw: f32, ph: f32, fill: (f32, f32, f32)| {
+            rect((x * u).round(), (y * u).round(), (pw * u).round(), (ph * u).round(), (0.05, 0.05, 0.06), 1.0);
+            rect(((x + 1.0) * u).round(), ((y + 1.0) * u).round(), ((pw - 2.0) * u).round(), ((ph - 2.0) * u).round(), (0.55, 0.56, 0.6), 1.0);
+            rect(((x + 2.0) * u).round(), ((y + 2.0) * u).round(), ((pw - 4.0) * u).round(), ((ph - 4.0) * u).round(), fill, 1.0);
+        };
+        // the game's layout (in its pixels, 240 lines): a title bar across the top, the text box, and the
+        // choice buttons in the bottom 41 pixels, two to a row
+        let (left, right) = (12.0, gw - 12.0);
+        panel(0.0, 8.0, gw, 18.0, (0.13, 0.13, 0.15));
+        text((gw / 2.0 - text_w(&e.title) / 2.0).round(), 13.0, &e.title, (0.96, 0.96, 0.96));
+        let (buttons_top, buttons_h) = (177.0, 41.0);
+        panel(left, 28.0, right - left, buttons_top - 30.0, (0.13, 0.13, 0.14));
+        let mut y = 35.0;
+        for para in e.text.split(10 as char) {
+            let mut line = String::new();
+            for word in para.split(' ') {
+                let tryline = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+                if text_w(&tryline) > right - left - 14.0 && !line.is_empty() {
+                    text(left + 7.0, y, &line, (0.95, 0.95, 0.95));
+                    y += 10.0;
+                    line = word.to_string();
+                } else { line = tryline; }
+            }
+            text(left + 7.0, y, &line, (0.95, 0.95, 0.95));
+            y += 10.0;
+            if y > buttons_top - 14.0 { break; }
+        }
+        let rows = ((e.choices.len() + 1) / 2) as f32;
+        let bh = ((buttons_h - 2.0 * (rows - 1.0)) / rows).floor();
+        let bw = ((right - left) - 4.0) / 2.0;
+        for (i, label) in e.choices.iter().enumerate() {
+            let (bx, by) = (left + (i % 2) as f32 * (bw + 4.0), buttons_top + (i / 2) as f32 * (bh + 2.0));
+            panel(bx, by, bw, bh, (0.20, 0.33, 0.66));
+            rect(((bx + 2.0) * u).round(), ((by + 2.0) * u).round(), ((bw - 4.0) * u).round(), ((bh / 3.0).floor() * u).round(), (0.30, 0.45, 0.80), 1.0);
+            // the game's round bullet
+            for (dx, dy, c) in [(1.0, 0.0, (0.75, 0.77, 0.82)), (0.0, 1.0, (0.75, 0.77, 0.82)), (1.0, 1.0, (0.92, 0.93, 0.96)), (2.0, 1.0, (0.75, 0.77, 0.82)), (1.0, 2.0, (0.55, 0.57, 0.62)), (0.0, 2.0, (0.45, 0.47, 0.52)), (2.0, 2.0, (0.45, 0.47, 0.52)), (1.0, 3.0, (0.4, 0.42, 0.47))] {
+                rect(((bx + 9.0 + dx) * u).round(), ((by + bh / 2.0 - 2.0 + dy) * u).round(), u.ceil(), u.ceil(), c, 1.0);
+            }
+            text((bx + 18.0).round(), (by + bh / 2.0 - 4.0).round(), label, (0.97, 0.97, 0.97));
+            if i < 4 { rects[i] = Some(((bx + bw / 2.0) * u, (by + bh / 2.0) * u, bw * u, bh * u)); }
+        }
+    }
     // a spray-paint tag in the game's pixel style: a lumpy blob with a darker rim, a highlight, a little
     // overspray, and 2-4 drips of random lengths ending in a bead. Every tag is shaped by its own seed
     // (player, vote, choice), so they all differ, but each stays still while it's up.
