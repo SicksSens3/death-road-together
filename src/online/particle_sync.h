@@ -7,13 +7,13 @@
 // Five times a second the host sends every particle that's showing (in packets of 36); a guest keeps the
 // last complete set and draws it in its own view: layers up to 3 (blood, floor gore) under the people,
 // higher ones over them, lit like the tiles.
+#include "particle_frames.h"
 namespace particles {
 constexpr uintptr_t Ring=0x6e3de0;constexpr size_t Size=0xe8;constexpr int Count=1024;
 using drnet::ParticleRec;using drnet::Particles;
-static std::vector<ParticleRec> shown,building;
-static uint32_t building_frame,shown_frame;static uint8_t building_parts;
+static ParticleFrames frames;
 static uint32_t frame;static uint64_t sent_at;
-static void reset(){shown.clear();building.clear();building_frame=shown_frame=0;building_parts=0;}
+static void reset(){frames=ParticleFrames{};}
 static int16_t q(float v,float k){float x=v*k;return int16_t(x>32767?32767:x<-32767?-32767:x);}
 static uint8_t u8(float v){float x=v*255.f;return uint8_t(x<0?0:x>255?255:x);}
 static void tick(){
@@ -44,17 +44,12 @@ static void tick(){
 static bool receive(const drnet::Packet &p){
     if(hosting)return false;
     Particles m;memcpy(&m,p.body,sizeof(m));
-    if(!m.parts||m.part>=m.parts||m.count>36||m.parts>14)return false;
-    if(m.frame<shown_frame||m.frame<building_frame)return true; // late
-    if(m.frame>building_frame){building_frame=m.frame;building.clear();building_parts=0;}
-    building.insert(building.end(),m.recs,m.recs+m.count);
-    if(++building_parts==m.parts){shown.swap(building);building.clear();shown_frame=building_frame;}
-    return true;
+    return frames.accept(m);
 }
 // guest: draw the layers in [low, high] with the replica's transform (ox, oy, scale)
 static void draw(int low,int high,float ox,float oy,float scale,bool lit){
     int sprite_count=FN(0x406960,int,void)();
-    for(auto &r:shown){
+    for(auto &r:frames.shown){
         if(r.layer<low||r.layer>high||r.sprite>=sprite_count)continue;
         float x=r.x*.25f,y=r.y*.25f,z=r.z*.25f;
         FN(0x409ca0,void,double,double)(ox+x*scale,oy+(y-z)*scale);

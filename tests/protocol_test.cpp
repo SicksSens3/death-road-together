@@ -1,5 +1,6 @@
 #include "../src/online/protocol.h"
 #include "../src/online/content.h"
+#include "../src/online/particle_frames.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <initializer_list>
@@ -7,6 +8,24 @@ using namespace drnet;
 static int checks;
 #define CHECK(x) do{checks++;if(!(x)){printf("FAIL line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 int main(){
+    {
+        particles::ParticleFrames frames;
+        Particles p{};p.frame=1;p.parts=1;p.count=1;p.recs[0].sprite=7;
+        CHECK(frames.accept(p)&&frames.shown.size()==1);
+        p.frame=2;p.parts=2;p.recs[0].sprite=9;
+        CHECK(frames.accept(p)&&frames.shown[0].sprite==7);
+        CHECK(!frames.accept(p)&&frames.pending.size()==1);
+        p.part=1;p.parts=3;CHECK(!frames.accept(p));
+        p.parts=2;p.recs[0].sprite=11;
+        CHECK(frames.accept(p)&&frames.shown.size()==2&&frames.shown[0].sprite==9&&frames.shown[1].sprite==11);
+        CHECK(!frames.accept(p)&&frames.pending.empty());
+        p.frame=3;CHECK(!frames.accept(p));p.part=0;CHECK(frames.accept(p));
+        p.frame=4;p.parts=1;p.count=0;CHECK(frames.accept(p)&&frames.shown.empty());
+        p.frame=3;CHECK(frames.accept(p)&&frames.shown.empty());
+        p.frame=5;p.parts=14;p.count=36;
+        for(unsigned i=0;i<14;++i){p.part=uint8_t(i);CHECK(frames.accept(p));}
+        CHECK(frames.shown.size()==504&&frames.pending.empty());
+    }
     Access a;CHECK(a.parse(""));CHECK(!a.contains(76561198000000001ull));
     CHECK(a.parse("76561198000000001, 76561198000000002"));CHECK(a.count==2);
     CHECK(authorized(a,76561198000000009ull,76561198000000001ull,true,true,true));
