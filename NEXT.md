@@ -77,6 +77,12 @@ After 1.1.0 (main): AI navigation fields (+0x1f0..+0x1fc) not sent; the guest's 
 "followed player" (0x9e20e8[0x9e223c]) while it draws (a try for the exit hint; not yet seen on screen);
 DRTC_TEST_KILL_GUEST=ms (host): the guest's survivor's health to 0: the guest then spectates the host's
 world correctly (tested). Thing kinds dropped on the guest: none seen (logged if any).
+Smoothing (guest): the world comes ~30 times a second, the screen draws 60. Each thing now glides from
+where it was shown to the newest update's place over the time between updates (timed by TagFade, one per
+send; jumps of 48+ px snap); the camera follows the glided survivor. Measured (3 copies, two walking
+guests, one with DRTC_TEST_NO_SMOOTH): the shown position changes on ~196 of 301 frames vs ~104 without,
+i.e. every frame the survivor actually moves (it's stuck on walls a third of the time). Costs ~1/30 s.
+The followed-player change did NOT bring the red EXIT arrow (rail yard, seen again on the host only).
 Small gaps left: the red EXIT arrow (not in 0x44bc20; not 0x475770 = UI dialogs; maybe 0x44bbe0's
 struct at 0x7cc320: no, a UI control; not the layer -3 pass 0x44c790 either: a screen transition); a faint figure outside the room drawn on the host only.
 Missing on the guest (the HUD layer, 0x44c020 after the world draw): the red EXIT arrow pointing the way

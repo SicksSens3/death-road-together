@@ -308,6 +308,9 @@ struct Guest {
     std::vector<uint32_t> things,characters,headers;std::vector<std::vector<uint32_t>> tiles;
     uint32_t epoch=0;bool started=false,ready=false,dirty=false;uint32_t packets=0,particles=0;int32_t fade[2]{};int32_t clock[3]{};
     uint32_t label[600]{}; // each thing's current floating label (a particle address in our own ring)
+    // smoothing: the world comes ~30 times a second, the screen draws 60; each thing glides from where it
+    // was shown to where the newest update puts it, over the time between updates
+    float from[600][3]{},to[600][3]{};uint64_t arrived=0,update_at=0;float interval=33.f; // (one TagFade leads every update)
     // the guest's own tables before we first wrote over them (put back when the run ends)
     std::vector<uint8_t> own_things,own_chars;bool wrote=false;
 };
@@ -347,6 +350,7 @@ static bool receive(const drnet::Packet &pk){
         if(tag==TagFade){
             if(i+21>p.used)return false;int32_t a,b;memcpy(&a,d+i+1,4);memcpy(&b,d+i+5,4);
             memcpy(&guest.clock[0],d+i+9,4);memcpy(&guest.clock[1],d+i+13,4);memcpy(&guest.clock[2],d+i+17,4);
+            {auto now=GetTickCount64();if(guest.update_at){float gap=float(now-guest.update_at);guest.interval=std::clamp(guest.interval*.8f+gap*.2f,16.f,120.f);}guest.update_at=now;}
             guest.fade[0]=std::clamp(a,0,100000);guest.fade[1]=std::clamp(b,0,100000);i+=21;continue; // (clamped, never refused)
         }
         if(tag==TagKill){
@@ -417,6 +421,9 @@ static bool ready(){return !hosting&&guest.ready;}
 static void write(){
     if(!ready()||!guest.dirty)return;
     guest.dirty=false;
+    // where each thing is shown now (the glide starts there)
+    for(int id=0;id<ThingCount;id++)memcpy(guest.from[id],(const void*)(Things+id*ThingBytes+0x2c),12);
+    guest.arrived=GetTickCount64();
     auto ch=chars();
     if(!guest.wrote){
         guest.own_things.assign((uint8_t*)Things,(uint8_t*)Things+ThingCount*ThingBytes);
@@ -433,6 +440,11 @@ static void write(){
             continue;
         }
         memcpy(dst,src,ThingBytes);
+        memcpy(guest.to[id],(const void*)(Things+id*ThingBytes+0x2c),12);
+        // new here, or a jump (a door, a respawn): no glide
+        float dx=guest.to[id][0]-guest.from[id][0],dy=guest.to[id][1]-guest.from[id][1];
+        if(!(dx*dx+dy*dy<48.f*48.f))memcpy(guest.from[id],guest.to[id],12);
+        memcpy((void*)(Things+id*ThingBytes+0x2c),guest.from[id],12); // (shown from where it was)
     }
     if(ch)for(int c=0;c<CharCount;c++){
         auto dst=ch+c*CharBytes;memcpy(dst,&guest.characters[c*CharWords],CharBytes);
@@ -450,6 +462,17 @@ static void write(){
         }
         memcpy((void*)uintptr_t(ours[1]),guest.tiles[k].data(),guest.tiles[k].size()*4);
         for(size_t x=0;x<HeaderWords;x++)if(x!=1)ours[x]=h[x];
+    }
+}
+// Guest, every frame before drawing: each thing part of the way along its glide
+static void smooth(){
+    static const bool off=getenv("DRTC_TEST_NO_SMOOTH")!=nullptr; // tests: compare without it
+    if(!ready()||!guest.arrived)return;
+    float t=off?1.f:std::min(1.f,float(GetTickCount64()-guest.arrived)/guest.interval);
+    for(int id=1;id<ThingCount;id++){
+        auto pos=(float*)(Things+id*ThingBytes+0x2c);
+        if(*(uint16_t*)(Things+id*ThingBytes)!=id)continue;
+        for(int k=0;k<3;k++)pos[k]=guest.from[id][k]+(guest.to[id][k]-guest.from[id][k])*t;
     }
 }
 // Guest, before drawing: the host's screen fade

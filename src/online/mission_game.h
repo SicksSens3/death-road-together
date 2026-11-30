@@ -513,6 +513,20 @@ static bool native_view(const Actor &hero,float w,float h){
     float x,y;int map;
     if(off||!world::survivor(hero.id,x,y,map))return false;
     world::write();
+    world::smooth();
+    // the camera on our survivor as it's shown (glided), not where the newest update put it
+    if(hero.id>0&&hero.id<world::ThingCount){
+        auto ht=(uint8_t*)(world::Things+size_t(hero.id)*world::ThingBytes);
+        if(unsigned v=*(uint16_t*)(ht+0x54);v&&v<unsigned(world::ThingCount)){
+            auto car=(uint8_t*)(world::Things+size_t(v)*world::ThingBytes);if(*(uint16_t*)car==v)ht=car;}
+        float sx,sy;memcpy(&sx,ht+0x2c,4);memcpy(&sy,ht+0x30,4);
+        if(*(uint16_t*)ht&&std::isfinite(sx)&&std::isfinite(sy)&&(sx!=0||sy!=0)){x=sx;y=sy;}
+    }
+    if(static const bool sl=getenv("DRTC_TEST_SMOOTH_LOG")!=nullptr;sl){ // tests: how often the shown position moves
+        static float lx,ly;static unsigned frames,moved;static uint64_t at;
+        ++frames;if(x!=lx||y!=ly)++moved;lx=x;ly=y;
+        if(GetTickCount64()-at>5000){at=GetTickCount64();char m_[96];snprintf(m_,sizeof(m_),"smooth: %u of %u frames moved",moved,frames);log_line(m_);frames=moved=0;}
+    }
     world::particles_frame();
     world::fade();
     uint8_t turtle[96];memcpy(turtle,(void*)0x4d10c0,96);
