@@ -6,6 +6,9 @@ the newest release). Tested against real GitHub: the .cmd alone installed 1.0.0 
 (checksum OK, setup verified); an older copy saw v1.0.0 and showed the pulsing NEW UPDATE button.
 Next releases: bump the version in `tools/package.py <version>`, `gh release create vX.Y.Z` with the same
 three files (asset names without spaces). Owner's PC is on 1.0.0.
+**1.1.0 released 2026-11-30** (protocol 20: guests draw the host's real world, particles, labels, clock,
+faster controls; zip sha256 64d966ff...; test-installed into install_test first). Owner's PC: still 1.0.0
+(NEW UPDATE will offer 1.1.0).
 
 Guest view, round 2 (after 1.0.0, on main, not released yet):
 - (particles / blood on guests, protocol 19, are already in 1.0.0)
