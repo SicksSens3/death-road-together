@@ -586,7 +586,7 @@ static bool place_extra_in_menu(uint8_t *button){
     for(int i=0;i<*(int*)0x6ca2e0;i++){
         auto b=btn(i);auto label=*(const char**)(b+0xc8);
         if(!label||b[0xbd])continue;
-        for(int j=0;j<3;j++)if(!strcmp(label,labels[j])&&
+        for(int j=0;j<3;j++)if((!strcmp(label,labels[j])||(j==0&&!strcmp(label,"GAME MODE")))&& // (START GAME is GAME MODE now)
             std::abs(*(float*)(b+16)-x*sw)<1&&std::abs(*(float*)(b+20)-(y+j*step)*sh)<1&&
             std::abs(*(float*)(b+32)-w*sw)<1&&std::abs(*(float*)(b+36)-h*sh)<1)rows[j]=b;
     }
