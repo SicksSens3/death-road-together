@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the merged online DLL (moki's DR2C Online + Death Road Together additions) into target/online.
+# Builds the merged online DLL (Death Road Together) into target/online.
 set -e
 Z=$HOME/tools/zig-x86_64-windows-0.14.1/zig.exe
 H=$HOME/tools/steamworks/SteamworksSDK-df2baabf574a738ef1ea90a7e89339107fc0a279/public/steam

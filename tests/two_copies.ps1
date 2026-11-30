@@ -1,4 +1,4 @@
-param([int]$Seconds = 40, [int]$Players = 2, [string]$Shots = "", [int]$ShotEvery = 0, [string]$Root = "$HOME\Desktop\projects\moki_test",
+param([int]$Seconds = 40, [int]$Players = 2, [string]$Shots = "", [int]$ShotEvery = 0, [string]$Root = "$HOME\Desktop\projects\online_test",
       [string]$Keys = "", [string]$HostEval = "", [string]$GuestEval = "", [switch]$SkipTutorial, [switch]$Autoplay, [string]$Env = "", [switch]$NoHost)
 # NoHost: copy 1 doesn't create a lobby (plain title screens).
 # Env: extra variables per copy, "n:NAME=value;n:NAME=value".
@@ -10,7 +10,7 @@ param([int]$Seconds = 40, [int]$Players = 2, [string]$Shots = "", [int]$ShotEver
 # TEST ONLY. Runs 2-4 copies of the online game on this PC, each as a different fake Steam user
 # (tests/fake_steam), with fresh, empty save folders. Copy 1 hosts (DRTC_TEST_HOST): it creates a lobby
 # and invites the others, who accept. Never touches the Steam install or the owner's saves.
-#   Root: a folder with ModdedGame (a clean game copy) and "Online Mod" (the mod), like moki_test.
+#   Root: a folder with ModdedGame (a clean game copy) and "Online Mod" (the mod), like online_test.
 #   Uses target/online/dr_online.dll and target/fake_steam/steam_api.dll from this repo.
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot

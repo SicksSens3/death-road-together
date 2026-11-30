@@ -3,19 +3,19 @@
 **2026-11-30: the merged online version is the new main.** The old Death Road Together code (Rust proxy
 SDL2.dll, lockstep, our host-authoritative rebuild, the old installer and guide) is kept privately in
 github.com/SicksSens3/death-road-together-legacy (main = the old main, tag `legacy-final`; it also has the
-merge-moki branch). In this repo the merged project now sits at the root: what the notes below call
+merge-the online base branch). In this repo the merged project now sits at the root: what the notes below call
 `online/src`, `online/tools`, `online/tests` is now `src`, `tools`, `tests`. Note: the root .gitignore is a
-whitelist (moki's): new files must be added to it or they are silently not committed.
+whitelist (the online base's): new files must be added to it or they are silently not committed.
 
 
-## The merge with moki's DR2C Online (branch merge-moki, started 2026-11-30)
+## The merge with the online base (branch merge-the online base, started 2026-11-30)
 
-The owner chose to merge, with moki's OK: his mod is the base, our best parts go into it. His tree is
+The owner chose to merge, with the online base's OK: his mod is the base, our best parts go into it. His tree is
 under `online/` (his LICENSE kept). Build: `online/tools/build_dll.sh` (Zig 0.14.1 in ~/tools, Steamworks
 headers rlabrecque/SteamworksSDK@df2baab in ~/tools/steamworks) -> `target/online/dr_online.dll`; it runs
 his protocol tests first.
 
-**Tested on the owner's PC (2026-11-30), in test copies only (moki_test/, fresh profiles):**
+**Tested on the owner's PC (2026-11-30), in test copies only (the online base_test/, fresh profiles):**
 - His launcher accepts the owner's game (same prog.exe as his: sha256 aba4ff1b...; one script, UVULA.df, is
   newer in his build and doesn't block it). His DLL builds from source with our toolchain.
 - His smoke test: the online parts pass (native callbacks bound, pack ID); it stops at "Vehicle capacities"
@@ -91,7 +91,7 @@ loss pauses the game: side-by-side windows), DRTC_TEST_DICE.
      `DRTC_TEST_SKIP_LAYERS=<bitmask>` skips streamed tile layers on a guest (layer 4 = top overlay,
      e.g. fences); `-Env "2:NAME=value;3:..."` sets variables per copy. Locations are random per run.
    - A 4-player session (-Players 4) on one PC works: all three guests join and enter the location.
-3. Two-PC test of the merged build (the owner + Ryan or moki), both on 0.4.29+drt.1.
+3. Two-PC test of the merged build (the owner + Ryan or the online base), both on 0.4.29+drt.1.
 4. DONE (2026-11-30): the UPDATE button (src/online/update.h, "Online Mod/Update Online.ps1").
    - At start a background WinHTTP check of GitHub's latest release (SicksSens3/death-road-together):
      needs an asset named `Online-Mod.zip` with GitHub's `digest` (sha256). Newer than
@@ -121,10 +121,10 @@ loss pauses the game: side-by-side windows), DRTC_TEST_DICE.
    on the guests (muting the guest's own sim sounds). (His README: guest audio missing, a repeating ring in Zombo Town): the host sends play-sound
    records, the guest plays them and mutes its own.
 6. Packaging: his GameCache copy + patched exe + closed bridge, or our SDL2.dll proxy calling his DLL on the
-   stock game (no closed parts). Decide with moki.
+   stock game (no closed parts). Decide with the online base.
 Our own lockstep/host-authoritative code (src/) stays as reference.
 
-## The direction now: host-authoritative, like moki's mod (the owner decided 2026-11-29)
+## The direction now: host-authoritative, like the online base (the owner decided 2026-11-29)
 
 **One PC (the host) runs the real game. The guests' games become screens and controllers:**
 - they show the room around their own survivor;
@@ -144,7 +144,7 @@ This is what allows separate rooms and cameras, per-player menus, and no lockste
    - Test: two local copies, identical until frame 2400, then the guest's bots re-seed (`bot_reseed = 2400:999`). Without snapshots the guest's survivors drifted by 50-300 px. With snapshots they stayed within 1 px of the host's (44,737 updates, 0 missing).
    - Not tested yet: things created or removed on one side only (here both worlds still had the same things); the guest's own AI fighting the snapshots between updates; different maps.
    - Next: send thing creation/removal (full records for new ids; clear ids the host no longer has), then switch off the guest's own simulation of things (AI and spawning).
-   - The original note for this step: **Snapshots.** Host to guest at about 10 per second (moki's rate): the things in the guest's room (id, position, sprite, angle, animation), plus the guest survivor's state.
+   - The original note for this step: **Snapshots.** Host to guest at about 10 per second (the online base's rate): the things in the guest's room (id, position, sprite, angle, animation), plus the guest survivor's state.
 2b. **The whole thing table, created and removed things included: PASSED (2026-11-29).** `mirror.rs` v2:
    - the host sends all 599 slots as word changes every 2 frames, plus 20 full slots per send in rotation (everything refreshed each second, so lost packets heal); about 35 KB/s;
    - the guest keeps the host's table (the "shadow") and writes it over its own every frame, so its own AI and spawning can't drift;
@@ -157,7 +157,7 @@ This is what allows separate rooms and cameras, per-player menus, and no lockste
    - Problem seen: the guest's own game still opens event menus from its own sim ("EXITING ZOMBO TOWN"), and the lockstep vote then waits there. Events must come from the host only (step 5).
 
 **The owner's flow (2026-11-29), replaces "lockstep through the menus":**
-- everyone starts the game normally; the title screen has our lobby (moki-style slots, INVITE, and the UPDATE button like the lobby window has); the title's background is interactive (clicking the logo changes car and location; random zombies get run over);
+- everyone starts the game normally; the title screen has our lobby (the online base-style slots, INVITE, and the UPDATE button like the lobby window has); the title's background is interactive (clicking the logo changes car and location; random zombies get run over);
 - the host hits play, or invites someone into a slot; each player picks their own character;
 - menus are never synced (each player's own); only in-game event votes are shared, shown as tags (no cursors).
 - So the guest must load the host's run without lockstep: send the host's starting state (seed, characters) and have the guest start the same run, then mirror. Open question: the map. Find where the level's tiles live and mirror them, or seed the guest's level generation with the host's RNG state at each new location.
@@ -185,7 +185,7 @@ This is what allows separate rooms and cameras, per-player menus, and no lockste
 
 
 ## Owner's request (2026-11-29): the lobby inside the game
-moki's mod puts the lobby on the game's own title screen: a row of LEADER 1 / BUDDY 2-4 boxes (name + character portrait, "?" when empty) and INVITE FRIENDS / OPEN LOBBY: OFF buttons, above the normal START GAME / CUSTOM CHARACTERS / UNLOCKS / EXTRA / EXIT menu. Copy it: draw ours on the title screen in the game's style (like the vote tags), clickable, instead of the Win32 lobby window before the game.
+the online base puts the lobby on the game's own title screen: a row of LEADER 1 / BUDDY 2-4 boxes (name + character portrait, "?" when empty) and INVITE FRIENDS / OPEN LOBBY: OFF buttons, above the normal START GAME / CUSTOM CHARACTERS / UNLOCKS / EXTRA / EXIT menu. Copy it: draw ours on the title screen in the game's style (like the vote tags), clickable, instead of the Win32 lobby window before the game.
 
 ## First thing next session: the v0.3.5 real test (the owner + Ryan)
 
