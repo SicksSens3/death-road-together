@@ -55,8 +55,8 @@ struct Peer {
     drnet::Session session{};
     drnet::Rate rate{};
     drmission::Input input{};
-    uint64_t input_at{},world_window{};
-    unsigned world_packets{};
+    uint64_t input_at{},world_window{},controls_window{};
+    unsigned world_packets{},controls_packets{};
     uint32_t mission_epoch{};
     bool has_view{};int last_living=-1;
     drvote::Rules last_rules{};
@@ -380,6 +380,10 @@ static void poll_messages(Peer &peer,uint64_t now){
                 if(now-peer.world_window>=1000){peer.world_window=now;peer.world_packets=0;}
                 // Ten full 63-row scenes plus actor batches per second, with room for roster updates.
                 valid=++peer.world_packets<=1536;
+            }else if(hosting&&packet.type==Type::MissionInput){
+                // a guest's controls, every frame: their own allowance (90 a second)
+                if(now-peer.controls_window>=1000){peer.controls_window=now;peer.controls_packets=0;}
+                valid=++peer.controls_packets<=90;
             }else valid=rate.take(now);
         }
         if(valid){

@@ -63,8 +63,12 @@ TagFade; the clock glyphs: digits -0x6d, A 0xce, P 0xcf, L (leaf) 0xd6, space 0x
 Identical to the host's on the bench. (Calling all of 0x44c020 as the mission screen draws the guest's
 cursor and a selection frame: not used.) "2 / 2 INSIDE CAR" on the guest: clean now (confirmed).
 DRTC_TEST_GUEST_WALK=ms walks the guest in a square: its own camera follows it, the exit vote works.
+Responsiveness: the guest's controls go every frame (was every 55 ms; the host gives MissionInput its own
+allowance, 90/s, apart from the 29/s rate), the world 30 times a second (was 20). Bandwidth then: indoors
+~30-45 KB/s; a rainy outdoor stop ~88 KB/s (things 36, rain particles 30, text 4). Next to cut: rain
+(2000 particles/s, each sent once), thing words +0x74/+0x40 (change every frame; counters?).
 Small gaps left: the red EXIT arrow (not in 0x44bc20; not 0x475770 = UI dialogs; maybe 0x44bbe0's
-struct at 0x7cc320, unverified); a faint figure outside the room drawn on the host only.
+struct at 0x7cc320: no, a UI control; not the layer -3 pass 0x44c790 either: a screen transition); a faint figure outside the room drawn on the host only.
 Missing on the guest (the HUD layer, 0x44c020 after the world draw): the red EXIT arrow pointing the way
 out, "2 / 2 INSIDE CAR", LET'S BOOGIE, the clock.
 Next: the guest's HUD; drop the old tile-row stream once this has been on a real

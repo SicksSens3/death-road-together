@@ -138,7 +138,7 @@ static void host_tick(uint32_t mission_epoch,bool running){
     if(!guests){host.epoch=0;return;}
     if(host.epoch!=mission_epoch||guests>host.guests){host.epoch=mission_epoch;host_restart();}
     host.guests=guests;
-    auto now=GetTickCount64();if(now-host.sent_at<50)return;
+    auto now=GetTickCount64();if(now-host.sent_at<33)return; // (30 a second)
     // don't outrun the connection: wait while a guest has much still queued
     for(auto &p:peers)if(p.connection&&p.session.phase==drnet::Phase::Ready){
         SteamNetConnectionRealTimeStatus_t st{};
@@ -174,7 +174,7 @@ static void host_tick(uint32_t mission_epoch,bool running){
     }
     host.new_particles.clear();
 
-    const size_t budget=12*1024; // per 50 ms: ~240 KB/s at most, a few KB/s once copied
+    const size_t budget=8*1024; // per send (~30 a second): ~240 KB/s at most, a few KB/s once copied
     uint8_t idx[256];uint32_t val[256];
     auto diff=[&](const uint32_t *now_,uint32_t *had,size_t n,size_t &count,bool tile=false){
         count=0;for(size_t w=0;w<n;w++)if(now_[w]!=had[w]){

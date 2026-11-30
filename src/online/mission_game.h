@@ -850,7 +850,7 @@ static void mission_tick(){
         panel::refresh_menu();
         if(!panel::native_menu()&&state()!=(int)(uintptr_t)guest_state)FN(0x474780,void,void*)(guest_state);
         if(replica.shown.header.spectator){switch_requested=false;return;}
-        if(now-input_at<55)return;
+        if(now-input_at<16)return; // (every frame: controls feel immediate)
         input_at=now;float axes[2]{};
         int buttons=FN(0x44c9e0,int,int,int,float*)(0,2,axes);
         Input v{replica.shown.header.epoch,int8_t(std::clamp(axes[0],-1.f,1.f)*127),
