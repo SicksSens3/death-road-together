@@ -42,7 +42,11 @@ made); the guest copies it into its own ring and runs the game's particle update
 Handlers: +0xd4 / +0xd8 only from the game's own list (every address the code stores there), +0xb4/+0xd0
 must be 0. Floating text is a particle (draw 0x44a520) pointing into the text ring 0x7ccd80 (8 KB,
 0x44e030), mirrored as TagText before the particles. Bench: blood bursts and hit splashes match
-pixel for pixel; ~60 particles/s, none dropped. Speech/name text on screen still to be seen in a shot.
+pixel for pixel; ~60 particles/s (2000/s in rain), none dropped. Speech text confirmed (same words, same
+place). A survivor inside a vehicle: its own map byte goes stale, so the guest's camera and room come from
+the vehicle (.inside_id). DRTC_TEST_SAY=text: the host's survivor says it every 4 s (tests).
+Missing on the guest (the HUD layer, 0x44c020 after the world draw): the red EXIT arrow pointing the way
+out, "2 / 2 INSIDE CAR", LET'S BOOGIE, the clock.
 Next: the guest's HUD; drop the old tile-row stream once this has been on a real
 two-PC test; cut bandwidth (send rate, skip far rooms). Bench windows now go on the secondary monitor.
 

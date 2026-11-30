@@ -342,6 +342,11 @@ static bool survivor(int id,float &x,float &y,int &map){
     if(id<=0||id>=ThingCount||!ready())return false;
     auto t=(uint8_t*)&guest.things[id*ThingWords];
     if(field(t,0)!=unsigned(id))return false;
+    // inside a vehicle (.inside_id): its own map and place go stale; the vehicle's are the real ones
+    if(unsigned v=field(t,0x54);v&&v<unsigned(ThingCount)){
+        auto car=(uint8_t*)&guest.things[v*ThingWords];
+        if(field(car,0)==v)t=car;
+    }
     memcpy(&x,t+0x2c,4);memcpy(&y,t+0x30,4);map=t[4];
     return std::isfinite(x)&&std::isfinite(y)&&map<MapCount;
 }

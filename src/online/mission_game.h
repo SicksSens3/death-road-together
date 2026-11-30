@@ -800,6 +800,10 @@ static void mission_tick(){
         }
         world::host_tick(epoch,true);
         world::host_particles();
+        // tests (DRTC_TEST_SAY=text): the host's survivor says it every 4 s (the game's own speech text)
+        if(static const char *say=getenv("DRTC_TEST_SAY");say&&survivor[0]){
+            static uint64_t said;if(now-said>4000){said=now;FN(0x44f9a0,void,void*,const char*,int)(survivor[0],say,240);} // (4 s on screen)
+        }
         if(now-sent_at<100)return;
         sent_at=now;++frame;int count=collect();
         for(int i=0;i<4;i++)if(survivor[i]){
