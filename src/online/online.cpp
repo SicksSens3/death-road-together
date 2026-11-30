@@ -116,6 +116,11 @@ static unsigned living_seats();
 static void seat_tick();
 
 static bool sound_receive(const drnet::Packet &);
+static void ready_toggle();
+static const char *ready_label();
+static bool ready_receive(Peer &,const drnet::Packet &);
+static void ready_tick();
+static void ready_reset();
 static bool light_receive(const drnet::Packet &);
 static void light_tick();
 static void light_reset();
@@ -236,6 +241,7 @@ static void leave(){
     vote_reset();
     mission_reset();
     sound_reset();
+    ready_reset();
     light_reset();
     for(auto &p:peers)close_connection(p,"Session closed");
     memset(guests,0,sizeof(guests));clear_party();owner_from_invite=0;want_open=open_lobby=invite_after_create=false;approved_host=accepted_lobby=0;
@@ -400,6 +406,7 @@ static void poll_messages(Peer &peer,uint64_t now){
             else if(packet.type==Type::StatGain)valid=shared_progress(packet);
             else if(packet.type==Type::Sound)valid=sound_receive(packet);
             else if(packet.type==Type::Light)valid=light_receive(packet);
+            else if(packet.type==Type::ReadyUp||packet.type==Type::ReadyState)valid=ready_receive(peer,packet);
             else if(packet.type>=Type::VoteOpen)valid=vote_receive(peer,packet);
             else if(packet.type>=Type::MissionFrame)valid=mission_receive(peer,packet);
         }
@@ -485,6 +492,7 @@ static void test_eval(){
             else if(!strcmp(colon+1,"!close"))((void (__cdecl *)())0x4749f0)(); // close the open native popup (Esc)
             else if(!strncmp(colon+1,"!pick ",6))test_pick(atoi(colon+7)); // the host votes for choice N
             else if(!strcmp(colon+1,"!update"))test_update(); // the title's UPDATE button
+            else if(!strcmp(colon+1,"!ready"))ready_toggle(); // READY UP
             else eval_local(colon+1);
             return;
         }
@@ -534,7 +542,7 @@ extern "C" __declspec(dllexport) void __cdecl dr_online_tick(){
     }else command=0;
     test_eval();
     test_autoplay();
-    if(game_mode){update_online_ui();seat_tick();progression_tick();vote_tick();mission_tick();sound_tick();light_tick();update_tick();party_frame();text_size::menu_button_gaps();}
+    if(game_mode){update_online_ui();seat_tick();progression_tick();vote_tick();mission_tick();sound_tick();light_tick();update_tick();ready_tick();party_frame();text_size::menu_button_gaps();}
     static uint64_t last_report;if(now-last_report>1000){report();last_report=now;}
 }
 // Values 1..5 are local UI actions. The network parser never evaluates strings
@@ -570,6 +578,12 @@ static void test_update(){update::clicked();}
 #include "mission_game.h"
 #include "vote_game.h"
 #include "sound_sync.h"
+#include "ready_up.h"
+static void ready_toggle(){ready::toggle();}
+static const char *ready_label(){return ready::label();}
+static bool ready_receive(Peer &p,const drnet::Packet &k){return ready::receive(p,k);}
+static void ready_tick(){ready::tick();}
+static void ready_reset(){ready::reset();}
 // a seat's vote tag on its lobby card: right end, vertically centred, the same shape every time
 static void lobby_tag(uint8_t *card,int seat){
     if(seat<0||seat>3)return;
@@ -577,7 +591,9 @@ static void lobby_tag(uint8_t *card,int seat){
     float x=*(float*)(card+0x10),y=*(float*)(card+0x14),w=*(float*)(card+0x20),h=*(float*)(card+0x24);
     float pixel=std::max(1.f,std::floor(h/26.f));
     uint8_t keep[96];memcpy(keep,(void*)0x4d10c0,sizeof(keep));
-    eventvote::paint::tag(eventvote::particles+63,seat,x+w*.5f-11*pixel,y-2*pixel,pixel,uint64_t(seat+1)*1000003u+4242u);
+    // faded until that player is ready (in a lobby)
+    eventvote::paint::tag(eventvote::particles+63,seat,x+w*.5f-11*pixel,y-2*pixel,pixel,uint64_t(seat+1)*1000003u+4242u,lobby_id&&!ready::is_ready(seat)?.35f:1.f);
+    if(seat==0)ready::draw_countdown();
     memcpy((void*)0x4d10c0,keep,sizeof(keep));
 }
 static bool sound_receive(const drnet::Packet &p){return sound::receive(p);}

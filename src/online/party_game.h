@@ -595,8 +595,12 @@ static void title_layout(){
             for(int c=0;c<3;c++){face[c]=base_face[c]+(gold[c]-base_face[c])*k*.75f;shade[c]=base_shade[c]+(gold[c]*.55f-base_shade[c])*k*.75f;}
         }else hide(update_button);
     }
-    uint8_t *actions[]={title_control((void*)invite),title_control((void*)toggle),title_control((void*)leave_lobby)};
-    for(auto b:actions)hide(b);
+    // READY UP: the fourth action in a lobby (before the run)
+    auto ready_button=title_control((void*)ready_toggle);
+    if(lobby_id&&!ready_button&&n<287)ready_button=action_button("READY UP",ready_toggle);
+    if(ready_button)*(const char**)(ready_button+0xc8)=ready_label();
+    uint8_t *actions[]={title_control((void*)invite),title_control((void*)toggle),title_control((void*)leave_lobby),ready_button};
+    for(auto b:actions)if(b)hide(b);
     float offset=0;
     while(offset<.72f&&!free_area(.5f,.18475f+offset,3*lobby_column_pitch+lobby_column_width,.21f))offset+=.035f;
     bool full=offset<.72f;
@@ -604,7 +608,7 @@ static void title_layout(){
         if(full)show(b,lobby_column_center(j%4,4),(j<4?.18425f:.102f)+offset,lobby_column_width,j<4?.10f:.044f);
         else hide(b);
     }
-    const int count=lobby_id?3:2;
+    const int count=lobby_id?(ready_button&&!party_active?4:3):2;
     constexpr float action_height=.045f;
     float action_y=.267f+offset;
     bool row_fits=full;

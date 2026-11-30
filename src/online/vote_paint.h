@@ -94,7 +94,7 @@ static void splat(int solid_sprite,int seat,float center_x,float center_y,float 
 // and 2-4 drips of random lengths ending in a bead, in the voter's colour. Every tag is shaped by its own
 // seed (player, vote, choice): they all differ, but each stays still while it's up. 14x12 game pixels
 // plus the drips, centred on (center_x, center_y).
-static void tag(int solid_sprite,int seat,float center_x,float center_y,float pixel,uint64_t seed){
+static void tag(int solid_sprite,int seat,float center_x,float center_y,float pixel,uint64_t seed,float fade=1.f){
     uint64_t r=seed*0x9E3779B97F4A7C15ull|1;
     auto next=[&]{r^=r<<13;r^=r>>7;r^=r<<17;return r;};
     const float *c=inks[seat];
@@ -104,7 +104,7 @@ static void tag(int solid_sprite,int seat,float center_x,float center_y,float pi
     FN(0x409c60,void,double)(0.);
     auto px=[&](float gx,float gy,const float *col,float a){
         float x=std::round((x0+gx)*pixel),y=std::round((y0+gy)*pixel),s=std::ceil(pixel);
-        FN(0x409d20,void,float,float,float,float)(col[0],col[1],col[2],a);
+        FN(0x409d20,void,float,float,float,float)(col[0],col[1],col[2],a*fade);
         FN(0x409ca0,void,double,double)(x+s*.5f,y+s*.5f);
         FN(0x409d00,void,double)(s/16.);FN(0x409d10,void,double)(s/16.);
         mission::draw_sprite(solid_sprite,0);
