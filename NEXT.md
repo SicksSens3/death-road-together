@@ -28,6 +28,7 @@ This is what allows separate rooms and cameras, per-player menus, and no lockste
    - test: the guest's bots re-seeded at frame 2400; table hashes matched at 60 of 60 checks over 60 s, no crash, survivors within 1 px, same picture on both screens;
    - `probe::install_crash_log()` logs any access violation (where, registers, code on the stack); run_test.ps1 now saves each copy's console to `runs/<run>.out`.
    - Still open: the game's other state (event menus, party, inventory, car, the map itself) isn't mirrored; the guest still runs its own sim for a frame between overwrites (things it spawns flash for a frame).
+2c. **Guest input: WORKS (2026-11-29).** The guest sends its player's pad (`mirror_me`, default 1 = P2) every frame; the host's input stream uses it for that player instead of anything else (`mirror::input`). Test: 2,037 pads received in 34 s, the host applied the guest's sticks and buttons ~4 frames later; tables still matched at every check.
 3. **Guest mode.**
    - The guest's game stops simulating its world (hold its simulation step, or move its things to the snapshot) and draws the host's world around its own survivor.
    - The guest's own camera follows its survivor (`camera.pos`).

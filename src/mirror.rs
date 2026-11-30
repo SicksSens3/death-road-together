@@ -15,6 +15,7 @@
 use std::net::UdpSocket;
 use std::sync::Mutex;
 use crate::probe::{THINGS, THING_SIZE, THING_MAX};
+use crate::pad::{Pad, MAX_FAKE};
 
 const WORDS: usize = THING_SIZE / 4; // 193
 const SLOTS: usize = THING_MAX + 1;  // slot 0 unused
@@ -26,7 +27,8 @@ const LOCAL: [usize; 2] = [0x94 / 4, 0x98 / 4];
 struct Host { last: Vec<[u32; WORDS]>, rot: usize, sends: u32, bytes: u64 }
 struct Guest { shadow: Vec<[u32; WORDS]>, known: Vec<bool>, frame: u32, frame_parts: u16, frame_seen: u16, packets: u32 }
 
-struct Mirror { socket: UdpSocket, peer: String, port: u16, from: u32, every: u32, host: Option<Host>, guest: Option<Guest> }
+struct Mirror { socket: UdpSocket, peer: String, port: u16, from: u32, every: u32, me: usize, host_addr: Option<std::net::SocketAddr>,
+    remote: Option<(u32, usize, Pad)>, remote_count: u32, host: Option<Host>, guest: Option<Guest> }
 static M: Mutex<Option<Mirror>> = Mutex::new(None);
 static STARTED: std::sync::Once = std::sync::Once::new();
 
@@ -43,7 +45,7 @@ fn start() {
     let (from, every) = (num("mirror_from", 0), num("mirror_every", 2).max(1));
     crate::log::line(&format!("mirror: {role}, from frame {from}, every {every} frames, port {port}"));
     *M.lock().unwrap() = Some(Mirror {
-        socket, peer, port, from, every,
+        socket, peer, port, from, every, me: num("mirror_me", 1) as usize, host_addr: None, remote: None, remote_count: 0,
         host: host.then(|| Host { last: vec![[0; WORDS]; SLOTS], rot: 0, sends: 0, bytes: 0 }),
         guest: (!host).then(|| Guest { shadow: vec![[0; WORDS]; SLOTS], known: vec![false; SLOTS], frame: 0, frame_parts: 0, frame_seen: 0, packets: 0 }),
     });
@@ -120,10 +122,11 @@ fn send_frame(m: &Mirror, h: &mut Host, n: u32) {
     h.sends += 1;
 }
 
-fn receive(m: &Mirror, g: &mut Guest) {
+fn receive(m: &mut Mirror, g: &mut Guest) {
     let mut buf = [0u8; 2048];
-    while let Ok((len, _)) = m.socket.recv_from(&mut buf) {
+    while let Ok((len, from)) = m.socket.recv_from(&mut buf) {
         if len < 8 { continue; }
+        m.host_addr = Some(from);
         let p = &buf[..len];
         let frame = u32::from_le_bytes(p[0..4].try_into().unwrap());
         let parts = u16::from_le_bytes(p[6..8].try_into().unwrap());
@@ -190,4 +193,45 @@ pub fn frame(n: u32) {
     }
     m.host = host;
     m.guest = guest;
+}
+
+// Guest input: the guest's pad for its player, every frame: b'I', guest frame u32, player u8, 6 axes i16, buttons u32
+const INPUT_LEN: usize = 1 + 4 + 1 + 12 + 4;
+
+/// From the input stream, end of frame n, before the pads are scheduled. On the guest: send our player's
+/// pad to the host. On the host: the guest's latest pad replaces whatever else plays that player.
+pub fn input(n: u32, produced: &mut [Option<Pad>; MAX_FAKE]) {
+    STARTED.call_once(start);
+    let mut g = M.lock().unwrap();
+    let Some(m) = g.as_mut() else { return };
+    if n < m.from { return; }
+    if m.host.is_some() {
+        let mut buf = [0u8; 64];
+        while let Ok((len, _)) = m.socket.recv_from(&mut buf) {
+            if len != INPUT_LEN || buf[0] != b'I' { continue; }
+            let f = u32::from_le_bytes(buf[1..5].try_into().unwrap());
+            let k = buf[5] as usize;
+            if k >= MAX_FAKE || m.remote.map_or(false, |r| r.0 > f) { continue; }
+            let mut p = Pad::default();
+            for a in 0..6 { p.axes[a] = i16::from_le_bytes([buf[6 + 2 * a], buf[7 + 2 * a]]); }
+            p.buttons = u32::from_le_bytes(buf[18..22].try_into().unwrap());
+            m.remote = Some((f, k, p));
+            m.remote_count += 1;
+        }
+        if let Some((f, k, p)) = m.remote {
+            produced[k] = Some(p);
+            if n % 60 == 0 { crate::log::line(&format!("mirror input @ frame {n}: P{} from the guest (its frame {f}, {} received): stick {},{} buttons {:#x}", k + 1, m.remote_count, p.axes[0], p.axes[1], p.buttons)); }
+        }
+    } else {
+        let p = produced[m.me].unwrap_or_else(crate::localpad::read);
+        let mut pkt = Vec::with_capacity(INPUT_LEN);
+        pkt.push(b'I');
+        pkt.extend_from_slice(&n.to_le_bytes());
+        pkt.push(m.me as u8);
+        for a in p.axes { pkt.extend_from_slice(&a.to_le_bytes()); }
+        pkt.extend_from_slice(&p.buttons.to_le_bytes());
+        // to the host's address once we've heard from it
+        if let Some(addr) = m.host_addr { let _ = m.socket.send_to(&pkt, addr); }
+        if n % 60 == 0 { crate::log::line(&format!("mirror input @ frame {n}: sent P{}: stick {},{} buttons {:#x}", m.me + 1, p.axes[0], p.axes[1], p.buttons)); }
+    }
 }

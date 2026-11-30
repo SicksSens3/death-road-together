@@ -131,6 +131,7 @@ pub fn end_frame(n: u32) {
         // (a bot playing the host presses keys: the host is the game's keyboard player)
         produced[*k] = Some(if *k == 0 && host_keys { crate::localpad::keys_from_pad(&p) } else { p });
     }
+    crate::mirror::input(n, &mut produced); // host-authoritative: the guest's player
     let online = crate::net::active();
     if let Some(me) = crate::net::me() {
         // online, our player has an input every frame (neutral until a source gives one)
