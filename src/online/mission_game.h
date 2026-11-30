@@ -484,6 +484,7 @@ static bool native_view(const Actor &hero,float w,float h){
     float x,y;int map;
     if(off||!world::survivor(hero.id,x,y,map))return false;
     world::write();
+    world::particles_frame();
     uint8_t turtle[96];memcpy(turtle,(void*)0x4d10c0,96);
     const float scale=*(float*)0x4d14ac;
     replica_pan(hero,w,h,scale);
@@ -499,7 +500,7 @@ static bool native_view(const Actor &hero,float w,float h){
     memcpy((void*)0x4d10c0,turtle,96);
     FN(0x47c7d0,void,void)();++rendered_frames;
     static uint64_t said;if(GetTickCount64()-said>10000){said=GetTickCount64();
-        char t[128];snprintf(t,sizeof(t),"world: drawing the host's world natively (map %d at %.0f,%.0f)",map,x,y);log_line(t);}
+        char t[160];snprintf(t,sizeof(t),"world: drawing the host's world natively (map %d at %.0f,%.0f), %u particles",map,x,y,world::guest.particles);log_line(t);}
     return true;
 }
 static void render(){
@@ -798,6 +799,7 @@ static void mission_tick(){
             if(!panel::native_menu())return;
         }
         world::host_tick(epoch,true);
+        world::host_particles();
         if(now-sent_at<100)return;
         sent_at=now;++frame;int count=collect();
         for(int i=0;i<4;i++)if(survivor[i]){

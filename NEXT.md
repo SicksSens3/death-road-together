@@ -37,8 +37,13 @@ guest keeps copies, writes them into its own game when changed, and calls the ga
 fields are cleared, map tileset pointers must be in the game image, unknown thing kinds dropped, invalid
 looks blanked. Bench: the guest's screen matches the host's (EXIT sign, items, bodies, blood, cars,
 lighting) outside and inside; ~116 KB/s. DRTC_TEST_NO_WORLD=1 goes back to the old sketch renderer.
-Next: particles into the guest's own ring (0x6e3de0, active list 0x6e2dc0 / count 0x6e3dc0) so sparks
-and muzzle flashes show; the guest's HUD; drop the old tile-row stream once this has been on a real
+Particles (same module, TagParticle): the host sends each new ring slot once (slot key = index + frame
+made); the guest copies it into its own ring and runs the game's particle update (0x41f140) each frame.
+Handlers: +0xd4 / +0xd8 only from the game's own list (every address the code stores there), +0xb4/+0xd0
+must be 0. Floating text is a particle (draw 0x44a520) pointing into the text ring 0x7ccd80 (8 KB,
+0x44e030), mirrored as TagText before the particles. Bench: blood bursts and hit splashes match
+pixel for pixel; ~60 particles/s, none dropped. Speech/name text on screen still to be seen in a shot.
+Next: the guest's HUD; drop the old tile-row stream once this has been on a real
 two-PC test; cut bandwidth (send rate, skip far rooms). Bench windows now go on the secondary monitor.
 
 **2026-11-30: the merged online version is the new main.** The old Death Road Together code (Rust proxy

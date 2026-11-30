@@ -18,6 +18,7 @@ static int16_t q(float v,float k){float x=v*k;return int16_t(x>32767?32767:x<-32
 static uint8_t u8(float v){float x=v*255.f;return uint8_t(x<0?0:x>255?255:x);}
 static void tick(){
     if(!hosting||!party_active||state()!=0x4d1400)return;
+    static const bool sketch=getenv("DRTC_TEST_NO_WORLD")!=nullptr;if(!sketch)return; // (the world mirror sends particles now)
     auto now=GetTickCount64();if(now-sent_at<200)return;sent_at=now;
     std::vector<ParticleRec> all;
     for(int i=0;i<Count;i++){
