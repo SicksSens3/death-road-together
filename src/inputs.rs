@@ -155,7 +155,7 @@ pub fn end_frame(n: u32) {
             unsafe { if crate::probe::read_static_u32(0x567f60).is_some() { *(0x567f60 as *mut u32) ^= 1; } }
             crate::log::line(&format!("test: forced a desync at frame {n}"));
         }
-        if n % 60 == 0 {
+        if n % 60 == 0 && !crate::mirror::switched(n) {
             if let Some(v) = crate::probe::read_static_u32(0x567f60) { crate::net::send_check(n, v); }
         }
     }
@@ -163,7 +163,7 @@ pub fn end_frame(n: u32) {
         let e = s.schedule.entry(target).or_insert([None; MAX_FAKE]);
         for k in 0..MAX_FAKE { if produced[k].is_some() { e[k] = produced[k]; } }
     }
-    if online {
+    if online && !crate::mirror::switched(n + 1) {
         // frame n + 1 runs only with every player's input for it (none exist before 2 + delay)
         let waited = std::time::Instant::now();
         let mut said = 0;
@@ -171,12 +171,12 @@ pub fn end_frame(n: u32) {
         loop {
             let applied = s.applied;
             let sched = &mut s.schedule;
-            crate::net::poll(|k, f, p| { if f > applied { sched.entry(f).or_insert([None; MAX_FAKE])[k] = Some(p); } });
+            crate::net::poll(|k, f, p| { if f > applied && !crate::mirror::switched(f) { sched.entry(f).or_insert([None; MAX_FAKE])[k] = Some(p); } });
             let missing: Vec<usize> = if n + 1 < 2 + delay() { Vec::new() } else {
                 crate::net::remote_players().into_iter()
                     .filter(|&k| s.schedule.get(&(n + 1)).map_or(true, |e| e[k].is_none())).collect()
             };
-            if missing.is_empty() { break; }
+            if missing.is_empty() || crate::mirror::switched(n + 1) { break; }
             let secs = waited.elapsed().as_secs();
             if secs >= 2 && secs / 2 != said {
                 said = secs / 2;

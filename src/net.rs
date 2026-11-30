@@ -19,6 +19,7 @@ use std::sync::Mutex;
 const MAGIC: [u8; 2] = *b"DT";
 const INPUTS: u8 = 1;
 const CHECK: u8 = 2;
+const MIRROR: u8 = 3; // host-authoritative (mirror.rs): DT, 3, player, payload
 const HISTORY: usize = 8;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -36,6 +37,27 @@ struct Net {
 }
 
 static NET: Mutex<Option<Net>> = Mutex::new(None);
+static MIRROR_IN: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
+static MIRROR_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// A mirror packet: to one player, or everyone (None).
+pub fn send_mirror(to: Option<usize>, payload: &[u8]) {
+    let g = NET.lock().unwrap();
+    let Some(n) = g.as_ref() else { return };
+    let mut b = Vec::with_capacity(payload.len() + 4);
+    b.extend_from_slice(&[MAGIC[0], MAGIC[1], MIRROR, n.me as u8]);
+    b.extend_from_slice(payload);
+    for (k, peer) in &n.peers {
+        if to.map_or(false, |t| t != *k) || lose() { continue; }
+        match peer {
+            Peer::Udp(addr) => { if let Some(s) = &n.socket { let _ = s.send_to(&b, addr); } }
+            Peer::Steam(id) => { if let Some(api) = crate::steam::api() { api.send(*id, &b, false); } }
+        }
+    }
+}
+
+/// The mirror packets that arrived (payloads), taken.
+pub fn take_mirror() -> Vec<Vec<u8>> { std::mem::take(&mut *MIRROR_IN.lock().unwrap()) }
 static LOSS_RNG: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0x2545_F491_4F6C_DD1D);
 
 /// Test only: net_loss = 20 drops that percent of our outgoing packets.
@@ -117,6 +139,8 @@ pub fn send_input(t: u32, pad: Pad) {
     // DT, INPUTS, player, count, then (frame u32, pad 16 bytes) per entry
     let mut b = vec![MAGIC[0], MAGIC[1], INPUTS, n.me as u8, n.sent.len() as u8];
     for (f, p) in &n.sent { b.extend_from_slice(&f.to_le_bytes()); put_pad(&mut b, p); }
+    let sw = crate::mirror::switch_frame();
+    if n.me == 0 && sw != 0 { b.extend_from_slice(&sw.to_le_bytes()); } // host-authoritative from this frame
     send_all(n, &b);
 }
 
@@ -128,6 +152,8 @@ pub fn resend() {
     if n.sent.is_empty() { return; }
     let mut b = vec![MAGIC[0], MAGIC[1], INPUTS, n.me as u8, n.sent.len() as u8];
     for (f, p) in &n.sent { b.extend_from_slice(&f.to_le_bytes()); put_pad(&mut b, p); }
+    let sw = crate::mirror::switch_frame();
+    if n.me == 0 && sw != 0 { b.extend_from_slice(&sw.to_le_bytes()); } // host-authoritative from this frame
     send_all(n, &b);
 }
 
@@ -169,6 +195,13 @@ pub fn poll(mut put: impl FnMut(usize, u32, Pad)) {
                     if o + 20 > len { break; }
                     put(player, u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]), get_pad(&b[o + 4..o + 20]));
                 }
+                let end = 5 + count * 20;
+                if player == 0 && len == end + 4 { crate::mirror::heard_switch(u32::from_le_bytes([b[end], b[end + 1], b[end + 2], b[end + 3]])); }
+            }
+            MIRROR => {
+                let c = MIRROR_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if c < 3 || c % 1000 == 0 { crate::log::line(&format!("net: mirror packet {c} from player {player}, {} bytes", len)); }
+                MIRROR_IN.lock().unwrap().push(b[4..].to_vec())
             }
             CHECK if len >= 12 => {
                 let f = u32::from_le_bytes([b[4], b[5], b[6], b[7]]);

@@ -1,4 +1,4 @@
-//! Host-authoritative, step 2b: the guest's thing table becomes a copy of the host's.
+//! Host-authoritative: the guest's thing table becomes a copy of the host's.
 //!
 //! The host sends the whole THING table (all 599 slots, used or free) as word changes: every
 //! `mirror_every` frames it sends the words that changed since its last send, plus a few full slots in
@@ -6,13 +6,20 @@
 //! the host are created or removed on the guest the same way: the slot's words change.
 //!
 //! The guest keeps the host's table as it last heard it (the "shadow") and writes it over its own every
-//! frame, so its own AI and spawning can't drift away from the host's world.
+//! frame, so its own AI and spawning can't drift away from the host's world. The guest's pad goes to
+//! the host every frame and plays the guest's player there.
 //!
-//! death_road_together.ini (tests, two local copies):
+//! Online (net = udp or Steam), `mirror = on`: the games run in lockstep through the menus and the map
+//! building (so the guest is in the same run), then the host picks a switch frame and both go
+//! host-authoritative from it: lockstep stops waiting, the host's world is copied, the guest plays its
+//! own player. The host announces the frame with its inputs (net.rs). `mirror_from = N`: switch at host
+//! frame N (tests); the in-run trigger comes next.
+//!
+//! Tests without net (two local copies, own UDP socket):
 //!   mirror = host | guest   mirror_port = 47400   mirror_from = 2400 (frame)   mirror_every = 2
-//!   mirror_peer = 127.0.0.1 (the host sends there)
 //! Both log a hash of the table every 60 host frames ("mirror hash"), to compare the two logs.
 use std::net::UdpSocket;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 use crate::probe::{THINGS, THING_SIZE, THING_MAX};
 use crate::pad::{Pad, MAX_FAKE};
@@ -27,28 +34,85 @@ const LOCAL: [usize; 2] = [0x94 / 4, 0x98 / 4];
 struct Host { last: Vec<[u32; WORDS]>, rot: usize, sends: u32, bytes: u64 }
 struct Guest { shadow: Vec<[u32; WORDS]>, known: Vec<bool>, frame: u32, frame_parts: u16, frame_seen: u16, packets: u32 }
 
-struct Mirror { socket: UdpSocket, peer: String, port: u16, from: u32, every: u32, me: usize, host_addr: Option<std::net::SocketAddr>,
-    remote: Option<(u32, usize, Pad)>, remote_count: u32, host: Option<Host>, guest: Option<Guest> }
+/// Where mirror packets go: our own socket (tests without net) or the session's connection.
+enum Link { Udp { socket: UdpSocket, peer: String, port: u16, host_addr: Option<std::net::SocketAddr> }, Net }
+
+struct Mirror { link: Link, is_host: bool, from: u32, every: u32, me: usize,
+    remote: Option<(u32, usize, Pad)>, remote_count: u32, host: Option<Host>, guest: Option<Guest>, inbox: Vec<Vec<u8>> }
 static M: Mutex<Option<Mirror>> = Mutex::new(None);
 static STARTED: std::sync::Once = std::sync::Once::new();
 
+/// Online: the first host-authoritative frame (0 = not yet). The host sets it, guests hear it.
+static SWITCH: AtomicU32 = AtomicU32::new(0);
+
+/// Frame f runs host-authoritative (lockstep doesn't wait for it).
+pub fn switched(f: u32) -> bool { let s = SWITCH.load(Ordering::Relaxed); s != 0 && f >= s }
+/// The switch frame to announce (the host, online), else 0.
+pub fn switch_frame() -> u32 { SWITCH.load(Ordering::Relaxed) }
+/// A guest heard the host's switch frame.
+pub fn heard_switch(f: u32) {
+    if f != 0 && SWITCH.swap(f, Ordering::Relaxed) == 0 { crate::log::line(&format!("mirror: the host goes host-authoritative at frame {f}")); }
+}
+
+fn num(k: &str, d: u32) -> u32 { crate::config::get(k).and_then(|v| v.trim().parse().ok()).unwrap_or(d) }
+
 fn start() {
     let role = match crate::config::get("mirror") { Some(r) => r.trim().to_string(), None => return };
-    let num = |k: &str, d: u32| crate::config::get(k).and_then(|v| v.trim().parse().ok()).unwrap_or(d);
-    let port = num("mirror_port", 47400) as u16;
-    let peer = crate::config::get("mirror_peer").map(|s| s.trim().to_string()).unwrap_or("127.0.0.1".into());
-    let host = role == "host";
-    let socket = if host { UdpSocket::bind("0.0.0.0:0") } else { UdpSocket::bind(("0.0.0.0", port)) };
-    let Ok(socket) = socket else { crate::log::line("mirror: can't open the socket"); return };
-    let _ = socket.set_nonblocking(true);
+    let every = num("mirror_every", 2).max(1);
+    let (link, host, me) = if role == "on" {
+        let Some(me) = crate::net::me() else { crate::log::line("mirror = on needs a session (net = udp or Steam)"); return };
+        (Link::Net, me == 0, me)
+    } else {
+        let port = num("mirror_port", 47400) as u16;
+        let peer = crate::config::get("mirror_peer").map(|s| s.trim().to_string()).unwrap_or("127.0.0.1".into());
+        let host = role == "host";
+        let socket = if host { UdpSocket::bind("0.0.0.0:0") } else { UdpSocket::bind(("0.0.0.0", port)) };
+        let Ok(socket) = socket else { crate::log::line("mirror: can't open the socket"); return };
+        let _ = socket.set_nonblocking(true);
+        (Link::Udp { socket, peer, port, host_addr: None }, host, num("mirror_me", 1) as usize)
+    };
     crate::probe::install_crash_log();
-    let (from, every) = (num("mirror_from", 0), num("mirror_every", 2).max(1));
-    crate::log::line(&format!("mirror: {role}, from frame {from}, every {every} frames, port {port}"));
+    let from = num("mirror_from", 0);
+    crate::log::line(&format!("mirror: {role} ({}), player {me}, from frame {from}, every {every} frames", if host { "host" } else { "guest" }));
     *M.lock().unwrap() = Some(Mirror {
-        socket, peer, port, from, every, me: num("mirror_me", 1) as usize, host_addr: None, remote: None, remote_count: 0,
+        link, is_host: host, from, every, me, remote: None, remote_count: 0, inbox: Vec::new(),
         host: host.then(|| Host { last: vec![[0; WORDS]; SLOTS], rot: 0, sends: 0, bytes: 0 }),
         guest: (!host).then(|| Guest { shadow: vec![[0; WORDS]; SLOTS], known: vec![false; SLOTS], frame: 0, frame_parts: 0, frame_seen: 0, packets: 0 }),
     });
+}
+
+impl Mirror {
+    /// Host: to every guest. Guest: to the host.
+    fn send(&mut self, b: &[u8]) {
+        let host = self.is_host;
+        match &mut self.link {
+            Link::Udp { socket, peer, port, host_addr } => {
+                if host { let _ = socket.send_to(b, (peer.as_str(), *port)); }
+                else if let Some(a) = host_addr { let _ = socket.send_to(b, *a); }
+            }
+            Link::Net => crate::net::send_mirror(if host { None } else { Some(0) }, b),
+        }
+    }
+    /// What has arrived since the last call.
+    fn receive(&mut self) -> Vec<Vec<u8>> {
+        let host = self.is_host;
+        let mut out = std::mem::take(&mut self.inbox);
+        match &mut self.link {
+            Link::Udp { socket, host_addr, .. } => {
+                let mut buf = [0u8; 2048];
+                while let Ok((len, from)) = socket.recv_from(&mut buf) {
+                    if !host { *host_addr = Some(from); }
+                    out.push(buf[..len].to_vec());
+                }
+            }
+            Link::Net => { crate::net::poll(|_, _, _| {}); out.extend(crate::net::take_mirror()); }
+        }
+        out
+    }
+    /// Mirroring runs from frame n on.
+    fn on(&self, n: u32) -> bool {
+        match self.link { Link::Net => switched(n), Link::Udp { .. } => n >= self.from }
+    }
 }
 
 fn slot(id: usize) -> *mut u32 { (THINGS + id * THING_SIZE) as *mut u32 }
@@ -78,7 +142,7 @@ fn survivors() -> String {
 
 // Packet: frame u32, part u16, parts u16 (0 = not known yet), then records:
 //   id u16 (bit 15: a full slot, zero the words not listed), count u8, count x (word index u8, value u32)
-fn send_frame(m: &Mirror, h: &mut Host, n: u32) {
+fn send_frame(m: &mut Mirror, h: &mut Host, n: u32) {
     let mut records: Vec<Vec<u8>> = Vec::new();
     let full_from = h.rot;
     let is_full = |id: usize| (id + SLOTS - full_from) % SLOTS < ROTATE;
@@ -117,19 +181,18 @@ fn send_frame(m: &Mirror, h: &mut Host, n: u32) {
         p.extend_from_slice(&parts.to_le_bytes());
         p.extend_from_slice(&body);
         h.bytes += p.len() as u64;
-        let _ = m.socket.send_to(&p, (m.peer.as_str(), m.port));
+        m.send(&p);
     }
     h.sends += 1;
 }
 
-fn receive(m: &mut Mirror, g: &mut Guest) {
-    let mut buf = [0u8; 2048];
-    while let Ok((len, from)) = m.socket.recv_from(&mut buf) {
-        if len < 8 { continue; }
-        m.host_addr = Some(from);
-        let p = &buf[..len];
+fn apply(g: &mut Guest, packets: Vec<Vec<u8>>) {
+    for p in packets {
+        let len = p.len();
+        if len < 8 || p[0] == b'I' && len == INPUT_LEN { continue; }
         let frame = u32::from_le_bytes(p[0..4].try_into().unwrap());
         let parts = u16::from_le_bytes(p[6..8].try_into().unwrap());
+        if g.packets < 5 || g.packets % 600 == 0 { crate::log::line(&format!("mirror: packet {} for host frame {frame} ({} bytes, part {} of {parts}), newest {}", g.packets, len, u16::from_le_bytes([p[4], p[5]]), g.frame)); }
         if frame < g.frame { continue; } // late
         if frame > g.frame { g.frame = frame; g.frame_parts = parts; g.frame_seen = 0; }
         g.frame_seen += 1;
@@ -163,19 +226,26 @@ pub fn frame(n: u32) {
     let mut g = M.lock().unwrap();
     let Some(m) = g.as_mut() else { return };
     if n % 60 == 0 { crate::log::line(&format!("mirror @ frame {n}: {}", survivors())); }
-    if n < m.from { return; }
+    // online, the host picks the switch frame: after every input it already sent (n + 1 + delay)
+    if matches!(m.link, Link::Net) && m.host.is_some() && SWITCH.load(Ordering::Relaxed) == 0 && m.from != 0 && n >= m.from {
+        let f = n + 2 + crate::inputs::delay();
+        SWITCH.store(f, Ordering::Relaxed);
+        crate::log::line(&format!("mirror: going host-authoritative at frame {f}"));
+    }
+    if !m.on(n) { return; }
     let mut host = m.host.take();
     let mut guest = m.guest.take();
     if let Some(h) = host.as_mut() {
         if n % m.every == 0 {
             send_frame(m, h, n);
             if n % 60 == 0 {
-                crate::log::line(&format!("mirror hash @ host frame {n}: {:08x} (host; {} sends, {} KB/s)", hash(|id| unsafe { read_slot(id) }), h.sends, h.bytes * 60 / 1024 / (n - m.from).max(1) as u64));
+                crate::log::line(&format!("mirror hash @ host frame {n}: {:08x} (host; {} sends, {} KB/s)", hash(|id| unsafe { read_slot(id) }), h.sends, h.bytes * 60 / 1024 / (h.sends as u64 * m.every as u64).max(1)));
             }
         }
     }
     if let Some(gst) = guest.as_mut() {
-        receive(m, gst);
+        let packets = m.receive();
+        apply(gst, packets);
         // the host's world over ours, for every slot we know
         for id in 1..SLOTS {
             if !gst.known[id] { continue; }
@@ -204,34 +274,43 @@ pub fn input(n: u32, produced: &mut [Option<Pad>; MAX_FAKE]) {
     STARTED.call_once(start);
     let mut g = M.lock().unwrap();
     let Some(m) = g.as_mut() else { return };
-    if n < m.from { return; }
+    if !m.on(n) { return; }
     if m.host.is_some() {
-        let mut buf = [0u8; 64];
-        while let Ok((len, _)) = m.socket.recv_from(&mut buf) {
-            if len != INPUT_LEN || buf[0] != b'I' { continue; }
+        for buf in m.receive() {
+            if buf.len() != INPUT_LEN || buf[0] != b'I' { continue; }
             let f = u32::from_le_bytes(buf[1..5].try_into().unwrap());
             let k = buf[5] as usize;
-            if k >= MAX_FAKE || m.remote.map_or(false, |r| r.0 > f) { continue; }
+            if k == 0 || k >= MAX_FAKE || LATEST[k].lock().unwrap().map_or(false, |(lf, _)| lf > f) { continue; }
             let mut p = Pad::default();
             for a in 0..6 { p.axes[a] = i16::from_le_bytes([buf[6 + 2 * a], buf[7 + 2 * a]]); }
             p.buttons = u32::from_le_bytes(buf[18..22].try_into().unwrap());
+            *LATEST[k].lock().unwrap() = Some((f, p));
             m.remote = Some((f, k, p));
             m.remote_count += 1;
         }
+        for k in 1..MAX_FAKE { if let Some((_, p)) = *LATEST[k].lock().unwrap() { produced[k] = Some(p); } }
         if let Some((f, k, p)) = m.remote {
-            produced[k] = Some(p);
             if n % 60 == 0 { crate::log::line(&format!("mirror input @ frame {n}: P{} from the guest (its frame {f}, {} received): stick {},{} buttons {:#x}", k + 1, m.remote_count, p.axes[0], p.axes[1], p.buttons)); }
         }
     } else {
-        let p = produced[m.me].unwrap_or_else(crate::localpad::read);
+        // the guest's snapshots may come in here too (one connection): keep them for frame()
+        let me = m.me;
+        let mut keep = Vec::new();
+        for b in m.receive() { keep.push(b); }
+        m.inbox.extend(keep);
+        // our player only: the others are the host's
+        for k in 0..MAX_FAKE { if k != me { produced[k] = Some(Pad::default()); } }
+        let p = produced[me].unwrap_or_else(crate::localpad::read);
         let mut pkt = Vec::with_capacity(INPUT_LEN);
         pkt.push(b'I');
         pkt.extend_from_slice(&n.to_le_bytes());
-        pkt.push(m.me as u8);
+        pkt.push(me as u8);
         for a in p.axes { pkt.extend_from_slice(&a.to_le_bytes()); }
         pkt.extend_from_slice(&p.buttons.to_le_bytes());
-        // to the host's address once we've heard from it
-        if let Some(addr) = m.host_addr { let _ = m.socket.send_to(&pkt, addr); }
-        if n % 60 == 0 { crate::log::line(&format!("mirror input @ frame {n}: sent P{}: stick {},{} buttons {:#x}", m.me + 1, p.axes[0], p.axes[1], p.buttons)); }
+        m.send(&pkt);
+        if n % 60 == 0 { crate::log::line(&format!("mirror input @ frame {n}: sent P{}: stick {},{} buttons {:#x}", me + 1, p.axes[0], p.axes[1], p.buttons)); }
     }
 }
+
+/// The guests' latest pads, per player (host): (their frame, pad).
+static LATEST: [Mutex<Option<(u32, Pad)>>; MAX_FAKE] = [const { Mutex::new(None) }; MAX_FAKE];

@@ -29,6 +29,14 @@ This is what allows separate rooms and cameras, per-player menus, and no lockste
    - `probe::install_crash_log()` logs any access violation (where, registers, code on the stack); run_test.ps1 now saves each copy's console to `runs/<run>.out`.
    - Still open: the game's other state (event menus, party, inventory, car, the map itself) isn't mirrored; the guest still runs its own sim for a frame between overwrites (things it spawns flash for a frame).
 2c. **Guest input: WORKS (2026-11-29).** The guest sends its player's pad (`mirror_me`, default 1 = P2) every frame; the host's input stream uses it for that player instead of anything else (`mirror::input`). Test: 2,037 pads received in 34 s, the host applied the guest's sticks and buttons ~4 frames later; tables still matched at every check.
+2d. **Over the session's connection, with a switch: WORKS (2026-11-29).** `mirror = on` with net (UDP or Steam): mirror packets ride the session (net.rs `MIRROR` = 3); the host announces a switch frame with its inputs (a u32 after the entries); from it lockstep stops waiting and the desync check stops, the host's table is copied, the guest's pad plays its player. Test (net = udp, two copies, switch at 2404): 39 of 39 table checks match, survivors at the same spots.
+   - Problem seen: the guest's own game still opens event menus from its own sim ("EXITING ZOMBO TOWN"), and the lockstep vote then waits there. Events must come from the host only (step 5).
+
+**The owner's flow (2026-11-29), replaces "lockstep through the menus":**
+- everyone starts the game normally; the title screen has our lobby (moki-style slots, INVITE, and the UPDATE button like the lobby window has); the title's background is interactive (clicking the logo changes car and location; random zombies get run over);
+- the host hits play, or invites someone into a slot; each player picks their own character;
+- menus are never synced (each player's own); only in-game event votes are shared, shown as tags (no cursors).
+- So the guest must load the host's run without lockstep: send the host's starting state (seed, characters) and have the guest start the same run, then mirror. Open question: the map. Find where the level's tiles live and mirror them, or seed the guest's level generation with the host's RNG state at each new location.
 3. **Guest mode.**
    - The guest's game stops simulating its world (hold its simulation step, or move its things to the snapshot) and draws the host's world around its own survivor.
    - The guest's own camera follows its survivor (`camera.pos`).
