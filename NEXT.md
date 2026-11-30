@@ -55,8 +55,24 @@ loss pauses the game: side-by-side windows), DRTC_TEST_DICE.
      e.g. fences); `-Env "2:NAME=value;3:..."` sets variables per copy. Locations are random per run.
    - A 4-player session (-Players 4) on one PC works: all three guests join and enter the location.
 3. Two-PC test of the merged build (the owner + Ryan or moki), both on 0.4.29+drt.1.
-4. Our GitHub auto-update and the UPDATE button, in his launcher and title menu.
-5. Guest sound (his README: guest audio missing, a repeating ring in Zombo Town): the host sends play-sound
+4. DONE (2026-11-30): the UPDATE button (src/online/update.h, "Online Mod/Update Online.ps1").
+   - At start a background WinHTTP check of GitHub's latest release (SicksSens3/death-road-together):
+     needs an asset named `Online-Mod.zip` with GitHub's `digest` (sha256). Newer than
+     overlay-manifest.json's "version" (digit groups compared) -> UPDATE in the title's action row
+     (outside a lobby). Click -> Update Online.ps1 (hidden PowerShell, leaves the game's job) + SDL_QUIT
+     (at the title the game quits at once). The script waits, downloads, checks SHA-256, installs the
+     mod files (keeps config/*.ini, Profile, GameCache, backups, install record), reruns Setup Online.ps1
+     and starts steam://rungameid/252610. Failures: update.log + a message box.
+   - Releases: `python online/tools/package.py <version>` -> target/online/Online-Mod.zip; tag e.g.
+     `online-0.4.29-drt.2`. NOT PUBLISHED YET (the owner decides).
+   - Tested end to end with a local fake release (DRTC_UPDATE_API=http://127.0.0.1:8765/latest.json,
+     DRTC_UPDATE_NO_RESTART=1, test command `!update`): 0.4.29+drt.1 -> drt.2 installed.
+   - Lesson: PowerShell started with DETACHED_PROCESS never ran; CREATE_NO_WINDOW works.
+5. Guest sound. Findings so far: effects are synthesized "voices" (fields .voice.pitch/.duty/.vol/.flo/
+   .fhi/.q/.k/.ex; struct 3 in docs/re/struct_fields.txt), built by `sfx{ <preset> ... }` in the scripts
+   (presets: crunch, zombie, bite, glass, thump, ...); only music uses SDL_mixer. Plan: find the native
+   that starts a voice, capture each new voice's parameters on the host, send them, start the same voice
+   on the guests (muting the guest's own sim sounds). (His README: guest audio missing, a repeating ring in Zombo Town): the host sends play-sound
    records, the guest plays them and mutes its own.
 6. Packaging: his GameCache copy + patched exe + closed bridge, or our SDL2.dll proxy calling his DLL on the
    stock game (no closed parts). Decide with moki.
