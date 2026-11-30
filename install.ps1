@@ -1,5 +1,5 @@
 param([string]$GameDir='',[string]$Zip='',[switch]$NoPause)
-# Death Road Together installer and updater: double-click "Install Death Road Together.cmd".
+# Death Road Together installer and updater: double-click "Install-Death-Road-Together.cmd".
 # Finds Death Road to Canada through Steam, removes the old Death Road Together (SDL2.dll version) if
 # it's there, downloads the newest release from GitHub (checking its SHA-256), installs it (keeping your
 # settings and online saves) and runs its setup. Run it again any time to update.

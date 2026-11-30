@@ -9,8 +9,9 @@ The host runs the game; everyone else sees their own view of the same run, with 
 ## Install (one click)
 
 1. **Close the game.**
-2. Download **`Install Death Road Together.cmd`** and **`install.ps1`** from the [newest release](https://github.com/SicksSens3/death-road-together/releases/latest) (keep them in the same folder).
-3. **Double-click `Install Death Road Together.cmd`.** It finds the game through Steam, downloads the newest version, checks it, and installs it. (Windows may ask you to confirm the first time: *More info → Run anyway*.)
+2. **Download [`Install-Death-Road-Together.cmd`](https://github.com/SicksSens3/death-road-together/releases/latest/download/Install-Death-Road-Together.cmd)** and **double-click it**.
+   (Windows may warn you the first time: click *More info* → *Run anyway*.)
+3. It finds Death Road to Canada through Steam, downloads the newest Death Road Together, checks it, and installs it.
 4. **Press Play** on Death Road to Canada in Steam.
 
 ![The installer](docs/images/installer.png)
@@ -27,12 +28,10 @@ Download `Online-Mod.zip` from the release, put its `Online Mod` folder into the
 
 You don't need to download anything again. When a new version is out:
 
-- the **title screen** shows an **UPDATE** button, and
-- **EXTRA → UPDATE** installs it (or tells you you already have the newest version).
+a pulsing **NEW UPDATE** button shows in the bottom-right corner of the title screen. Click it: the game
+closes, installs the update and starts again by itself. Running the installer again also updates.
 
-The game closes, installs the update and starts again by itself. Running the installer again also updates.
-
-![UPDATE in the EXTRA menu](docs/images/extra-update.png)
+![The NEW UPDATE button](docs/images/new-update.png)
 
 ## Playing together
 

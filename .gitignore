@@ -11,7 +11,7 @@ game_b/
 !/LICENSE
 !/build.py
 !/install.ps1
-!/Install Death Road Together.cmd
+!/Install-Death-Road-Together.cmd
 !/src/
 !/src/**/
 !/src/**/*.c
