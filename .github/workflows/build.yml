@@ -1,0 +1,31 @@
+name: build
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Zig 0.14.1
+        run: |
+          curl -sSL -o zig.zip https://ziglang.org/download/0.14.1/zig-x86_64-windows-0.14.1.zip
+          unzip -q zig.zip -d "$RUNNER_TEMP"
+      - name: Steamworks headers
+        run: |
+          git clone -q --filter=blob:none --no-checkout https://github.com/rlabrecque/SteamworksSDK "$RUNNER_TEMP/sdk"
+          cd "$RUNNER_TEMP/sdk" && git checkout -q df2baabf574a738ef1ea90a7e89339107fc0a279 -- public/steam
+      - name: Build the DLL (runs the protocol tests first)
+        env:
+          ZIG: ${{ runner.temp }}/zig-x86_64-windows-0.14.1/zig.exe
+          STEAMWORKS: ${{ runner.temp }}/sdk/public/steam
+          ZIG_CACHE: ${{ runner.temp }}
+        run: bash tools/build_dll.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dr_online.dll
+          path: target/online/dr_online.dll

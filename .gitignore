@@ -8,6 +8,12 @@ game_b/
 !/.gitignore
 !/.gitattributes
 !/README.md
+!/AGENTS.md
+!/CLAUDE.md
+!/.github/
+!/.github/**/
+!/.github/**/*.md
+!/.github/**/*.yml
 !/LICENSE
 !/build.py
 !/install.ps1
