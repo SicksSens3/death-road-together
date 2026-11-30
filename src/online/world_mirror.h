@@ -502,12 +502,13 @@ static bool survivor(int id,float &x,float &y,int &map){
     if(id<=0||id>=ThingCount||!ready())return false;
     auto t=(uint8_t*)&guest.things[id*ThingWords];
     if(field(t,0)!=unsigned(id))return false;
-    // inside a vehicle (.inside_id): its own map and place go stale; the vehicle's are the real ones
+    memcpy(&x,t+0x2c,4);memcpy(&y,t+0x30,4);map=t[4];
+    // inside a vehicle (.inside_id): its map byte goes stale, the vehicle's is the real one (the camera stays
+    // on the survivor's own place, as on the host); a place of 0,0 is the vehicle's too
     if(unsigned v=field(t,0x54);v&&v<unsigned(ThingCount)){
         auto car=(uint8_t*)&guest.things[v*ThingWords];
-        if(field(car,0)==v)t=car;
+        if(field(car,0)==v){map=car[4];if(x==0&&y==0){memcpy(&x,car+0x2c,4);memcpy(&y,car+0x30,4);}}
     }
-    memcpy(&x,t+0x2c,4);memcpy(&y,t+0x30,4);map=t[4];
     return std::isfinite(x)&&std::isfinite(y)&&map<MapCount;
 }
 // the run is over (or we left): put the guest's own tables back

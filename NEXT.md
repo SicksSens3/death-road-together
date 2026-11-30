@@ -83,6 +83,11 @@ send; jumps of 48+ px snap); the camera follows the glided survivor. Measured (3
 guests, one with DRTC_TEST_NO_SMOOTH): the shown position changes on ~196 of 301 frames vs ~104 without,
 i.e. every frame the survivor actually moves (it's stuck on walls a third of the time). Costs ~1/30 s.
 The followed-player change did NOT bring the red EXIT arrow (rail yard, seen again on the host only).
+Guests get out of the car: the game's GET OUT / LET'S BOOGIE menu (car-logic.df car-get-out) acts on
+"player" (the host's survivor) only, so the host now runs "<id> #thing .inside_id@ #thing <id> #thing .leave"
+when a guest in a vehicle presses any action button (tested: "P2 got out", 1 / 2 INSIDE CAR). In a car
+the guest's camera stays on its survivor's own place (as the host's does); only the room is the car's.
+Left: as the car drives in, the guest shows the car on black for a moment.
 Small gaps left: the red EXIT arrow (not in 0x44bc20; not 0x475770 = UI dialogs; maybe 0x44bbe0's
 struct at 0x7cc320: no, a UI control; not the layer -3 pass 0x44c790 either: a screen transition); a faint figure outside the room drawn on the host only.
 Missing on the guest (the HUD layer, 0x44c020 after the world draw): the red EXIT arrow pointing the way

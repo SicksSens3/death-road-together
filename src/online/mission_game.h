@@ -517,8 +517,6 @@ static bool native_view(const Actor &hero,float w,float h){
     // the camera on our survivor as it's shown (glided), not where the newest update put it
     if(hero.id>0&&hero.id<world::ThingCount){
         auto ht=(uint8_t*)(world::Things+size_t(hero.id)*world::ThingBytes);
-        if(unsigned v=*(uint16_t*)(ht+0x54);v&&v<unsigned(world::ThingCount)){
-            auto car=(uint8_t*)(world::Things+size_t(v)*world::ThingBytes);if(*(uint16_t*)car==v)ht=car;}
         float sx,sy;memcpy(&sx,ht+0x2c,4);memcpy(&sy,ht+0x30,4);
         if(*(uint16_t*)ht&&std::isfinite(sx)&&std::isfinite(sy)&&(sx!=0||sy!=0)){x=sx;y=sy;}
     }
@@ -849,6 +847,16 @@ static void mission_tick(){
         }
         world::host_tick(epoch,true);
         world::host_particles();
+        // a guest in a vehicle gets out with any action button (the game's GET OUT is a menu for the host's
+        // own survivor only): the host runs the same get-out for that guest's survivor
+        {static uint8_t was[4];
+         for(int i=1;i<4;i++){auto t_=survivor[i];auto &p=peers[i-1];
+            uint8_t b=(p.connection&&p.input.epoch==epoch&&now-p.input_at<350)?uint8_t(p.input.buttons&7):0;
+            uint8_t pressed=b&~was[i];was[i]=b;
+            if(!t_||!pressed||!field(t_,0x54)||panel::view.opened&(1u<<i))continue;
+            char cmd[96];unsigned id=field(t_,0);
+            snprintf(cmd,sizeof(cmd),"%u #thing .inside_id@ #thing %u #thing .leave",id,id);eval_local(cmd);
+            char l[64];snprintf(l,sizeof(l),"P%d got out of the vehicle",i+1);log_line(l);}}
         // tests (DRTC_TEST_KILL_GUEST=ms): the first guest's survivor loses all its health that long into the location
         if(static const char *kill=getenv("DRTC_TEST_KILL_GUEST");kill&&survivor[1]){
             static uint32_t done_epoch;static uint64_t since;static uint32_t since_epoch;
@@ -887,6 +895,7 @@ static void mission_tick(){
         if(static const char *walk=getenv("DRTC_TEST_GUEST_WALK");walk&&!panel::opened&&!vote_showing()){
             int ms=std::max(500,atoi(walk));int leg=int((now/ms)%4);
             const int8_t dx[4]={127,0,-127,0},dy[4]={0,127,0,-127};v.x=dx[leg];v.y=dy[leg];
+            if(now%ms<120)v.buttons|=4; // (a tap of use at each turn: gets out of the car)
         }
         if(!send_packet(peers[0],Type::MissionInput,&v,sizeof(v)))leave();
     }else if(!party_active&&replica.shown.header.number)clear_view();
