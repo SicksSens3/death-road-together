@@ -25,10 +25,10 @@ runtime, copied as dr_rare_unlocks.dll), which calls dr_online_start/tick/key/st
 
 **Night of 2026-11-30, summary (the owner was asleep; nothing published, the Steam install untouched):**
 - Test bench: 2-4 copies on one PC as fake Steam users; autopilot plays from the title into a location.
-- Guest sound (protocol 16), the UPDATE button (tested end to end against a local fake release), no
+- Guest sound and guest lighting (protocols 16-17), the UPDATE button (tested end to end against a local fake release), no
   hairline gaps in the guest's streamed tiles, the d20 tie-break.
-- Test package: `target/online/Online-Mod.zip` (0.4.29+drt.1, sha256 1554707182...), installs through
-  his launcher. For the two-PC test both players need it (protocol 16).
+- Test package: `target/online/Online-Mod.zip` (0.4.29+drt.1, sha256 fb85b847ae...), installs through
+  his launcher. For the two-PC test both players need it (protocol 17).
 - To publish (owner's call): a GitHub release on SicksSens3/death-road-together with that zip as
   `Online-Mod.zip`; later builds then reach players through UPDATE.
 
