@@ -580,12 +580,21 @@ static void title_layout(){
         }
     };
     if(!extra_in_menu)hide(extra);
+    // a guest on the road: this screen is the road between stops, not the title. The main menu (START GAME,
+    // UNLOCKS, EXIT...) and NEW UPDATE stay hidden; the lobby, PAUSE ROAD, ROAD ROSTER and LEAVE LOBBY stay.
+    const bool guest_road=lobby_id&&!hosting&&party_active;
+    if(guest_road){
+        static const char *menu[]={"START GAME","CONTINUE","CUSTOM CHARACTERS","UNLOCKS","EXTRA","OPTIONS","EXIT","QUIT","CREDITS"};
+        for(int j=0;j<n;j++){auto b=btn(j);auto label=*(const char**)(b+0xc8);if(!label||IsBadReadPtr(label,1))continue;
+            for(auto m:menu)if(!strcmp(label,m)){hide(b);break;}}
+        hide(extra);
+    }
     // NEW UPDATE (a newer release on GitHub): its own button in the title's bottom-right corner, out of the
     // way and in no menu, pulsing gold so it gets noticed; only while an update is waiting
     auto update_button=title_control((void*)update::clicked);
     if(update::available()&&!update_button&&n<287)update_button=action_button("NEW UPDATE",update::clicked);
     if(update_button){
-        if(update::available()){
+        if(update::available()&&!guest_road){
             show(update_button,.912f,.963f,.15f,.045f);
             float t=float(GetTickCount64()%1400)/1400.f,k=.5f-.5f*std::cos(t*6.2831853f);
             float *face=(float*)(update_button+0x30),*shade=(float*)(update_button+0x40);
@@ -625,7 +634,7 @@ static void title_layout(){
         if(row_fits)show(actions[i],lobby_column_center(i,count),action_y,lobby_column_width,action_height);
         else place_free(actions[i]);
     }
-    if(!extra_in_menu)place_free(extra);
+    if(!extra_in_menu&&!guest_road)place_free(extra);
     layout_kick(full,offset);
 }
 #include "title_check.h"

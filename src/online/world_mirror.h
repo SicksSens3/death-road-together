@@ -26,7 +26,9 @@ constexpr size_t DataBytes=660;
 struct Packet {uint32_t epoch;uint16_t used;uint8_t flags,pad;uint8_t data[DataBytes];};
 #pragma pack(pop)
 static_assert(sizeof(Packet)==668);
-enum Tag:uint8_t {TagThing=1,TagChar=2,TagHeader=3,TagTile=4,TagStart=5,TagCycle=6,TagParticle=7,TagText=8};
+enum Tag:uint8_t {TagThing=1,TagChar=2,TagHeader=3,TagTile=4,TagStart=5,TagCycle=6,TagParticle=7,TagText=8,TagKill=9,TagFade=10};
+// the screen fades (arriving, leaving): two counters the world draw darkens by
+constexpr uintptr_t FadeA=0x9d629c,FadeB=0x9d62a4;
 // Floating text (names, speech, item labels) is a particle (draw 0x44a520) whose +0xdc points into the
 // game's text ring at 0x7ccd80 (8 KB, 0x44e030 copies each string in). The ring is at the same address in
 // every game, so it's mirrored as is (8 chunks of 1 KB), before the particles that use it.
@@ -83,25 +85,45 @@ struct Host {
     uint32_t text[TextBytes/4];                       // the text ring as the guests have it
     uint64_t born[PartCount];                         // each ring slot's (index, frame made): a new particle changes it
     std::vector<std::vector<uint32_t>> new_particles; // seen since the last send: slot, then its words
+    std::vector<uint16_t> dead_particles;              // gone since the last send (killed early, e.g. a redrawn label)
 };
 static Host host;
 static void code_probe();
 static void host_restart(){
     host.things.assign(ThingCount*ThingWords,0);host.characters.assign(CharCount*CharWords,0);
     host.headers.assign(MapCount*HeaderWords,0);host.tiles.assign(MapCount,{});
-    host.cursor=0;host.started=false;host.new_particles.clear();memset(host.text,0,sizeof(host.text));
+    host.cursor=0;host.started=false;host.new_particles.clear();host.dead_particles.clear();memset(host.text,0,sizeof(host.text));
 }
 // host, every frame: the particles made since the last frame
 static void host_particles(){
     if(!hosting||!host.epoch)return;
     for(int i=0;i<PartCount;i++){
         auto p=(const uint32_t*)(Ring+i*PartBytes);
-        if(!p[0xd4/4]){host.born[i]=0;continue;}
+        if(!p[0xd4/4]){
+            if(host.born[i]){
+                host.born[i]=0;
+                // born and gone before it was sent (a label redrawn every frame, a flash): it goes, but lives on
+                // the guest only until about the next send (3 frames), so redrawn copies don't pile up
+                bool unsent=false;
+                for(auto &rec:host.new_particles)if(rec[0]==uint32_t(i)){uint32_t &ticks=rec[1+0xbc/4];if(ticks>3)ticks=3;unsent=true;break;}
+                if(!unsent&&host.dead_particles.size()<2048)host.dead_particles.push_back(uint16_t(i));
+            }
+            continue;
+        }
         uint64_t key=uint64_t(p[1])<<32|p[0];
         if(key==host.born[i])continue;
         host.born[i]=key;
         if(host.new_particles.size()>=512)continue; // (a flood: drop the rest)
         std::vector<uint32_t> rec(1+PartWords);rec[0]=uint32_t(i);memcpy(&rec[1],p,PartBytes);
+        if(static const bool sl=getenv("DRTC_TEST_STRING_LOG")!=nullptr;sl){ // tests: particles that point at text
+            for(size_t w=0;w<PartWords;w++){uint32_t v=p[w];if(v<0x10000||(v>=TextRing&&v<TextRing+TextBytes)||(v>=0x401000&&v<0x4d1000))continue;
+                if(IsBadReadPtr((void*)uintptr_t(v),8))continue;auto c=(const char*)uintptr_t(v);int k=0;while(k<40&&c[k]>=32&&c[k]<127)++k;
+                if(k>=4&&(c[k]==0||k==40)){char t[160];snprintf(t,sizeof(t),"string particle: draw 0x%x update 0x%x +0x%zx -> %08x '%.40s'",p[0xd8/4],p[0xd4/4],w*4,v,c);log_line(t);}}
+        }
+        if(static const bool tl=getenv("DRTC_TEST_TEXT_LOG")!=nullptr;tl&&p[0xd8/4]==0x44a520){
+            static uint64_t at;if(GetTickCount64()-at>3000){at=GetTickCount64();
+                char t[200];int n=snprintf(t,sizeof(t),"text out @%x:",p[0xdc/4]);
+                for(auto c=(const uint8_t*)uintptr_t(p[0xdc/4]);*c&&n<190;c++)n+=snprintf(t+n,sizeof(t)-n," %02x",*c);log_line(t);}}
         host.new_particles.push_back(std::move(rec));
     }
 }
@@ -122,6 +144,14 @@ static void host_tick(uint32_t mission_epoch,bool running){
     host.sent_at=now;
     Writer out;out.epoch=host.epoch;
     if(!host.started){uint8_t *r=out.room(1);r[0]=TagStart;host.started=true;}
+    {uint8_t *r=out.room(9);r[0]=TagFade;memcpy(r+1,(void*)FadeA,4);memcpy(r+5,(void*)FadeB,4);}
+    // the particles that died (the guest ends them too: a label redrawn every frame would otherwise pile up)
+    for(size_t k=0;k<host.dead_particles.size();){
+        size_t left=DataBytes-out.p.used;if(left<4){out.flush();continue;}
+        size_t n=std::min({host.dead_particles.size()-k,(left-2)/2,size_t(255)});
+        uint8_t *r=out.room(2+n*2);r[0]=TagKill;r[1]=uint8_t(n);memcpy(r+2,&host.dead_particles[k],n*2);k+=n;
+    }
+    host.dead_particles.clear();
     // the text ring, then new particles (they're short-lived)
     for(size_t c=0;c<TextChunks;c++){
         uint8_t ti[TextChunkWords];uint32_t tv[TextChunkWords];size_t n=0;
@@ -139,6 +169,7 @@ static void host_tick(uint32_t mission_epoch,bool running){
         out.words(head,pi,pv,n,false);
     }
     host.new_particles.clear();
+
     const size_t budget=12*1024; // per 50 ms: ~240 KB/s at most, a few KB/s once copied
     uint8_t idx[256];uint32_t val[256];
     auto diff=[&](const uint32_t *now_,uint32_t *had,size_t n,size_t &count){
@@ -216,7 +247,8 @@ static void code_probe(){
 // ---- guest ----
 struct Guest {
     std::vector<uint32_t> things,characters,headers;std::vector<std::vector<uint32_t>> tiles;
-    uint32_t epoch=0;bool started=false,ready=false,dirty=false;uint32_t packets=0,particles=0;
+    uint32_t epoch=0;bool started=false,ready=false,dirty=false;uint32_t packets=0,particles=0;int32_t fade[2]{};
+    uint32_t label[600]{}; // each thing's current floating label (a particle address in our own ring)
     // the guest's own tables before we first wrote over them (put back when the run ends)
     std::vector<uint8_t> own_things,own_chars;bool wrote=false;
 };
@@ -253,6 +285,16 @@ static bool receive(const drnet::Packet &pk){
             if(i+4>p.used)return false;unsigned c=d[i+1];if(c>=unsigned(CharCount))return false;
             if(!words(&guest.characters[c*CharWords],CharWords,4,d+i,nullptr))return false;continue;
         }
+        if(tag==TagFade){
+            if(i+9>p.used)return false;int32_t a,b;memcpy(&a,d+i+1,4);memcpy(&b,d+i+5,4);
+            guest.fade[0]=std::clamp(a,0,100000);guest.fade[1]=std::clamp(b,0,100000);i+=9;continue; // (clamped, never refused)
+        }
+        if(tag==TagKill){
+            if(i+2>p.used)return false;size_t n=d[i+1];if(i+2+n*2>p.used)return false;
+            for(size_t k=0;k<n;k++){uint16_t slot;memcpy(&slot,d+i+2+k*2,2);if(slot>=PartCount)return false;
+                if(guest.ready)FN(0x41f0e0,void,void*)((void*)(Ring+slot*PartBytes));}
+            i+=2+n*2;continue;
+        }
         if(tag==TagText){
             if(i+4>p.used)return false;unsigned c=d[i+1];size_t count=d[i+3];
             if(c>=TextChunks||i+4+count*5>p.used)return false;
@@ -276,6 +318,13 @@ static bool receive(const drnet::Packet &pk){
             rec[0]=slot;rec[2]=0; // (its own slot; not drawn yet this frame)
             if(!*(uint32_t*)0x6e3dc8)FN(0x41ef40,void,void)(); // (the ring set up)
             memcpy((void*)(Ring+slot*PartBytes),rec,PartBytes);
+            // a label that follows a thing (0x446e50): it's that thing's current one now (the thing's own
+            // +0x88 is the host's, which would make the older labels on our side kill the newer)
+            if(rec[0xd4/4]==0x446e50&&rec[0x10/4]&&rec[0x10/4]<600)guest.label[rec[0x10/4]]=uint32_t(Ring+slot*PartBytes);
+            if(static const bool tl=getenv("DRTC_TEST_TEXT_LOG")!=nullptr;tl&&rec[0xd8/4]==0x44a520){
+                static uint64_t at;if(GetTickCount64()-at>3000){at=GetTickCount64();
+                    char t[200];int n=snprintf(t,sizeof(t),"text in @%x:",rec[0xdc/4]);
+                    for(auto c=(const uint8_t*)uintptr_t(rec[0xdc/4]);*c&&n<190;c++)n+=snprintf(t+n,sizeof(t)-n," %02x",*c);log_line(t);}}
             ++guest.particles;
             continue;
         }
@@ -335,8 +384,27 @@ static void write(){
         for(size_t x=0;x<HeaderWords;x++)if(x!=1)ours[x]=h[x];
     }
 }
+// Guest, before drawing: the host's screen fade
+static void fade(){*(int32_t*)FadeA=guest.fade[0];*(int32_t*)FadeB=guest.fade[1];}
 // Guest, once a frame: the particles move on (the game's own update)
-static void particles_frame(){if(ready())FN(0x41f140,void,void)();}
+static void particles_frame(){
+    if(!ready())return;
+    for(int id=1;id<ThingCount;id++){
+        auto t=(uint32_t*)(Things+id*ThingBytes);uint32_t l=guest.label[id];
+        if(l&&!*(uint32_t*)(l+0xd4))l=guest.label[id]=0; // (it ended)
+        t[0x88/4]=l;
+    }
+    FN(0x41f140,void,void)();
+    if(static const bool tl=getenv("DRTC_TEST_TEXT_LOG")!=nullptr;tl){ // tests: the live text particles
+        static uint64_t at;if(GetTickCount64()-at>1000){at=GetTickCount64();
+            char t[600];int n=snprintf(t,sizeof(t),"texts:");
+            for(int i=0;i<PartCount&&n<520;i++){auto r=(const uint32_t*)(Ring+i*PartBytes);
+                if(!r[0xd4/4]||r[0xd8/4]!=0x44a520)continue;
+                unsigned tg=r[0x10/4];uint32_t cur=tg&&tg<600?((uint32_t*)(Things+tg*ThingBytes))[0x88/4]:0;
+                n+=snprintf(t+n,sizeof(t)-n," [%d t%d tg%u %s '%.24s']",i,int(r[0xbc/4]),tg,cur==uint32_t(Ring+i*PartBytes)?"cur":"-",
+                    r[0xdc/4]>=TextRing&&r[0xdc/4]<TextRing+TextBytes?(const char*)uintptr_t(r[0xdc/4]):"?");}
+            log_line(t);}}
+}
 // the guest's survivor: where it is (for the camera) and which map
 static bool survivor(int id,float &x,float &y,int &map){
     if(id<=0||id>=ThingCount||!ready())return false;

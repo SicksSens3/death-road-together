@@ -485,6 +485,7 @@ static bool native_view(const Actor &hero,float w,float h){
     if(off||!world::survivor(hero.id,x,y,map))return false;
     world::write();
     world::particles_frame();
+    world::fade();
     uint8_t turtle[96];memcpy(turtle,(void*)0x4d10c0,96);
     const float scale=*(float*)0x4d14ac;
     replica_pan(hero,w,h,scale);

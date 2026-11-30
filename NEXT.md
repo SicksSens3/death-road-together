@@ -45,6 +45,15 @@ must be 0. Floating text is a particle (draw 0x44a520) pointing into the text ri
 pixel for pixel; ~60 particles/s (2000/s in rain), none dropped. Speech text confirmed (same words, same
 place). A survivor inside a vehicle: its own map byte goes stale, so the guest's camera and room come from
 the vehicle (.inside_id). DRTC_TEST_SAY=text: the host's survivor says it every 4 s (tests).
+Round 3 fixes: particles that die on the host die on the guest too (TagKill); one born and gone
+within a send (a label redrawn every frame, like "2 / 2 INSIDE CAR") still goes but lives 3 frames
+there, so copies don't pile up into a smear; each thing's current label (+0x88) is the guest's own (the
+last label it got for that thing), so older labels don't kill newer ones; the screen fade counters
+(0x9d629c, 0x9d62a4) go along (TagFade); a guest on the road sees the road (lobby, PAUSE ROAD, ROAD
+ROSTER, LEAVE LOBBY), not the main menu or NEW UPDATE. Calling the whole mission draw (0x44c020) on the
+guest is wrong: its tail draws the guest's own title buttons. Test logs: DRTC_TEST_TEXT_LOG (guest live
+texts), DRTC_TEST_STRING_LOG (host: particles pointing at strings outside the text ring: none seen).
+Seen once, not reproduced: a death quip on the host but not the guest.
 Missing on the guest (the HUD layer, 0x44c020 after the world draw): the red EXIT arrow pointing the way
 out, "2 / 2 INSIDE CAR", LET'S BOOGIE, the clock.
 Next: the guest's HUD; drop the old tile-row stream once this has been on a real
