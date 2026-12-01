@@ -99,7 +99,10 @@ try {
     }else{
         $cloudAccount='skip'
         try{$cloudAccount=Online-SyncSteamProfile $root $game $save $false ''}catch{Write-Warning $_}
-        $proc=Start-Process -FilePath $exe -WorkingDirectory $game -WindowStyle Normal -PassThru -Wait
+        # (not Start-Process -Wait: on Windows PowerShell 5.1 that also waits for every process the game starts,
+        # including the updater, which then can't get this launcher's lock: the update never finished)
+        $proc=Start-Process -FilePath $exe -WorkingDirectory $game -WindowStyle Normal -PassThru
+        $proc.WaitForExit()
         if($proc.ExitCode -ne 0){throw "The game exited with code $($proc.ExitCode)."}
         if($proc.ExitCode -eq 0 -and $cloudAccount -ne 'skip'){
             try{$null=Online-SyncSteamProfile $root $game $save $true $cloudAccount}catch{Write-Warning $_}
