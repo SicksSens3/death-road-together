@@ -336,7 +336,11 @@ static void poll_lobby(){
         if(invite_after_create&&game_mode)open_friend_picker();
     }else{
         LobbyEnter_t r{};
-        if(!p_SteamAPI_ISteamUtils_GetAPICallResult(utils,call,&r,sizeof(r),LobbyEnter_t::k_iCallback,&failed)||failed||r.m_EChatRoomEnterResponse!=k_EChatRoomEnterResponseSuccess){clear_preview();approved_host=accepted_lobby=0;show_invite_status("Joining the private lobby failed. An invite may be required.");return;}
+        if(!p_SteamAPI_ISteamUtils_GetAPICallResult(utils,call,&r,sizeof(r),LobbyEnter_t::k_iCallback,&failed)||failed||r.m_EChatRoomEnterResponse!=k_EChatRoomEnterResponseSuccess){
+            int why=failed?-1:int(r.m_EChatRoomEnterResponse);char t[160];
+            snprintf(t,sizeof(t),"Couldn't join the lobby (Steam: %s). Ask your friend for a new invite or code.",
+                why==2?"it no longer exists":why==3?"not allowed (needs an invite or friend)":why==4?"it's full":why==6?"banned":why==7?"limited account":why==8?"clan disabled":why==9?"community ban":why==10?"blocked you":why==11?"you blocked them":why==-1?"no answer":"error");
+            log_line(t);clear_preview();approved_host=accepted_lobby=0;show_invite_status(t);return;}
         if(game_mode)dismiss_local_panel();
         lobby_id=r.m_ulSteamIDLobby;hosting=false;host_id=p_SteamAPI_ISteamMatchmaking_GetLobbyOwner(matchmaking,lobby_id);
         if(game_mode&&!preview_matches(lobby_id)){leave();show_invite_status("The host upgrades changed. Join again to review them.");return;}

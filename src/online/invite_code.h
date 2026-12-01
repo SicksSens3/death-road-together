@@ -2,7 +2,7 @@
 //
 // INVITE opens Steam's overlay invite dialog for the lobby. A friend code ("DRT-<lobby>-<secret>") lets
 // anyone you give it to join: copying it makes the lobby joinable by its ID but hidden from lists
-// (k_ELobbyTypeInvisible, unless OPEN LOBBY is on); the joiner's game puts the secret in its lobby member
+// (friends-only, unless OPEN LOBBY is on); the joiner's game puts the secret in its lobby member
 // data ("drt-code") before connecting, and the host lets in members whose secret matches. REFRESH makes
 // a new secret, so codes given out before stop working.
 namespace invite_code {
@@ -44,7 +44,9 @@ static void new_secret(){
 static bool copy(bool refresh){
     if(!hosting||!lobby_id)return false;
     if(refresh||!secret[0])new_secret();
-    if(!open_lobby)if(auto set=api_fn<bool(*)(void*,uint64_t,int)>("SteamAPI_ISteamMatchmaking_SetLobbyType"))set(matchmaking,lobby_id,k_ELobbyTypeInvisible);
+    // friends-only, so Steam lets a friend in by the lobby's ID (an invisible lobby refused them: "an invite
+    // may be required"); who may connect is still checked here, by the code's secret
+    if(!open_lobby)if(auto set=api_fn<bool(*)(void*,uint64_t,int)>("SteamAPI_ISteamMatchmaking_SetLobbyType"))set(matchmaking,lobby_id,k_ELobbyTypeFriendsOnly);
     char id[16];base36(lobby_id,id);char code[48];snprintf(code,sizeof(code),"DRT-%s-%s",id,secret);
     bool ok=clipboard_set(code);
     char text[160];snprintf(text,sizeof(text),ok?"%s code copied: %s  Friends paste it with JOIN WITH FRIEND CODE.":"Code: %s (couldn't copy it)",refresh?"New":"Friend",code);
