@@ -23,8 +23,13 @@ function Online-Child([string]$Parent,[string]$Relative) {
     $path
 }
 function Online-Lock {
-    try{[IO.File]::Open((Join-Path $onlineRoot 'cache.lock'),'OpenOrCreate','ReadWrite','None')}
-    catch{throw 'Online setup or launch is already in progress.'}
+    # The launcher keeps this lock for a moment after the game closes; the updater runs setup right then.
+    # Wait for it (up to 30 s) instead of failing the update's last step.
+    $deadline=(Get-Date).AddSeconds(30)
+    while($true){
+        try{return [IO.File]::Open((Join-Path $onlineRoot 'cache.lock'),'OpenOrCreate','ReadWrite','None')}
+        catch{if((Get-Date) -ge $deadline){throw 'Online setup or launch is already in progress.'};Start-Sleep -Milliseconds 500}
+    }
 }
 function Online-AssertStopped {
     $exe=Join-Path $onlineGame 'prog.exe'
