@@ -262,7 +262,9 @@ static uint64_t restart_start_at;
 static void start_selected_run(){
     if(lobby_id&&!hosting)return;
     if(!at_title())eval_local("dr-close");
-    enter_run_native();restart_start_at=GetTickCount64()+800;
+    // the game's own start screens (New Game, slot, setup with the picked mode selected, START). A scripted
+    // start (cyoa{ start-the-actual-game-here }) made the invite screen's buttons fire over and over.
+    enter_run_native();
 }
 static void enter_run_native(){
     if(lobby_id&&!hosting)return;
@@ -714,13 +716,13 @@ static void party_frame(){
     if(edit_pending>=0&&state()==0x4d1270)load_lobby_draft();
     if(mode_start_at&&GetTickCount64()>=mode_start_at){
         mode_start_at=0;
-        if((!lobby_id||hosting)&&at_title()){eval_local("dr-close");enter_run_native();restart_start_at=GetTickCount64()+800;}
+        if((!lobby_id||hosting)&&at_title()){eval_local("dr-close");enter_run_native();}
     }
     // RESTART RUN, second step: past the game's start screen (New Game > slot > start), in the same save slot
     if(restart_start_at&&GetTickCount64()>=restart_start_at){
         restart_start_at=0;
         // (the mode's own settings first: the game's setup screen would do this, and it's skipped here)
-        if((hosting||!lobby_id)&&!at_title()){eval_local("gamemode_applyword execute");eval_local("cyoa{ start-the-actual-game-here }");}
+        if((hosting||!lobby_id)&&!at_title()){if(!getenv("DRTC_TEST_NO_MODE_APPLY"))eval_local("gamemode_applyword execute");eval_local("cyoa{ start-the-actual-game-here }");}
     }
     if(!at_title()){
         if(party_active)left_title=true;
@@ -739,7 +741,7 @@ static void party_frame(){
         else if(!party_active){
             auto now=GetTickCount64();
             if(!restart_at)restart_at=now+1500;
-            else if(now>=restart_at){restart_at=0;restart_requested=false;log_line("Restarting the run.");enter_run_native();restart_start_at=now+800;}
+            else if(now>=restart_at){restart_at=0;restart_requested=false;log_line("Restarting the run.");enter_run_native();}
         }
     }
     if(picker_pending>=0){
