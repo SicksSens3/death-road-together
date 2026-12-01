@@ -352,6 +352,12 @@ static void party_number(void *vm){
     }
     if(op==51){FN(0x424b00,void,void*,int)(vm,arg>=0&&arg<16?guest_rule(9+arg):0);return;}
     if(op==74){if(lobby_id&&!pending_call&&!hosting)leave();FN(0x424b00,void,void*,int)(vm,0);return;} // a guest leaves the party
+    // the invite screen's buttons only from the title (where the screen is): during a run something kept
+    // firing them every half second, which opened Steam's invite window over and over
+    if(op>=70&&op<=73&&!at_title()){
+        static uint64_t said;if(GetTickCount64()-said>10000){said=GetTickCount64();char t[80];snprintf(t,sizeof(t),"Ignored an invite-screen action outside the title (op %d, screen %x).",op,state());log_line(t);}
+        FN(0x424b00,void,void*,int)(vm,0);return;
+    }
     if(op>=70&&op<=73){ // inviting: Steam's overlay, copy / refresh the friend code, join with a code
         int r=op==70?invite_code::overlay():op==71?invite_code::copy(false):op==72?invite_code::copy(true):invite_code::join();
         FN(0x424b00,void,void*,int)(vm,r);return;
