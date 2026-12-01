@@ -12,6 +12,12 @@ faster controls; zip sha256 64d966ff...; test-installed into install_test first)
 **1.2.0 released 2026-11-30** (protocol 21: per-player car menu, personal leaving, get in with use, guests
 see the host's camera in the car, RESTART RUN, smoothing, clock; zip sha256 6b9deb06...; test-installed into
 install_test first). Owner's PC: 1.0.0 (NEW UPDATE offers 1.2.0).
+**1.3.0 released 2026-12-01** (protocol 22: moki's complete particle frames, version label, bots in buddy
+seats, GAME MODE, ready-up starts (the host then confirms the game's own New Game / slot / START: a scripted
+start, cyoa{ start-the-actual-game-here }, made the invite screen's buttons fire every half second), the bot
+seat fix for guests). Not yet verified: the picked mode preselected on the setup screen, bots fighting in a
+location, a guest's GET OUT from their car menu. The update check now logs why it found nothing (a release
+is briefly incomplete right after publishing).
 
 Guest view, round 2 (after 1.0.0, on main, not released yet):
 - (particles / blood on guests, protocol 19, are already in 1.0.0)

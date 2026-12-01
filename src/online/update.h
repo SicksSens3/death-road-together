@@ -63,14 +63,15 @@ static DWORD WINAPI check_now(void *){
     if(api&&*api)MultiByteToWideChar(CP_UTF8,0,api,-1,url,512);
     else wcscpy(url,L"https://api.github.com/repos/SicksSens3/death-road-together/releases/latest");
     auto body=http_get(url);
-    if(body.size()<2)return 0;
+    if(body.size()<2){log_line("Update check: no answer from GitHub.");return 0;}
     const char *json=body.data();
     char tag[48]{},link[512]{},digest[80]{};
     const char *asset=strstr(json,"\"Online-Mod.zip\"");
     if(!json_string(json,"tag_name",nullptr,tag,sizeof(tag))||!asset||
-       !json_string(json,"browser_download_url",asset,link,sizeof(link))||!json_string(json,"digest",asset,digest,sizeof(digest)))return 0;
-    if(strncmp(digest,"sha256:",7)||strlen(digest)!=71||strncmp(link,"https://",8)&&!(api&&*api))return 0;
-    if(compare(tag,installed)<=0)return 0;
+       !json_string(json,"browser_download_url",asset,link,sizeof(link))||!json_string(json,"digest",asset,digest,sizeof(digest))){
+        log_line("Update check: the newest release isn't complete yet (no Online-Mod.zip or checksum); try again in a minute.");return 0;}
+    if(strncmp(digest,"sha256:",7)||strlen(digest)!=71||strncmp(link,"https://",8)&&!(api&&*api)){log_line("Update check: the release's download or checksum looks wrong; ignored.");return 0;}
+    if(compare(tag,installed)<=0){char t[128];snprintf(t,sizeof(t),"Update check: up to date (installed %s, newest %s).",installed,tag);log_line(t);return 0;}
     AcquireSRWLockExclusive(&lock);
     snprintf(latest,sizeof(latest),"%s",tag);snprintf(zip_url,sizeof(zip_url),"%s",link);snprintf(sha256,sizeof(sha256),"%s",digest+7);
     ready=true;ReleaseSRWLockExclusive(&lock);
