@@ -235,6 +235,8 @@ static bool friend_and_allowed(uint64_t id){
     return p_SteamAPI_ISteamFriends_GetFriendRelationship(friends_api,id)==k_EFriendRelationshipFriend;
 }
 #include "invite_code.h"
+static void leave();
+static void invite_code::leave_for_code(){leave();}
 static bool allowed(uint64_t id,bool authenticated){
     return !removed(id) && access_valid && authenticated && drnet::individual_steam_id(id) && id!=self_id && member(id)
         && (friend_and_allowed(id)||invite_code::holds_code(id)||(!hosting&&invite_code::joining[0]&&id==approved_host))
@@ -516,6 +518,7 @@ static void test_eval(){
             else if(!strncmp(colon+1,"!bot ",5))toggle_bot(atoi(colon+6)); // a bot in that seat (1-3)
             else if(!strncmp(colon+1,"!seat ",6))test_seat_click(atoi(colon+7)); // as if that seat's card was clicked
             else if(!strcmp(colon+1,"!start"))enter_run(); // START GAME (the mode picker)
+            else if(!strcmp(colon+1,"!lobby")){if(!lobby_id&&!pending_call)command=1;} // open our own lobby
             else eval_local(colon+1);
             return;
         }

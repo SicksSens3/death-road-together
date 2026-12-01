@@ -62,9 +62,11 @@ defer dr-invite-screen
 : dr-invite-screen-native
  dr-panel "INVITE FRIENDS" cyoa-title!
  dr-online-status text!
+ "To join a friend: copy their friend code (DRT-...), then choose JOIN WITH FRIEND CODE here." +crtext
  choice( "INVITE" )choice: dr-invite-overlay
  choice( "COPY FRIEND CODE" )choice: dr-copy-code
  choice( "REFRESH FRIEND CODE" )choice: dr-new-code
+ choice( "JOIN WITH FRIEND CODE" )choice: dr-join-code
  choice( "BACK" )choice back-esc ;
 ' dr-invite-screen-native to dr-invite-screen
 : dr-invite-friends dr-invite-screen ;

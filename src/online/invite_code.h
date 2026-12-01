@@ -60,10 +60,17 @@ static bool overlay(){
     open(friends_api,lobby_id);overlay_used=true;set_status("Pick friends in the Steam overlay. They join when they accept.");return true;
 }
 // guest: join with the code on the clipboard
+static void leave_for_code();
 static bool join(){
-    if(lobby_id||pending_call){set_status("Leave the current lobby first.");return false;}
     char text[128];uint64_t lobby=0;char code[9]{};
-    if(!clipboard_get(text,sizeof(text))||!parse(text,lobby,code)){set_status("Copy a friend code (DRT-...) first, then choose JOIN WITH FRIEND CODE.");return false;}
+    if(!clipboard_get(text,sizeof(text))||!parse(text,lobby,code)){set_status("Copy your friend's code (DRT-...) first, then choose JOIN WITH FRIEND CODE.");return false;}
+    if(pending_call){set_status("Busy with another lobby action: try again in a moment.");return false;}
+    // your own lobby with nobody else in it is left for the friend's (anyone else there: leave it yourself)
+    if(lobby_id){
+        bool alone=hosting;for(int i=1;i<4;i++)if(seats[i].id)alone=false;
+        if(!alone){set_status("Leave the current lobby first.");return false;}
+        leave_for_code();
+    }
     strcpy(joining,code);owner_from_invite=0;approved_host=0;accepted_lobby=lobby;command=2;
     set_status("Joining with the friend code...");return true;
 }
