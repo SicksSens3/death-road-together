@@ -312,8 +312,15 @@ static void pump_invite(){
     auto invite=queued_invite;queued_invite={};
     ReleaseSRWLockExclusive(&invite_lock);
     if(!invite.lobby)return;
+    // in your own lobby with nobody else: leave it for the friend's (with others there, say so)
+    if(lobby_id&&!pending_call&&!party_active&&invite.deadline>=GetTickCount64()){
+        bool alone=hosting;for(int i=1;i<4;i++)if(seats[i].id)alone=false;
+        if(!alone){show_invite_status("A friend invited you, but you're in a lobby with others. Leave it to join them.");return;}
+        log_line("Invite accepted: leaving our own empty lobby for the friend's.");leave();
+    }
     if(invite.deadline<GetTickCount64()||lobby_id||pending_call||preview_busy()){
-        log_line("Steam invite expired or another lobby action is active.");return;
+        log_line("Steam invite expired or another lobby action is active.");
+        show_invite_status("Couldn't accept the Steam invite (it expired or another lobby action was busy). Ask for a new one.");return;
     }
     if(invite.sender&&!friend_and_allowed(invite.sender)){show_invite_status("The inviting player is not a Steam friend.");return;}
     approved_host=invite.sender;accepted_lobby=owner_from_invite=invite.lobby;command=2;
