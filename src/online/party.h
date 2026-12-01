@@ -39,7 +39,8 @@ inline void write_seat(uint8_t *out,unsigned i,const Seat &seat){
 inline bool read_seat(const uint8_t *in,Seat &seat){
     if(in[0]>=4)return false;
     memcpy(&seat.id,in+1,8);memcpy(&seat.character,in+9,sizeof(Character));
-    return valid_character(seat.character)&&(seat.id||!seat.character.name[0]);
+    // a seat with a character has a player, or is a bot (a buddy seat, 1-3, with no player)
+    return valid_character(seat.character)&&(seat.id||!seat.character.name[0]||in[0]>=1);
 }
 }
 
