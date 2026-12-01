@@ -25,10 +25,26 @@ function Online-Child([string]$Parent,[string]$Relative) {
 function Online-Lock {
     # The launcher keeps this lock for a moment after the game closes; the updater runs setup right then.
     # Wait for it (up to 30 s) instead of failing the update's last step.
-    $deadline=(Get-Date).AddSeconds(30)
+    # A launcher from before 1.3.2 waits for every process the game started (the updater too), so it never
+    # lets go once its game has closed: after a few seconds with no game running, end that stuck launcher.
+    $deadline=(Get-Date).AddSeconds(30);$freed=$false;$started=Get-Date
     while($true){
         try{return [IO.File]::Open((Join-Path $onlineRoot 'cache.lock'),'OpenOrCreate','ReadWrite','None')}
-        catch{if((Get-Date) -ge $deadline){throw 'Online setup or launch is already in progress.'};Start-Sleep -Milliseconds 500}
+        catch{
+            if((Get-Date) -ge $deadline){throw 'Online setup or launch is already in progress.'}
+            if(!$freed -and ((Get-Date)-$started).TotalSeconds -ge 3){
+                $freed=$true
+                $gameRoot=Split-Path -Parent $onlineRoot
+                $running=Get-Process -Name drtc-game -ErrorAction SilentlyContinue | Where-Object {$_.Path -and $_.Path.StartsWith($gameRoot,[StringComparison]::OrdinalIgnoreCase)}
+                if(!$running){
+                    $launch=Join-Path $onlineRoot 'Launch Online.ps1'
+                    Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
+                        Where-Object {$_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Contains($launch)} |
+                        ForEach-Object {Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue}
+                }
+            }
+            Start-Sleep -Milliseconds 500
+        }
     }
 }
 function Online-AssertStopped {
