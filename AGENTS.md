@@ -103,13 +103,51 @@ Before release, also do a real two-PC test over Steam.
 
 ## Releasing
 
-1. On an up-to-date `main` that both have tested: `python tools/package.py <x.y.z>` with a **new** version
-   number (never reuse one; the in-game updater compares them, and the title screen shows it).
-2. Install the zip into a test game copy: `install.ps1 -Zip target/online/Online-Mod.zip -GameDir <copy> -NoPause`.
+1. On an up-to-date `main` that both have tested: `python build.py ...`, then `python tools/package.py <x.y.z>`
+   with a **new** version number, higher than the last release (never reuse one; the in-game updater compares
+   them, and the title screen shows it).
+2. Install the zip into a test game copy: `install.ps1 -Zip target/online/Online-Mod.zip -GameDir <copy> -NoPause`,
+   and test the update path too (see "How updating works" below).
 3. `gh release create v<x.y.z> target/online/Online-Mod.zip install.ps1 Install-Death-Road-Together.cmd`
    with notes written for players (what changed for them; "everyone needs x.y.z" if the protocol changed).
 4. Check the release lists a sha256 digest for `Online-Mod.zip` (the in-game updater needs it), and that
    it matches the package. Add a line to the top of `NEXT.md`.
+
+## How updating works (players)
+
+Players update from inside the game; nobody needs to download anything by hand after the first install.
+
+1. When the game starts, `dr_online.dll` (`src/online/update.h`) asks GitHub for the newest release of
+   SicksSens3/death-road-together and compares its tag (`v2.0.1`) with the installed version
+   (`Online Mod/overlay-manifest.json` "version", set by `tools/package.py`). The log says what it found
+   ("Update check: ..."). (1.3.x also had CHECK FOR UPDATES in EXTRA; 2.0.0 doesn't yet.)
+2. If the release is newer and has `Online-Mod.zip` with a sha256 digest, a pulsing gold **NEW UPDATE** button
+   appears in the title's bottom-right corner (never for a guest on the road).
+3. Clicking it starts `Online Mod/Update Online.ps1` and quits the game. The script waits for the game to close,
+   downloads the zip, checks its SHA-256 against GitHub's digest, copies the new `Online Mod` files over the old
+   ones (keeping settings, profiles, caches and backups), reruns `Setup Online.ps1`, and starts the game again
+   through Steam. It writes `Online Mod/update.log`, and shows a message box if anything fails.
+4. Everyone in a lobby must be on the same protocol (`p27` in the corner); a protocol change means everyone
+   updates before playing together.
+
+Rules that keep it working:
+- **The release asset must be named `Online-Mod.zip`** and contain an `Online Mod` folder with
+  `overlay-manifest.json`. Without the digest GitHub adds on upload, the button never appears.
+- **Tags are `v<x.y.z>`** and every release is newer than the last; a test build (`x.y.z-suffix`) is never
+  published as the latest release.
+- **Don't break the updater in a release:** it is the only way players get the next one. Keep `update.h`, the
+  NEW UPDATE button, `Update Online.ps1` and the launcher's lock handling (`Launch Online.ps1` starts the game
+  without `-Wait`; `Sync Online.ps1`'s `Online-Lock` waits and frees a stuck launcher). Before 1.3.2 a launcher
+  that waited on the updater deadlocked every update.
+- **Test the update path before releasing:** take a test copy on the previous release and run
+  `Update Online.ps1 -Url file:///<repo>/target/online/Online-Mod.zip -Sha256 <zip's sha256> -Version v<x.y.z> -NoRestart`,
+  then check `update.log` ends in "setup done", the manifest shows the new version, and
+  `prog.exe --verify-helpers` exits 0 (the launcher accepts the new helper scripts).
+- To see the button on the bench: `-Env "1:DRTC_UPDATE_API=<url of a fake latest-release JSON>"` (a local
+  `python -m http.server` is enough); `DRTC_NO_UPDATE_CHECK=1` turns the check off.
+- If an update fails for a player: `Online Mod/update.log` says why. The fallback is the installer from the
+  latest release (`Install-Death-Road-Together.cmd`), or `Online Mod/Setup Online.cmd` after copying the new
+  `Online Mod` folder in.
 
 Commits and pull requests: plain descriptions of what changed and why. Assistants add their own attribution
 line if their tool does that.
