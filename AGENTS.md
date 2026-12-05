@@ -32,6 +32,18 @@ work stands: read the top of it, and add to it when you learn something.
 6. **Releases ("prod") only from `main`**, only after both have tested what's in it, and only one person
    does it (say so first). See "Releasing".
 
+## Other contributors
+
+Anyone besides the two maintainers (SicksSens3, the repo owner, and Faceshots / Moki) works the same way
+with one difference: **their pull requests need SicksSens3's approval before they merge.**
+
+1. Work on a branch named `<who>/<what>` (or in a fork), one piece of work per branch.
+2. Open a pull request against `main`. Say what you changed, how you tested it (the bench, with screenshots for
+   anything visible), and whether it changes the protocol.
+3. Wait for the build check **and** an approval from SicksSens3. Don't merge your own pull request, and never
+   push to `main` directly (it's protected).
+4. Releases are only done by the maintainers.
+
 ## Rules that break things if forgotten
 
 - **Test every step.** Adding anything has tended to expose bugs elsewhere, so every feature gets its own round
@@ -109,8 +121,13 @@ at Moki's request, with Death Road Together's additions on top: the in-game upda
 `Update Online.ps1`), the version label, the launcher deadlock fixes in `Launch Online.ps1` / `Sync Online.ps1`,
 and the `DRTC_TEST_*` bench switches. Features from Death Road Together 1.3.x that aren't in it yet (title GAME
 MODE picker, bots in buddy seats, ready-up start, JOIN WITH FRIEND CODE screen, per-player car menu) get re-added
-one at a time, each tested (see "Test every step"). Moki's code is under his license (see `LICENSE`):
-publishing modifications needs Faceshots' written permission, so keep that permission on record.
+one at a time, each tested (see "Test every step").
+
+**Permission:** Faceshots/DR2C-Online is "All Rights Reserved" from 0.5.0 on: publishing modifications or
+redistributing it needs Faceshots' written permission. Faceshots asked for it to become this repo's baseline;
+the written permission is recorded here: _(link to Faceshots' comment or LICENSE line, to be added)_.
+Faceshots' code stays under Faceshots' terms; Death Road Together's own additions stay under this repo's
+`LICENSE`. When bringing in a later DR2C-Online version, check that the permission covers it.
 
 Voting art and rules: the d20 breaks a tie for the highest positive vote count in a timed ballot. The custom
 paint tags use seeded variations in the dripping artwork. Preserve their shapes, colours and variation.
