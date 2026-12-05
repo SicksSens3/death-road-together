@@ -11,12 +11,6 @@ defer dr-online-lobby
 defer dr-online-pack
 : dr-online-pack-unavailable "Mod pack ID: UNVERIFIED" ;
 ' dr-online-pack-unavailable to dr-online-pack
-defer dr-update-label
-: dr-update-label-unavailable "UPDATE" ;
-' dr-update-label-unavailable to dr-update-label
-defer dr-update-now
-: dr-update-now-unavailable "Updates need the online add-on." topmsg ;
-' dr-update-now-unavailable to dr-update-now
 defer dr-online-self-picker
 defer dr-open-friend-list
 defer dr-multiplayer-settings
@@ -28,17 +22,14 @@ defer dr-upgrade-warning
 : dr-extra-info cyoa{ gameinfo } ;
 : dr-extra-open-map "dr-open-map-builder" find if execute then ;
 : dr-extra-open-tileset "dr-open-tileset-builder" find if execute then ;
-: dr-extra-mods
- dr-panel "MODS" cyoa-title!
- "Installed mod menus." text!
- "dr-feature-cheats" find if execute else 1 then if
-  choice( "CHEATS" )choice: dr-menu
- else "No mod menus are enabled." text! then
- choice( "BACK TO GAME" )choice: dr-close back-esc ;
+: dr-cheat-feature-installed? "dr-feature-cheats" find if execute else 1 then ;
+: dr-extra-cheats 1 to dr-menu-active dr-menu ;
 : dr-extra
  dr-panel "EXTRA" cyoa-title!
- "Mod menus, community links, and game credits." text!
- choice( "MODS" )choice: dr-extra-mods
+ "Community links and game credits." text!
+ dr-cheats-permitted? dr-cheat-feature-installed? and if
+  choice( "CHEATS" )choice: dr-extra-cheats
+ then
  "dr-feature-map-builder" find if execute else 0 then if
   "dr-open-map-builder" find if drop
    "dr-open-tileset-builder" find if drop

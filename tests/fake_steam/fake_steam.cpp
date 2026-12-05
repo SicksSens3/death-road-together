@@ -407,6 +407,23 @@ public:
         info->m_hListenSocket = c.listener; info->m_eState = c.state; info->m_eEndReason = c.end_reason;
         return true;
     }
+    // Lanes, batched sends and status (Steam's newer API): every lane is one ordered UDP stream here.
+    EResult ConfigureConnectionLanes(HSteamNetConnection h, int, const int *, const uint16 *) override { return conns.count(h) ? k_EResultOK : k_EResultNoConnection; }
+    EResult FlushMessagesOnConnection(HSteamNetConnection h) override { return conns.count(h) ? k_EResultOK : k_EResultNoConnection; }
+    EResult GetConnectionRealTimeStatus(HSteamNetConnection h, SteamNetConnectionRealTimeStatus_t *s, int lanes, SteamNetConnectionRealTimeLaneStatus_t *l) override {
+        if (!conns.count(h)) return k_EResultNoConnection;
+        if (s) { memset(s, 0, sizeof(*s)); s->m_eState = conns[h].state; s->m_nPing = 1; s->m_flConnectionQualityLocal = s->m_flConnectionQualityRemote = 1; }
+        if (l && lanes > 0) memset(l, 0, sizeof(*l) * lanes);
+        return k_EResultOK;
+    }
+    void SendMessages(int n, SteamNetworkingMessage_t **msgs, int64 *results, bool) override {
+        for (int i = 0; i < n; i++) {
+            auto *m = msgs[i];
+            EResult r = SendMessageToConnection(m->m_conn, m->m_pData, uint32(m->m_cbSize), m->m_nFlags, nullptr);
+            if (results) results[i] = r == k_EResultOK ? 1 : -int64(r);
+            m->Release();
+        }
+    }
     bool GetIdentity(SteamNetworkingIdentity *who) override { if (who) who->SetSteamID64(self()); return true; }
     ESteamNetworkingAvailability InitAuthentication() override { return k_ESteamNetworkingAvailability_Current; }
     ESteamNetworkingAvailability GetAuthenticationStatus(SteamNetAuthenticationStatus_t *details) override {
@@ -431,6 +448,11 @@ public:
     ESteamNetworkingAvailability GetRelayNetworkStatus(SteamRelayNetworkStatus_t *details) override {
         if (details) { memset(details, 0, sizeof(*details)); details->m_eAvail = k_ESteamNetworkingAvailability_Current; }
         return k_ESteamNetworkingAvailability_Current;
+    }
+    SteamNetworkingMessage_t *AllocateMessage(int size) override {
+        auto *m = (SteamNetworkingMessage_t *)calloc(1, sizeof(SteamNetworkingMessage_t));
+        m->m_pData = malloc(size > 0 ? size : 1); m->m_cbSize = size; m->m_pfnRelease = release_message;
+        return m;
     }
     STUBS_ISteamNetworkingUtils
 };

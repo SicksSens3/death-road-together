@@ -56,6 +56,11 @@ namespace native_spectator {
 template<uintptr_t State> static void (*original)();
 template<uintptr_t State> static void render(){
     original<State>();
+    if(State!=0x4d1400 && lobby_id && ping_enabled){
+        uint8_t saved[96];memcpy(saved,(void*)0x4d10c0,sizeof(saved));
+        mission::draw_ping_indicator(false);
+        memcpy((void*)0x4d10c0,saved,sizeof(saved));FN(0x47c7d0,void,void)();
+    }
     int seat=local_slot();if(!lobby_id||!party_active||run_ending||seat<0)return;
     int mask=hosting?int(living_seats()):mission::remote_living;
     if(mask<0||(mask&(1<<seat)))return;
@@ -116,6 +121,17 @@ static void layout(const char *title){
 }
 static void update_online_ui(){
     text_size::load();
+    if(refresh_cheat_menu && !console_captures()){
+        refresh_cheat_menu=false;
+        if(!strcmp(eventvote::settings_page(),"EXTRA"))eval_local("dr-extra");
+        else if(!local_cheats.effective(lobby_id && !hosting) && eventvote::modal()){
+            eval_local("dr-menu-active");
+            if(FN(0x425560,int,void*)((void*)0xa3fb20)){
+                eval_local("0 to dr-menu-active");
+                dismiss_local_panel();
+            }
+        }
+    }
     static bool hooked;
     if(!hooked){
         hooked=true;
@@ -148,24 +164,9 @@ static void update_online_ui(){
         else if(!hosting)eval_local("dr-show-defeat");
     }
     if(hosting&&run_ending==4&&state()==0x4d13f0){
-        // everyone is down: the host can end the run (QUIT TO MAIN MENU: the lobby) or RESTART RUN (the
-        // same party, a new run straight away)
-        uint8_t *quit=nullptr;
         for(int i=0;i<*(int*)0x6ca2e0;i++){
             auto b=btn(i);
-            if(*(int*)(b+0xe0)==0x4d147c){*(const char**)(b+0xc8)="QUIT TO MAIN MENU";quit=b;}
-        }
-        auto restart=title_control((void*)restart_run);
-        if(!restart&&quit)restart=action_button("RESTART RUN",restart_run);
-        if(restart&&quit){
-            const float sw=FN(0x404e00,float,void)(),sh=FN(0x404e20,float,void)();
-            float qx=*(float*)(quit+16),qy=*(float*)(quit+20),qw=*(float*)(quit+0x20),qh=*(float*)(quit+0x24);
-            if(sw>0&&sh>0&&qw>0&&qh>0)position(restart,qx/sw,(qy-qh*1.25f)/sh,qw/sw,qh/sh);
-        }
-        // tests (DRTC_TEST_RESTART=1): the host presses RESTART RUN after 3 s
-        if(static const bool tr=getenv("DRTC_TEST_RESTART")!=nullptr;tr&&restart){
-            static uint64_t seen;auto now=GetTickCount64();if(!seen)seen=now;
-            if(now-seen>3000){seen=0;restart_run();}
+            if(*(int*)(b+0xe0)==0x4d147c)*(const char**)(b+0xc8)="QUIT TO MAIN MENU";
         }
     }
     if(hosting&&return_requested){

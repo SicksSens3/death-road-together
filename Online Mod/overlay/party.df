@@ -31,14 +31,12 @@ defer dr-library
 last to dr-library
 : dr-custom-library 0 to dr-library-mode 0 to dr-library-page dr-library ;
 : dr-rare-library 1 to dr-library-mode 0 to dr-library-page dr-library ;
-: dr-remove-bot 0 7 dr-party-action 57 dr-party-action drop dr-close ;
 : dr-picker-screen
  dr-panel "CHOOSE SURVIVOR" cyoa-title!
  0 7 dr-party-action dup 0 dr-party-label text! 1 dr-party-label +crtext
  choice( "LOAD CUSTOM CHARACTER" )choice: dr-custom-library
  choice( "ROLL RANDOM" )choice: dr-pick-random
  choice( "UNLOCKED RARES" )choice: dr-rare-library
- 0 7 dr-party-action 53 dr-party-action if choice( "REMOVE BOT" )choice: dr-remove-bot then
  0 7 dr-party-action 46 dr-party-action if
   choice( "EDIT IN CHARACTER MAKER" )choice: dr-edit-pick
   choice( "SAVE A LOCAL COPY" )choice: dr-save-pick
@@ -53,23 +51,7 @@ last to dr-party-picker
 last to dr-online-self-picker
  : dr-invite-one cyoa-chosen-num dr-joining-friend if 24 else 16 then dr-party-action drop dr-friends ;
 : dr-join-friend 1 to dr-joining-friend 0 to dr-friend-offset dr-friends ;
-: dr-invite-list 0 to dr-joining-friend 0 to dr-friend-offset dr-friends ;
-defer dr-invite-screen
-: dr-invite-overlay 0 70 dr-party-action if dr-invite-screen else dr-invite-list then ;
-: dr-copy-code 0 71 dr-party-action drop dr-invite-screen ;
-: dr-new-code 0 72 dr-party-action drop dr-invite-screen ;
-: dr-join-code 0 73 dr-party-action drop dr-close dr-online-status topmsg ;
-: dr-invite-screen-native
- dr-panel "INVITE FRIENDS" cyoa-title!
- dr-online-status text!
- "To join a friend: copy their friend code (DRT-...), then choose JOIN WITH FRIEND CODE here." +crtext
- choice( "INVITE" )choice: dr-invite-overlay
- choice( "COPY FRIEND CODE" )choice: dr-copy-code
- choice( "REFRESH FRIEND CODE" )choice: dr-new-code
- choice( "JOIN WITH FRIEND CODE" )choice: dr-join-code
- choice( "BACK" )choice back-esc ;
-' dr-invite-screen-native to dr-invite-screen
-: dr-invite-friends dr-invite-screen ;
+: dr-invite-friends 0 to dr-joining-friend 0 to dr-friend-offset dr-friends ;
 : dr-friends-prev dr-friend-offset 1- 0 max to dr-friend-offset dr-friends ;
 : dr-friends-next dr-friend-offset 1+ to dr-friend-offset dr-friends ;
 : dr-friends-screen
@@ -78,13 +60,14 @@ defer dr-invite-screen
  5 for 5 i - dup 4 dr-party-label dup $len if
   cyoa-add-choice cyoa-choice-text! cyoa-choice-num! ' dr-invite-one cyoa-choice-handler!
  else 2drop then next
- dr-joining-friend if choice( "JOIN WITH FRIEND CODE" )choice: dr-join-code then
  dr-friend-offset if choice( "PREVIOUS" )choice: dr-friends-prev then
  dr-friend-offset 1+ 5 * <- total < if choice( "NEXT" )choice: dr-friends-next then
  choice( "BACK" )choice back-esc ;
 last to dr-friends
 ' dr-join-friend to dr-open-friend-list
  : dr-toggle-join-warning 0 38 dr-party-action drop dr-multiplayer-settings ;
+: dr-toggle-local-ping 1 58 dr-party-action drop dr-multiplayer-settings ;
+: dr-toggle-local-console 1 57 dr-party-action drop dr-multiplayer-settings ;
 : dr-cloud-toggle 1 52 dr-party-action drop dr-multiplayer-settings ;
 : dr-consent 1 37 dr-party-action drop ;
 : dr-cancel-consent 0 37 dr-party-action drop ;
@@ -116,23 +99,46 @@ defer dr-feature-screen
  dr-feature-page 1+ dr-feature-pages < if choice( "NEXT" )choice: dr-feature-next then
  choice( "BACK" )choice: dr-multiplayer-settings back-esc ;
 : dr-feature-remote? 0 10 dr-party-action 2 = 8 34 dr-party-action and ;
+defer dr-recovery-options
+: dr-recovery-warning 0 38 dr-party-action drop dr-recovery-options ;
+: dr-wait-next 1 56 dr-party-action drop dr-recovery-options ;
+: dr-wait-toggle 2 56 dr-party-action drop dr-recovery-options ;
+: dr-recovery-options-screen
+ dr-panel "RECONNECT WAIT" cyoa-title!
+ 0 8 dr-party-label text!
+ choice( 0 6 dr-party-label )choice: dr-recovery-warning
+ choice( "CHANGE WAIT (+30 SECONDS)" )choice: dr-wait-next
+ choice( 0 56 dr-party-action 0= if "[X] WAIT INDEFINITELY" else "[ ] WAIT INDEFINITELY" then )choice: dr-wait-toggle
+ choice( "BACK" )choice: dr-multiplayer-settings back-esc ;
+last to dr-recovery-options
 : dr-multiplayer-settings-screen
  dr-panel "MULTIPLAYER SETTINGS" cyoa-title!
  0 5 dr-party-label text!
- "Timed voting resolves when everyone agrees or the timer expires. Most votes wins. A tie rolls a d20." +crtext
- 0 10 dr-party-action 2 = if "The host controls these settings." +crtext then
- 0 10 dr-party-action 0= 0 15 dr-party-action 0= and if choice( "JOIN A FRIEND" )choice: dr-join-friend choice( "JOIN WITH FRIEND CODE" )choice: dr-join-code then
+ "Timed voting resolves when everyone agrees or the timer expires. Most votes wins. Tied leaders roll a d20." +crtext
+ 0 10 dr-party-action 2 = if "The host controls these settings." +crtext
+  0 34 dr-party-action 1 34 dr-party-action or 2 34 dr-party-action or 3 34 dr-party-action or 4 34 dr-party-action or if "Host cheats are active." +crtext then
+  choice( "VIEW HOST RULES" )choice: dr-peer-cheat-page then
+ 0 10 dr-party-action 0= 0 15 dr-party-action 0= and if choice( "JOIN A FRIEND" )choice: dr-join-friend then
+ 0 10 dr-party-action 2 <> 0 15 dr-party-action 0= and if
+   choice( "LOBBY OPTIONS" )choice: dr-recovery-options
+ else choice( 0 6 dr-party-label )choice: dr-toggle-join-warning then
  choice( "CHANGE EVENT MODE" )choice: dr-change-vote-mode
  choice( "FIVE SECONDS LESS" )choice: dr-vote-shorter
  choice( "FIVE SECONDS MORE" )choice: dr-vote-longer
- choice( 0 6 dr-party-label )choice: dr-toggle-join-warning
+ choice( 0 58 dr-party-action if "Ping Indicator (local): ON" else "Ping Indicator (local): OFF" then )choice: dr-toggle-local-ping
+ choice( 0 57 dr-party-action if "Console (local): ON" else "Console (local): OFF" then )choice: dr-toggle-local-console
  choice( 0 52 dr-party-action if "Steam Cloud: ON" else "Steam Cloud: OFF" then )choice: dr-cloud-toggle
  dr-feature-pages if choice( "FEATURE SETTINGS" )choice: dr-feature-open then
  choice( "BACK" )choice: dr-close back-esc ;
 last to dr-multiplayer-settings
 
 // Feature revisions before seasonal starts omit dr-start-season.
+: dr-stop-cheat-effects
+ "dr-release-time" find if execute then
+ "dr-undo-cheat-protection" find if execute then
+ 0 to dr-next-card 0 to dr-next-camp 1 dr-recruit-starting! ;
 : dr-online-read-rules
+ dr-cheats-permitted? 0= if 0 1 0 exit then
  dr-god if 1 else 0 then dr-stamina if 2 else 0 then + dr-freeze if 4 else 0 then +
  dr-car-enabled if 8 else 0 then + dr-prechoice if 16 else 0 then + dr-rare-recruit-enabled if 32 else 0 then +
  dr-car-id "dr-start-season" find if execute else 0 then ;
@@ -150,7 +156,7 @@ last to dr-multiplayer-settings
    choice( "Rare Recruitment: " .. 5 dr-rule dr-onoff )choice: dr-locked-setting
   then
  then
- choice( "BACK" )choice: dr-menu back-esc ;
+ choice( "BACK" )choice: dr-peer-cheat-page back-esc ;
 : dr-online-mod-menu
  dr-panel "DEATH ROAD CHEATS" cyoa-title!
  "The host controls these settings." text!
@@ -170,30 +176,9 @@ last to dr-peer-cheat-page
 : dr-show-victory
  dr-panel "YOU MADE IT TO CANADA!" cyoa-title!
  choice( "QUIT TO MAIN MENU" )choice: dr-return-party ;
-: dr-leave-party 0 74 dr-party-action drop dr-close ;
-\ GAME MODE (the title's START GAME button): pick the mode. The modes are the game's own (gamedef{ modedefs }),
-\ locked ones marked. In a lobby, picking only sets it: everyone readying up starts the run in it.
-0 value dr-mode-offset
-defer dr-mode-page
-: dr-mode-pick choicenum dr-mode-offset + 54 dr-party-action if dr-close then ;
-: dr-mode-next dr-mode-offset 5 + to dr-mode-offset dr-mode-page ;
-: dr-mode-prev dr-mode-offset 5 - 0 max to dr-mode-offset dr-mode-page ;
-: dr-mode-choice args( n ) <- n 0 55 dr-party-action < if choice( <- n 8 dr-party-label )choice: dr-mode-pick then ;
-: dr-mode-page-native
- gamedef{ modedefs }
- dr-panel "PICK A GAME MODE" cyoa-title!
- "Now: " 0 9 dr-party-label .. text!
- "Pick a mode, invite friends or add bots (click an empty BUDDY), then everyone readies up." +crtext
- 5 for 5 i - dr-mode-offset + dr-mode-choice next
- dr-mode-offset 5 + 0 55 dr-party-action < if choice( "NEXT" )choice: dr-mode-next then
- dr-mode-offset if choice( "PREVIOUS" )choice: dr-mode-prev then
- choice( "BACK" )choice back-esc ;
-' dr-mode-page-native to dr-mode-page
-: dr-mode-screen 0 to dr-mode-offset dr-mode-page ;
 : dr-show-defeat
  dr-panel "YOU HAVE DIED" cyoa-title!
- "Everyone is down. The host can restart the run or end it." text!
- choice( "LEAVE THE PARTY" )choice: dr-leave-party ;
+ choice( "QUIT TO MAIN MENU" )choice: dr-return-party ;
 
 : dr-online-riders
  "dr-feature-vehicle-seats" find if execute else 0 then 0= if 0 0 0 0 exit then

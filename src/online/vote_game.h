@@ -2,7 +2,8 @@ namespace eventvote {
 using namespace drvote;
 static Ballot ballot;
 static uint32_t sequence,last_remote;
-static Open prompt{};
+static Open prompt{},host_prompt{};
+static Text host_parts[34]{};
 static Marks marks{};
 #include "vote_paint.h"
 static int particles;
@@ -41,22 +42,14 @@ static void paint_sprite(int id,int seat,float x,float y,float scale){
     FN(0x409d20,void,float,float,float,float)(color[0],color[1],color[2],1.f);
     mission::draw_sprite(id,0);
 }
+#include "vote_dice.h"
 static bool local_voter(unsigned mask){
     int seat=local_slot();return seat>=0&&seat<4&&(mask&(1u<<seat));
 }
-#include "vote_dice.h"
 static int choice_button(void *ptr,int event){
     bool can_pick=local_voter(hosting?ballot.members:prompt.members)&&(hosting||prompt.mode!=Host);
-    if(event==3&&(!can_pick||pending_choice>=0))return 0;
+    if(event==3&&(!can_pick||pending_choice>=0||dice::roll.id))return 0;
     int result=FN(0x4329e0,int,void*,int)(ptr,event);
-    if(event==7&&dice::roll.id&&(dice::test||dice::roll.id==(hosting?ballot.id:prompt.id))){
-        auto db=static_cast<uint8_t*>(ptr);int dc=*(int*)(db+4);
-        if(dc>=0&&dc<8&&dice::roll.rolls[dc]){
-            uint8_t keep[96];memcpy(keep,(void*)0x4d10c0,sizeof(keep));
-            dice::solid=particles+63;dice::draw(dc,*(float*)(db+16),*(float*)(db+20),*(float*)0x4d14ac);
-            memcpy((void*)0x4d10c0,keep,sizeof(keep));
-        }
-    }
     if(event!=7||!marks.id||marks.id!=(hosting?ballot.id:prompt.id))return result;
     auto b=static_cast<uint8_t*>(ptr);
     int choice=*(int*)(b+4);
@@ -64,7 +57,7 @@ static int choice_button(void *ptr,int event){
     // The native bevel occupies four UI pixels on each edge. Leave two paint
     // pixels of clear button face at that bevel and between visible silhouettes.
     float border=4.f*(*(float*)0x4d14ac);
-    float pixel=std::min({height*.44f/14.f,width*.075f/14.f,(height-2*border)/(paint::height+4)});
+    float pixel=std::min({height*.44f/14.f,width*.075f/14.f,(height-2*border)/30.f});
     if(pixel<=0)return result;
     float gap=std::max(1.f,std::round(2*pixel)),size=14*pixel;
     float left=*(float*)(b+16)-width*.5f+border+gap;
@@ -72,10 +65,14 @@ static int choice_button(void *ptr,int event){
     float right=std::round(*(float*)(b+16)+width*.5f-border)+1.f-gap;
     auto now=GetTickCount64();
     uint8_t saved[96];memcpy(saved,(void*)0x4d10c0,sizeof(saved));
+    if(dice::roll.id==marks.id){
+        dice::solid=particles+63;
+        dice::draw(choice,*(float*)(b+16),*(float*)(b+20),*(float*)0x4d14ac);
+    }
     for(int i=3;i>=0;i--)if(marks.picks[i]==choice){
-        const auto &ink=paint::extents[i];
-        float dest=right-(ink.right-paint::width*.5f)*pixel;
-        right-=(ink.right-ink.left)*pixel+gap;
+        // Leave room for the seeded tag's overspray as well as its drips.
+        float dest=right-11.f*pixel;
+        right-=22.f*pixel+gap;
         float t=std::min(1.f,float(now-launched[i])/flight_ms);
         float y=*(float*)(b+20);
         if(t<1.f){
@@ -84,7 +81,7 @@ static int choice_button(void *ptr,int event){
             float rise=std::clamp(height*.5f-border-gap-radius,0.f,size*.65f);
             paint_sprite(particles+148,i,start+(dest-start)*t,y-4*t*(1-t)*rise,size/23.f);
         }else{
-            paint::tag(particles+63,i,dest,y,pixel,uint64_t(i+1)*1000003u+uint64_t(marks.id)*7919u+uint64_t(choice)*31u);
+            paint::tag(particles+63,i,dest,y-3.f*pixel,pixel,uint64_t(i+1)*1000003u+uint64_t(marks.id)*7919u+uint64_t(choice)*31u);
         }
     }
     memcpy((void*)0x4d10c0,saved,sizeof(saved));
@@ -183,6 +180,7 @@ static void lock_controls(){
         auto b=btn(i);
         if(*(uintptr_t*)(b+0xe4)!=0x4329e0)continue;
         const char *label=*(char**)(b+0xc8);
+        if(voting && (drlocal::personal_menu_choice(label) || (guest && label && !strcmp(label,"VIEW HOST RULES"))))continue;
         if((voting&&label&&!strcmp(label,"FEATURE SETTINGS"))||(features&&label&&(!strcmp(label,"PREVIOUS")||!strcmp(label,"NEXT"))))continue;
         if(!label||!strcmp(label,"BACK")||!strcmp(label,"BACK TO GAME")||
            !strncmp(label,"Upgrade warning:",16)||!strncmp(label,"Steam Cloud:",12)||!strcmp(label,"Road Choices")||!strcmp(label,"REFRESH LOBBY ACCESS"))continue;
@@ -241,12 +239,14 @@ static void open_host(){
     const auto bytes=strlen(text);o.lines=uint8_t((bytes+198)/199);
     ballot={};ballot.id=o.id;ballot.count=count;ballot.members=mask;ballot.mode=o.mode;
     ballot.deadline=GetTickCount64()+1000*seconds;
+    host_prompt=o;
     broadcast(Type::VoteOpen,(uint8_t*)&o,sizeof(o));
     for(int i=0;i<o.lines+count;i++){
         Text t{};t.id=o.id;t.index=i;
         if(i<o.lines)memcpy(t.text,text+199*i,std::min<size_t>(199,bytes-199*i));
         else if(!scripted&&!first[0])strcpy(t.text,"OK");
         else clean(t.text,80,first+(i-o.lines)*0x70,79);
+        host_parts[i]=t;
         broadcast(Type::VoteText,(uint8_t*)&t,sizeof(t));
     }
 }
@@ -275,7 +275,7 @@ static void capture(){
     }
     else if(!hosting&&displayed){
         num(0x17a0)=0;
-        if(local_voter(prompt.members)&&prompt.mode!=Host&&choice>=0&&choice<prompt.count){
+        if(!dice::roll.id&&local_voter(prompt.members)&&prompt.mode!=Host&&choice>=0&&choice<prompt.count){
             Pick p{prompt.id,uint8_t(choice)};send_packet(peers[0],Type::VotePick,&p,sizeof(p));
         }
     }
@@ -340,7 +340,7 @@ static bool vote_receive(Peer &peer,const drnet::Packet &p){
         if(game_mode){
             const char *page=settings_page();
             if(!strcmp(page,"MULTIPLAYER SETTINGS"))eval_local("dr-multiplayer-settings");
-            else if(!strcmp(page,"DEATH ROAD CHEATS"))eval_local("dr-menu");
+            else if(!strcmp(page,"DEATH ROAD CHEATS"))eval_local("dr-peer-cheat-page");
             else if(!strcmp(page,"FEATURE SETTINGS"))eval_local("dr-feature-screen");
             else if(!strcmp(page,"ROAD CHOICES"))eval_local("dr-guest-road-rules");
         }
@@ -357,21 +357,20 @@ static bool vote_receive(Peer &peer,const drnet::Packet &p){
         return ballot.pick(seat,v.choice);
     }
     if(hosting||!party_active||(!guest_on_road&&!town_session))return false;
+    if(p.type==Type::VoteRoll){
+        auto r=mission_value<Roll>(p);
+        if(dice::roll.id||!valid_roll(r,prompt,marks))return false;
+        load_paint();dice::start(r);return true;
+    }
     if(p.type==Type::VoteMarks){
         auto v=mission_value<Marks>(p);
         if(!prompt.id||v.id!=prompt.id)return false;
         for(auto pick:v.picks)if(pick < -1||pick>=int(prompt.count))return false;
         accept_marks(v);return true;
     }
-    if(p.type==Type::VoteRoll){
-        auto v=mission_value<Roll>(p);
-        if(!prompt.id||v.id!=prompt.id||v.winner>=prompt.count||!v.rolls[v.winner])return false;
-        for(int i=0;i<8;i++)if(v.rolls[i]>20||(i>=int(prompt.count)&&v.rolls[i]))return false;
-        load_paint();dice::start(v);return true;
-    }
     if(p.type==Type::VoteOpen){
         auto o=mission_value<Open>(p);
-        if(prompt.id||!o.id||o.id<=last_remote||!o.count||o.count>8||o.seconds<5||o.seconds>60||
+        if(prompt.id||!o.id||o.id<=last_remote||!o.count||o.count>8||!o.seconds||o.seconds>60||
             o.members>15||o.mode>First||o.lines>26||!plain(o.title))return false;
         prompt=o;last_remote=o.id;return true;
     }
@@ -394,31 +393,12 @@ static bool vote_receive(Peer &peer,const drnet::Packet &p){
 }
 static void vote_tick(){
     using namespace eventvote;
-    static uint64_t test_open_at;
-    if(dice::test&&!modal()&&!test_open_at)test_open_at=GetTickCount64()+8000;
-    if(dice::test&&!modal()&&test_open_at&&GetTickCount64()>test_open_at){test_open_at=~0ull;eval_local("dr-extra");}
-    if(dice::test&&modal()){ // tests (DRTC_TEST_DICE=1): a fake roll-off on any open menu, every 4 s
-        load_paint();decorate_choices();
-        if(!dice::roll.id||GetTickCount64()-dice::started>4000){Roll d{};d.id=1;d.rolls[0]=17;d.rolls[1]=9;d.winner=0;dice::start(d);}
-    }
     if(!lobby_id||run_ending)return;
     publish_rules();
     lock_controls();
     if(!mission::installed)return;
     sound_impacts();
-    if(!hosting){
-        if(displayed&&modal())decorate_choices();
-        // tests: DRTC_TEST_GUEST_VOTE=N votes for choice N (or the last) once per event, 1.5 s after it shows
-        static const char *test_vote=getenv("DRTC_TEST_GUEST_VOTE");static uint32_t voted;static uint64_t shown_at;
-        if(test_vote&&displayed&&prompt.id&&prompt.id!=voted&&prompt.count>1){
-            if(!shown_at)shown_at=GetTickCount64();
-            else if(GetTickCount64()-shown_at>1500){
-                voted=prompt.id;shown_at=0;Pick p{prompt.id,uint8_t(std::min<int>(atoi(test_vote),prompt.count-1))};
-                send_packet(peers[0],Type::VotePick,&p,sizeof(p));
-            }
-        }
-        return;
-    }
+    if(!hosting){if(displayed&&modal())decorate_choices();return;}
     if(!modal()){mission::dialogue_seat=-1;local_menu=administrative=false;close_host();return;}
     if((!in_shared_run&&!town_session)||!party_active||local_menu){close_host();return;}
     if(resolving){
@@ -427,20 +407,20 @@ static void vote_tick(){
     }
     if(!ballot.id)open_host();
     if(!ballot.id)return;
-    ballot.members&=members()&living_seats();
+    if(pending_choice<0)ballot.members=members()&living_seats();
     capture();
-    decorate_choices();publish_marks();
+    decorate_choices();if(pending_choice<0)publish_marks();
     auto now=GetTickCount64();
     if(pending_choice<0){
-        int r=ballot.result(now);
-        if(r==Ballot::Tie){ // any tie for the most votes: a d20 per tied choice, shown to everyone
-            Roll d{};d.id=ballot.id;d.winner=uint8_t(roll_off(ballot.tie_mask(),d.rolls,dice::d20));
-            dice::start(d);broadcast(Type::VoteRoll,(uint8_t*)&d,sizeof(d));r=d.winner;
+        pending_choice=ballot.result(now);
+        if(pending_choice==Ballot::Tie){
+            Roll r{};r.id=ballot.id;
+            r.winner=uint8_t(roll_off(ballot.tie_mask(),r.rolls,dice::d20));
+            pending_choice=r.winner;dice::start(r);broadcast(Type::VoteRoll,(uint8_t*)&r,sizeof(r));
         }
-        pending_choice=r;
     }
+    if(dice::rolling(ballot.id))return;
     if(pending_choice>=0){
-        if(dice::rolling(ballot.id))return; // the dice are still rolling on screen
         int winner=pending_choice;
         for(int i=0;i<4;i++)if(marks.picks[i]==winner&&now-launched[i]<flight_ms+impact_ms)return;
 

@@ -1,6 +1,6 @@
 {
-  "version": "1.0.0",
-  "shared_feature_pack": "DRTC-UVULA-1.3.0-r44",
+  "version": "0.5.0",
+  "shared_feature_pack": "DRTC-UVULA-1.3.0-r46",
   "main_online_abi": 1,
   "steam_build": 26930053,
   "stock_exe": "aba4ff1b8ea669b8831d4085c8703c46bdb98e80ddaf35f02bad111637cea105",
@@ -8,15 +8,23 @@
     "exe": "520d9301b6e7051132b834f75a8acef5030e80dbf1d44cf639901dfd4d0eb0c6",
     "addon": "6dfabe73d4f252aeb7c2265fc74627346e1a5bba2b03d818f61004a0482db5ad"
   },
+  "startup_helpers": {
+    "Launch Online.ps1": "fea3accf9c504ffecc0eff2eeab436b63be795aab2996c0dad55ed837e387d71",
+    "Installed Online.ps1": "f09cbe99239c0d5e29f980eb357202f252a27cdda3d268d7ac8dcdfa3ffd6d9c",
+    "Sync Online.ps1": "ca691e7b3098f8b5208337c6141106cbd054c3fc4b8438e30880cf44fece4efe",
+    "Cloud Profile.ps1": "24b48d673a20f0683aaa2d9a7caf0c4e4d4a6821b1f98a9c83a481786ad189df",
+    "Feature Settings.ps1": "cbf3837b11a3e55ed5cfdb140f0cf31fe8f2d320c1c26821b5ece52a1b052937",
+    "Content Catalog.ps1": "219fc199c0da12a4d7f0fd4053557126764330b383d763199a53ce1a68d2d3ca"
+  },
   "files": {
-    "steam-entry.exe": "168dadafc21c15c48e7a43fa234d8e69356ce6799ca4ddcf739486e4928f7478",
-    "dr_online.dll": "a68b08473b1583a4f2784cac32998c1eb3c92eb0627c298f375da6e0de22a836",
-    "online-probe.exe": "cc3a26c440b319f436a309a34df57c2c67d57c589f8297b4a77f703e76d86e40",
-    "r5-bridge.dll": "a7563479c42597f117d8fa8ad2b2eaa2d4a468be54ee0f2a354ba4887c4e513f",
-    "script-edits.json": "6990201ab196265e7e4afa244f3e1295e340d9d1208643ad879f215bd5d77234",
+    "steam-entry.exe": "482b4513b038a5bf082167ede2725086691d9f84a9787e48bf0789cec6ef2f6a",
+    "dr_online.dll": "686764c5b3076d11bea7bc35132b3ccc78a6e2464ab01a88c6503d5c16e07fdc",
+    "online-probe.exe": "874d94d847f57ef0382caf752186a276a8750e78ae6c6fd2c4206cd816e19f39",
+    "r5-bridge.dll": "eafb010c6e294911669b1190b8461de7578a929a6dec6e7d7f9b6c677fd74bfe",
+    "script-edits.json": "2ee8f9c02917180e043a7caa9873f7ec638def553e54151abfb512b83a841907",
     "stock-runtime.json": "05e666b5e59d21175c5800181ba6ee4d9c64aeef3457898ae6d0fbc2bc4ae972",
     "vanilla-files.json": "2287bcbc86c2f018739ed4ae508fcda6ff40f5ceaf20303bc4e6ddff34125a27",
-    "online.df": "69faa0d16bcd936b3eb83bd2dfc29b4714ff40bb41ed960564ad3f97c67735e4",
-    "party.df": "5a0fc58057233b83dc80e8f8214fd40a1911344ea90d903f3ef59cbea61f8e60"
+    "party.df": "17c7e89734e4e5fca9940b50162ef449fe1e17dac7419bcd259c19a0aa13b6fe",
+    "online.df": "10f2ab7af6ff89e8a8cdeb5b98c3c3bded540c0b4a47dafe06e2f6c650bd76fc"
   }
 }

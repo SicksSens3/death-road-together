@@ -5,43 +5,64 @@
 
 #include "party.h"
 #include "mission_wire.h"
+#include "room_prefetch.h"
+#include "terrain_cache.h"
 #include "vote.h"
 
 namespace drnet {
 constexpr uint32_t Magic = 0x4f325244;
-constexpr uint16_t Version = 22;
-constexpr const char *VersionText = "22";
-constexpr size_t HeaderBytes = 32, FingerprintBytes = 32, MaxPacketBytes = 704;
+constexpr uint16_t Version = 28;
+constexpr const char *VersionText = "27";
+constexpr size_t HeaderBytes = 32, UnreliableHeaderBytes = 36, FingerprintBytes = 32, MaxPacketBytes = 704;
 // Closed set of fixed game records. No file, URL, path, script or blob message.
-enum class Type : uint8_t { Challenge=1, Hello=2, Ready=3, Ping=4, Pong=5, Pick=6, SeatUpdate=7, Activity=8, Award=9, Collect=10, MissionFrame, MissionTiles, MissionActors, MissionInput, MissionEnd, Appearance, Resident, MenuCommand, MenuState, CrewEntry, VoteOpen, VoteText, VotePick, VoteMarks, VoteClose, LobbyRules, StatGain, LivingSeats, ReturnLobby, RoadPause, VoteRoll, Sound, Light, ReadyUp, ReadyState, Particles, World };
+enum class Type : uint8_t { Challenge=1, Hello=2, Ready=3, Ping=4, Pong=5, Pick=6, SeatUpdate=7, Activity=8, Award=9, Collect=10, MissionFrame, MissionTiles, MissionActors, MissionInput, MissionEnd, Appearance, Resident, MenuCommand, MenuState, CrewEntry, VoteOpen, VoteText, VotePick, VoteMarks, VoteClose, LobbyRules, StatGain, LivingSeats, ReturnLobby, RoadPause, Recovery, VoteRoll, PlayerMotion, MissionTileCol, MissionActorRemovals, ActorMotion, RoomPrefetch, TerrainHead, TerrainDict, TerrainRuns, TerrainLinks };
 enum class Phase { AwaitChallenge, AwaitHello, AwaitReady, Ready, Closed };
-struct Packet { Type type; uint32_t seq; uint8_t nonce[16]; const uint8_t *body; size_t size; };
+enum class UnreliableStatus : uint8_t { Accepted, Stale, Invalid };
+// stream 2: the host's location terrain (Protocol 27), its own ordered reliable stream on the lowest-priority lane.
+struct Packet { Type type; uint32_t seq; uint8_t nonce[16]; const uint8_t *body; size_t size; bool unreliable=false; uint64_t useq=0; uint8_t stream=0; };
 inline uint32_t rd32(const uint8_t *b){return uint32_t(b[0])|uint32_t(b[1])<<8|uint32_t(b[2])<<16|uint32_t(b[3])<<24;}
 inline void wr32(uint8_t *b,uint32_t v){for(int i=0;i<4;i++)b[i]=uint8_t(v>>(i*8));}
-// A host sound effect for the guests (sound_sync.h): a voice's slot, start or stop, its generator and
-// its synth parameters (the voice's bytes 0x10..0xa8).
-enum SoundOp:uint8_t {SoundStart=1,SoundStop=2};
-#pragma pack(push,1)
-struct Sound {uint8_t slot,op;uint16_t pad;uint32_t generator;uint8_t params[0xa8-0x10];};
-#pragma pack(pop)
-static_assert(sizeof(Sound)==160);
-// The host's mission lighting block (light_sync.h): 0x9d62b0..0x9d6360.
-struct Light {uint8_t block[0xb0];};
-// The host's showing particles (particle_sync.h), 36 to a packet.
-#pragma pack(push,1)
-struct ParticleRec {uint16_t sprite;int16_t x,y,z;uint8_t rgba[4];int16_t angle;uint8_t sx,sy,layer,flip;};
-struct Particles {uint32_t frame;uint8_t part,parts,count,pad;ParticleRec recs[36];};
-#pragma pack(pop)
-static_assert(sizeof(ParticleRec)==18&&sizeof(Particles)==656);
-// The host's world (world_mirror.h): epoch, used bytes, flags, then records.
-constexpr size_t WorldBytes=668;
-inline bool type_valid(Type t){return t>=Type::Challenge&&t<=Type::World;}
+inline uint64_t rd64(const uint8_t *b){return uint64_t(rd32(b))|(uint64_t(rd32(b+4))<<32);}
+inline void wr64(uint8_t *b,uint64_t v){wr32(b,uint32_t(v));wr32(b+4,uint32_t(v>>32));}
+namespace recovery_wire {
+enum Record:uint8_t {Policy,Hold,Continue,Skip,Barrier,Applied,Run,SceneCheck,SceneOK,SceneMismatch};
+inline bool valid(bool receiver_is_host,const uint8_t *body,size_t size){
+    if(!body||size!=5)return false;
+    auto op=body[0];auto value=rd32(body+1);
+    if(receiver_is_host)return (op==Skip||op==Applied||op==SceneOK||op==SceneMismatch)&&value;
+    if(op==Policy)return !value||(value>=120&&value<=300);
+    if(op==Run)return true;
+    return (op==Hold||op==Continue||op==Barrier||op==SceneCheck)&&value;
+}
+inline bool expired(uint64_t start,unsigned seconds,uint64_t now){
+    return start&&seconds&&now>=start&&now-start>=uint64_t(seconds)*1000;
+}
+}
+inline bool type_valid(Type t){return t>=Type::Challenge&&t<=Type::TerrainLinks;}
+inline bool terrain_type(Type t){return t==Type::TerrainHead||t==Type::TerrainDict||t==Type::TerrainRuns||t==Type::TerrainLinks;}
+// PlayerMotion may carry a door proof (Protocol 27): the confirmed patch's ticket (0 for none), then the published
+// destination frame, its window origin and window_digest, for the guest's cached room.
+struct DoorProof { uint32_t patch_ticket,frame; int16_t left,top; uint32_t digest,source_links_digest=0; };
+static_assert(sizeof(DoorProof)==20);
+inline bool valid_door_proof(const DoorProof &d,uint32_t motion_frame){
+    return d.frame && d.frame<=motion_frame && (!d.patch_ticket||d.patch_ticket<motion_frame) &&
+           d.left>=0 && d.top>=0 && d.left<512 && d.top<512;
+}
 inline size_t body_bytes(Type t){
     switch(t){
+    case Type::MissionActorRemovals:return sizeof(drmission::ActorRemovals);
+    case Type::ActorMotion:return sizeof(drmission::ActorMotion); // the largest; the body may be shorter
+    case Type::MissionTileCol:return sizeof(drmission::TileCol);
+    case Type::PlayerMotion:return sizeof(drmission::PlayerMotion);
+    case Type::RoomPrefetch:return sizeof(drmission::RoomPatch);
+    case Type::TerrainHead:return sizeof(drmission::TerrainHead);
+    case Type::TerrainDict:return sizeof(drmission::TerrainDict);
+    case Type::TerrainRuns:return sizeof(drmission::TerrainRuns);
+    case Type::TerrainLinks:return sizeof(drmission::TerrainLinks);
     case Type::MissionFrame:return sizeof(drmission::Frame);
     case Type::MissionTiles:return sizeof(drmission::TileRow);
     case Type::MissionActors:return sizeof(drmission::Actors);
-    case Type::MissionInput:return sizeof(drmission::Input);
+    case Type::MissionInput:return sizeof(drmission::InputState);
     case Type::MenuCommand:return sizeof(drmission::MenuCommand);
     case Type::MenuState:return sizeof(drmission::MenuState);
     case Type::MissionEnd:return 4;
@@ -50,47 +71,94 @@ inline size_t body_bytes(Type t){
     case Type::VoteOpen:return sizeof(drvote::Open);
     case Type::VoteText:return sizeof(drvote::Text);
     case Type::VotePick:return sizeof(drvote::Pick);
-    case Type::VoteRoll:return sizeof(drvote::Roll);
-    case Type::Sound:return sizeof(Sound);
-    case Type::Light:return sizeof(Light);
-    case Type::ReadyUp:return 1;
-    case Type::ReadyState:return 2;
-    case Type::Particles:return sizeof(Particles);
-    case Type::World:return WorldBytes;
     case Type::RoadPause:case Type::ReturnLobby:case Type::LivingSeats:return 1;
-    case Type::StatGain:return 5;
+    case Type::Recovery:case Type::StatGain:return 5;
+    case Type::VoteRoll:return sizeof(drvote::Roll);
     case Type::VoteClose:return 4;
     case Type::CrewEntry:return sizeof(drmission::CrewEntry);
     case Type::LobbyRules:return sizeof(drvote::Rules);
     case Type::VoteMarks:return sizeof(drvote::Marks);
     case Type::Pick:case Type::Collect:return sizeof(Character);case Type::SeatUpdate:return SeatBytes;case Type::Activity:return 1;case Type::Award:return 2;case Type::Ping:case Type::Pong:return 8;default:return FingerprintBytes;}
 }
+// Newest-wins state that may be lost: host->guest PlayerMotion and ActorMotion, guest->host MissionInput.
+// Each travels only in its own direction (Session::accept_unreliable) and never on the reliable lane.
+inline bool unreliable_type(Type t){return t==Type::RoomPrefetch||t==Type::PlayerMotion||t==Type::ActorMotion||t==Type::MissionInput;}
+// Body size check. ActorMotion carries only its used poses: header plus whole poses, up to the full record.
+inline bool body_size_ok(Type t,size_t n){
+    if(t==Type::PlayerMotion)return n==sizeof(drmission::PlayerMotion)||n==sizeof(drmission::PlayerMotion)+sizeof(DoorProof);
+    if(t==Type::ActorMotion)return n>=drmission::ActorMotionHeader+sizeof(drmission::ActorPose)&&n<=body_bytes(t)&&
+                                   (n-drmission::ActorMotionHeader)%sizeof(drmission::ActorPose)==0;
+    return n==body_bytes(t);
+}
 inline bool decode(const void *data,size_t bytes,Packet &out){
     if(!data||bytes<HeaderBytes||bytes>MaxPacketBytes)return false;
     auto b=static_cast<const uint8_t *>(data);
-    if(rd32(b)!=Magic||b[4]!=Version||b[5]!=0||b[7]!=0)return false;
+    if(rd32(b)!=Magic||b[4]!=Version||b[7]!=0)return false;
     Type t=Type(b[6]);if(!type_valid(t))return false;
+    if(b[5]==1){
+        if(!unreliable_type(t)||bytes<UnreliableHeaderBytes)return false;
+        size_t n=rd32(b+8);if(n!=bytes-UnreliableHeaderBytes||!body_size_ok(t,n))return false;
+        out={t,0,{},b+UnreliableHeaderBytes,n,true,rd64(b+12)};memcpy(out.nonce,b+20,16);
+        return out.useq!=0;
+    }
+    if(b[5]!=0&&b[5]!=2)return false;
+    if((b[5]==2)!=terrain_type(t))return false;
     size_t n=rd32(b+8);if(n!=bytes-HeaderBytes)return false;
     if(n!=body_bytes(t))return false;
-    out={t,rd32(b+12),{},b+HeaderBytes,n};memcpy(out.nonce,b+16,16);
+    out={t,rd32(b+12),{},b+HeaderBytes,n,false,0,b[5]};memcpy(out.nonce,b+16,16);
     return out.seq!=0;
 }
 inline size_t encode(uint8_t *dst,Type type,uint32_t seq,const uint8_t nonce[16],const void *body,size_t size){
     if(!dst||!nonce||!body||!seq||!type_valid(type)||size>((MaxPacketBytes-HeaderBytes)))return 0;
     if(size!=body_bytes(type))return 0;
-    memset(dst,0,HeaderBytes);wr32(dst,Magic);dst[4]=Version;dst[6]=uint8_t(type);
+    memset(dst,0,HeaderBytes);wr32(dst,Magic);dst[4]=Version;dst[5]=terrain_type(type)?2:0;dst[6]=uint8_t(type);
     wr32(dst+8,uint32_t(size));wr32(dst+12,seq);memcpy(dst+16,nonce,16);memcpy(dst+32,body,size);return HeaderBytes+size;
 }
+inline size_t encode_unreliable(uint8_t *dst,Type type,uint64_t useq,const uint8_t domain_nonce[16],const void *body,size_t size){
+    if(!dst||!domain_nonce||!body||!useq||!unreliable_type(type)||size>((MaxPacketBytes-UnreliableHeaderBytes)))return 0;
+    if(!body_size_ok(type,size))return 0;
+    memset(dst,0,UnreliableHeaderBytes);wr32(dst,Magic);dst[4]=Version;dst[5]=1;dst[6]=uint8_t(type);
+    wr32(dst+8,uint32_t(size));wr64(dst+12,useq);memcpy(dst+20,domain_nonce,16);memcpy(dst+UnreliableHeaderBytes,body,size);
+    return UnreliableHeaderBytes+size;
+}
 struct Session {
-    bool host=false;Phase phase=Phase::Closed;uint32_t tx=0,rx=0;uint8_t nonce[16]={};
+    bool host=false;Phase phase=Phase::Closed;uint32_t tx=0,rx=0,tx2=0,rx2=0;uint64_t utx=0,urx=0,urx_actors=0,urx_patch=0;uint8_t nonce[16]={};
     uint8_t fingerprint[FingerprintBytes]={};
+    static void derive_unreliable_nonce(const uint8_t base[16],bool host_to_guest,uint8_t out[16]){
+        static constexpr uint8_t H2G[16]={0x55,0x4d,0x48,0x32,0x47,0xa5,0x5a,0xc3,0x3c,0x96,0x69,0x0f,0xf0,0x1e,0xe1,0x7b};
+        static constexpr uint8_t G2H[16]={0x55,0x4d,0x47,0x32,0x48,0x5a,0xa5,0x3c,0xc3,0x69,0x96,0xf0,0x0f,0xe1,0x1e,0x84};
+        const uint8_t *mask=host_to_guest?H2G:G2H;
+        for(int i=0;i<16;i++)out[i]=uint8_t(base[i]^mask[i]);
+    }
     void begin(bool is_host,const uint8_t fp[32],const uint8_t seed[16]){
-        host=is_host;phase=host?Phase::AwaitHello:Phase::AwaitChallenge;tx=rx=0;
+        host=is_host;phase=host?Phase::AwaitHello:Phase::AwaitChallenge;tx=rx=tx2=rx2=0;utx=urx=urx_actors=urx_patch=0;
         memcpy(fingerprint,fp,32);memset(nonce,0,16);if(host)memcpy(nonce,seed,16);
+    }
+    // A guest receives only PlayerMotion and ActorMotion, a host only MissionInput, each under its own
+    // direction nonce. The sender numbers all its unreliable packets with one counter (utx); the receiver keeps
+    // a newest-wins counter per type (urx, urx_actors), so a reordered packet of one type never discards the
+    // other. Older or repeated counters are Stale.
+    UnreliableStatus accept_unreliable(const Packet &p){
+        const bool type_ok=host?p.type==Type::MissionInput:(p.type==Type::PlayerMotion||p.type==Type::ActorMotion||p.type==Type::RoomPrefetch);
+        uint64_t &newest=p.type==Type::ActorMotion?urx_actors:p.type==Type::RoomPrefetch?urx_patch:urx;
+        if(!p.unreliable||phase!=Phase::Ready||!type_ok||!p.useq||newest==UINT64_MAX)
+            return UnreliableStatus::Invalid;
+        uint8_t expected[16];derive_unreliable_nonce(nonce,!host,expected);
+        if(memcmp(p.nonce,expected,16))return UnreliableStatus::Invalid;
+        if(p.useq<=newest)return UnreliableStatus::Stale;
+        newest=p.useq;return UnreliableStatus::Accepted;
     }
     // Called only after the Steam transport has authenticated and authorized
     // its peer. No SteamID, player slot, command or path is accepted in packets.
     bool accept(const Packet &p){
+        if(p.unreliable)return accept_unreliable(p)==UnreliableStatus::Accepted;
+        // The terrain stream: host to guest only, once ready, numbered on its own.
+        if(p.stream==2||terrain_type(p.type)){
+            if(p.stream!=2||!terrain_type(p.type)||host||phase!=Phase::Ready||rx2==UINT32_MAX||p.seq!=rx2+1||
+               memcmp(p.nonce,nonce,16))return false;
+            rx2=p.seq;return true;
+        }
+        if(p.type==Type::Recovery&&!recovery_wire::valid(host,p.body,p.size))return false;
         if(phase==Phase::Closed||rx==UINT32_MAX||p.seq!=rx+1)return false;
         if(phase==Phase::AwaitChallenge){
             if(p.type!=Type::Challenge||memcmp(p.body,fingerprint,32))return false;
@@ -104,11 +172,11 @@ struct Session {
             }else if(phase==Phase::AwaitReady){
                 if(p.type!=Type::Ready||memcmp(p.body,fingerprint,32))return false;
                 phase=Phase::Ready;
-            }else if(p.type!=Type::Ping&&p.type!=Type::Pong&&p.type!=Type::RoadPause){
-                if(host ? (p.type!=Type::Pick&&p.type!=Type::MissionInput&&p.type!=Type::VotePick&&p.type!=Type::MenuCommand&&p.type!=Type::ReturnLobby&&p.type!=Type::ReadyUp) :
+            }else if(p.type!=Type::Ping&&p.type!=Type::Pong&&p.type!=Type::Recovery&&p.type!=Type::RoadPause){
+                if(host ? (p.type!=Type::Pick&&p.type!=Type::VotePick&&p.type!=Type::MenuCommand&&p.type!=Type::ReturnLobby) :
                    (p.type!=Type::SeatUpdate&&p.type!=Type::Activity&&p.type!=Type::Award&&p.type!=Type::Collect&&
-                    p.type!=Type::MissionFrame&&p.type!=Type::MissionTiles&&p.type!=Type::MissionActors&&p.type!=Type::MissionEnd&&
-                    p.type!=Type::Appearance&&p.type!=Type::Resident&&p.type!=Type::CrewEntry&&p.type!=Type::VoteOpen&&p.type!=Type::VoteText&&p.type!=Type::MenuState&&p.type!=Type::VoteMarks&&p.type!=Type::VoteClose&&p.type!=Type::LobbyRules&&p.type!=Type::StatGain&&p.type!=Type::LivingSeats&&p.type!=Type::VoteRoll&&p.type!=Type::Sound&&p.type!=Type::Light&&p.type!=Type::ReadyState&&p.type!=Type::Particles&&p.type!=Type::World))return false;
+                    p.type!=Type::MissionActorRemovals&&p.type!=Type::MissionTileCol&&p.type!=Type::MissionFrame&&p.type!=Type::MissionTiles&&p.type!=Type::MissionActors&&p.type!=Type::MissionEnd&&
+                    p.type!=Type::Appearance&&p.type!=Type::Resident&&p.type!=Type::CrewEntry&&p.type!=Type::VoteOpen&&p.type!=Type::VoteText&&p.type!=Type::MenuState&&p.type!=Type::VoteRoll&&p.type!=Type::VoteMarks&&p.type!=Type::VoteClose&&p.type!=Type::LobbyRules&&p.type!=Type::StatGain&&p.type!=Type::LivingSeats))return false;
             }
         }
         rx=p.seq;return true;
@@ -144,13 +212,60 @@ private:
 inline bool authorized(const Access &a,uint64_t self,uint64_t peer,bool authenticated,bool member,bool friend_peer){
     return authenticated&&individual_steam_id(peer)&&peer!=self&&member&&friend_peer&&a.contains(peer);
 }
+enum class RateResult : uint8_t { Accept, Drop, Kick };
 struct Rate {
-    uint64_t at=0;uint32_t tokens=60;
-    bool take(uint64_t now){
-        if(now<at)return false;
+    static constexpr uint32_t Capacity=180, RefillMs=15; // ~66.7 pkt/s sustained (>2x legit ~30/s), 180-token (6s) lag-clump burst.
+    uint64_t at=0,flood_since=0;
+    uint32_t tokens=Capacity,dropped=0,control_excess=0;
+    RateResult check(Type type,uint64_t now){
+        if(now<at)return RateResult::Kick;
         if(!at)at=now;
-        uint64_t add=(now-at)/34;if(add){uint64_t total=tokens+add;tokens=total>60?60:uint32_t(total);at+=add*34;}
-        if(!tokens)return false;tokens--;return true;
+        const uint64_t add=(now-at)/RefillMs;
+        if(add){
+            const uint64_t total=uint64_t(tokens)+add;
+            tokens=total>Capacity?Capacity:uint32_t(total);
+            at+=add*RefillMs;
+            if(tokens>=30){flood_since=0;dropped=0;control_excess=0;}
+        }
+        if(tokens){tokens--;return RateResult::Accept;}
+        if(!flood_since)flood_since=now;
+        ++dropped;
+        if(type!=Type::MissionInput)++control_excess;
+        if(now-flood_since>=3000||dropped>400||control_excess>32)
+            return RateResult::Kick;
+        return type==Type::MissionInput?RateResult::Drop:RateResult::Accept;
+    }
+    RateResult check_malformed_unreliable(uint64_t now){
+        if(now<at)return RateResult::Kick;
+        if(!flood_since)flood_since=now;
+        ++dropped;++control_excess;
+        if(now-flood_since>=3000||control_excess>32)return RateResult::Kick;
+        return RateResult::Drop;
+    }
+    bool take(uint64_t now){return check(Type::MissionInput,now)==RateResult::Accept;}
+};
+// Unreliable full-state MissionInput, limited apart from control packets. A guest sends at most ~60/s;
+// this allows ~125/s sustained with a 120-packet burst. An extra packet is dropped without losing
+// anything (the next one carries the same totals). A sustained flood is still kicked with 1005.
+struct InputRate {
+    static constexpr uint32_t Capacity=120, RefillMs=8;
+    uint64_t at=0,flood_since=0;
+    uint32_t tokens=Capacity,dropped=0;
+    RateResult check(uint64_t now){
+        if(now<at)return RateResult::Kick;
+        if(!at)at=now;
+        const uint64_t add=(now-at)/RefillMs;
+        if(add){
+            const uint64_t total=uint64_t(tokens)+add;
+            tokens=total>Capacity?Capacity:uint32_t(total);
+            at+=add*RefillMs;
+            if(tokens>=30){flood_since=0;dropped=0;}
+        }
+        if(tokens){tokens--;return RateResult::Accept;}
+        if(!flood_since)flood_since=now;
+        ++dropped;
+        if(now-flood_since>=3000||dropped>400)return RateResult::Kick;
+        return RateResult::Drop;
     }
 };
 }

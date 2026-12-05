@@ -19,6 +19,7 @@ game_b/
 !/install.ps1
 !/Install-Death-Road-Together.cmd
 !/src/
+!/src/startup_helpers.inc
 !/src/**/
 !/src/**/*.c
 !/src/**/*.cpp
