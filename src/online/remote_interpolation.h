@@ -127,7 +127,7 @@ struct RemoteInterpolation {
         shown.x=p.x;shown.y=p.y;shown.z=p.z;
         if(p.anim!=NoAnim){
             shown.facing=p.anim&1u;shown.step=(p.anim>>1)&3u;
-            if(shown.kind==2)shown.pose=(p.anim>>3)&3u;
+            if(shown.kind==2)shown.pose=uint8_t((shown.pose&~3u)|((p.anim>>3)&3u)); // (the other bits: the scene's)
         }
     }
     Actor draw(const Actor &raw,const Scene &scene,bool enabled,uint64_t now,RenderPose *render=nullptr){

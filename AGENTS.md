@@ -8,7 +8,7 @@ things. This file is how we stay out of each other's way. Read it before changin
 Online co-op mod for Death Road to Canada (Steam, 32-bit `prog.exe`). The host runs the simulation; guests
 get the host's actors and terrain (actor deltas, room preloading, their own movement predicted locally) and can
 explore a different room of the same mission. The code base is Faceshots/DR2C-Online (since 2.0.0; now
-0.6.0-preview.1, Protocol 29, plus our Protocol 30 car controls), with Death Road Together's updater, version label, launcher fixes and test switches on top.
+0.6.0-preview.1, Protocol 29, plus our car controls (Protocol 30) and guest animations (Protocol 31)), with Death Road Together's updater, version label, launcher fixes and test switches on top.
 Code: `src/online/` (C++, `dr_online.dll`), `src/steam_entry.c` (the launcher), game scripts in
 `Online Mod/overlay/*.df`, installer `install.ps1`. `NEXT.md` is the running log of what's known about the game's internals and where
 work stands: read the top of it, and add to it when you learn something.
@@ -102,7 +102,7 @@ approval from SicksSens3 or Moki before they merge, and only the maintainers rel
 
 - **Every release gets a new version number**, always, even for a one-line fix: `tools/package.py <x.y.z>`
   sets it, and the title screen shows it tiny in the top-left corner with the protocol number
-  ("v2.2.0  p30"). Before playing or testing together, check everyone's corner shows the same thing.
+  ("v2.3.0  p31"). Before playing or testing together, check everyone's corner shows the same thing.
   Use `x.y.z` for releases (bump `z` for fixes, `y` for features, `x` for big changes) and
   `x.y.z-something` (e.g. `1.3.0-moki1`) for builds you hand to the other developer to test, so a test
   build is never mistaken for a release.
@@ -146,7 +146,12 @@ copy. A full run: `-HostEval "20000:0 14 dr-party-action drop 0 saveslot! cyoa{ 
 (the host resumes a paused road, votes and gets past the gear screen; the guest walks a square and swings).
 Add `|85000:car-get-out` / `|115000:mission.vehicle@ cyoa-car` to `-HostEval` to move the host out of / into the car. Switches:
 `DRTC_TEST_HOST`, `DRTC_TEST_EVAL`, `DRTC_TEST_GUEST_WALK`, `DRTC_TEST_GUEST_MELEE`, `DRTC_TEST_GUEST_CAR=<ms>` (the guest
-picks GET OUT that long after its car menu shows; with the walker, its Use taps near the car get it back in), `DRTC_UPDATE_API`
+picks GET OUT that long after its car menu shows; with the walker, its Use taps near the car get it back in),
+`DRTC_TEST_GUEST_WALK=still` (taps the buttons without walking), `DRTC_TEST_GUEST_DROPS="script|script"` (host: every 8 s
+runs the next script as P2, e.g. `pistol player .pos lt .pos!` drops a pistol at P2's feet), `DRTC_TEST_INTERACT_LOG` (host logs
+P2's presses and what P2 holds/carries), `DRTC_TEST_ZOMBIE_LOG` (host logs the zombie and prop fields the draw reads),
+`DRTC_TEST_GUEST_VOTE=<n>` (guest votes choice n in timed votes: with the host's road driver this makes a tie and a d20 roll),
+`DRTC_TEST_DICE` (draw any running roll), `DRTC_UPDATE_API`
 (a fake "latest release" URL), `DRTC_NO_UPDATE_CHECK`, `DRTC_QA_ROAD_AUTOPICK` (bench build only). The game windows go on
 a secondary monitor if there is one. Logs: `online_test/profile_N/.madgarden/DR2C/online.log`.
 The bench copies only the DLL: after changing anything else in `Online Mod`, run `tools/package.py <version>`
@@ -181,7 +186,7 @@ Players update from inside the game; nobody needs to download anything by hand a
    downloads the zip, checks its SHA-256 against GitHub's digest, copies the new `Online Mod` files over the old
    ones (keeping settings, profiles, caches and backups), reruns `Setup Online.ps1`, and starts the game again
    through Steam. It writes `Online Mod/update.log`, and shows a message box if anything fails.
-4. Everyone in a lobby must be on the same protocol (`p30` in the corner); a protocol change means everyone
+4. Everyone in a lobby must be on the same protocol (`p31` in the corner); a protocol change means everyone
    updates before playing together.
 
 Rules that keep it working:
@@ -226,5 +231,6 @@ those terms; Death Road Together's own additions stay under this repo's `LICENSE
 DR2C-Online version, replace `LICENSE-DR2C-Online.md` with that version's LICENSE and check the permission
 still covers it.
 
-Voting art and rules: the d20 breaks a tie for the highest positive vote count in a timed ballot. The custom
+Voting art is Death Road Together's own (`vote_paint.h` tags, `vote_dice.h` d20; 1.3.x versions): keep it, don't swap in
+DR2C-Online's variants (e.g. its lettered tags). Rules: the d20 breaks a tie for the highest positive vote count in a timed ballot. The custom
 paint tags use seeded variations in the dripping artwork. Preserve their shapes, colours and variation.

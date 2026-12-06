@@ -303,6 +303,12 @@ static bool car_menu_ready(const uint8_t *car){float vx;memcpy(&vx,car+0x38,4);r
 static uint8_t car_pose(uint8_t *t){
     const unsigned v=field(t,0x54);if(!v)return 0;
     if(v<=Capacity){mission_car=uint16_t(v);mission_car_epoch=epoch;}
+    if(static const bool zl=getenv("DRTC_TEST_ZOMBIE_LOG")!=nullptr;zl&&v<=Capacity){ // tests only: how the car is drawn
+        static uint32_t logged_epoch;auto c=thing(v);
+        if(logged_epoch!=epoch){logged_epoch=epoch;char l[160];
+            snprintf(l,sizeof(l),"test: car %u kind %d d4=%08x d8=%08x 14c=%u 23a=%d 238=%d",v,c[2],*(uint32_t*)(c+0xd4),
+                     *(uint32_t*)(c+0xd8),field(c,0x14c),int(int8_t(c[0x23a])),c[0x238]);log_line(l);}
+    }
     uint8_t pose=InVehicle;
     auto car=v<=Capacity?thing(v):nullptr;
     if(car&&field(car,0)==v){
@@ -332,6 +338,36 @@ static bool get_in_car(int seat,uint8_t *t){
     as_player(t,"mission.vehicle@ cyoa-car");
     char l[48];snprintf(l,sizeof(l),"P%d got in the car",seat+1);log_line(l);
     return true;
+}
+// Tests only. DRTC_TEST_GUEST_DROPS="script|script|...": every 8 s in a mission, the host runs the next
+// script as P2's survivor (so `player` is P2), e.g. "pistol player .pos lt .pos!" drops a pistol at their feet.
+// DRTC_TEST_INTERACT_LOG: the host logs P2's presses and every change to what P2 holds or carries.
+static void test_guest_items(int seat,uint8_t *t,unsigned pressed){
+    static const char *drops=getenv("DRTC_TEST_GUEST_DROPS");
+    static const bool log=getenv("DRTC_TEST_INTERACT_LOG")!=nullptr;
+    if(seat!=1||(!drops&&!log))return;
+    const uint64_t now=GetTickCount64();
+    static uint32_t seen_epoch;static uint64_t next_drop;static const char *cursor;
+    if(seen_epoch!=epoch){seen_epoch=epoch;next_drop=now+6000;cursor=drops;}
+    if(drops&&cursor&&*cursor&&now>=next_drop&&!field(t,0x54)){
+        const char *end=strchr(cursor,'|');size_t n=end?size_t(end-cursor):strlen(cursor);
+        char script[256];snprintf(script,sizeof(script),"%.*s",int(std::min<size_t>(n,255)),cursor);
+        cursor=end?end+1:cursor+n;next_drop=now+8000;
+        as_player(t,script);
+        char l[300];snprintf(l,sizeof(l),"test: dropped for P2: %s",script);log_line(l);
+    }
+    if(!log)return;
+    struct Snap{uint16_t weapon;int loot[8];};
+    static Snap last{};static bool have;
+    Snap s{};s.weapon=actor_equipped_weapon(t);
+    for(int k=0;k<8;k++)s.loot[k]=FN(0x45c530,int,uint8_t*,int)(t,k);
+    if(pressed&6){char l[64];snprintf(l,sizeof(l),"test: P2 pressed %s",pressed&4?"Use":"button 2");log_line(l);}
+    if(have&&memcmp(&s,&last,sizeof(s))){
+        char l[200];snprintf(l,sizeof(l),"test: P2 now holds weapon %u, loot %d %d %d %d %d %d %d %d",s.weapon,
+                             s.loot[0],s.loot[1],s.loot[2],s.loot[3],s.loot[4],s.loot[5],s.loot[6],s.loot[7]);
+        log_line(l);
+    }
+    last=s;have=true;
 }
 // Players' own survivors don't copy their leader in and out of the car (the follower logic, 0x4694a0: a
 // follower gets in when its leader is in, out when it's out). Bots still do.
@@ -407,6 +443,7 @@ static void read_human_input(uint8_t *t){
     // during human_update, and the native handler consumes exactly one item.
     const auto pressed=v.buttons&~*(uint32_t*)(t+0x264);
     const bool interact=(pressed&4)!=0;
+    test_guest_items(seat,t,pressed);
     if(interact&&get_in_car(seat,t))return;
     if(interact){
         *(uint32_t*)(t+0x270)=0x8000a1feu;
@@ -656,9 +693,32 @@ static int collect(){
                 }
             }
         }else if(t[2]==2){
-            a.kind=2;a.visual=field(t,0x14c);a.upper=t[0x14e];a.step=t[0x153]&1;a.pose=t[0x23a]&3;
+            a.kind=2;a.visual=field(t,0x14c);a.upper=t[0x14e];a.step=t[0x153]&1;
+            a.pose=uint8_t((t[0x23a]&3)|(((t[0x239]>>1)&3)<<2)|(t[0x23d]?16:0)|(*(int*)(t+0x234)?32:0));
+            a.seat=encode_zombie_tilt(*(float*)(t+0x44));
+            const int attack=*(int*)(t+0x22c);
+            a.weapon=uint16_t(std::clamp(attack,0,1023));
+            a.aim_angle=attack>0?encode_zombie_arm(*(float*)(t+0x164)):0;
+            a.swing_ticks=uint8_t(std::clamp(int(int8_t(t[0x190])),0,15));
+            if(static const bool zl=getenv("DRTC_TEST_ZOMBIE_LOG")!=nullptr;zl){ // tests only: the fields the zombie draw reads
+                static uint64_t at;static int logged;const uint64_t now=GetTickCount64();
+                if(now-at>3000){at=now;logged=0;}
+                if(logged<6&&(t[0x23a]||*(float*)(t+0x44)!=0.f||*(int*)(t+0x22c)||t[0x190]||t[0x239])){
+                    ++logged;char l[160];snprintf(l,sizeof(l),"test: zombie %d 23a=%d 239=%d 44=%.2f 22c=%d 190=%d 152=%d 153=%d 164=%.1f 23d=%d 234=%d 158=%.1f",
+                        id,t[0x23a],t[0x239],*(float*)(t+0x44),*(int*)(t+0x22c),int(int8_t(t[0x190])),int(int8_t(t[0x152])),t[0x153],
+                        *(float*)(t+0x164),t[0x23d],*(int*)(t+0x234),*(float*)(t+0x158));
+                    log_line(l);
+                }
+            }
         }else{
             a.kind=3;a.visual=field(t,0xd8)&0x3fff;
+            if(id==mission_car&&mission_car_epoch==epoch)a.step=uint8_t(1+car_wheel_frame(*(float*)(t+0x38),*(int*)(t+0x228)));
+            if(static const bool zl=getenv("DRTC_TEST_ZOMBIE_LOG")!=nullptr;zl){ // tests only: each prop draw routine once
+                static uint32_t seen[64];static int nseen;const uint32_t d4=*(uint32_t*)(t+0xd4);
+                if(nseen<64&&std::find(seen,seen+nseen,d4)==seen+nseen){seen[nseen++]=d4;char l[160];
+                    snprintf(l,sizeof(l),"test: prop %d type %d d4=%08x d8=%08x 23a=%d 238=%d",id,t[2],d4,*(uint32_t*)(t+0xd8),
+                             int(int8_t(t[0x23a])),t[0x238]);log_line(l);}
+            }
             if(!a.visual||a.visual>=limit)continue;
         }
         outbound.actors[n++]=a;
@@ -2439,6 +2499,8 @@ static void render(){
         }
         if(layer!=3)continue;
         FN(0x47c7d0,void,void)();
+        struct DrawItem {const Actor *raw;Actor a;DrawPosition xy;float height;};
+        static DrawItem items[Capacity+1];unsigned item_count=0;
         for(unsigned i=0;i<actor_count+unsigned(predicted_room&&destination_actors);i++){
             const auto &raw=predicted_room&&i==actor_count?speculative.scene.actors[0]:actors[i];
             if(raw.room!=hero->room || (predicted_room && destination_actors && i<actor_count && raw.id==hero->id))continue;
@@ -2449,13 +2511,24 @@ static void render(){
                 remote_interpolation.draw(raw,s,interp_active,now_ms,&remote);
             const DrawPosition xy=raw.id==hero->id?center:remote.blended?DrawPosition{remote.x,remote.y}:
                 DrawPosition{a.x*.25f,a.y*.25f};
-            const float height=remote.blended?remote.z:a.z*.25f;
+            items[item_count++]={&raw,a,xy,remote.blended?remote.z:a.z*.25f};
+        }
+        // The game draws its things back to front by y, so the nearer one covers the farther (Death Road
+        // Together): without this, a zombie standing behind the car is drawn on its roof.
+        std::stable_sort(items,items+item_count,[](const DrawItem &l,const DrawItem &r){return l.xy.y<r.xy.y;});
+        for(unsigned k=0;k<item_count;k++){
+            const auto &raw=*items[k].raw;const auto &a=items[k].a;
+            const DrawPosition xy=items[k].xy;const float height=items[k].height;
             set_position(ox+xy.x*scale,oy+(xy.y-height)*scale,scale);
             if(tint){
                 float rgb[3];drlight::ambient_rgb(*tint,xy.x-light_cx,xy.y-light_cy,true,rgb);
                 FN(0x409d20,void,float,float,float,float)(rgb[0],rgb[1],rgb[2],1.f);
             }
             if(a.kind==3){
+                if(a.step){ // the car's wheels, under its body, as the game draws them
+                    const int base=*(int*)0x86c898;
+                    if(base>0&&a.visual>=base)draw_sprite(base+(a.visual-base)/6*6+4+(a.step-1),a.facing);
+                }
                 draw_sprite(a.visual,a.facing);continue;
             }
             // Construct only local renderer inputs. Never deserialize native structures.
@@ -2463,7 +2536,10 @@ static void render(){
             field(model,0)=601;model[8]=a.facing;model[0x152]=a.step;
             if(a.kind==2){
                 field(model,0x14c)=a.visual;model[0x14e]=a.upper;model[0x153]=a.step;
-                model[0x23a]=a.pose;
+                model[0x23a]=a.pose&3;model[0x239]=uint8_t(((a.pose>>2)&3)<<1);model[0x23d]=(a.pose>>4)&1;
+                *(int*)(model+0x234)=(a.pose>>5)&1;
+                *(float*)(model+0x44)=zombie_tilt(a);*(int*)(model+0x22c)=a.weapon;
+                *(float*)(model+0x164)=zombie_arm(a);model[0x190]=a.swing_ticks;
                 FN(0x4c17f0,void,void*,int)(model,0);++zombies;
             }else{
                 if(in_vehicle(raw))continue; // inside the car, hidden like the host's game hides them
@@ -3243,7 +3319,7 @@ static void mission_tick(){
             int8_t(std::clamp(axes[1],-1.f,1.f)*127),uint8_t(buttons&7)};
         if(static const char *walk=getenv("DRTC_TEST_GUEST_WALK");walk){ // tests only (DRTC_TEST_GUEST_WALK=ms): walk a square, swing (DRTC_TEST_GUEST_MELEE), tap the other buttons
             uint64_t ms=strtoull(walk,nullptr,10);if(!ms)ms=1500;uint64_t t=GetTickCount64(),ph=(t/ms)%4;
-            v.x=ph==0?127:ph==2?-127:0;v.y=ph==1?127:ph==3?-127:0;
+            if(walk[0]!='s'){v.x=ph==0?127:ph==2?-127:0;v.y=ph==1?127:ph==3?-127:0;} // "still": only the button taps
             if(getenv("DRTC_TEST_GUEST_MELEE")&&t%400<120)v.buttons|=1;
             if(t%3000<150&&!car_menu.shown)v.buttons|=(t/3000)%2?4:2;} // (not in the car menu: DRTC_TEST_GUEST_CAR picks there)
         constexpr bool read_pointer=true;

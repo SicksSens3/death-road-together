@@ -9,6 +9,7 @@ static uint64_t started;
 constexpr float frame_ms=1000.f/60.f;
 constexpr uint64_t length_ms=RollDuration;
 static int solid;
+static const bool test=getenv("DRTC_TEST_DICE")!=nullptr; // tests only: draw any roll, even without marks
 static uint64_t clock_ms(){return hold_since?hold_since:GetTickCount64();}
 static uint16_t elapsed(){return uint16_t(std::min<uint64_t>(length_ms,clock_ms()-started));}
 static void start(const Roll &r){roll=r;started=clock_ms()-r.elapsed_ms;}
