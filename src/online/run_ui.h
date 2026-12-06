@@ -57,6 +57,27 @@ static bool receive_activity(unsigned activity){
     reset_run_navigation();party_active=activity!=0;guest_on_road=activity==2;town_session=activity==1;
     return true;
 }
+// Death Road Together: a guest's road HUD, like the host's driving screen: the party's portraits in a centred
+// row along the bottom with their names (from the host's road team, CrewEntry).
+static void guest_road_hud(){
+    const float w=FN(0x404e00,float,void)(),h=FN(0x404e20,float,void)(),native=*(float*)0x4d14ac;
+    int members[8],n=0;
+    for(int i=0;i<8;i++)if(mission::crew[i].id)members[n++]=i;
+    if(!n)return;
+    const float spacing=.1625f*w,left=w*.5f-spacing*(n-1)*.5f,portrait_y=h*.945f,name_y=h*.975f;
+    uint8_t keep[96];memcpy(keep,(void*)0x4d10c0,sizeof(keep));
+    for(int k=0;k<n;k++){
+        const auto &e=mission::crew[members[k]];
+        const auto look=mission::crew_look(e);
+        const float x=left+spacing*k;
+        if(!e.pet&&engine_valid(look))draw_head(look,e.owner?e.owner-1:0,x,portrait_y,h*.1/35.);
+        char name[24];snprintf(name,sizeof(name),"%.16s",look.name);
+        mission::set_position(x,name_y,native*.75f);
+        FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
+        FN(0x474b80,void,const char*,int)(name,1);
+    }
+    memcpy((void*)0x4d10c0,keep,sizeof(keep));FN(0x47c7d0,void,void)();
+}
 namespace native_spectator {
 template<uintptr_t State> static void (*original)();
 template<uintptr_t State> static void render(){
@@ -68,6 +89,7 @@ template<uintptr_t State> static void render(){
         glTranslatef(0.f,-road_shift*FN(0x404e20,float,void)(),0.f);
         original<State>();
         glMatrixMode(GL_MODELVIEW);glPopMatrix();
+        if(!vote_showing())guest_road_hud();
     }else original<State>();
     if(State!=0x4d1400 && lobby_id && ping_enabled){
         uint8_t saved[96];memcpy(saved,(void*)0x4d10c0,sizeof(saved));
