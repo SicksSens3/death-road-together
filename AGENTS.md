@@ -68,8 +68,9 @@ comes back through a pull request here.**
 
 8. **Open a pull request against this repo's `main`.** Say what changed, how you tested it (bench runs and
    screenshots), whether the protocol changed, and anything left unfinished.
-9. **SicksSens3 approves and merges** once the build check is green. Don't merge into `main` yourself
-   (`main` is protected anyway).
+9. **Merge it yourself once the build check is green** (both maintainers can; no approval needed). If it
+   touches shared files or the protocol, tell SicksSens3 so he can sync. Never push to `main` directly (it's
+   protected).
 10. **Only SicksSens3 releases to players** (see "Releasing"): a new version number, the update tested on a
     test install, then the GitHub release. A protocol change means everyone must update before playing
     together, so releases are announced, not slipped in.
