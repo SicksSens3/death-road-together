@@ -1,5 +1,42 @@
 # Where we left off
 
+## For Moki: what we did 2026-12-05/06, and what's still needed
+
+**Live: 2.4.1 (Protocol 32, `p32`).** Main is p32, so **your next protocol bump is 33.** Pull main before starting.
+
+Done and released (2.1.0 -> 2.4.1), all built on your 0.6.0-preview.1 (P29 stage 1):
+- 2.1.0: your P29 stage 1 + guests no longer draw survivors inside the car.
+- 2.2.0 (p30): guests get in/out of the car on their own (Use near the car; their own car menu; players no longer
+  follow the leader in/out, bots still do).
+- 2.3.0 (p31): guest zombies fall dead / attack (arms) / flash when hit (zombie-only Actor fields: tilt, attack
+  timer, arm angle, flash, wobble bits); guest draws things depth-sorted by y; car wheels on the guest; our own
+  1.3.x vote art back (spray tags + d20; please keep it, not the lettered tags); lobby tags on the card's 3/4 line;
+  dialog/vote text keeps the font's picture glyphs (bytes 128-255); guest road view at the host's height without
+  title menus; a "HOST IS SETTING UP THE RUN" screen with character pick while the host is in the start menus.
+- 2.4.0 (p32): guests see the host's road HUD (RoadHud message): fuel/speed gauges (the game's own 0x4b15b0 /
+  0x4b13d0), supplies row, road messages, portraits with health hearts and morale faces (0x4b1bb0, drawn from
+  char slot 255).
+- 2.4.1: fix for a ghost copy of the vote buttons on the guest's road vote.
+- Tested: P2 picks up weapons (Use), food/gas (automatic), switches weapons, doors, car.
+- Bench tools (see AGENTS.md): bad connection (`DRTC_FAKE_LAG_MS`/`JITTER_MS`/`LOSS_PCT`), door round-trip walker
+  (`DRTC_TEST_GUEST_DOOR`) + timings (`DRTC_TEST_DOOR_LOG`), item drops/logs, zombie/HUD field logs, guest votes.
+
+Still needed:
+1. **Your door code, on lag** (found with your P2 checklist at 150 ms lag): after each guest-first crossing the
+   guest's view flips back to the source room for ~120 ms (log: guest-first 0->1 at +0, host moves P2 at +220,
+   guest view 1->0 "host scene" at +300, back to 1 at +420) -- looks like the speculative lease ends before
+   `replica.shown` reaches the destination. In that window the destination also shows terrain only: no zombies, no car.
+2. **Not yet tested** from your list: signs at a parking lot/store vs the host, and a siege.
+3. **Guest road view, car and scenery:** the guest still shows the title screen's own car and scenery. Findings:
+   the road scene is one 0xfb8-byte block (*0x79db80 == *0x79db84, mostly zeros, no pointers), plus globals
+   (0x79db64-0x79db7c, 0x86c93c/40, 0xa102f8-0xa10344 car block: variant = 0xa102fc&3, 0x9d6280.. tint/fog).
+   Scenery layers: 0x434430 (register args: eax = layer, edx = y; order 3,4,5,0,6,1,7) and ground 0x4343f0.
+   Copying the block + globals and calling the whole road renderer 0x434800 on a guest showed the host's
+   scenery once, then crashed the guest -- don't call 0x434800 on a guest. Plan: draw only the layers + the car
+   sprites from host-sent data.
+4. Road message lines on the guest lack the leading face and "?"/thumbs icons, and the slide-in.
+5. Animations stage 2 is yours; the zombie fields above are already in (p31), so build on them.
+
 **2.4.0 RELEASED 2026-12-06** (Protocol 32; zip sha256 9d05eb6a...): guests see the host's road HUD (RoadHud:
 gauges via 0x4b15b0/0x4b13d0, supplies row, road messages, portraits via 0x4b1bb0 from char slot 255 with effective
 morale). Also on main: bad-connection fake Steam, door walker/logs (#31). Moki's P2 test results sent (door flicker on
