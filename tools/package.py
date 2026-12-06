@@ -17,6 +17,8 @@ stage = os.path.join(repo, 'target', 'online', 'stage')
 shutil.rmtree(stage, ignore_errors=True)
 shutil.copytree(src, os.path.join(stage, 'Online Mod'), ignore=shutil.ignore_patterns('GameCache*', 'Profile', 'install-backups', '*.log'))
 mod = os.path.join(stage, 'Online Mod')
+# the DR2C-Online license and its required credit line ship with every release
+shutil.copy(os.path.join(repo, 'LICENSE-DR2C-Online.md'), mod)
 # build.py builds dr_online.dll (and the rest) straight into Online Mod/overlay
 manifest_path = os.path.join(mod, 'overlay-manifest.json')
 manifest = json.load(open(manifest_path, encoding='utf-8'))

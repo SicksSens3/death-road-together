@@ -15,6 +15,7 @@ game_b/
 !/.github/**/*.md
 !/.github/**/*.yml
 !/LICENSE
+!/LICENSE-DR2C-Online.md
 !/build.py
 !/install.ps1
 !/Install-Death-Road-Together.cmd

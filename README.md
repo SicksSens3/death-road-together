@@ -76,4 +76,4 @@ Building needs Windows, Python, Zig 0.14.1 and the Steamworks SDK headers
 
 ## License
 
-The code is under the [PolyForm Noncommercial License 1.0.0](LICENSE). Its artwork, audio and other non-code material are all rights reserved. The game and its files belong to their owners.
+Death Road Together's own code is under the [PolyForm Noncommercial License 1.0.0](LICENSE), and its own artwork, audio and other non-code material are all rights reserved. Code from DR2C-Online is used with permission under its own license and credit line: see [LICENSE-DR2C-Online.md](LICENSE-DR2C-Online.md). The game and its files belong to their owners.

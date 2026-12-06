@@ -161,11 +161,15 @@ and the `DRTC_TEST_*` bench switches. Features from Death Road Together 1.3.x th
 MODE picker, bots in buddy seats, ready-up start, JOIN WITH FRIEND CODE screen, per-player car menu) get re-added
 one at a time, each tested (see "Test every step").
 
-**Permission:** Faceshots/DR2C-Online is "All Rights Reserved" from 0.5.0 on: publishing modifications or
-redistributing it needs Faceshots' written permission. Faceshots asked for it to become this repo's baseline;
-the written permission is recorded here: _(link to Faceshots' comment or LICENSE line, to be added)_.
-Faceshots' code stays under Faceshots' terms; Death Road Together's own additions stay under this repo's
-`LICENSE`. When bringing in a later DR2C-Online version, check that the permission covers it.
+**Permission:** Faceshots/DR2C-Online is under the PolyForm Noncommercial License 1.0.0 with a required credit
+line, and Faceshots gave this repo written permission to use, modify and publish 0.5.0 and later:
+"I, Faceshots, give SicksSens3/death-road-together permission to use, modify and publish DR2C-Online 0.5.0 and
+later." (https://github.com/Faceshots/DR2C-Online/blob/acc10bf/LICENSE). Its full terms are in
+`LICENSE-DR2C-Online.md`, which `tools/package.py` puts in every release zip: keep it there and keep its
+`Required Notice:` credit line intact, since the permission depends on shipping it. Faceshots' code stays under
+those terms; Death Road Together's own additions stay under this repo's `LICENSE`. When bringing in a later
+DR2C-Online version, replace `LICENSE-DR2C-Online.md` with that version's LICENSE and check the permission
+still covers it.
 
 Voting art and rules: the d20 breaks a tie for the highest positive vote count in a timed ballot. The custom
 paint tags use seeded variations in the dripping artwork. Preserve their shapes, colours and variation.
