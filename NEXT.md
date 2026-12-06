@@ -1,5 +1,20 @@
 # Where we left off
 
+**IN PROGRESS 2026-12-05 (main, unreleased; 2.3.0 packaged but not published: the release was blocked
+pending the owner's OK).** Merged since 2.2.0: #25 guest animations (Protocol 31: zombies fall dead/attack/flash
+via zombie-only fields, depth-sorted guest draw, car wheels), our 1.3.x vote art back (not DR2C-Online's
+lettered tags), item/vote test switches; #26 lobby tag on the card's 3/4 line, dialog picture glyphs (bytes
+128-255) kept, guest road: title menus hidden + scenery raised to the host's driving line (0.47).
+NEXT, owner's picks: (1) a full road view for P2 = the host's car + scenery + HUD (portrait row with names,
+fuel/speed gauges, road messages). Findings: a guest on the road stays in the title state (0x4d147c); calling
+the road renderer 0x434800 there hangs/blacks the guest (it reads run-only globals: 0x4d44c0-0x4d4538,
+0x9d62b0-0x9d62f0, 0xa102f8-0xa10344, 0x79db64-0x79db84, 0x86c93c/40). The title's background is its own
+attract simulation (title render 0x47c7f0 -> 0x41f280 world draw, 0x475770 widgets). Plan: host sends a
+RoadView message (car sprite/variant, scroll, time of day/region, fuel, speed, party portraits = seat
+characters, recent road message lines with icons) and the guest draws it itself. (2) Start: P2 gets a waiting
+screen ("host is setting up the run") with the option to pick their own character, while the host goes
+through the start menus.
+
 **2.2.0 RELEASED 2026-12-05** (#22, Protocol 30; zip sha256 27d674aa...): guests get in and out of the car
 on their own (Use near the car; own car menu; players no longer follow the leader in/out). Tested: build tests,
 bench (parking lot: 5 out/in cycles), update 2.1.0 -> 2.2.0 on install_test, --verify-helpers, fresh install from
