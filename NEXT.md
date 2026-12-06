@@ -1,5 +1,17 @@
 # Where we left off
 
+**2.0.0 RELEASED 2026-12-05** (#14; zip sha256 f5b588bf...; the three usual assets). New baseline:
+Faceshots/DR2C-Online 0.5.0 (Protocol 28, VersionText "27"), used with Faceshots' written permission
+(their LICENSE at acc10bf; ours ships it as LICENSE-DR2C-Online.md), plus DRT's updater, version label, launcher
+lock fixes and bench switches. Tested: two-copy bench to a location; install_test updated 1.3.x -> 2.0.0 by
+Update Online.ps1 (file:// and the live release), --verify-helpers exit 0, install.ps1 fresh install from the
+live release. Owner's PC: still 1.3.x (NEW UPDATE offers 2.0.0).
+Next: re-add 1.3.x features one at a time, each tested (GAME MODE, bots in buddy seats, ready-up start, JOIN
+WITH FRIEND CODE, per-player car menu, EXTRA's CHECK FOR UPDATES); swap AGENTS.md's "Test every step" text for
+Moki's wording when he sends it; add the other contributor (branch + PR, owner approval). Moki's main is now at
+8387eca (Protocol 29 stage 1 preview, "resume paused roads" in the bench) and he's on stage 2 (animations):
+bring it in once it's stable. The lockstep repo port is planned but not started.
+
 **2026-11-30 evening: v1.0.0 RELEASED** (github.com/SicksSens3/death-road-together/releases/tag/v1.0.0):
 Online-Mod.zip, install.ps1, Install-Death-Road-Together.cmd (the one download: it fetches install.ps1 from
 the newest release). Tested against real GitHub: the .cmd alone installed 1.0.0 on the owner's PC
