@@ -290,6 +290,57 @@ static int thing_timer(uint8_t *t,uint8_t *other,int event,void *handler,int fla
 static int actor_event(uint8_t *t,int event,void *other){
     return with_owner(t,[&]{return FN(0x4468a0,int,uint8_t*,int,void*)(t,event,other);});
 }
+// Death Road Together: each player gets in and out of the car on their own (the game's car menu is only the
+// host's). A guest's pick runs the game's own car word as that guest's survivor.
+static void as_player(uint8_t *who,const char *script){
+    int idx=*(int*)0x9e223c;if(idx<0||idx>3)idx=0;
+    auto slot=(uint8_t**)0x9e20e8+idx;auto keep=*slot;
+    *slot=who;eval_local(script);*slot=keep;
+}
+static uint16_t mission_car; // the location's vehicle: a survivor's .inside_id (word 0x54) this mission
+static uint32_t mission_car_epoch;
+static bool car_menu_ready(const uint8_t *car){float vx;memcpy(&vx,car+0x38,4);return std::isfinite(vx)&&std::fabs(vx)<=1.f;}
+static uint8_t car_pose(uint8_t *t){
+    const unsigned v=field(t,0x54);if(!v)return 0;
+    if(v<=Capacity){mission_car=uint16_t(v);mission_car_epoch=epoch;}
+    uint8_t pose=InVehicle;
+    auto car=v<=Capacity?thing(v):nullptr;
+    if(car&&field(car,0)==v){
+        const int8_t st=int8_t(car[0x23a]);
+        if(st==-2)pose|=CarArriving;
+        if(st==0)pose|=CarStopped;
+        if(car_menu_ready(car))pose|=CarReady;
+    }
+    return pose;
+}
+static const char *const car_words[CarWords]={"car-get-out","car-start","car-go","car-honk"};
+static void car_menu_pick(int seat,int word){
+    if(seat<1||seat>3||word<0||word>=CarWords)return;
+    auto t=survivor[seat];if(!t)return;
+    const unsigned v=field(t,0x54);if(!v||v>Capacity)return;
+    auto car=thing(v);if(field(car,0)!=v||!car_menu_ready(car))return;
+    as_player(t,car_words[word]);
+    char l[64];snprintf(l,sizeof(l),"P%d car menu: %s",seat+1,car_words[word]);log_line(l);
+}
+// A guest's Use next to the location's car gets them in, as the game's own interaction does for the host.
+static bool get_in_car(int seat,uint8_t *t){
+    if(field(t,0x54)||!mission_car||mission_car_epoch!=epoch)return false;
+    auto car=thing(mission_car);
+    if(field(car,0)!=mission_car||car[4]!=t[4]||!car_menu_ready(car))return false;
+    const float dx=*(float*)(car+0x2c)-*(float*)(t+0x2c),dy=*(float*)(car+0x30)-*(float*)(t+0x30);
+    if(dx*dx+dy*dy>=40.f*40.f)return false;
+    as_player(t,"mission.vehicle@ cyoa-car");
+    char l[48];snprintf(l,sizeof(l),"P%d got in the car",seat+1);log_line(l);
+    return true;
+}
+// Players' own survivors don't copy their leader in and out of the car (the follower logic, 0x4694a0: a
+// follower gets in when its leader is in, out when it's out). Bots still do.
+extern "C" int __cdecl dr_player_survivor(uint8_t *t){return active&&hosting&&t&&seat_of(t)>=0;}
+__attribute__((naked)) static void follow_car_stub(){
+    __asm__ volatile(
+        "push %eax\n push %ecx\n push %edx\n push %edx\n call _dr_player_survivor\n add $4,%esp\n"
+        "test %eax,%eax\n pop %edx\n pop %ecx\n pop %eax\n jnz 1f\n push $0x4694a0\n ret\n 1: ret\n");
+}
 static uint8_t *dialogue_target(uint8_t *hero){
     auto target=FN(0x45b9b0,uint8_t*,uint8_t*,int)(hero,8);
     if(target&&target[4]==hero[4])return target;
@@ -356,6 +407,7 @@ static void read_human_input(uint8_t *t){
     // during human_update, and the native handler consumes exactly one item.
     const auto pressed=v.buttons&~*(uint32_t*)(t+0x264);
     const bool interact=(pressed&4)!=0;
+    if(interact&&get_in_car(seat,t))return;
     if(interact){
         *(uint32_t*)(t+0x270)=0x8000a1feu;
         *(uint32_t*)(t+0x274)=*(uint32_t*)0x530320;
@@ -459,6 +511,7 @@ static bool hook_sites(){
         {0x456bda,0x4468a0,(uintptr_t)actor_event},{0x456da6,0x4468a0,(uintptr_t)actor_event},
         {0x45ed74,0x44c9e0,(uintptr_t)input_poll},
         {0x46716a,0x45ea80,(uintptr_t)read_human_input},
+        {0x46b63f,0x4694a0,(uintptr_t)follow_car_stub},{0x46be44,0x4694a0,(uintptr_t)follow_car_stub},
         {0x457518,0x4794d0,(uintptr_t)panel::world_buttons},{0x457543,0x4751a0,(uintptr_t)panel::world_start},
         {0x4b032f,0x478490,(uintptr_t)panel::options_return},
         {0x457553,0x477a90,(uintptr_t)panel::world_key},{0x4b0b57,0x4b0350,(uintptr_t)panel::swap_buttons},
@@ -587,7 +640,7 @@ static int collect(){
             a.weapon=actor_equipped_weapon(t);
             a.aim_angle=encode_actor_aim(t);
             a.swing_ticks=*(int*)(t+0x22c)>0?uint8_t(std::clamp(*(int*)(t+0x22c),0,15)):0;
-            if(field(t,0x54))a.pose=InVehicle; // in the car: the game doesn't draw them
+            a.pose=car_pose(t); // in the car: the game doesn't draw them; the car's state for the guest's menu
             if(field(c,0x96)){
                 unsigned bank=field(c,0x96),body=field(c,0xbc);
                 if(!pet_valid(bank,body))continue;
@@ -1808,6 +1861,43 @@ static void draw_net_debug_overlay(){
         FN(0x474b80,void,const char*,int)(lines[i],0);
     }
 }
+// A guest's own car menu (Death Road Together): shown while the guest's survivor is in a car that is ready
+// for it. Up/down choose, any button picks; the host runs the pick as that guest.
+static struct {int shown,sel;int word[CarWords];const char *label[CarWords];int8_t y;uint8_t buttons;uint64_t since;} car_menu;
+static void draw_car_menu(){
+    if(!car_menu.shown)return;
+    const float w=FN(0x404e00,float,void)(),h=FN(0x404e20,float,void)();
+    const float native=*(float*)0x4d14ac;
+    char text[64];snprintf(text,sizeof(text),"\x8e %s \x8b",car_menu.label[car_menu.sel]);
+    set_position(w*.5f,h-20.f*native,native);
+    FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
+    FN(0x474b80,void,const char*,int)(text,1);
+}
+// Returns true when the menu has the controls this frame (the survivor doesn't move or act).
+static bool car_menu_input(const Scene &s,Input &v,bool blocked){
+    const Actor *self=nullptr;
+    for(unsigned i=0;i<Capacity;i++){const auto &a=s.actors[i];if(a.id&&a.kind==1&&a.seat==s.header.seat){self=&a;break;}}
+    const int n=(!blocked&&self&&!s.header.spectator)?car_menu_items(self->pose,car_menu.word,car_menu.label):0;
+    if(!n){car_menu.shown=0;car_menu.y=0;car_menu.buttons=0xff;car_menu.since=0;return false;} // a button held while getting in doesn't pick
+    const uint64_t now=GetTickCount64();
+    if(!car_menu.shown){car_menu.sel=0;car_menu.since=now;}
+    car_menu.shown=n;if(car_menu.sel>=n)car_menu.sel=n-1;
+    const int nav=(v.y<-64&&car_menu.y>=-64)?-1:(v.y>64&&car_menu.y<=64)?1:0;
+    if(nav)car_menu.sel=(car_menu.sel+nav+n)%n;
+    const uint8_t b=v.buttons&7;uint8_t pressed=b&~car_menu.buttons;
+    if(static const char *tp=getenv("DRTC_TEST_GUEST_CAR");tp&&now-car_menu.since>strtoull(tp,nullptr,10)){
+        car_menu.sel=n-1;pressed=1;car_menu.since=now; // tests only: pick GET OUT (the last item) after this many ms
+        char l[64];snprintf(l,sizeof(l),"test: car menu, %d items, picking %s",n,car_menu.label[n-1]);log_line(l);
+    }
+    if(pressed){
+        MenuCommand c{s.header.epoch,0,CarMenu,uint8_t(car_menu.word[car_menu.sel]),0,0};
+        if(!send_packet(peers[0],Type::MenuCommand,&c,sizeof(c)))leave();
+        car_menu.sel=0;
+    }
+    car_menu.y=v.y;car_menu.buttons=b;
+    v.x=v.y=0;v.buttons=0;v.aim=0;
+    return true;
+}
 static void spectator_hud(bool paused){
     const int screen=state();
     if(!drlocal::spectator_header(run_ending || screen==0x4d13f0,vote_showing(),
@@ -2446,6 +2536,7 @@ static void render(){
         glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT);glPopAttrib();
     }
     draw_clock(s.header);
+    draw_car_menu();
     if(s.header.spectator)spectator_hud(panel::freeze()||vote_showing());
     if(net_debug_overlay)draw_net_debug_overlay();
     draw_ping_indicator(true);
@@ -3154,7 +3245,7 @@ static void mission_tick(){
             uint64_t ms=strtoull(walk,nullptr,10);if(!ms)ms=1500;uint64_t t=GetTickCount64(),ph=(t/ms)%4;
             v.x=ph==0?127:ph==2?-127:0;v.y=ph==1?127:ph==3?-127:0;
             if(getenv("DRTC_TEST_GUEST_MELEE")&&t%400<120)v.buttons|=1;
-            if(t%3000<150)v.buttons|=(t/3000)%2?4:2;}
+            if(t%3000<150&&!car_menu.shown)v.buttons|=(t/3000)%2?4:2;} // (not in the car menu: DRTC_TEST_GUEST_CAR picks there)
         constexpr bool read_pointer=true;
         if(read_pointer&&replica_control()){
             v.aim=pointer_angle();v.buttons|=uint8_t(dr_replica_mouse_buttons()&7);
@@ -3163,6 +3254,7 @@ static void mission_tick(){
         auto &gi=peers[0].guest_input;
         gi.sync_epoch(v.epoch);
         const bool typed=local_console.neutral(console_captures(),v.x||v.y||v.buttons||pending_weapon_steps||switch_requested);
+        if(car_menu_input(replica.shown,v,typed||panel::opened||vote_showing())){pending_weapon_steps=0;switch_requested=false;}
         if(typed||panel::opened||vote_showing()){
             v.x=v.y=0;v.buttons=0;v.aim=0;
             prev_raw_buttons=0;pending_weapon_steps=0;switch_requested=false;

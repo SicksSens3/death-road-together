@@ -1981,7 +1981,23 @@ int main(int argc,char **argv){
             {Receiver tmp=r;CHECK(tmp.begin(bf,1));ba.values[0].pose=InVehicle;CHECK(tmp.actors(ba,33));
              CHECK(in_vehicle(tmp.shown.actors[0])&&!in_vehicle(tmp.shown.actors[1]));}
             {Receiver tmp=r;CHECK(tmp.begin(bf,1));ba.values[0].pose=2;CHECK(!tmp.actors(ba,33));}
+            // The in-car bit carries the car's state for the guest's own car menu (Death Road Together).
+            {Receiver tmp=r;CHECK(tmp.begin(bf,1));ba.values[0].pose=InVehicle|CarArriving|CarStopped|CarReady;CHECK(tmp.actors(ba,33));
+             CHECK(tmp.shown.actors[0].pose==15);}
+            {Receiver tmp=r;CHECK(tmp.begin(bf,1));ba.values[0].pose=16|InVehicle;CHECK(!tmp.actors(ba,33));}
+            {Receiver tmp=r;CHECK(tmp.begin(bf,1));ba.values[0].pose=CarReady;CHECK(!tmp.actors(ba,33));}
             ba.values[0].pose=0;
+            {int word[CarWords];const char *label[CarWords];
+             CHECK(car_menu_items(0,word,label)==0);
+             CHECK(car_menu_items(InVehicle|CarStopped,word,label)==0); // not ready: the car is still moving
+             CHECK(car_menu_items(InVehicle|CarArriving|CarReady,word,label)==4&&word[0]==0&&word[1]==2&&word[2]==3&&word[3]==0);
+             CHECK(!strcmp(label[0],"LET'S BOOGIE")&&!strcmp(label[3],"GET OUT"));
+             CHECK(car_menu_items(InVehicle|CarStopped|CarReady,word,label)==3&&word[0]==1&&word[1]==3&&word[2]==0);
+             CHECK(car_menu_items(InVehicle|CarReady,word,label)==3&&word[0]==2&&!strcmp(label[0],"FLOOR IT!"));}
+            {MenuCommand c{5,0,CarMenu,3,0,0};CHECK(valid_menu_command(c));
+             c.target=4;CHECK(!valid_menu_command(c));c.target=0;c.revision=1;CHECK(!valid_menu_command(c));
+             c.revision=0;c.from=1;CHECK(!valid_menu_command(c));c.from=0;c.target_id=2;CHECK(!valid_menu_command(c));
+             c.target_id=0;c.epoch=0;CHECK(!valid_menu_command(c));}
             // Non-human actors (zombies/props) must have 0 weapon/aim/swing_ticks.
             bf.count=3;Actors bz=batch;bz.number=2;bz.count=3;
             bz.values[2]={3,1,50,60,0,1,2,0,0,1,0,0,0,5,0,0};
