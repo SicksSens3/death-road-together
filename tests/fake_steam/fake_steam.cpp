@@ -287,7 +287,12 @@ struct Conn {
     int remote = 0; uint32_t remote_handle = 0; ESteamNetworkingConnectionState state = k_ESteamNetworkingConnectionState_None;
     HSteamListenSocket listener = 0; FnSteamNetConnectionStatusChanged callback = nullptr; int end_reason = 0;
     std::deque<std::vector<uint8_t>> inbox;
+    std::deque<uint64_t> arrived; // when each inbox message may be delivered (DRTC_FAKE_LAG_MS)
 };
+// A bad connection, for tests: DRTC_FAKE_LAG_MS delays every received message (plus up to DRTC_FAKE_JITTER_MS,
+// order kept), DRTC_FAKE_LOSS_PCT drops that share of unreliable sends.
+static int fake_env(const char *name){const char *v=getenv(name);return v?atoi(v):0;}
+static uint64_t fake_now_ms(){return GetTickCount64();}
 static std::map<HSteamNetConnection, Conn> conns;
 static std::deque<std::pair<HSteamNetConnection, ESteamNetworkingConnectionState>> events; // (connection, old state)
 static HSteamNetConnection next_conn = 1;
@@ -341,7 +346,12 @@ static void fake_sockets_pump() {
         } else if (conns.count(to_handle) && conns[to_handle].remote == from) {
             auto &c = conns[to_handle];
             if (type == Accept && c.state == k_ESteamNetworkingConnectionState_Connecting) { c.remote_handle = from_handle; set_state(to_handle, k_ESteamNetworkingConnectionState_Connected); }
-            else if (type == Data && c.state == k_ESteamNetworkingConnectionState_Connected) c.inbox.emplace_back(buf + 10, buf + n);
+            else if (type == Data && c.state == k_ESteamNetworkingConnectionState_Connected) {
+                static const int lag = fake_env("DRTC_FAKE_LAG_MS"), jitter = fake_env("DRTC_FAKE_JITTER_MS");
+                uint64_t due = fake_now_ms() + uint64_t(lag > 0 ? lag : 0) + uint64_t(jitter > 0 ? rand() % (jitter + 1) : 0);
+                if (!c.arrived.empty() && due < c.arrived.back()) due = c.arrived.back(); // in order
+                c.inbox.emplace_back(buf + 10, buf + n); c.arrived.push_back(due);
+            }
             else if (type == Close && c.state != k_ESteamNetworkingConnectionState_ClosedByPeer) {
                 if (n >= 14) memcpy(&c.end_reason, buf + 10, 4);
                 set_state(to_handle, k_ESteamNetworkingConnectionState_ClosedByPeer);
@@ -379,8 +389,10 @@ public:
         return true;
     }
     bool CloseListenSocket(HSteamListenSocket) override { listen_callback = nullptr; return true; }
-    EResult SendMessageToConnection(HSteamNetConnection h, const void *data, uint32 size, int, int64 *number) override {
+    EResult SendMessageToConnection(HSteamNetConnection h, const void *data, uint32 size, int flags, int64 *number) override {
         if (!conns.count(h) || conns[h].state != k_ESteamNetworkingConnectionState_Connected) return k_EResultNoConnection;
+        static const int loss = fake_env("DRTC_FAKE_LOSS_PCT");
+        if (loss > 0 && !(flags & k_nSteamNetworkingSend_Reliable) && rand() % 100 < loss) { if (number) *number = 0; return k_EResultOK; }
         udp_send(conns[h].remote, Data, h, conns[h].remote_handle, data, size);
         if (number) *number = 0;
         return k_EResultOK;
@@ -389,14 +401,14 @@ public:
         fake_sockets_pump();
         if (!conns.count(h)) return -1;
         auto &c = conns[h]; int n = 0;
-        while (n < max && !c.inbox.empty()) {
+        while (n < max && !c.inbox.empty() && (c.arrived.empty() || c.arrived.front() <= fake_now_ms())) {
             auto &d = c.inbox.front();
             auto *m = (SteamNetworkingMessage_t *)calloc(1, sizeof(SteamNetworkingMessage_t));
             auto *bytes = (uint8_t *)malloc(d.size() ? d.size() : 1); memcpy(bytes, d.data(), d.size());
             m->m_pData = bytes; m->m_cbSize = int(d.size()); m->m_conn = h;
             m->m_identityPeer.SetSteamID64(id_of(c.remote));
             m->m_pfnRelease = release_message;
-            out[n++] = m; c.inbox.pop_front();
+            out[n++] = m; c.inbox.pop_front(); if (!c.arrived.empty()) c.arrived.pop_front();
         }
         return n;
     }

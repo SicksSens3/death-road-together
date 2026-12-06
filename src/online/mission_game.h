@@ -343,6 +343,11 @@ static bool get_in_car(int seat,uint8_t *t){
 // script as P2's survivor (so `player` is P2), e.g. "pistol player .pos lt .pos!" drops a pistol at their feet.
 // DRTC_TEST_INTERACT_LOG: the host logs P2's presses and every change to what P2 holds or carries.
 static void test_guest_items(int seat,uint8_t *t,unsigned pressed){
+    if(static const bool dl=getenv("DRTC_TEST_DOOR_LOG")!=nullptr;dl&&seat==1){ // tests only: when the host moves P2 to a room
+        static int last_room=-1;
+        if(t[4]!=last_room){char l[80];snprintf(l,sizeof(l),"test: host P2 room %d -> %d at %llu",last_room,t[4],(unsigned long long)GetTickCount64());
+            log_line(l);last_room=t[4];}
+    }
     static const char *drops=getenv("DRTC_TEST_GUEST_DROPS");
     static const bool log=getenv("DRTC_TEST_INTERACT_LOG")!=nullptr;
     if(seat!=1||(!drops&&!log))return;
@@ -1933,6 +1938,33 @@ static void draw_car_menu(){
     FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
     FN(0x474b80,void,const char*,int)(text,1);
 }
+// Tests only (DRTC_TEST_GUEST_DOOR): the guest walks to the nearest door, through it, then straight back, again
+// and again, logging each crossing so DRTC_TEST_DOOR_LOG can time the guest's view against the host.
+static void test_door_walk(const Scene &s,Input &v){
+    static int start_room=-1;static uint64_t crossed_at;static unsigned crossings;
+    const Actor *self=nullptr;
+    for(unsigned i=0;i<Capacity;i++){const auto &a=s.actors[i];if(a.id&&a.kind==1&&a.seat==s.header.seat){self=&a;break;}}
+    if(!self||!s.header.door_count)return;
+    const uint64_t now=GetTickCount64();
+    if(start_room<0)start_room=s.header.room;
+    if(s.header.room!=start_room){
+        if(!crossed_at){crossed_at=now;++crossings;char l[80];snprintf(l,sizeof(l),"test: door walk crossing %u into room %d",crossings,s.header.room);log_line(l);}
+        if(now-crossed_at<400){v.x=v.y=0;return;} // a moment in the new room, then straight back
+        start_room=s.header.room;crossed_at=0;
+    }
+    const float px=self->x*.25f,py=self->y*.25f;
+    float best=1e9f,tx=0,ty=0;int facing=0;
+    for(unsigned i=0;i<s.header.door_count&&i<DoorSites;i++){
+        const auto &d=s.header.doors[i];
+        const float dx=(s.header.left+d.column)*16.f+8.f,dy=(s.header.top+d.row)*16.f+8.f;
+        const float dist=(dx-px)*(dx-px)+(dy-py)*(dy-py);
+        if(dist<best){best=dist;tx=dx;ty=dy;facing=d.facing&3;}
+    }
+    float mx=tx-px,my=ty-py;
+    if(best<20.f*20.f){constexpr int fx[]={0,1,0,-1},fy[]={-1,0,1,0};mx=float(fx[facing]);my=float(fy[facing]);} // push through
+    const float len=std::sqrt(mx*mx+my*my);if(len<=0)return;
+    v.x=int8_t(mx/len*127);v.y=int8_t(my/len*127);v.buttons=0;
+}
 // Returns true when the menu has the controls this frame (the survivor doesn't move or act).
 static bool car_menu_input(const Scene &s,Input &v,bool blocked){
     const Actor *self=nullptr;
@@ -2397,6 +2429,12 @@ static void render(){
     const bool near_rows=!predicted_room && nearby && !cache_room;
     const auto &s=predicted_room?speculative.scene:
         cache_room?cache_scene:nearby?replica.staging:cached?patch_scene:replica.shown;
+    if(static const bool dl=getenv("DRTC_TEST_DOOR_LOG")!=nullptr;dl){ // tests only: when the guest's view changes room
+        static int last_room=-1;
+        if(s.header.room!=last_room){char l[96];snprintf(l,sizeof(l),"test: guest view room %d -> %d at %llu (%s)",last_room,
+            s.header.room,(unsigned long long)GetTickCount64(),predicted_room?"guest first":cache_room?"cached":nearby?"preloaded":cached?"patch":"host scene");
+            log_line(l);last_room=s.header.room;}
+    }
     const auto *actors=(predicted_room?destination_actors:nearby)?replica.upserted_actors:s.actors;
     const unsigned actor_count=predicted_room?(destination_actors?replica.staging.header.near_count:1u):
         nearby?replica.staging.header.near_count:s.header.count;
@@ -3322,6 +3360,7 @@ static void mission_tick(){
             if(walk[0]!='s'){v.x=ph==0?127:ph==2?-127:0;v.y=ph==1?127:ph==3?-127:0;} // "still": only the button taps
             if(getenv("DRTC_TEST_GUEST_MELEE")&&t%400<120)v.buttons|=1;
             if(t%3000<150&&!car_menu.shown)v.buttons|=(t/3000)%2?4:2;} // (not in the car menu: DRTC_TEST_GUEST_CAR picks there)
+        if(static const bool dw=getenv("DRTC_TEST_GUEST_DOOR")!=nullptr;dw)test_door_walk(replica.shown,v);
         constexpr bool read_pointer=true;
         if(read_pointer&&replica_control()){
             v.aim=pointer_angle();v.buttons|=uint8_t(dr_replica_mouse_buttons()&7);
