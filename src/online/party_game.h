@@ -224,6 +224,7 @@ static void enter_town(){
 static void enter_run(){
     if(lobby_id&&!hosting)return;
     clean_title_history();
+    if(lobby_id&&hosting){uint8_t setup=6;broadcast(Type::Activity,&setup,1);setup_announced=true;} // guests: waiting screen
     FN(0x471fe0,void,void)();
 }
 static int progress_baseline[128];
@@ -339,7 +340,7 @@ static void party_number(void *vm){
     case 13: result=create_starting_character(arg);mission_character(arg,result);break;
     case 14: if((!lobby_id||hosting)&&(lobby_id||seats[0].character.name[0])){
         result=party_active||freeze_party();if(result&&!town_session&&!in_shared_run){
-            in_shared_run=true;uint8_t activity=2;if(hosting)broadcast(Type::Activity,&activity,1);
+            in_shared_run=true;setup_announced=false;uint8_t activity=2;if(hosting)broadcast(Type::Activity,&activity,1);
         }
     }break;
     case 15: result=party_active;break;
@@ -500,7 +501,7 @@ static int card(void *button,int event){
         else if(!occupied(i)&&(!lobby_id||hosting))command=3;
         return 1;
     }
-    if(event==7&&tag==0&&at_title())version_label();
+    if(event==7&&tag==0&&at_title()){version_label();if(lobby_id&&!hosting&&host_setting_up&&!party_active)setup_waiting_label();}
     if(event==7&&tag<4){
         const auto &c=seats[i].character;
         if(occupied(i)&&c.name[0]&&engine_valid(c))draw_character_card(b,c,i);
@@ -601,6 +602,12 @@ static void title_layout(){
         }
     };
     if(!extra_in_menu)hide(extra);
+    // Death Road Together: while the host sets up the run, a guest keeps the lobby cards (to pick a character)
+    // and leaving, nothing else.
+    if(lobby_id&&!hosting&&host_setting_up&&!party_active){
+        for(int j=0;j<n;j++){auto b=btn(j);
+            if(*(void**)(b+0xe8)!=(void*)card&&*(void**)(b+0xe4)!=(void*)card&&b!=title_control((void*)leave_lobby))hide(b);}
+    }
     // Death Road Together: a guest on the road sees the road, not the title's menus (pause stays on Esc, Space or
     // the pad's Start), the same as the host while driving.
     if(lobby_id&&!hosting&&party_active&&guest_on_road&&!run_ending){
@@ -673,6 +680,7 @@ static void party_frame(){
     }
     restore_run_setup();
     in_lobby_picker=false;
+    if(hosting&&setup_announced&&!party_active&&state()==0x4d147c){setup_announced=false;uint8_t back=0;broadcast(Type::Activity,&back,1);} // backed out
     if(party_active&&left_title&&(!lobby_id||hosting)){if(hosting)eval_local("dr-sample-unlocks");party_active=town_session=in_shared_run=left_title=false;reset_run_navigation();
         if(hosting){uint8_t end=0;broadcast(Type::Activity,&end,1);
             for(int i=0;i<3;i++)if(!peers[i].connection)seats[i+1]={};

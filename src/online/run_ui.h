@@ -42,7 +42,9 @@ static bool receive_return(unsigned action){
     return true;
 }
 static bool receive_activity(unsigned activity){
-    if(hosting||activity>5)return false;
+    if(hosting||activity>6)return false;
+    if(activity==6){host_setting_up=!party_active;return true;} // the host is in the start menus
+    host_setting_up=false;
     if(activity==5){leave();set_status("The host removed you from the lobby.");return true;}
     if(activity==3||activity==4){
         if(!party_active||!guest_on_road)return false;
