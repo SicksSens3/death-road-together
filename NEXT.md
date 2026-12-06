@@ -1,5 +1,12 @@
 # Where we left off
 
+**2.3.0 RELEASED 2026-12-06** (Protocol 31; zip sha256 50d12e43...): guest zombie animations, car wheels,
+depth-sorted guest draw, our vote art back, lobby tags on the card's 3/4 line, dialog picture glyphs, guest road
+at the host's height without title menus, start waiting screen with character pick (#25, #26, #28). Tested: build
+tests, bench screenshots for each, update 2.2.0 -> 2.3.0 on install_test, --verify-helpers, fresh install from the
+live release. NEXT: the full road view for guests (see the plan below): 1 portrait row, 2 gauges + supplies,
+3 road messages, 4 the host's car and scenery. Moki: main is p31; his next bump is 32.
+
 **IN PROGRESS 2026-12-05 (main, unreleased; 2.3.0 packaged but not published: the release was blocked
 pending the owner's OK).** Merged since 2.2.0: #25 guest animations (Protocol 31: zombies fall dead/attack/flash
 via zombie-only fields, depth-sorted guest draw, car wheels), our 1.3.x vote art back (not DR2C-Online's
