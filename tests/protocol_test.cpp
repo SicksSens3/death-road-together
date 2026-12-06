@@ -1998,14 +1998,29 @@ int main(int argc,char **argv){
              c.target=4;CHECK(!valid_menu_command(c));c.target=0;c.revision=1;CHECK(!valid_menu_command(c));
              c.revision=0;c.from=1;CHECK(!valid_menu_command(c));c.from=0;c.target_id=2;CHECK(!valid_menu_command(c));
              c.target_id=0;c.epoch=0;CHECK(!valid_menu_command(c));}
-            // Non-human actors (zombies/props) must have 0 weapon/aim/swing_ticks.
+            // Props must have 0 weapon/aim/swing_ticks. Zombies carry their look in them (Protocol 31): tilt in
+            // seat, attack timer in weapon (<= 1023), arm angle in aim_angle, hit flash in swing_ticks, pose <= 63.
             bf.count=3;Actors bz=batch;bz.number=2;bz.count=3;
-            bz.values[2]={3,1,50,60,0,1,2,0,0,1,0,0,0,5,0,0};
+            bz.values[2]={3,1,50,60,0,1,3,0,0,1,0,0,0,5,0,0};
             {Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
             bz.values[2].weapon=0;bz.values[2].swing_ticks=1;
             {Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
             bz.values[2].swing_ticks=0;
             {Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(tmp2.actors(bz,33));}
+            bz.values[2].kind=2;bz.values[2].seat=encode_zombie_tilt(-90.f);bz.values[2].weapon=37;
+            bz.values[2].aim_angle=encode_zombie_arm(245.4f);bz.values[2].swing_ticks=6;bz.values[2].pose=1|(3<<2)|16;
+            {Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(tmp2.actors(bz,33));
+             const auto &z=tmp2.shown.actors[2];
+             CHECK(zombie_tilt(z)==-90.f&&z.weapon==37&&std::fabs(zombie_arm(z)-245.4f)<.06f&&z.swing_ticks==6&&z.pose==29);}
+            bz.values[2].weapon=1024;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
+            bz.values[2].weapon=37;bz.values[2].pose=64;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
+            bz.values[2].pose=0;
+            // A car prop carries its wheel frame in step (0 none, 1-2).
+            bz.values[2]={3,1,50,60,0,1,3,0,0,1,0,2,0,0,0,0};{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(tmp2.actors(bz,33));}
+            bz.values[2].step=3;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
+            CHECK(car_wheel_frame(0.f,0)==1&&car_wheel_frame(0.f,1)==1&&car_wheel_frame(.1f,0)==0&&car_wheel_frame(NAN,3)==0);
+            CHECK(encode_zombie_tilt(500.f)==127&&int8_t(encode_zombie_tilt(-500.f))==-127&&encode_zombie_tilt(NAN)==0);
+            CHECK(encode_zombie_arm(0.f)==1&&encode_zombie_arm(-90.f)==2701&&encode_zombie_arm(359.99f)==1&&encode_zombie_arm(NAN)==0);
         }
         CHECK(!r.begin(f,1));f.number=2;
         f.changed_rows=uint64_t(1)<<Rows;CHECK(!r.begin(f,1));

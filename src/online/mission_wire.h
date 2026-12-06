@@ -76,6 +76,32 @@ struct Actor {
 // FLOOR IT!) and CarReady (slow enough, |vel.x| <= 1, for the menu to work, as the game's own requires).
 constexpr uint8_t InVehicle=1,CarArriving=2,CarStopped=4,CarReady=8;
 inline bool in_vehicle(const Actor &a){return (a.kind==1||a.kind==4)&&(a.pose&InVehicle);}
+// A zombie's look beyond its sprite (Protocol 31, Death Road Together), in the fields a zombie doesn't otherwise
+// use, so the guest draws it as the game does (_zombie_draw 0x4c17f0, its attack 0x4c09b0):
+//   seat        tilt in whole degrees, int8 (native float 0x44: a walking wobble, -90 when it falls dead)
+//   weapon      attack timer (native int 0x22c, clamped to 1023): the reaching arms while > 0
+//   aim_angle   arm angle in tenths of a degree + 1 (native float 0x164), 0 when not attacking
+//   swing_ticks hit flash (native int8 0x190 when > 0, clamped to 15)
+//   pose        bits 0-1 native pose 0x23a; bits 2-3 the shuffle bits 1-2 of 0x239; bit 4 0x23d; bit 5 0x234 != 0
+constexpr uint8_t ZombiePoseMax=63;
+// A prop's step (Protocol 31): 0, or 1 + the wheel frame of a car the game draws with wheels (the location's car):
+// its sprite group (6 sprites from the engine's cars base) has the wheels at +4 and +5, drawn under the body.
+inline int car_wheel_frame(float vx,int odometer){ // as the game's car draw computes it (0x4bc1d4)
+    const float v=(5.f*vx+float(odometer))*20.f;
+    if(!(v==v)||v>2e9f||v<-2e9f)return 0;
+    return int(v)%20<=9?1:0;
+}
+inline float zombie_tilt(const Actor &a){return float(int8_t(a.seat));}
+inline uint8_t encode_zombie_tilt(float degrees){
+    if(!(degrees==degrees))return 0;
+    return uint8_t(int8_t(std::clamp(int(std::lround(degrees)),-127,127)));
+}
+inline uint16_t encode_zombie_arm(float degrees){
+    if(!(degrees==degrees))return 0;
+    float d=std::fmod(degrees,360.f);if(d<0)d+=360.f;
+    return uint16_t(std::min(3599,int(std::lround(d*10.f))%3600)+1);
+}
+inline float zombie_arm(const Actor &a){return a.aim_angle?(a.aim_angle-1)*.1f:0.f;}
 inline bool survivor_pose_ok(uint8_t pose){return !pose||((pose&InVehicle)&&pose<16);}
 // A guest's own car menu (Death Road Together): the items, as car-logic.df car-menu-setup builds them.
 // word: 0 car-get-out (LET'S BOOGIE / GET OUT), 1 car-start, 2 car-go, 3 car-honk.
@@ -481,8 +507,8 @@ struct Receiver {
                 if(v.seat>3||v.step>2)return false;
                 if(v.seat==staging.header.seat&&v.room!=staging.header.room)return false;
             }else if(v.kind==2){
-                if(v.step>1||v.pose>3||v.weapon||v.aim_angle||v.swing_ticks)return false;
-            }else if(v.kind==3&&(!v.visual||v.visual>=sprites||v.weapon||v.aim_angle||v.swing_ticks))return false;
+                if(v.step>1||v.pose>ZombiePoseMax||v.weapon>1023)return false; // aim_angle and swing_ticks: checked above
+            }else if(v.kind==3&&(!v.visual||v.visual>=sprites||v.weapon||v.aim_angle||v.swing_ticks||v.step>2))return false;
             if((v.kind==1||v.kind==4)&&(v.upper>2||v.step>2||!survivor_pose_ok(v.pose)))return false;
             if(prefix){
                 if(!near_position(staging.header,v))return false;
