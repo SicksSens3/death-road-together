@@ -15,81 +15,83 @@ work stands: read the top of it, and add to it when you learn something.
 
 ## How we work together
 
-**This repo is the one players get updates from.** `main` here is what's live ("prod"): the in-game updater
-installs GitHub releases of this repo. Faceshots/DR2C-Online (Moki's repo) is where his code came from, but
-it is not prod. Work that only lands there doesn't reach players, and bringing it over later by hand means
-redoing merges and fixes that already happened here (the updater, the launcher fixes, the in-car fix in
-2.1.0, `LICENSE-DR2C-Online.md`). So **all work for Death Road Together is based on this repo's `main` and
-comes back through a pull request here.**
+SicksSens3 and Moki (Faceshots) are equal maintainers. Either can branch, merge and release; nobody needs
+the other's permission. The steps below exist for one reason: **so neither of you redoes, undoes or
+overwrites work the other already did.** That has happened (work already on `main` was redone and pushed
+again), so do these steps at the start of every session, every time.
 
-### Before you start anything (every session)
+**This repo is the one players get updates from.** `main` here is what's live: the in-game updater installs
+this repo's GitHub releases. Work that lands only in Faceshots/DR2C-Online doesn't reach players, and copying
+it over later means redoing merges and fixes that already happened here. So all Death Road Together work
+starts from this repo's `main` and comes back as a pull request here. If you also publish in DR2C-Online,
+publish what's already merged here, so the two repos don't drift apart.
 
-1. **Check with SicksSens3 first.** Say what you're about to work on, and ask whether there's a branch or a
-   release you should start from. Don't start until you know you're on the latest.
-2. **Get the latest `main` from this repo**, not from DR2C-Online:
+### At the start of every session: see what's already done
+
+1. **Get the latest `main` from this repo** (not from DR2C-Online) and look at what changed since you last
+   worked:
    ```
-   git fetch origin
+   git fetch origin --prune
    git switch main
    git pull --ff-only
-   git log --oneline -5                                     # what's on main now
-   gh release list --limit 3                                # what's live (the newest release is what players have)
-   gh pr list --state open                                  # work in progress: don't redo it
-   git branch -r --sort=-committerdate | head               # recent branches
+   git log --oneline -15                      # what landed on main recently, and who did it
+   gh release list --limit 3                  # what's live (the newest release is what players have)
+   gh pr list --state all --limit 10          # open and recently merged work
+   git branch -r --sort=-committerdate | head # branches someone is working on
    ```
-   If you have older work in another branch or in DR2C-Online, compare it with `main` before reusing it
-   (`git log --oneline main..<your-branch>`). Anything `main` already has (check the release notes and
-   `NEXT.md`) must not be redone or overwritten.
-3. **Claim the work** in an issue or a draft pull request, e.g. "Guest view: animations". If someone already
-   has one open on the same area or files, talk first. The busiest shared files are
-   `src/online/online.cpp`, `src/online/mission_game.h`, `src/online/mission_wire.h`, `src/online/protocol.h`
-   and `Online Mod/overlay/party.df`.
+   Then read the top of `NEXT.md` (the running log of what was done and what's next).
+2. **Check that what you plan to do isn't already done or in progress.** Search `main`'s history and the open
+   pull requests and branches for it (`git log --oneline -i --grep=<topic>`, `gh pr list --search <topic>`).
+   If it's already there, build on it instead of redoing it. If someone has an open branch or pull request on
+   it, talk to them first.
+3. **If you have older work** (another branch, DR2C-Online, a local copy), compare it with `main` before
+   pushing any of it: `git log --oneline main..<your-branch>` shows what it adds, and `git diff main...<branch>`
+   what it changes. Bring over only what `main` doesn't already have, and never push an older copy of a file
+   over a newer one on `main`.
+4. **Say what you're starting** so the other person doesn't start the same thing: a message, or a draft pull
+   request or issue titled with the area (e.g. "Guest view: animations"). The busiest shared files are
+   `src/online/online.cpp`, `src/online/mission_game.h`, `src/online/mission_wire.h`,
+   `src/online/protocol.h` and `Online Mod/overlay/party.df`; give a heads-up before big edits there.
 
 ### Doing the work
 
-4. **One branch per piece of work, cut from the latest `main`**, named `<who>/<what>`:
+5. **One branch per piece of work, cut from the latest `main`**, named `<who>/<what>`:
    `git switch -c moki/guest-animations`. Keep it small and short-lived (days, not weeks). Don't bundle
    unrelated changes.
-5. **Keep the branch current.** Before pushing and before opening the pull request: `git fetch origin`, then
-   `git merge origin/main` (or rebase). Fix conflicts by keeping both sides' intent; never resolve one by
-   deleting the other side's feature or fix.
-6. **Don't touch what isn't yours to change:**
-   - the updater (`src/online/update.h`, `Online Mod/Update Online.ps1`, the NEW UPDATE button);
-   - the launcher scripts and their pins in `src/startup_helpers.inc`;
-   - `install.ps1`, `README.md`, `LICENSE`, `LICENSE-DR2C-Online.md`;
-   - the version number in `Online Mod/overlay-manifest.json`. The maintainer who releases sets it.
-
-   If one of these needs a change, say why in the pull request.
-7. **Build and test** (see "Building" and "Testing"): `python build.py ...` must pass, and every change gets a
+6. **Keep the branch current.** Before pushing and again before merging: `git fetch origin`, then
+   `git merge origin/main` (or rebase). Resolve conflicts by keeping both sides' work; never resolve one by
+   deleting the other person's feature or fix.
+7. **Know what the other side built.** These pieces are Death Road Together's, not DR2C-Online's, so a merge
+   from DR2C-Online must not drop them: the updater (`src/online/update.h`, `Online Mod/Update Online.ps1`,
+   the NEW UPDATE button), the launcher scripts and their pins in `src/startup_helpers.inc`, `install.ps1`,
+   `README.md`, `LICENSE`, `LICENSE-DR2C-Online.md`. Change them when needed, deliberately, and say so in the
+   pull request.
+8. **Build and test** (see "Building" and "Testing"): `python build.py ...` must pass, and every change gets a
    two-copy bench run, with screenshots for anything visible. A protocol change gets round-trip tests in
-   `tests/protocol_test.cpp`, and the pull request says the protocol changed. Don't commit release zips or
-   `build/` output; the prebuilt files under `Online Mod/overlay` are rebuilt by `build.py`.
+   `tests/protocol_test.cpp`. Don't commit release zips or `build/` output.
 
 ### Shipping it
 
-8. **Open a pull request against this repo's `main`.** Say what changed, how you tested it (bench runs and
-   screenshots), whether the protocol changed, and anything left unfinished.
-9. **Merge it yourself once the build check is green** (both maintainers can; no approval needed). If it
-   touches shared files or the protocol, tell SicksSens3 so he can sync. Never push to `main` directly (it's
-   protected).
-10. **Only SicksSens3 releases to players** (see "Releasing"): a new version number, the update tested on a
-    test install, then the GitHub release. A protocol change means everyone must update before playing
-    together, so releases are announced, not slipped in.
-11. **After a merge or a release, everyone syncs again** (step 2) before starting the next thing.
-
-If you also publish in DR2C-Online, publish what's already merged here (same code), so the two don't drift
-apart. New work goes here first.
+9. **Open a pull request against this repo's `main`.** Say what changed, how you tested it, whether the
+   protocol changed, and anything left unfinished.
+10. **Merge it yourself once the build check is green.** Never push to `main` directly (it's protected). Tell
+    the other person it landed, especially if it touches shared files or the protocol, so they sync before
+    their next change.
+11. **Releasing** (see "Releasing"): either maintainer can release. Say you're doing it first so you don't
+    both release at once, and use a new version number. A protocol change means everyone must update before
+    playing together, so announce it.
+12. **After a merge or a release, everyone syncs again** (step 1) before starting the next thing.
 
 ## Other contributors
 
-Anyone else (besides SicksSens3, the repo owner, and Faceshots / Moki) follows the same steps as above:
-check with SicksSens3 first, branch from the latest `main`, and open a pull request that SicksSens3 approves.
+Anyone besides the two maintainers works the same way, with one difference: their pull requests need an
+approval from SicksSens3 or Moki before they merge, and only the maintainers release.
 
 1. Work on a branch named `<who>/<what>` (or in a fork), one piece of work per branch.
 2. Open a pull request against `main`. Say what you changed, how you tested it (the bench, with screenshots for
    anything visible), and whether it changes the protocol.
-3. Wait for the build check **and** an approval from SicksSens3. Don't merge your own pull request, and never
-   push to `main` directly (it's protected).
-4. Releases are only done by the maintainers.
+3. Wait for the build check **and** a maintainer's approval. Don't merge your own pull request, and never push
+   to `main` directly.
 
 ## Rules that break things if forgotten
 
@@ -152,7 +154,7 @@ Before release, also do a real two-PC test over Steam.
 
 ## Releasing
 
-SicksSens3 does the releases. Anyone else stops at the merged pull request and asks for one.
+Either maintainer can release. Say so first so two releases don't collide.
 
 1. On an up-to-date `main` that both have tested: `python build.py ...`, then `python tools/package.py <x.y.z>`
    with a **new** version number, higher than the last release (never reuse one; the in-game updater compares
