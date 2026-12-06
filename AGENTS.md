@@ -8,7 +8,8 @@ things. This file is how we stay out of each other's way. Read it before changin
 Online co-op mod for Death Road to Canada (Steam, 32-bit `prog.exe`). The host runs the simulation; guests
 get the host's actors and terrain (actor deltas, room preloading, their own movement predicted locally) and can
 explore a different room of the same mission. The code base is Faceshots/DR2C-Online (since 2.0.0; now
-0.6.0-preview.1, Protocol 29, plus our car controls (Protocol 30) and guest animations (Protocol 31)), with Death Road Together's updater, version label, launcher fixes and test switches on top.
+0.6.0-preview.1, Protocol 29, plus our car controls (Protocol 30), guest animations (Protocol 31) and the guest's
+road HUD (Protocol 32); live release 2.4.1), with Death Road Together's updater, version label, launcher fixes and test switches on top.
 Code: `src/online/` (C++, `dr_online.dll`), `src/steam_entry.c` (the launcher), game scripts in
 `Online Mod/overlay/*.df`, installer `install.ps1`. `NEXT.md` is the running log of what's known about the game's internals and where
 work stands: read the top of it, and add to it when you learn something.
@@ -121,7 +122,8 @@ approval from SicksSens3 or Moki before they merge, and only the maintainers rel
 - **Test-only switches** are environment variables named `DRTC_TEST_*`; they do nothing unless set. Keep
   new ones that way.
 - **Code from the game's memory is untrusted on guests**: the guest clears script handler fields and
-  checks pointers before using anything the host sends (see `world_mirror.h`). Keep it that way.
+  checks pointers before using anything the host sends: every received record has a validator (`mission_wire.h`,
+`vote.h`, `road_hud.h`, `protocol.h`) with tests in `tests/protocol_test.cpp`. Keep it that way.
 
 ## Building
 
@@ -185,7 +187,7 @@ Players update from inside the game; nobody needs to download anything by hand a
 1. When the game starts, `dr_online.dll` (`src/online/update.h`) asks GitHub for the newest release of
    SicksSens3/death-road-together and compares its tag (`v2.0.1`) with the installed version
    (`Online Mod/overlay-manifest.json` "version", set by `tools/package.py`). The log says what it found
-   ("Update check: ..."). (1.3.x also had CHECK FOR UPDATES in EXTRA; 2.0.0 doesn't yet.)
+   ("Update check: ..."). (1.3.x also had CHECK FOR UPDATES in EXTRA; 2.x doesn't yet.)
 2. If the release is newer and has `Online-Mod.zip` with a sha256 digest, a pulsing gold **NEW UPDATE** button
    appears in the title's bottom-right corner (never for a guest on the road).
 3. Clicking it starts `Online Mod/Update Online.ps1` and quits the game. The script waits for the game to close,
@@ -224,8 +226,8 @@ Since 2.0.0 this repo's code is Faceshots/DR2C-Online, brought in as the shared 
 he publishes them (bring each in with `git cherry-pick` from his repo, keep our files where they conflict, test), with Death Road Together's additions on top: the in-game updater (`update.h`,
 `Update Online.ps1`), the version label, the launcher deadlock fixes in `Launch Online.ps1` / `Sync Online.ps1`,
 and the `DRTC_TEST_*` bench switches. Features from Death Road Together 1.3.x that aren't in it yet (title GAME
-MODE picker, bots in buddy seats, ready-up start, JOIN WITH FRIEND CODE screen, per-player car menu) get re-added
-one at a time, each tested (see "Test every step").
+MODE picker, bots in buddy seats, ready-up start, JOIN WITH FRIEND CODE screen, EXTRA's CHECK FOR UPDATES) get
+re-added one at a time, each tested (see "Test every step"); the per-player car menu came back in 2.2.0.
 
 **Permission:** Faceshots/DR2C-Online is under the PolyForm Noncommercial License 1.0.0 with a required credit
 line, and Faceshots gave this repo written permission to use, modify and publish 0.5.0 and later:
