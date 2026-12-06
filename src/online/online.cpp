@@ -107,6 +107,9 @@ struct Peer {
 static Peer peers[3];
 static drnet::Seat seats[4];
 static bool guest_on_road, in_shared_run, left_title;
+// Death Road Together: the host is in the game's own start menus (activity 6); guests wait on the title and may
+// pick their character. setup_announced: the host told guests so.
+static bool host_setting_up, setup_announced;
 static drnet::Character guest_draft;
 static bool game_mode, open_lobby, want_open, invite_after_create, party_active, town_session;
 static bool access_valid;
@@ -129,6 +132,7 @@ static void update_online_ui();
 static void update_tick();
 static void version_label();
 static void lobby_tag(uint8_t *card,int seat);
+static void setup_waiting_label();
 namespace text_size {static void menu_button_gaps();}
 namespace mission { static void clear_followers(); static uint64_t monotonic_us(); }
 static void reset_run_navigation(){road_state=RoadUnavailable;mission::clear_followers();run_ending=shown_ending=0;return_requested=quit_requested=false;}
@@ -170,7 +174,7 @@ static void dismiss_local_panel();
 static bool vote_showing();
 static bool mission_cycle_key();
 static void received_award(unsigned key,unsigned amount);
-static void clear_party(){memset(seats,0,sizeof(seats));seats[0].id=self_id;guest_on_road=in_shared_run=left_title=false;guest_draft={};party_active=town_session=false;selected_seat=0;}
+static void clear_party(){memset(seats,0,sizeof(seats));seats[0].id=self_id;guest_on_road=in_shared_run=left_title=host_setting_up=setup_announced=false;guest_draft={};party_active=town_session=false;selected_seat=0;}
 static Peer *by_handle(HSteamNetConnection h){for(auto &p:peers)if(h&&p.connection==h)return &p;return nullptr;}
 static Peer *by_id(uint64_t id){for(auto &p:peers)if(id&&p.peer_id==id)return &p;return nullptr;}
 static Peer *unused(){for(auto &p:peers)if(!p.connection)return &p;return nullptr;}
@@ -753,7 +757,12 @@ static void bench_host(){
         stage=2;
     }
 }
+static void enter_run();static bool at_title();
 static void bench_eval(){
+    if(static const char *hs=getenv("DRTC_TEST_HOST_START");hs&&game_mode&&hosting&&lobby_id){ // tests only: START GAME after <ms>
+        static uint64_t at;static bool pressed;if(!at)at=GetTickCount64();
+        if(!pressed&&GetTickCount64()-at>=strtoull(hs,nullptr,10)&&at_title()){pressed=true;log_line("test: host START GAME");enter_run();}
+    }
     static const char *spec=getenv("DRTC_TEST_EVAL");static uint64_t start;static int done;
     if(!spec||!game_mode)return;
     if(!start)start=GetTickCount64();
@@ -1018,6 +1027,19 @@ static void lobby_tag(uint8_t *card,int seat){
 // Death Road Together: the mod's version and protocol, tiny in the title screen's top-left corner ("v2.0.0  p27"),
 // so everyone can see they're on the same build (the version is the installed package's, overlay-manifest.json).
 // Drawn from the first lobby card's draw: the title paints over anything drawn earlier.
+// A guest's waiting screen while the host sets up the run: drawn over the title, under the lobby cards.
+static void setup_waiting_label(){
+    const float native=*(float*)0x4d14ac,w=FN(0x404e00,float,void)(),h=FN(0x404e20,float,void)();
+    uint8_t keep[96];memcpy(keep,(void*)0x4d10c0,sizeof(keep));
+    const float pulse=.75f+.25f*std::cos(float(GetTickCount64()%1600)*.003927f);
+    mission::set_position(w*.5f,h*.55f,native*1.5f);
+    FN(0x409d20,void,float,float,float,float)(1.f,.85f*pulse+.15f,.3f,1.f);
+    FN(0x474b80,void,const char*,int)("HOST IS SETTING UP THE RUN",1);
+    mission::set_position(w*.5f,h*.55f+16.f*native,native);
+    FN(0x409d20,void,float,float,float,float)(.85f,.85f,.85f,1.f);
+    FN(0x474b80,void,const char*,int)("Click your card to pick your character",1);
+    memcpy((void*)0x4d10c0,keep,sizeof(keep));
+}
 static void version_label(){
     char text[64];snprintf(text,sizeof(text),"v%s  p%s",update::installed[0]?update::installed:"?",drnet::VersionText);
     const float native=*(float*)0x4d14ac,scale=native*.6f;
