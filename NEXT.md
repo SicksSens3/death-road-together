@@ -1,5 +1,12 @@
 # Where we left off
 
+**2.2.0 RELEASED 2026-12-05** (#22, Protocol 30; zip sha256 27d674aa...): guests get in and out of the car
+on their own (Use near the car; own car menu; players no longer follow the leader in/out). Tested: build tests,
+bench (parking lot: 5 out/in cycles), update 2.1.0 -> 2.2.0 on install_test, --verify-helpers, fresh install from
+the live release. Not yet tried by a real player on keyboard/controller. Moki told to use Protocol 31 next.
+Owner's real game: fixed on 2026-12-05 (a Dec 1 edit to deathforth/events/common/UVULA.df failed the launcher's
+content check; the edit is saved as Online Mod/UVULA.df.edited-dec1), now on 2.1.0 (NEW UPDATE offers 2.2.0).
+
 **2.1.0 RELEASED 2026-12-05** (#16; zip sha256 621f512e...): DR2C-Online 0.6.0-preview.1 (Protocol 29 stage 1,
 his 8387eca) plus our fix: guests no longer draw survivors inside the car (pose bit 0 on kind 1/4). Tested: build
 tests, three road-bench runs to a location, update 2.0.0 -> 2.1.0 on install_test, --verify-helpers, fresh
