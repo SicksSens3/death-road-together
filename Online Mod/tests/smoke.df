@@ -3,10 +3,15 @@
  <- yes 0= if <- description "online-smoke-failed.txt" $swrite "ONLINE SMOKE TEST FAILED" $abort then
  ' online-smoke-count ++
 ;
+: online-expanded-seats? "dr-feature-vehicle-seats" find if execute else 1 then ;
 : online-seating-test
  dr-qa-seats filesave{ start-game1 }
  team-count 4 = "Four starting survivors materialized" online-expect
  4 for 4 i - dup 1 dr-party-label swap #teamchar .name@ $= "Lobby survivor kept assigned role" online-expect next
+ online-expanded-seats? 0= if
+  23 dr-seat-count 4 = dr-travel-count 4 = and "Stock party has four travelers" online-expect
+  exit
+ then
  dr-clear-riders 23 vehicle.which! 4 for char-gen .recruit next
  team-count 4 = dr-rider-count 4 = and dr-travel-count 8 = and "Eight aboard bus" online-expect
  char-gen .recruit dr-travel-count 8 = "Ninth refused" online-expect
@@ -23,7 +28,11 @@
  dr-online-status "Networking addon unavailable. See the online log." $= not "Online callback is not the unavailable fallback" online-expect
  dr-online-pack $len 70 > "Installed mod pack ID is available" online-expect
  dr-qa-content "Cosmetic allowlist, invalid local references and large head roundtrip" online-expect
- 23 dr-seat-count 8 = 28 dr-seat-count 6 = and 13 dr-seat-count 5 = and 5 dr-seat-count 4 = and "Vehicle capacities" online-expect
+ online-expanded-seats? if
+  23 dr-seat-count 8 = 28 dr-seat-count 6 = and 13 dr-seat-count 5 = and 5 dr-seat-count 4 = and "Expanded vehicle capacities" online-expect
+ else
+  23 dr-seat-count 4 = 28 dr-seat-count 4 = and 13 dr-seat-count 4 = and 5 dr-seat-count 4 = and "Stock vehicle capacities" online-expect
+ then
  0 1 dr-party-action "Local leader editable" online-expect
  0 2 dr-party-action "Random survivor selected" online-expect
  0 1 dr-party-label $len 1 > "Rolled survivor named" online-expect
@@ -31,11 +40,15 @@
  0 21 dr-party-action dup 0 > "Save custom into an empty local slot" online-expect
  1- 4 dr-party-action "Load saved custom from local library" online-expect
  char-gen dup .wrestify dup "Wrestler" swap .name! dup .recruit TEAM_STATUS_GOOD_LEFT swap .decruit
- 0 5 dr-party-action "Load local rare collection pick" online-expect
+ "dr-feature-rare-rewards" find if execute else 1 then if
+  0 5 dr-party-action "Load local rare collection pick" online-expect
  0 13 dr-party-action #character dup .main_events@ ' wrestler-main-events = "Rare keeps local ability callback" online-expect
  .fitness@ 4 = "Rare keeps combat stats" online-expect
  dr-qa-foreign #character dup .main_events@ ' wrestler-main-events = "Imported rare resolves its locally installed ability" online-expect
  .fitness@ 4 = "Imported rare retains fitness" online-expect
+ else
+  0 6 dr-party-action 5 dr-party-action 0= "Rare library rejects an out-of-range pick" online-expect
+ then
  gstats{ 0 to zombo-point 1 to perk-healthcare }
  0 2 dr-party-award 1 3 dr-party-award 1 2 dr-party-award
  gstats{ load zombo-point 2 = perk-healthcare 3 = and } "Guest rewards persist and preserve higher unlocks" online-expect

@@ -15,6 +15,7 @@
 #include <vector>
 #include <algorithm>
 #include "protocol.h"
+#include "light_governor.h"
 #include "local_presentation.h"
 #include "content.h"
 #include "hiccup.h"
@@ -62,6 +63,7 @@ struct Peer {
     uint64_t proof_until=0,patch_window=0;
     unsigned patch_records=0;
     bool patch_lane=false;
+    drlight::Governor light_governor{};
     drmission::TerrainOut terrain_out{};       // host: location terrain still to stream to this guest (Protocol 27)
     drnet::DoorProof door_proof{};             // host: the newest room published for this guest, for its cache
     uint64_t door_proof_until=0;
@@ -80,7 +82,8 @@ struct Peer {
     uint32_t soft_dropped_inputs{};
     uint64_t last_switch_at{},last_weapon_at{};
     uint64_t input_at{},world_window{},last_applied{};
-    unsigned world_packets{};
+    unsigned world_packets{},light_packets{};
+    uint64_t light_window{};
     uint32_t input_barrier{},scene_probe{};
     uint32_t direction_sequence{},applied_direction{};
     uint32_t input_useq{},applied_input{};     // host: newest accepted / newest applied MissionInput counter
@@ -92,6 +95,7 @@ struct Peer {
     drmission::DoorVisit door_visit{};
     drmission::DoorIntent pending_door{};
     uint32_t door_ack{};
+    drmission::DoorTap door_tap{};             // host: a replaced door packet that still drives one tick
     uint64_t input_rx_ms{};                    // host: arrival of the newest accepted MissionInput
     uint64_t scene_probe_at{};
     bool repairing_scene{};
@@ -372,12 +376,47 @@ static bool send_terrain(Peer &peer,Type type,const void *body,size_t size){
     if(sent)++session.tx2;
     return sent;
 }
+template<class SocketAPI>
+static drlight::LinkSample lighting_link_sample(SocketAPI *api,HSteamNetConnection connection){
+    SteamNetConnectionRealTimeStatus_t status{};
+    SteamNetConnectionRealTimeLaneStatus_t lanes[3]{};
+    drlight::LinkSample out{};
+    if(!api || !connection || api->GetConnectionRealTimeStatus(connection,&status,3,lanes)!=k_EResultOK)return out;
+    out.available=true;out.ping=status.m_nPing;
+    const float a=status.m_flConnectionQualityLocal,b=status.m_flConnectionQualityRemote;
+    out.delivery=(a<0 || b<0)?std::max(a,b):std::min(a,b);
+    for(const auto& lane:lanes){
+        out.queue_us=std::max<int64_t>(out.queue_us,lane.m_usecQueueTime);
+        out.pending_bytes+=int64_t(lane.m_cbPendingReliable)+lane.m_cbPendingUnreliable;
+    }
+    return out;
+}
+static void update_lighting_budget(Peer& p,uint64_t now){
+    if(!p.light_governor.due(now))return;
+    auto sample=lighting_link_sample(sockets,p.connection);
+    const bool before=p.light_governor.rate!=0;
+    p.light_governor.observe(now,sample);
+    if(before!=(p.light_governor.rate!=0)){
+        for(unsigned seat=0;seat<3;++seat)if(&p==&peers[seat]){
+            char line[64];snprintf(line,sizeof(line),"P%u live lighting %s",seat+2,
+                                  p.light_governor.rate?"resumed":"off");
+            log_line(line);
+        }
+    }
+}
 // Lane 0, UnreliableNoNagle, newest-wins counter per direction (session.utx), direction-separated nonce.
 // Host->guest PlayerMotion and ActorMotion, guest->host MissionInput only.
 static bool send_unreliable(Peer &peer,Type type,const void *body,size_t size){
     auto connection=peer.connection;auto &session=peer.session;
     if(!connection||session.phase!=drnet::Phase::Ready||session.utx==UINT64_MAX)return false;
-    if(session.host?(type!=Type::PlayerMotion&&type!=Type::ActorMotion&&type!=Type::RoomPrefetch):type!=Type::MissionInput)return false;
+    if(session.host?(type!=Type::PlayerMotion&&type!=Type::ActorMotion&&type!=Type::RoomPrefetch&&type!=Type::LiveLight&&type!=Type::LiveEmitters&&type!=Type::BloodEvents):type!=Type::MissionInput)return false;
+    if(type==Type::BloodEvents && !peer.patch_lane)return false; // cosmetic: only on the low-priority lane
+    if(type==Type::LiveLight || type==Type::LiveEmitters){
+        if(!peer.patch_lane)return false;
+        const auto now=GetTickCount64();
+        update_lighting_budget(peer,now);
+        if(!peer.light_governor.admit(now,unsigned(drnet::UnreliableHeaderBytes+size)))return false;
+    }
     uint8_t domain_nonce[16];drnet::Session::derive_unreliable_nonce(session.nonce,session.host,domain_nonce);
     uint8_t data[drnet::MaxPacketBytes];
     size_t n=drnet::encode_unreliable(data,type,session.utx+1,domain_nonce,body,size);
@@ -388,7 +427,7 @@ static bool send_unreliable(Peer &peer,Type type,const void *body,size_t size){
     memcpy(msg->m_pData,data,n);
     msg->m_conn=connection;
     msg->m_nFlags=type==Type::RoomPrefetch?k_nSteamNetworkingSend_UnreliableNoDelay:k_nSteamNetworkingSend_UnreliableNoNagle;
-    msg->m_idxLane=type==Type::RoomPrefetch?2:0;
+    msg->m_idxLane=(type==Type::RoomPrefetch||type==Type::LiveLight||type==Type::LiveEmitters||type==Type::BloodEvents)?2:0;
     int64 res=0;
     sockets->SendMessages(1,&msg,&res,true);
     if(res>0){++session.utx;return true;}
@@ -405,6 +444,11 @@ static bool send_unreliable_input(Peer &peer,const drmission::InputState &v){
 static bool receive_unreliable(Peer &peer,const drnet::Packet &packet,drnet::UnreliableStatus us,uint64_t now,bool &kick){
     kick=false;
     if(us==drnet::UnreliableStatus::Invalid)return false;
+    if(packet.type==Type::LiveLight||packet.type==Type::LiveEmitters||packet.type==Type::BloodEvents){
+        if(us==drnet::UnreliableStatus::Stale)return true;
+        if(now-peer.light_window>=1000){peer.light_window=now;peer.light_packets=0;}
+        return ++peer.light_packets<=4096 && mission_receive(peer,packet);
+    }
     if(packet.type==Type::RoomPrefetch){
         if(us==drnet::UnreliableStatus::Stale)return true;
         if(now-peer.patch_window>=1000){peer.patch_window=now;peer.patch_records=0;}
@@ -1109,13 +1153,23 @@ extern "C" __declspec(dllexport) void __cdecl dr_online_stop(){
 }
 #ifdef DRTC_PROBE
 // Exercise Steam's real transport while compiling test instrumentation only in the dedicated QA probe.
+#ifdef DRTC_STEAM_TRANSPORT_QA
+#define DRTC_MISSION_QA 1
+#endif
 #include "../../tests/steam_lobby_loopback.h"
+#ifdef DRTC_STEAM_TRANSPORT_QA
+#include "../../tests/light_queue_qa.h"
+#undef DRTC_MISSION_QA
+#endif
 #include "cloud_storage.h"
 int main(int argc,char **argv){
     char game[MAX_PATH];GetCurrentDirectoryA(sizeof(game),game);
     char save[MAX_PATH];const char *config=getenv("DRTC_ONLINE_CONFIG");
     if(config)snprintf(save,sizeof(save),"%s\\..\\reports",config);
     else snprintf(save,sizeof(save),"%s\\..\\reports",game);
+#ifdef DRTC_STEAM_TRANSPORT_QA
+    if(argc==2&&!strcmp(argv[1],"--light-queue"))snprintf(save,sizeof(save),"%s",game);
+#endif
     api=LoadLibraryA("steam_api.dll");
     if(!api){fprintf(stderr,"Steam API DLL unavailable\n");return 2;}
     auto init=resolve<bool(__cdecl*)()>(api,"SteamAPI_Init");
@@ -1125,6 +1179,12 @@ int main(int argc,char **argv){
         int result=cloud_storage(argc,argv);if(shutdown)shutdown();return result;
     }
     int ok=dr_online_start(game,save,false);
+#ifdef DRTC_STEAM_TRANSPORT_QA
+    if(argc==2&&!strcmp(argv[1],"--light-queue")){
+        bool passed=ok&&light_queue_probe();
+        dr_online_stop();if(shutdown)shutdown();return passed?0:5;
+    }
+#endif
     bool host_test=argc>1&&!strcmp(argv[1],"--host-test");
     bool net_sim_test=argc>1&&!strcmp(argv[1],"--net-sim-test");
     if(argc>1&&!strcmp(argv[1],"--net-sim-test-bench-traffic")){net_sim_test=true;probe_bench_traffic=true;}

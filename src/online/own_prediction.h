@@ -126,6 +126,7 @@ inline void native_step(const Scene &scene,MoveState &m,const MoveParams &p,int8
     native_thing_move(scene,m,p);
 }
 
+struct DrawPosition { float x,y; };
 struct OwnPrediction {
     static constexpr int Ring=128;                        // > 2 s of 60 Hz steps
     static constexpr float BlendMs=100.f,SnapPx=32.f,CountPx=0.25f;
@@ -135,6 +136,8 @@ struct OwnPrediction {
     Entry ring[Ring]{};
     unsigned head=0,count=0;                              // ring[(head+i)%Ring], oldest first
     MoveState state{};                                    // predicted now (pixels)
+    MoveState previous{};
+    uint64_t boundary3=0; // scheduled step boundary in thirds of a microsecond
     MoveParams params{};
     bool valid=false;
     uint32_t epoch=0,generation=0;uint16_t id=0;uint8_t room=0;
@@ -169,21 +172,34 @@ struct OwnPrediction {
     uint8_t history_room=255;
     void enter_scene(const Scene &scene){
         if(history_epoch==scene.header.epoch && history_room==scene.header.room)return;
-        history_epoch=scene.header.epoch;history_room=scene.header.room;
+        history_epoch=scene.header.epoch;history_room=scene.header.room;boundary3=0;
         head=count=0;have_acked=false;have_base=false;slip_since_us=0;have_swing=false;
     }
     void reset(){*this={};}
     bool active()const{return valid&&!(params.flags&OwnUnsupported);}
+    // Visits the recorded inputs of packet `seq` and newer, oldest first. Returns false when none is recorded.
+    template<class Visit> bool inputs_from(uint32_t seq,Visit visit)const{
+        bool any=false;
+        for(unsigned i=0;i<count;++i){
+            const auto &e=ring[(head+i)%Ring];
+            if(int32_t(e.seq-seq)<0)continue;
+            any=true;visit(e.x,e.y);
+        }
+        return any;
+    }
     // One local 60 Hz step with the input carried by the MissionInput counter seq. attack: the first step of
     // the packet that carries a swing the guest predicted (the host starts it on the tick that applies it).
-    void step(const Scene &scene,int8_t x,int8_t y,uint32_t seq,uint64_t now_us=0,bool attack=false,bool held=false){
+    void step(const Scene &scene,int8_t x,int8_t y,uint32_t seq,uint64_t now_us=0,bool attack=false,bool held=false,uint64_t scheduled3=0){
         enter_scene(scene);
         if(count==Ring){head=(head+1)%Ring;--count;}
         ring[(head+count)%Ring]={seq,++steps,x,y,attack,held};++count;
         if(x||y)last_moving_step=steps;
         const bool waiting_for_ack=now_us && last_progress_us && now_us>=last_progress_us+CoastUs;
-        if(active() && room==scene.header.room && epoch==scene.header.epoch)
+        if(active() && room==scene.header.room && epoch==scene.header.epoch){
+            previous=state;
+            boundary3=scheduled3;
             native_step(scene,state,params,waiting_for_ack?0:x,waiting_for_ack?0:y,attack&&!waiting_for_ack,held&&!waiting_for_ack);
+        }
     }
     // The host's state for this survivor after it applied input `ack`, at its running tick count host_ticks
     // (-1: unknown): rebase and replay the newer steps. Returns the correction in pixels (0 when the prediction
@@ -273,11 +289,15 @@ struct OwnPrediction {
         last_host_x=host.x;last_host_y=host.y;last_host_us=now_us;
         const bool neutral=have_acked && !acked_x && !acked_y && int32_t(acked_step-last_moving_step)>=0;
         blend_ms=still_anchors>=2 && neutral && err<=4.f?RestBlendMs:BlendMs;
+        // Rebase both ends of the displayed segment. Reconciliation corrects the
+        // stepped position, while the sub-tick phase stays continuous.
+        previous.x+=next.x-state.x;previous.y+=next.y-state.y;
         state=next;
         epoch=scene.header.epoch;id=self.id;generation=self.generation;room=self.room;valid=true;
         if((!same&&!drawn_entry)||!(err<=SnapPx)||(p.flags&OwnUnsupported)){
             // A new identity, room or epoch, a teleport (> 32 px) or an unpredicted mode: jump to it.
             if((same||drawn_entry)&&!(err<=SnapPx))++snaps;
+            boundary3=0;
             err_x=err_y=0.f;err_at_us=now_us;
             last_error_px=(same||drawn_entry)?err:0.f;
             return last_error_px;
@@ -296,14 +316,22 @@ struct OwnPrediction {
     float blend_x(uint64_t now_us)const{return err_x*fade(now_us);}
     float blend_y(uint64_t now_us)const{return err_y*fade(now_us);}
     // Drawn position in quarter pixels (clamped to the wire range). Anything else is drawn as the host sent it.
+    DrawPosition draw_position(const Actor &raw,uint64_t now_us)const{
+        const DrawPosition fallback{raw.x*.25f,raw.y*.25f};
+        if(!active()||raw.id!=id||raw.generation!=generation||raw.room!=room)return fallback;
+        const uint64_t now3=now_us*3;
+        const float alpha=boundary3?float(std::min<uint64_t>(now3>boundary3?now3-boundary3:0,50000))/50000.f:1.f;
+        const float lag=1.f-alpha;
+        const float x=(boundary3?state.x+(previous.x-state.x)*lag:state.x)+blend_x(now_us);
+        const float y=(boundary3?state.y+(previous.y-state.y)*lag:state.y)+blend_y(now_us);
+        if(!std::isfinite(x)||!std::isfinite(y))return fallback;
+        return {std::clamp(x,0.f,8191.75f),std::clamp(y,0.f,8191.75f)};
+    }
     Actor draw(const Actor &raw,uint64_t now_us)const{
-        if(!active()||raw.id!=id||raw.generation!=generation||raw.room!=room)return raw;
+        const auto pos=draw_position(raw,now_us);
         Actor a=raw;
-        const float x=(state.x+blend_x(now_us))*4.f,y=(state.y+blend_y(now_us))*4.f;
-        if(!(x==x&&y==y))return raw;
-        // Truncated like the host's own quarter-pixel coordinates.
-        a.x=int16_t(std::clamp(x,0.f,32767.f));
-        a.y=int16_t(std::clamp(y,0.f,32767.f));
+        a.x=int16_t(pos.x*4.f);
+        a.y=int16_t(pos.y*4.f);
         return a;
     }
 };

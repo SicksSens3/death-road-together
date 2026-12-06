@@ -256,7 +256,10 @@ static void display(){
     FN(0x433ae0,void,int)(0);
     FN(0x433c70,void,const char*)(prompt.title);
     char text[5500];
-    if(!local_voter(prompt.members))snprintf(text,sizeof(text),"%s\n\nSPECTATING",body);
+    if(!local_voter(prompt.members)){
+        if(drlocal::departure_title(prompt.title) || run_ending)snprintf(text,sizeof(text),"%s",body);
+        else snprintf(text,sizeof(text),"%s\n\nSPECTATING",body);
+    }
     else if(prompt.mode==First&&(prompt.count==1||hint_navigation(prompt.count,labels[0],labels[1])))snprintf(text,sizeof(text),"%s",body);
     else if(prompt.mode==Timed)snprintf(text,sizeof(text),"%s\n\nVote within %u seconds.",body,prompt.seconds);
     else snprintf(text,sizeof(text),"%s\n\n%s",body,prompt.mode==Host?"The host chooses.":"First choice wins.");

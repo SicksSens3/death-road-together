@@ -29,23 +29,44 @@ struct SpeculativeRoom {
     static constexpr uint64_t LimitUs=300000;
     DoorIntent intent{};
     uint32_t epoch=0,seq=0,source_frame=0,source_links_digest=0,confirmed_frame=0;
-    uint8_t destination=0;
+    uint8_t destination=0,facing=0;
     uint64_t started_us=0;
     float dx=0,dy=0;
 
     bool active()const{return seq!=0;}
     bool waiting()const{return active()&&!confirmed_frame;}
+    // An input that can take this door: the host crosses only on a tick whose clamped input points into it.
+    bool toward(int8_t x,int8_t y)const{
+        float ix=x/127.f,iy=y/127.f;const float mag=std::sqrt(ix*ix+iy*iy);
+        if(mag>1.f){ix/=mag;iy/=mag;}
+        return toward_door(ix,iy,facing);
+    }
     bool start(const Frame &frame,const DoorIntent &door,const TerrainLink &link,uint32_t input_seq,uint64_t now_us,int8_t x,int8_t y){
         if(active() || !input_seq || !door.id)return false;
-        intent=door;epoch=frame.epoch;seq=input_seq;source_frame=frame.number;
+        intent=door;epoch=frame.epoch;seq=input_seq;source_frame=frame.number;facing=link.facing;
         source_links_digest=frame.links_digest;destination=link.destination;started_us=now_us;
         dx=x/127.f;dy=y/127.f;
         const float mag=std::sqrt(dx*dx+dy*dy);
         if(mag>1.f){dx/=mag;dy/=mag;}
         return true;
     }
+    // Still at the doorway: within reach of the predicted door tile or of either neighbour across the doorway.
+    // At a double door the seam between two door tiles is a fraction of a pixel, so the host can take the
+    // neighbouring tile of the same doorway a few ticks later; its own crossing then decides.
+    bool at_door(const PlayerMotion &motion)const{
+        if(touches_door(motion.own.x,motion.own.y,dx,dy,intent.x,intent.y,16.f))return true;
+        const bool across=std::fabs(dy)>=std::fabs(dx);
+        for(int s=-1;s<=1;s+=2){
+            const int nx=int(intent.x)+(across?s:0),ny=int(intent.y)+(across?0:s);
+            if(nx>=0 && ny>=0 && touches_door(motion.own.x,motion.own.y,dx,dy,unsigned(nx),unsigned(ny),16.f))return true;
+        }
+        return false;
+    }
     bool expired(uint64_t now_us)const{return waiting() && now_us>=started_us && now_us-started_us>=LimitUs;}
-    DoorDecision observe(const PlayerMotion &motion,unsigned seat,uint64_t now_us){
+    // heading: the input the host applied last (motion.input_ack), which drives its ticks until a newer one
+    // arrives, or a newer input points into the door. Otherwise the host cannot cross before the player turns
+    // back, so a survivor still standing at the door no longer keeps the visit waiting.
+    DoorDecision observe(const PlayerMotion &motion,unsigned seat,uint64_t now_us,bool heading=true){
         if(expired(now_us))return DoorDecision::Timeout;
         if(!waiting() || motion.epoch!=epoch || motion.frame<source_frame || seat>=4 ||
            !(motion.mask&(1u<<seat)) || !(motion.own.flags&OwnPresent))return DoorDecision::Wait;
@@ -55,8 +76,7 @@ struct SpeculativeRoom {
             confirmed_frame=motion.frame;
             return DoorDecision::Confirm;
         }
-        if(motion.input_ack>=seq && motion.input_ack-seq>=AckGrace &&
-           !touches_door(motion.own.x,motion.own.y,dx,dy,intent.x,intent.y,16.f))
+        if(motion.input_ack>=seq && motion.input_ack-seq>=AckGrace && (!heading || !at_door(motion)))
             return DoorDecision::Refused;
         return DoorDecision::Wait;
     }
@@ -69,5 +89,59 @@ struct SpeculativeRoom {
         *this={};
     }
     bool proof_matches(uint32_t link_digest)const{return link_digest && link_digest==source_links_digest;}
+    // A scene no newer than the source predates the crossing (a late reliable frame) and decides nothing.
+    bool predates(const Frame &f)const{return active() && f.epoch==epoch && f.number<=source_frame;}
+    // A return chained onto a forward crossing that may still be in flight. Until the host has crossed forward,
+    // its motion still reports the return's destination (the room the forward crossing left), so that room
+    // proves the return only when the motion is newer than the forward confirmation or the host has applied
+    // the return's own input. Motion in the room crossed into decides as observe() does.
+    DoorDecision observe_chained(const PlayerMotion &motion,unsigned seat,uint64_t now_us,bool forward_confirmed,uint32_t forward_frame,
+                                 bool heading=true){
+        if(expired(now_us))return DoorDecision::Timeout;
+        if(!waiting() || motion.epoch!=epoch || seat>=4 ||
+           !(motion.mask&(1u<<seat)) || !(motion.own.flags&OwnPresent))return DoorDecision::Wait;
+        if(motion.room==destination){
+            if((forward_confirmed && motion.frame>forward_frame) || motion.input_ack>=seq){
+                confirmed_frame=motion.frame;
+                return DoorDecision::Confirm;
+            }
+            return DoorDecision::Wait;
+        }
+        if(motion.room!=intent.room)return forward_confirmed?DoorDecision::OtherRoom:DoorDecision::Wait;
+        if(motion.input_ack>=seq && motion.input_ack-seq>=AckGrace && (!heading || !at_door(motion)))
+            return DoorDecision::Refused;
+        return DoorDecision::Wait;
+    }
 };
+// After a crossing the native game skips the survivor's door checks for 5 ticks (0x448990 sets byte +0x64 to 5;
+// a C5 host crossed back on the fifth tick after arriving). The guest steps once per host tick, so a return can
+// cross on the fifth step after the crossing input at the earliest.
+constexpr unsigned ReturnLockoutSteps=5;
+// Rapid return: while a visit waits for its destination scene, confirmed or not, the door just crossed can be
+// taken back once the native lockout has passed (steps: the guest's movement steps since the crossing input).
+// The return link is a cached link of the room entered that leads to the source room, sits within two tiles of
+// the arrival tile and arrives within two tiles of the forward door. The host's own door test picks the tile
+// 10 px ahead along the clamped input direction, so the guest uses exactly that tile. From anywhere on the
+// native push out of the arrival tile, 10 px back toward the door is still that door tile.
+inline const TerrainLink *return_link(const TerrainCache &cache,const SpeculativeRoom &l,uint16_t entry_column,uint16_t entry_row,
+                                      float px,float py,int8_t vx,int8_t vy,unsigned steps,DoorIntent &door){
+    if(!l.active() || steps<ReturnLockoutSteps || !(vx||vy) || !l.intent.id || cache.epoch!=l.epoch ||
+       !cache.ready(l.destination) || !cache.ready(l.intent.room))return nullptr;
+    if(!(px>=0.f && py>=0.f && px<8192.f && py<8192.f))return nullptr;
+    const auto &links=cache.rooms[l.destination].links;
+    if(!links.digest || links.epoch!=l.epoch || links.room!=l.destination || links.count>TerrainLinkCap)return nullptr;
+    float ix=vx/127.f,iy=vy/127.f;const float mag=std::sqrt(ix*ix+iy*iy);
+    if(mag>1){ix/=mag;iy/=mag;}
+    const int tx=int(std::floor((px+ix*10)/16)),ty=int(std::floor((py+iy*10)/16));
+    auto paired=[](int ax,int ay,int bx,int by){return std::max(std::abs(ax-bx),std::abs(ay-by))<=2;};
+    for(unsigned i=0;i<links.count;++i){
+        const auto &e=links.entries[i];
+        if(e.resolved!=1 || e.destination!=l.intent.room || int(e.column)!=tx || int(e.row)!=ty ||
+           !paired(e.column,e.row,entry_column,entry_row) || !paired(e.entry_column,e.entry_row,l.intent.x,l.intent.y) ||
+           !toward_door(ix,iy,e.facing))continue;
+        door={l.intent.id,l.intent.generation,e.column,e.row,l.destination};
+        return &e;
+    }
+    return nullptr;
+}
 }
