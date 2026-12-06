@@ -1,5 +1,12 @@
 # Where we left off
 
+**2.1.0 RELEASED 2026-12-05** (#16; zip sha256 621f512e...): DR2C-Online 0.6.0-preview.1 (Protocol 29 stage 1,
+his 8387eca) plus our fix: guests no longer draw survivors inside the car (pose bit 0 on kind 1/4). Tested: build
+tests, three road-bench runs to a location, update 2.0.0 -> 2.1.0 on install_test, --verify-helpers, fresh
+install from the live release, a 2.0.0 copy shows NEW UPDATE. Known on the guest (sent to Moki, his stage 2):
+dead zombies drawn standing, car without wheels / zombies over its roof, camera not clamped to the map edge.
+Guests still have no car menu (1.3.x re-add list). P2 pickup not verified on the bench: needs a real play test.
+
 **2.0.0 RELEASED 2026-12-05** (#14; zip sha256 f5b588bf...; the three usual assets). New baseline:
 Faceshots/DR2C-Online 0.5.0 (Protocol 28, VersionText "27"), used with Faceshots' written permission
 (their LICENSE at acc10bf; ours ships it as LICENSE-DR2C-Online.md), plus DRT's updater, version label, launcher
