@@ -89,7 +89,12 @@ struct HiccupGate {
     }
     void reset(){*this={};}
     enum Action:uint8_t {Publish,Skip,Keyframe};
-    Action step(uint64_t backlog_us,uint64_t now_us,uint64_t outstanding=0){
+    // view_changed: the recipient's watched survivor is now in another room than the last scene sent. That
+    // scene is a keyframe of the new room and supersedes the keyframe in flight, so it is not held behind it
+    // (a quick return through a door would otherwise wait for the previous room's keyframe to be acknowledged).
+    // A real backlog still stops it.
+    Action step(uint64_t backlog_us,uint64_t now_us,uint64_t outstanding=0,bool view_changed=false){
+        if(keyframe_in_flight && view_changed && backlog_us<StopUs)return Publish; // never stopped while in flight
         if(keyframe_in_flight){
             // Newly enqueued keyframe bytes are young, even if most have not left yet.
             // Keep the gate latched until the reliable flight clears or this seat

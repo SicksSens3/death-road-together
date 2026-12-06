@@ -67,21 +67,31 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--zig", default="zig", help="Zig 0.14.1 executable")
     parser.add_argument("--headers", required=True, type=Path, help="Steamworks SDK public/steam folder")
+    parser.add_argument("--road-bench", action="store_true",
+                        help="Build the opt-in two-copy bench under build/road-bench/Online Mod")
     args = parser.parse_args()
     zig = shutil.which(args.zig)
     if not zig or subprocess.check_output([zig, "version"], text=True).strip() != "0.14.1":
         parser.error("Use Zig 0.14.1 on Windows.")
-    headers = args.headers.resolve()
+    zig = str(Path(zig).resolve())
+    supplied = args.headers.resolve()
+    headers = next((p for p in (supplied, supplied / "steam", supplied / "public/steam")
+                    if (p / "isteamnetworkingsockets.h").is_file()), supplied)
     if not (headers / "isteamnetworkingsockets.h").is_file():
         parser.error("--headers must point to the SDK public/steam directory")
-    manifest_path = ADDON / "overlay-manifest.json"
+    addon = ADDON
+    if args.road_bench:
+        addon = BUILD / "road-bench/Online Mod"
+        shutil.copytree(ADDON, addon, dirs_exist_ok=True)
+    overlay = addon / "overlay"
+    manifest_path = addon / "overlay-manifest.json"
     manifest = json.loads(manifest_path.read_bytes())
     pin_source = (ROOT / "src/startup_helpers.inc").read_text(encoding="ascii")
     pins = dict(re.findall(r'L"([^"]+)", "([0-9a-f]{64})"', pin_source))
     if set(pins) != set(manifest["startup_helpers"]) or len(pins) != 6:
         raise ValueError("Expected all six startup helpers in the launcher pins and manifest.")
     for name, expected in pins.items():
-        if digest(ADDON / name) != expected:
+        if digest(addon / name) != expected:
             raise ValueError(f"Review {name} and update its launcher pin before building.")
     manifest["startup_helpers"] = pins
     BUILD.mkdir(exist_ok=True)
@@ -113,24 +123,27 @@ def main():
             src / "steam_entry.c", "-lshell32", "-ladvapi32", "-o", "steam-entry.exe")
         native = {"dr_online.dll": "-shared", "online-probe.exe": "-DDRTC_PROBE"}
         for name, flag in native.items():
-            run(*cxx, flag, "-DDRTC_PRODUCTION_BUILD", "-s", "-Wl,--strip-all", "-I" + str(headers), online / "online.cpp", "invite.obj",
+            mode = ["-DDRTC_MISSION_QA", "-DDRTC_ROAD_BENCH"] if args.road_bench and name == "dr_online.dll" else ["-DDRTC_PRODUCTION_BUILD"]
+            run(*cxx, flag, *mode, "-s", "-Wl,--strip-all", "-I" + str(headers), online / "online.cpp", "invite.obj",
                 "mouse.obj", "-lbcrypt", "-lopengl32", "-lwinhttp", "-o", name)
+        if args.road_bench:
+            manifest["version"] += "-road-bench"
         outputs = {"steam-entry.exe", *native}
         for name in outputs:
             strip_pe_debug_dir(stage / name)
-        recipe_path = OVERLAY / "script-edits.json"
+        recipe_path = overlay / "script-edits.json"
         recipe = json.loads(recipe_path.read_bytes())
         for name in ("online.df", "party.df"):
-            script = (OVERLAY / name).read_bytes().replace(b"\r\n", b"\n")
+            script = (overlay / name).read_bytes().replace(b"\r\n", b"\n")
             recipe["added"]["deathforth/mods/" + name] = script.decode("latin1")
         (stage / recipe_path.name).write_bytes(json.dumps(recipe, ensure_ascii=True).encode("ascii"))
         outputs.add(recipe_path.name)
         for name in manifest["files"]:
-            manifest["files"][name] = digest((stage if name in outputs else OVERLAY) / name)
+            manifest["files"][name] = digest((stage if name in outputs else overlay) / name)
         for name in outputs:
-            os.replace(stage / name, OVERLAY / name)
+            os.replace(stage / name, overlay / name)
         new_manifest = stage / manifest_path.name
-        new_manifest.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        new_manifest.write_bytes((json.dumps(manifest, indent=2) + "\n").encode("utf-8"))
         os.replace(new_manifest, manifest_path)
     print("Built and verified Online Mod. Copy the Online Mod folder to the game.")
 

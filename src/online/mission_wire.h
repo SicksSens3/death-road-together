@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include "party.h"
+#include "tile_art.h"
 
 // UVULA uses a 600-entry thing pool. A complete snapshot replaces the
 // previous one, including removals. No native addresses cross this boundary.
@@ -37,7 +38,21 @@ struct Frame {
     uint8_t door_count=0,near_start=0,near_count=0;
     DoorSite doors[DoorSites]{};
     uint32_t links_digest=0;
+    uint8_t exit_marker_eligible=0;
 };
+constexpr unsigned ArtChangeCap=8;
+struct ArtEdit { uint8_t col=0,row=0; drtile::Art art{}; };
+struct ArtFrame { Frame frame{}; ArtEdit edits[ArtChangeCap]{}; };
+inline bool valid_art_edits(const Frame& f,const ArtEdit* edits,unsigned count,unsigned sprites){
+    if(count>ArtChangeCap)return false;
+    for(unsigned i=0;i<count;++i){
+        const auto& e=edits[i];
+        if(e.col>=Columns||e.row>=Rows||f.left<0||f.top<0||f.left+e.col>=f.room_columns||
+           f.top+e.row>=f.room_rows||!drtile::valid(e.art,sprites))return false;
+        for(unsigned j=0;j<i;++j)if(e.col==edits[j].col&&e.row==edits[j].row)return false;
+    }
+    return true;
+}
 inline void set_clock(Frame &frame,int seconds,int day,bool hidden){
     frame.clock_minute=(hidden||seconds<=0)?HiddenClock:uint16_t((seconds/60)%HiddenClock);
     frame.clock_day=frame.clock_minute!=HiddenClock&&day>0&&day<=9999?uint16_t(day):0;
@@ -54,6 +69,10 @@ struct Actor {
     uint16_t weapon=0, aim_angle=0; // 0 = unarmed/default; aim_angle 1..3600 tenths of a degree
     uint8_t swing_ticks=0; // 0..15 host swing/recoil countdown
 };
+// A survivor's pose (kind 1 or 4): bit 0 = inside a vehicle (native word 0x54, the vehicle's id). The game
+// hides a survivor in a car, so the guest doesn't draw one either. Zombies use pose for their animation.
+constexpr uint8_t InVehicle=1;
+inline bool in_vehicle(const Actor &a){return (a.kind==1||a.kind==4)&&(a.pose&InVehicle);}
 inline bool appearance_ready(uint32_t epoch,const Actor &actor,uint32_t look_epoch,uint32_t look_generation){
     return actor.kind!=4||actor.upper||(epoch==look_epoch&&actor.generation==look_generation);
 }
@@ -116,7 +135,7 @@ struct InputState {
     uint8_t presses[PressKinds];
     DoorIntent door{};
 };
-static_assert(sizeof(DoorSite)==4 && sizeof(DoorIntent)==11 && sizeof(Frame)==89 && sizeof(InputState)==33);
+static_assert(sizeof(DoorSite)==4 && sizeof(DoorIntent)==11 && sizeof(Frame)==90 && sizeof(InputState)==33);
 enum MenuAction:uint8_t {OpenMenu=1,CloseMenu,SwapGear};
 struct MenuCommand {uint32_t epoch,revision;uint8_t action,target,from,to,target_id=0;};
 // One local roster position, including independent gear/status data for NPCs.
@@ -201,6 +220,37 @@ struct DoorVisit {
         return age_ms<=100 && !used && first && input_epoch==epoch && ack && std::find(recent,recent+24,ack)!=recent+24 && live_room==room &&
                d.room==room && d.id && d.id==id && d.generation && d.generation==generation &&
                d.x<512 && d.y<512 && int(d.x)<width && int(d.y)<height;
+    }
+};
+inline bool same_door(const DoorIntent &a,const DoorIntent &b){
+    return a.id==b.id && a.generation==b.generation && a.x==b.x && a.y==b.y && a.room==b.room;
+}
+// Host: the newest input packet drives each tick, so two packets that arrive together skip the older one. A door
+// tap (a packet whose intent and direction the next packet drops) would then never drive a tick, though the
+// guest's prediction stepped it and may already show the room behind that door. Such a packet keeps one tick:
+// the tick after it is replaced applies its direction and intent, then the newer packet drives as usual.
+struct DoorTap {
+    DoorIntent door{};
+    uint32_t useq=0,ack=0,tick=0;
+    int8_t x=0,y=0;
+    bool used=false;
+    // Unused, or taken by the current tick (another poll of the same tick sees the same input).
+    bool active(uint32_t ticks)const{return useq && (!used || tick==ticks);}
+    // previous: the packet being replaced and its scene ack; applied: the newest packet a tick applied.
+    void replace(const DoorIntent &previous,uint32_t previous_ack,int8_t px,int8_t py,uint32_t previous_useq,uint32_t applied,
+                 const DoorIntent &next,int8_t nx,int8_t ny){
+        if(useq && !used)return; // the oldest unapplied tap keeps its tick
+        *this={};
+        if(!previous.id || !previous_useq || previous_useq==applied || !(px||py))return;
+        if(same_door(previous,next) && px==nx && py==ny)return; // the newer packet drives the same crossing
+        door=previous;ack=previous_ack;x=px;y=py;useq=previous_useq;
+    }
+    // The tick `ticks` reads its input: true when this tap drives it.
+    bool take(uint32_t ticks){
+        if(useq && used && tick!=ticks)*this={};
+        if(!useq)return false;
+        if(!used){used=true;tick=ticks;}
+        return true;
     }
 };
 inline uint64_t near_rows(const Frame &f){
@@ -341,7 +391,7 @@ struct Receiver {
            f.actor_delta||f.changed_rows!=AllRows||f.changed_cols))return false;
         if(!f.epoch||!f.number||f.number<=shown.header.number||f.seat>3||f.spectator>1||(f.seat!=seat)!=bool(f.spectator)||
            !seat||seat>3||!f.room_columns||!f.room_rows||f.room_columns>512||f.room_rows>512||f.room>=200||!f.count||f.count>Capacity||
-           f.clock_minute>HiddenClock||f.clock_day>9999||(f.clock_minute==HiddenClock&&f.clock_day)||f.actor_delta>1)return false;
+           f.exit_marker_eligible>1||f.clock_minute>HiddenClock||f.clock_day>9999||(f.clock_minute==HiddenClock&&f.clock_day)||f.actor_delta>1)return false;
         if(!valid_door_sites(f)||f.near_count>Batch||f.near_count>f.count||
            (f.near_count?(f.near_start>Rows-NearRows||f.spectator||f.actor_delta||f.changed_rows!=AllRows||f.changed_cols):f.near_start!=0))return false;
         bool new_room=!shown.header.number||shown.header.epoch!=f.epoch||shown.header.room!=f.room;
@@ -418,7 +468,7 @@ struct Receiver {
             }else if(v.kind==2){
                 if(v.step>1||v.pose>3||v.weapon||v.aim_angle||v.swing_ticks)return false;
             }else if(v.kind==3&&(!v.visual||v.visual>=sprites||v.weapon||v.aim_angle||v.swing_ticks))return false;
-            if((v.kind==1||v.kind==4)&&(v.upper>2||v.step>2))return false;
+            if((v.kind==1||v.kind==4)&&(v.upper>2||v.step>2||v.pose>InVehicle))return false;
             if(prefix){
                 if(!near_position(staging.header,v))return false;
                 if(v.kind==1){

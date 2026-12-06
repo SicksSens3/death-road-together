@@ -1,3 +1,6 @@
+#if defined(DRTC_ROAD_BENCH) && defined(DRTC_PRODUCTION_BUILD)
+#error "Select road bench or production."
+#endif
 // A terminal screen is navigation. Every participant, including a spectator,
 // can return the finished party to its existing lobby.
 static RoadState host_road_state(){
@@ -119,7 +122,13 @@ static void layout(const char *title){
     for(int channel=0;channel<3;channel++)((float*)(heading+0x40))[channel]*=.55f;
 }
 }
+#if defined(DRTC_ROAD_BENCH) && defined(DRTC_MISSION_QA)
+#include "../../tests/road_autopick.h"
+#endif
 static void update_online_ui(){
+#if defined(DRTC_ROAD_BENCH) && defined(DRTC_MISSION_QA)
+    road_bench::tick();
+#endif
     text_size::load();
     if(refresh_cheat_menu && !console_captures()){
         refresh_cheat_menu=false;

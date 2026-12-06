@@ -5,6 +5,18 @@
 #include <cstring>
 
 namespace drmission {
+// The actor record carries quarter pixels. Keep the renderer's fractional pose
+// separately so high-refresh draws do not round back to the previous pose.
+struct RenderPose {
+    float x=0,y=0,z=0;
+    bool blended=false;
+};
+template<typename Pose>
+inline void interpolate_pose(Actor &actor,const Pose &a,const Pose &b,double alpha,RenderPose *render){
+    const double x=a.x+(b.x-a.x)*alpha,y=a.y+(b.y-a.y)*alpha,z=a.z+(b.z-a.z)*alpha;
+    actor.x=int16_t(std::lround(x));actor.y=int16_t(std::lround(y));actor.z=int16_t(std::lround(z));
+    if(render)*render={float(x*.25),float(y*.25),float(z*.25),true};
+}
 // Local presentation only. Blends remote non-player actors (zombies, residents, props) across a pose
 // history with an adaptive playout delay, clamped to [40, 150] ms:
 //   ActorMotion stream live (a packet in the last 250 ms): the smaller of 1.5 x interval + jitter and 1.25 x interval + 2 x jitter;
@@ -118,12 +130,12 @@ struct RemoteInterpolation {
             if(shown.kind==2)shown.pose=(p.anim>>3)&3u;
         }
     }
-    Actor draw(const Actor &raw,const Scene &scene,bool enabled,uint64_t now){
+    Actor draw(const Actor &raw,const Scene &scene,bool enabled,uint64_t now,RenderPose *render=nullptr){
         if(!enabled){if(last_frame)reset();return raw;}
         commit(scene,now);last_now=now;
-        return sample(raw,now,current_delay_ms(now));
+        return sample(raw,now,current_delay_ms(now),render);
     }
-    Actor sample(const Actor &raw,uint64_t now,uint64_t delay)const{
+    Actor sample(const Actor &raw,uint64_t now,uint64_t delay,RenderPose *render=nullptr)const{
         if(raw.kind==1||!raw.id||raw.id>Capacity)return raw;
         const auto &e=entries[raw.id];
         if(!e.count||e.generation!=raw.generation||e.room!=raw.room||e.kind!=raw.kind)return raw;
@@ -143,9 +155,7 @@ struct RemoteInterpolation {
                 const uint64_t span=b.at>a.at?b.at-a.at:1;
                 const float alpha=std::clamp(float(render_at-a.at)/float(span),0.f,1.f);
                 apply(shown,a);
-                shown.x=int16_t(std::lround(a.x+(b.x-a.x)*alpha));
-                shown.y=int16_t(std::lround(a.y+(b.y-a.y)*alpha));
-                shown.z=int16_t(std::lround(a.z+(b.z-a.z)*alpha));
+                interpolate_pose(shown,a,b,alpha,render);
                 return shown;
             }
         }
@@ -155,20 +165,21 @@ struct RemoteInterpolation {
 
 // Lightweight 4-seat smoother for remote teammates fed by 60 Hz unreliable PlayerMotion.
 struct RemotePlayerInterp {
+    static constexpr unsigned History=12;
+    struct Pose {int16_t x,y,z; double at;};
     struct Slot {
-        uint32_t epoch=0;
-        uint8_t room=255;
-        int16_t prev_x=0,prev_y=0,prev_z=0;
-        int16_t curr_x=0,curr_y=0,curr_z=0;
-        uint64_t prev_at=0,curr_at=0;
-        bool valid=false,has_prev=false;
+        uint32_t epoch=0,tick=0,base_tick=0;
+        uint8_t room=255,count=0;
+        uint64_t received=0,base_at=0,motion_at=0;
+        double period=1000./60.;
+        Pose poses[History]{};
     };
     // A teammate that fresh motion for the shown room no longer lists has left it (or is gone).
     // Hidden until motion lists it again or a scene newer than that motion commits.
     struct Departure { uint32_t epoch=0,frame=0;uint8_t room=255;bool active=false; };
     Slot slots[4]{};
     Departure departures[4]{};
-    void reset(){memset(slots,0,sizeof(slots));for(auto &s:slots)s.room=255;for(auto &d:departures)d={};}
+    void reset(){for(auto &s:slots)s=Slot{};for(auto &d:departures)d={};}
     void absent(uint32_t epoch,uint8_t room,unsigned seat,uint32_t frame){
         if(seat<4)departures[seat]={epoch,frame,room,true};
     }
@@ -177,30 +188,70 @@ struct RemotePlayerInterp {
         const auto &d=departures[raw.seat];
         return d.active&&d.epoch==epoch&&d.room==raw.room&&d.frame>=shown_frame;
     }
-    void push(uint32_t epoch,uint8_t room,unsigned seat,int16_t x,int16_t y,int16_t z,uint64_t now){
+    void push(uint32_t epoch,uint8_t room,unsigned seat,int16_t x,int16_t y,int16_t z,uint64_t now,
+              uint32_t tick=0,bool motion=false){
         if(seat>=4)return;
         if(departures[seat].epoch==epoch&&departures[seat].room==room)departures[seat]={};
         auto &s=slots[seat];
-        if(s.valid&&s.epoch==epoch&&s.room==room&&now>=s.curr_at&&now-s.curr_at<=200&&
-           std::abs(x-s.curr_x)<=128&&std::abs(y-s.curr_y)<=128&&std::abs(z-s.curr_z)<=128){
-            if(x==s.curr_x&&y==s.curr_y&&z==s.curr_z){s.curr_at=now;return;}
-            s.prev_x=s.curr_x;s.prev_y=s.curr_y;s.prev_z=s.curr_z;s.prev_at=s.curr_at;
-            s.curr_x=x;s.curr_y=y;s.curr_z=z;s.curr_at=now;s.has_prev=true;
-        }else{
-            s={epoch,room,x,y,z,x,y,z,now,now,true,false};
+        // A committed scene can arrive behind a motion update for the same seat.
+        // Use its pose to bridge a genuine stream outage or a new room.
+        if(!motion && s.epoch==epoch && s.room==room && s.motion_at && now-s.motion_at<150)return;
+        const Pose *last=s.count?&s.poses[s.count-1]:nullptr;
+        if(last && (s.epoch!=epoch || s.room!=room || now<s.received ||
+                    std::abs(x-last->x)>128 || std::abs(y-last->y)>128 || std::abs(z-last->z)>128)){
+            s=Slot{};last=nullptr;
+        }else if(last && now-s.received>200){
+            // The last pose was held during the outage. Resume from that displayed
+            // position over one playout interval once fresh nearby motion arrives.
+            Pose held=*last;
+            s=Slot{};
+            held.at=double(now)-50.;
+            s.poses[s.count++]=held;last=&s.poses[0];
         }
+        double at=double(now);
+        if(tick && s.tick && last){
+            const uint32_t delta=tick-s.tick;
+            if(delta==0 && motion && x==last->x && y==last->y && z==last->z)return;
+            if(delta>0 && delta<=12){
+                const double expected=last->at+delta*s.period;
+                at=expected+std::clamp((at-expected)*.04,-1.,1.);
+            }
+        }
+        if(tick){
+            if(!s.base_tick || tick-s.base_tick>120 || tick<s.base_tick){s.base_at=now;s.base_tick=tick;}
+            else if(tick-s.base_tick>=24){
+                const double observed=double(now-s.base_at)/(tick-s.base_tick);
+                s.period=std::clamp(observed,14.,40.);
+                s.base_at=now;s.base_tick=tick;
+            }
+        }
+        if(last)at=std::max(at,last->at);
+        // A resumed connection can deliver seconds of host ticks in one batch.
+        // Keep the tick spacing but move the retained window back with the newest
+        // sample. Otherwise even its oldest pose can stay in the future for seconds.
+        const double excess=at-double(now)-s.period;
+        if(excess>0){
+            for(unsigned i=0;i<s.count;++i)s.poses[i].at-=excess;
+            at-=excess;
+        }
+        if(s.count==History){
+            std::move(s.poses+1,s.poses+History,s.poses);--s.count;
+        }
+        s.poses[s.count++]={x,y,z,at};
+        s.epoch=epoch;s.room=room;s.tick=tick;s.received=now;
+        if(motion)s.motion_at=now;
     }
-    Actor draw(const Actor &raw,uint32_t epoch,bool enabled,uint64_t now)const{
+    Actor draw(const Actor &raw,uint32_t epoch,bool enabled,uint64_t now,RenderPose *render=nullptr)const{
         if(!enabled||raw.kind!=1||raw.seat>=4)return raw;
         const auto &s=slots[raw.seat];
-        if(!s.valid||!s.has_prev||s.epoch!=epoch||s.room!=raw.room)return raw;
-        const uint64_t span_ms=std::clamp<uint64_t>(s.curr_at>s.prev_at?s.curr_at-s.prev_at:18,16,60);
-        const float elapsed=now>=s.curr_at?float(now-s.curr_at):0.f;
-        const float alpha=std::clamp(elapsed/float(span_ms),0.f,1.f);
+        if(!s.count||s.epoch!=epoch||s.room!=raw.room)return raw;
+        const double play=double(now)-std::clamp(s.period*3.,45.,90.);
+        unsigned k=0;
+        while(k+1<s.count && s.poses[k+1].at<=play)++k;
+        const auto &a=s.poses[k],&b=s.poses[std::min<unsigned>(k+1,s.count-1)];
+        const double alpha=b.at>a.at?std::clamp((play-a.at)/(b.at-a.at),0.,1.):0.;
         Actor out=raw;
-        out.x=int16_t(std::lround(s.prev_x+(s.curr_x-s.prev_x)*alpha));
-        out.y=int16_t(std::lround(s.prev_y+(s.curr_y-s.prev_y)*alpha));
-        out.z=int16_t(std::lround(s.prev_z+(s.curr_z-s.prev_z)*alpha));
+        interpolate_pose(out,a,b,alpha,render);
         return out;
     }
 };

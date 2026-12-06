@@ -1,5 +1,7 @@
 ﻿param([int]$Seconds = 40, [int]$Players = 2, [string]$Shots = "", [int]$ShotEvery = 0, [string]$Root = "$HOME\Desktop\projects\online_test",
-      [string]$Keys = "", [string]$HostEval = "", [string]$GuestEval = "", [switch]$SkipTutorial, [switch]$Autoplay, [string]$Env = "", [switch]$NoHost)
+      [string]$Keys = "", [string]$HostEval = "", [string]$GuestEval = "", [switch]$SkipTutorial, [switch]$Autoplay, [string]$Env = "", [switch]$NoHost, [string]$Dll = "")
+# Dll: use this dr_online.dll instead of Online Mod/overlay's (e.g. build/road-bench/Online Mod/overlay/dr_online.dll
+# from build.py --road-bench, whose host drives the road by itself with Env "1:DRTC_QA_ROAD_AUTOPICK=1").
 # NoHost: copy 1 doesn't create a lobby (plain title screens).
 # Env: extra variables per copy, "n:NAME=value;n:NAME=value".
 # Autoplay: the host votes for the first choice and closes road panels by itself (DRTC_TEST_AUTOPLAY).
@@ -18,7 +20,8 @@ $mod = Join-Path $Root 'Online Mod'
 $state = & (Join-Path $mod 'Launch Online.ps1') -PrepareOnly | ConvertFrom-Json
 $game = $state.Game
 # the merged DLL and the fake Steam (the real DLL kept beside it as steam_api_real.dll)
-Copy-Item (Join-Path $repo 'Online Mod\overlay\dr_online.dll') (Join-Path $game 'dr_online.dll') -Force
+if (-not $Dll) { $Dll = Join-Path $repo 'Online Mod\overlay\dr_online.dll' }
+Copy-Item $Dll (Join-Path $game 'dr_online.dll') -Force
 $realApi = Join-Path $game 'steam_api_real.dll'
 if (-not (Test-Path $realApi)) { Copy-Item (Join-Path $game 'steam_api.dll') $realApi }
 Copy-Item (Join-Path $repo 'target\fake_steam\steam_api.dll') (Join-Path $game 'steam_api.dll') -Force

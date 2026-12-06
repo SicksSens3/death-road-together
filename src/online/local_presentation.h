@@ -4,6 +4,13 @@
 #include <initializer_list>
 
 namespace drlocal {
+// A vote or game-over screen draws its own title. Spectator decoration is for the field.
+inline bool spectator_header(bool terminal,bool ballot,bool native_dialog){
+    return !terminal && !ballot && !native_dialog;
+}
+inline bool departure_title(const char *title){
+    return title && (!strcmp(title,"LEAVING") || !strcmp(title,"EXITING ZOMBO TOWN"));
+}
 // The console lays out its bitmap glyphs, cursor and rows at the native scale.
 template<class ReadTyping> inline int cursor_typing(bool console,ReadTyping native){
     return console?1:native();

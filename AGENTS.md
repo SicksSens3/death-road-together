@@ -7,8 +7,8 @@ things. This file is how we stay out of each other's way. Read it before changin
 
 Online co-op mod for Death Road to Canada (Steam, 32-bit `prog.exe`). The host runs the simulation; guests
 get the host's actors and terrain (actor deltas, room preloading, their own movement predicted locally) and can
-explore a different room of the same mission. Since 2.0.0 the code base is Faceshots/DR2C-Online 0.5.0
-(Protocol 28), with Death Road Together's updater, version label, launcher fixes and test switches on top.
+explore a different room of the same mission. The code base is Faceshots/DR2C-Online (since 2.0.0; now
+0.6.0-preview.1, Protocol 29), with Death Road Together's updater, version label, launcher fixes and test switches on top.
 Code: `src/online/` (C++, `dr_online.dll`), `src/steam_entry.c` (the launcher), game scripts in
 `Online Mod/overlay/*.df`, installer `install.ps1`. `NEXT.md` is the running log of what's known about the game's internals and where
 work stands: read the top of it, and add to it when you learn something.
@@ -53,7 +53,7 @@ with one difference: **their pull requests need SicksSens3's approval before the
 
 - **Every release gets a new version number**, always, even for a one-line fix: `tools/package.py <x.y.z>`
   sets it, and the title screen shows it tiny in the top-left corner with the protocol number
-  ("v2.0.0  p27"). Before playing or testing together, check everyone's corner shows the same thing.
+  ("v2.0.0  p29"). Before playing or testing together, check everyone's corner shows the same thing.
   Use `x.y.z` for releases (bump `z` for fixes, `y` for features, `x` for big changes) and
   `x.y.z-something` (e.g. `1.3.0-moki1`) for builds you hand to the other developer to test, so a test
   build is never mistaken for a release.
@@ -80,7 +80,8 @@ Windows, Git Bash, Python, Zig 0.14.1, the Steamworks SDK headers
 ([rlabrecque/SteamworksSDK@df2baab](https://github.com/rlabrecque/SteamworksSDK/tree/df2baabf574a738ef1ea90a7e89339107fc0a279/public/steam)).
 `python build.py --zig <zig.exe> --headers <SDK public/steam folder>` runs `tests/protocol_test.cpp`, then
 builds `dr_online.dll`, `online-probe.exe` and `steam-entry.exe` straight into `Online Mod/overlay` and updates
-the manifest. `--road-bench` builds the bench variant (Moki's `DRTC_QA_ROAD_AUTOPICK` driver).
+the manifest. `--road-bench` builds the bench variant (Moki's `DRTC_QA_ROAD_AUTOPICK` driver) into
+`build/road-bench/Online Mod`, leaving the real build alone.
 **The launcher pins its helper scripts:** after editing `Launch Online.ps1`, `Sync Online.ps1`,
 `Installed Online.ps1`, `Cloud Profile.ps1`, `Feature Settings.ps1` or `Content Catalog.ps1`, put the file's new
 SHA-256 in `src/startup_helpers.inc` (the build refuses otherwise), or players get "Startup helper verification
@@ -92,8 +93,9 @@ failed".
 (`tests/fake_steam`, build with its `build.sh`), with fresh empty saves. Copy 1 hosts. Useful options:
 `-Players 3`, `-Seconds 90`, `-SkipTutorial`, `-Shots <prefix> -ShotEvery 3` (screenshots), and `-Env` for variables per
 copy. A full run: `-HostEval "20000:0 14 dr-party-action drop 0 saveslot! cyoa{ start-the-actual-game-here }"`
-(party action 14 marks the shared run first) with `-Env "1:DRTC_QA_ROAD_AUTOPICK=1;2:DRTC_TEST_GUEST_WALK=1500;2:DRTC_TEST_GUEST_MELEE=1"`
-(the host votes and gets past the gear screen; the guest walks a square and swings). Switches:
+(party action 14 marks the shared run first) with `-Dll "build/road-bench/Online Mod/overlay/dr_online.dll"` and `-Env "1:DRTC_QA_ROAD_AUTOPICK=1;2:DRTC_TEST_GUEST_WALK=1500;2:DRTC_TEST_GUEST_MELEE=1"`
+(the host resumes a paused road, votes and gets past the gear screen; the guest walks a square and swings).
+Add `|85000:car-get-out` / `|115000:mission.vehicle@ cyoa-car` to `-HostEval` to move the host out of / into the car. Switches:
 `DRTC_TEST_HOST`, `DRTC_TEST_EVAL`, `DRTC_TEST_GUEST_WALK`, `DRTC_TEST_GUEST_MELEE`, `DRTC_UPDATE_API`
 (a fake "latest release" URL), `DRTC_NO_UPDATE_CHECK`, `DRTC_QA_ROAD_AUTOPICK` (bench build only). The game windows go on
 a secondary monitor if there is one. Logs: `online_test/profile_N/.madgarden/DR2C/online.log`.
@@ -127,7 +129,7 @@ Players update from inside the game; nobody needs to download anything by hand a
    downloads the zip, checks its SHA-256 against GitHub's digest, copies the new `Online Mod` files over the old
    ones (keeping settings, profiles, caches and backups), reruns `Setup Online.ps1`, and starts the game again
    through Steam. It writes `Online Mod/update.log`, and shows a message box if anything fails.
-4. Everyone in a lobby must be on the same protocol (`p27` in the corner); a protocol change means everyone
+4. Everyone in a lobby must be on the same protocol (`p29` in the corner); a protocol change means everyone
    updates before playing together.
 
 Rules that keep it working:
@@ -154,8 +156,9 @@ line if their tool does that.
 
 ## Where the code comes from
 
-Since 2.0.0 this repo's code is Faceshots/DR2C-Online 0.5.0 (commit b0ab8ae), brought in as the shared baseline
-at Moki's request, with Death Road Together's additions on top: the in-game updater (`update.h`,
+Since 2.0.0 this repo's code is Faceshots/DR2C-Online, brought in as the shared baseline at Moki's request:
+0.5.0 (commit b0ab8ae) in 2.0.0, then 0.6.0-preview.1 / Protocol 29 stage 1 (commit 8387eca), and later ones as
+he publishes them (bring each in with `git cherry-pick` from his repo, keep our files where they conflict, test), with Death Road Together's additions on top: the in-game updater (`update.h`,
 `Update Online.ps1`), the version label, the launcher deadlock fixes in `Launch Online.ps1` / `Sync Online.ps1`,
 and the `DRTC_TEST_*` bench switches. Features from Death Road Together 1.3.x that aren't in it yet (title GAME
 MODE picker, bots in buddy seats, ready-up start, JOIN WITH FRIEND CODE screen, per-player car menu) get re-added

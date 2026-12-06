@@ -1,5 +1,7 @@
 #pragma once
+#include "tile_art.h"
 #include "mission_wire.h"
+#include "light_grid.h"
 #include <vector>
 #include <unordered_map>
 
@@ -13,13 +15,13 @@ namespace drmission {
 // shown on its own: when the host publishes a new room for the guest it attaches the exact window
 // (left, top) and a digest of that window to PlayerMotion, and the guest draws its cached window only when
 // it produces the same digest. Committed scenes are written back, so rooms the guest has seen stay current.
-constexpr int TerrainDictBatch=32,TerrainRunBatch=160,TerrainRooms=200,TerrainLinkCap=32;
+constexpr int TerrainDictBatch=12,TerrainRunBatch=160,TerrainRooms=200,TerrainLinkCap=32;
 constexpr uint32_t TerrainRoomTiles=512u*512u;
 constexpr size_t TerrainCacheTiles=size_t(4)<<20;        // whole-location cap: 8 MB of indices
 #pragma pack(push,1)
 // solid: what the watched survivor meets in the tile (_is_pos_solid_for at its centre), as the scene grid carries it
 // since Protocol 27.
-struct TerrainCell { uint16_t sprite[5]; uint8_t solid; };
+struct TerrainCell { uint16_t sprite[5]; uint8_t solid; drtile::Art art{}; };
 struct TerrainHead { uint32_t epoch; uint8_t room; uint16_t width,height,cells; uint32_t runs,digest; };
 struct TerrainDict { uint32_t epoch; uint8_t room; uint16_t first; uint8_t count; TerrainCell cells[TerrainDictBatch]; };
 struct TerrainRun { uint16_t cell; uint8_t length; };
@@ -36,7 +38,7 @@ struct TerrainLinks {
 };
 #pragma pack(pop)
 static_assert(sizeof(TerrainLink)==11 && sizeof(TerrainLinks)==362);
-static_assert(sizeof(TerrainCell)==11 && sizeof(TerrainHead)==19 && sizeof(TerrainDict)==360 && sizeof(TerrainRuns)==490);
+static_assert(sizeof(TerrainCell)==53 && sizeof(TerrainHead)==19 && sizeof(TerrainDict)==644 && sizeof(TerrainRuns)==490);
 inline bool operator==(const TerrainCell &a,const TerrainCell &b){return !memcmp(&a,&b,sizeof(a));}
 struct TerrainCellHash { size_t operator()(const TerrainCell &c)const{
     uint64_t h=1469598103934665603ull;const uint8_t *p=(const uint8_t*)&c;
@@ -86,7 +88,34 @@ inline bool encode_terrain(uint32_t epoch,uint8_t room,uint16_t width,uint16_t h
     return true;
 }
 // Host side, per guest: rooms still to send and the room being sent.
+// Keep the exact low-lane snapshot for each seat until its location ends. A
+// scene carries an art edit only when that tile's effective presentation changes.
+struct ArtHistory {
+    uint16_t width=0,height=0;
+    unsigned cursor=0;
+    std::vector<uint16_t> index;
+    std::vector<drtile::Art> palette;
+    std::unordered_map<unsigned,drtile::Art> changed;
+    void start(const TerrainEncoded& e){
+        *this={};width=e.head.width;height=e.head.height;
+        index.reserve(size_t(width)*height);palette.reserve(e.dict.size());
+        for(const auto& c:e.dict)palette.push_back(c.art);
+        for(auto& run:e.runs)index.insert(index.end(),run.length,run.cell);
+    }
+    bool ready(int w,int h)const{return width==w && height==h && index.size()==size_t(w)*h;}
+    bool differs(unsigned key,const drtile::Art& art)const{
+        const auto i=changed.find(key);
+        const auto& prior=i==changed.end()?palette[index[key]]:i->second;
+        return memcmp(&prior,&art,sizeof(art))!=0;
+    }
+    void saved(unsigned key,const drtile::Art& art){
+        if(!memcmp(&palette[index[key]],&art,sizeof(art)))changed.erase(key);
+        else changed[key]=art;
+    }
+};
 struct TerrainOut {
+    ArtHistory history[TerrainRooms];
+    size_t history_tiles=0;
     uint32_t epoch=0;
     uint8_t queued[TerrainRooms]{},sent_rooms[TerrainRooms]{};
     uint32_t sent_links[TerrainRooms]{};
@@ -94,13 +123,30 @@ struct TerrainOut {
     TerrainEncoded enc{};
     size_t next_dict=0,next_run=0;
     bool head_sent=false;
+    uint8_t lights_sent[TerrainRooms]{},signs_sent[TerrainRooms]{};
+    uint32_t light_geometry[TerrainRooms]{};
+    int light_room=-1;
+    uint32_t light_first=0,light_digest=0;
+    uint8_t light_exit_edges=0;
+    drlight::RoomTint last_tint{};
+    std::vector<drlight::StaticCell> static_cells;
+    int sign_room=-1;
+    size_t sign_next=0;
+    std::vector<drtile::Sign> sign_list;
+    // Scripts can restyle a sign while its room is shown (disco-51 cycles the border): the digest of each room's
+    // list as last collected for sending, rechecked for the watched room every SignRecheckFrames.
+    uint32_t sign_digest[TerrainRooms]{};
+    uint32_t sign_checked=0;
     void reset(uint32_t e){*this=TerrainOut{};epoch=e;}
 };
 struct TerrainRoom {
     uint32_t digest=0,expect_runs=0,got_runs=0,filled=0;
     uint16_t width=0,height=0,expect_cells=0;
-    bool complete=false,loading=false;
+    bool complete=false,loading=false,has_debris=false;
     TerrainLinks links{};
+    drlight::Room lights;
+    drlight::RoomTint tint{};
+    std::vector<drtile::Sign> signs,sign_pending; // signs: the last complete list; sign_pending: the one arriving
     std::vector<TerrainCell> dict;
     std::vector<uint16_t> index;
     std::unordered_map<TerrainCell,uint16_t,TerrainCellHash> lookup; // built on first write-back
@@ -115,6 +161,26 @@ struct TerrainCache {
     unsigned completed=0;
     TerrainRoom rooms[TerrainRooms];
     void reset(uint32_t e){for(auto &r:rooms)r=TerrainRoom{};epoch=e;tiles=0;completed=0;}
+    bool set_tint(const drlight::RoomTint& tint){
+        if(!drlight::valid(tint))return false;
+        if(tint.epoch==epoch && ready(tint.room))rooms[tint.room].tint=tint;
+        return true;
+    }
+    // A room's signs follow its terrain on the same ordered stream. Index 0 restarts the room's list; a sign
+    // out of sequence, out of order or outside the room is dropped (and so are the rest of that list).
+    bool set_sign(const drtile::Sign& s){
+        if(!drtile::valid(s)||s.room>=TerrainRooms)return false;
+        if(s.epoch!=epoch || !ready(s.room))return true;
+        // A list builds aside and replaces the shown one only when complete, so a resent (restyled) list never
+        // leaves the room's signs half drawn.
+        auto& room=rooms[s.room];auto& list=room.sign_pending;
+        if(!s.index)list.clear();
+        else if(list.size()!=s.index || list.front().count!=s.count || drtile::sign_key(s)<=drtile::sign_key(list.back()))return true;
+        if(s.x>=room.width||s.y>=room.height)return true;
+        list.push_back(s);
+        if(list.size()==s.count){room.signs.swap(list);list.clear();}
+        return true;
+    }
     bool ready(uint8_t room)const{return room<TerrainRooms&&rooms[room].complete;}
     // A record for an older epoch is dropped harmlessly; a newer epoch starts a new location.
     bool head(const TerrainHead &h){
@@ -138,7 +204,7 @@ struct TerrainCache {
         if(!d.epoch||d.room>=TerrainRooms||!d.count||d.count>TerrainDictBatch)return false;
         for(unsigned i=0;i<d.count;++i){
             const auto &c=d.cells[i];
-            if(c.solid>1)return false;
+            if(c.solid>1 || !drtile::valid(c.art,unsigned(sprites)))return false;
             for(auto s:c.sprite)if(s>=unsigned(sprites))return false;
         }
         for(unsigned i=d.count;i<TerrainDictBatch;++i){static const TerrainCell zero{};if(!(d.cells[i]==zero))return false;}
@@ -146,6 +212,7 @@ struct TerrainCache {
         auto &r=rooms[d.room];
         if(!r.loading)return true;                                 // skipped room (cap) or superseded
         if(d.first!=r.dict.size()||r.dict.size()+d.count>r.expect_cells||r.got_runs)return false;
+        for(unsigned i=0;i<d.count;++i)for(auto &b:d.cells[i].art.debris)r.has_debris|=b.sprite!=0;
         r.dict.insert(r.dict.end(),d.cells,d.cells+d.count);
         return true;
     }
