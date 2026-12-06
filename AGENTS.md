@@ -151,7 +151,8 @@ picks GET OUT that long after its car menu shows; with the walker, its Use taps 
 runs the next script as P2, e.g. `pistol player .pos lt .pos!` drops a pistol at P2's feet), `DRTC_TEST_INTERACT_LOG` (host logs
 P2's presses and what P2 holds/carries), `DRTC_TEST_ZOMBIE_LOG` (host logs the zombie and prop fields the draw reads),
 `DRTC_TEST_GUEST_VOTE=<n>` (guest votes choice n in timed votes: with the host's road driver this makes a tie and a d20 roll),
-`DRTC_TEST_DICE` (draw any running roll), `DRTC_UPDATE_API`
+`DRTC_TEST_DICE` (draw any running roll), `DRTC_TEST_ROAD_SHIFT=<fraction>` (how far a guest's road scenery is raised to the
+host's driving line, default 0.47 of the screen; 0 turns it off), `DRTC_UPDATE_API`
 (a fake "latest release" URL), `DRTC_NO_UPDATE_CHECK`, `DRTC_QA_ROAD_AUTOPICK` (bench build only). The game windows go on
 a secondary monitor if there is one. Logs: `online_test/profile_N/.madgarden/DR2C/online.log`.
 The bench copies only the DLL: after changing anything else in `Online Mod`, run `tools/package.py <version>`

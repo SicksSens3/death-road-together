@@ -208,7 +208,7 @@ static void close_host(){
 static void clean(char *dst,size_t capacity,const char *s,size_t limit){
     size_t n=0;
     for(size_t i=0;i<limit&&s[i]&&n+1<capacity;i++){
-        auto c=(uint8_t)s[i];if(c=='\n'||(c>=32&&c<127))dst[n++]=char(c);
+        if(drvote::text_byte(s[i]))dst[n++]=s[i]; // keeps the font's picture glyphs (portraits, items)
     }
     dst[n]=0;
 }

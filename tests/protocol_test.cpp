@@ -2656,6 +2656,7 @@ int main(int argc,char **argv){
         CHECK(four.picks[2]==-1&&four.result(100)==-1);
         CHECK(four.pick(2,1)&&four.result(100)==1);
         char badText[]={'a',0,'b',0};CHECK(!plain(badText));CHECK(plain("Food\nfound"));CHECK(!plain("bad\ttext"));
+        CHECK(plain("To start the \x9c\xd6 road"));CHECK(!plain("del\x7f"));CHECK(!plain("bell\x07"));
     }
     {
         using namespace drmission;
