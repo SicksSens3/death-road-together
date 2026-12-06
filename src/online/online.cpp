@@ -1005,19 +1005,19 @@ static bool restore_guest(Peer &peer){
     return true;
 }
 #include "run_ui.h"
-// Death Road Together: the mod's version and protocol, tiny in the title screen's top-left corner ("v2.0.0  p27"),
-// so everyone can see they're on the same build (the version is the installed package's, overlay-manifest.json).
-// Drawn from the first lobby card's draw: the title paints over anything drawn earlier.
-// Death Road Together: a seat's vote tag on its lobby card: right end, vertically centred, the same shape every time.
+// Death Road Together: a seat's vote tag on its lobby card, halfway between the middle and the right edge, the same shape every time.
 static void lobby_tag(uint8_t *card,int seat){
     if(seat<0||seat>3)return;
     eventvote::load_paint();if(!eventvote::particles)return;
     float x=*(float*)(card+0x10),y=*(float*)(card+0x14),w=*(float*)(card+0x20),h=*(float*)(card+0x24);
     float pixel=std::max(1.f,std::floor(h/26.f));
     uint8_t keep[96];memcpy(keep,(void*)0x4d10c0,sizeof(keep));
-    eventvote::paint::tag(eventvote::particles+63,seat,x+w*.5f-11*pixel,y-2*pixel,pixel,uint64_t(seat+1)*1000003u+4242u);
+    eventvote::paint::tag(eventvote::particles+63,seat,x+w*.25f,y-2*pixel,pixel,uint64_t(seat+1)*1000003u+4242u); // centred on the card's 3/4 line
     memcpy((void*)0x4d10c0,keep,sizeof(keep));
 }
+// Death Road Together: the mod's version and protocol, tiny in the title screen's top-left corner ("v2.0.0  p27"),
+// so everyone can see they're on the same build (the version is the installed package's, overlay-manifest.json).
+// Drawn from the first lobby card's draw: the title paints over anything drawn earlier.
 static void version_label(){
     char text[64];snprintf(text,sizeof(text),"v%s  p%s",update::installed[0]?update::installed:"?",drnet::VersionText);
     const float native=*(float*)0x4d14ac,scale=native*.6f;

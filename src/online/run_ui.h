@@ -58,7 +58,15 @@ static bool receive_activity(unsigned activity){
 namespace native_spectator {
 template<uintptr_t State> static void (*original)();
 template<uintptr_t State> static void render(){
-    original<State>();
+    // On the road a guest's screen is the title's road scenery (menus hidden). The game frames its road higher
+    // while driving; raise the scenery to the same line so both players see the road in the same place.
+    static const float road_shift=[]{const char *v=getenv("DRTC_TEST_ROAD_SHIFT");return v?float(atof(v)):.47f;}();
+    if((State==0x4d147c||State==0x4d145c)&&!hosting&&party_active&&guest_on_road&&!run_ending&&road_shift!=0.f){
+        glMatrixMode(GL_MODELVIEW);glPushMatrix();
+        glTranslatef(0.f,-road_shift*FN(0x404e20,float,void)(),0.f);
+        original<State>();
+        glMatrixMode(GL_MODELVIEW);glPopMatrix();
+    }else original<State>();
     if(State!=0x4d1400 && lobby_id && ping_enabled){
         uint8_t saved[96];memcpy(saved,(void*)0x4d10c0,sizeof(saved));
         mission::draw_ping_indicator(false);

@@ -107,9 +107,12 @@ inline bool valid_roll(const Roll &r,const Open &open,const Marks &marks){
     }
     return true;
 }
+// Vote text: printable ASCII, newlines, and the game font's picture glyphs (bytes 128-255: portraits, items and
+// icons inside event text, Protocol 31); no other control bytes.
+inline bool text_byte(char c){const auto u=uint8_t(c);return u=='\n'||(u>=32&&u!=127);}
 template<unsigned N> inline bool plain(const char (&s)[N]){
     bool end=false;
-    for(auto c:s){if(!c){end=true;continue;}if(end||(c!='\n'&&(c<32||c>126)))return false;}
+    for(auto c:s){if(!c){end=true;continue;}if(end||!text_byte(c))return false;}
     return end;
 }
 }

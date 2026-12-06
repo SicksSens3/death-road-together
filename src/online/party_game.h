@@ -601,6 +601,12 @@ static void title_layout(){
         }
     };
     if(!extra_in_menu)hide(extra);
+    // Death Road Together: a guest on the road sees the road, not the title's menus (pause stays on Esc, Space or
+    // the pad's Start), the same as the host while driving.
+    if(lobby_id&&!hosting&&party_active&&guest_on_road&&!run_ending){
+        for(int j=0;j<n;j++)hide(btn(j));
+        return;
+    }
     // Death Road Together: NEW UPDATE (a newer release on GitHub), its own button in the title's bottom-right
     // corner, pulsing gold, only while an update is waiting (and never for a guest on the road)
     {
