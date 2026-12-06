@@ -15,27 +15,73 @@ work stands: read the top of it, and add to it when you learn something.
 
 ## How we work together
 
-1. **`main` only takes code that passed the build check** (it builds the DLL and runs the protocol tests on
-   Windows). So work on a branch, push it, open a pull request, and merge it yourself once the check is
-   green. **No approval from the other developer is needed**: both of you can merge your own work.
-2. **One branch per piece of work**, named `<who>/<what>`, e.g. `moki/vehicle-seats`, `sicks/car-menu`.
-   Moki works in a fork or in branches here, either is fine. Keep branches short-lived (days, not weeks).
-3. **Say what you're working on** before starting: open an issue (or a draft pull request) titled with the
-   area, e.g. "Guest view: EXIT arrow". If the other person already has one open on the same files, talk
-   first. The busiest shared files are `src/online/online.cpp`, `src/online/mission_game.h`,
-   `src/online/protocol.h` and `Online Mod/overlay/party.df`: keep edits there small and focused.
-4. **Before opening a pull request:** merge the latest `main` into your branch (or rebase), build
-   (`tools/build_dll.sh`), and test on the bench (below). Say in the pull request what you tested and how,
-   with screenshots for anything visible.
-5. **Merge your own pull request** once the check passes. If it touches shared files or the protocol, give
-   the other developer a heads-up (a comment or a message) so they can look, but don't wait on them.
-6. **Releases ("prod") only from `main`**, only after both have tested what's in it, and only one person
-   does it (say so first). See "Releasing".
+**This repo is the one players get updates from.** `main` here is what's live ("prod"): the in-game updater
+installs GitHub releases of this repo. Faceshots/DR2C-Online (Moki's repo) is where his code came from, but
+it is not prod. Work that only lands there doesn't reach players, and bringing it over later by hand means
+redoing merges and fixes that already happened here (the updater, the launcher fixes, the in-car fix in
+2.1.0, `LICENSE-DR2C-Online.md`). So **all work for Death Road Together is based on this repo's `main` and
+comes back through a pull request here.**
+
+### Before you start anything (every session)
+
+1. **Check with SicksSens3 first.** Say what you're about to work on, and ask whether there's a branch or a
+   release you should start from. Don't start until you know you're on the latest.
+2. **Get the latest `main` from this repo**, not from DR2C-Online:
+   ```
+   git fetch origin
+   git switch main
+   git pull --ff-only
+   git log --oneline -5                                     # what's on main now
+   gh release list --limit 3                                # what's live (the newest release is what players have)
+   gh pr list --state open                                  # work in progress: don't redo it
+   git branch -r --sort=-committerdate | head               # recent branches
+   ```
+   If you have older work in another branch or in DR2C-Online, compare it with `main` before reusing it
+   (`git log --oneline main..<your-branch>`). Anything `main` already has (check the release notes and
+   `NEXT.md`) must not be redone or overwritten.
+3. **Claim the work** in an issue or a draft pull request, e.g. "Guest view: animations". If someone already
+   has one open on the same area or files, talk first. The busiest shared files are
+   `src/online/online.cpp`, `src/online/mission_game.h`, `src/online/mission_wire.h`, `src/online/protocol.h`
+   and `Online Mod/overlay/party.df`.
+
+### Doing the work
+
+4. **One branch per piece of work, cut from the latest `main`**, named `<who>/<what>`:
+   `git switch -c moki/guest-animations`. Keep it small and short-lived (days, not weeks). Don't bundle
+   unrelated changes.
+5. **Keep the branch current.** Before pushing and before opening the pull request: `git fetch origin`, then
+   `git merge origin/main` (or rebase). Fix conflicts by keeping both sides' intent; never resolve one by
+   deleting the other side's feature or fix.
+6. **Don't touch what isn't yours to change:**
+   - the updater (`src/online/update.h`, `Online Mod/Update Online.ps1`, the NEW UPDATE button);
+   - the launcher scripts and their pins in `src/startup_helpers.inc`;
+   - `install.ps1`, `README.md`, `LICENSE`, `LICENSE-DR2C-Online.md`;
+   - the version number in `Online Mod/overlay-manifest.json`. The maintainer who releases sets it.
+
+   If one of these needs a change, say why in the pull request.
+7. **Build and test** (see "Building" and "Testing"): `python build.py ...` must pass, and every change gets a
+   two-copy bench run, with screenshots for anything visible. A protocol change gets round-trip tests in
+   `tests/protocol_test.cpp`, and the pull request says the protocol changed. Don't commit release zips or
+   `build/` output; the prebuilt files under `Online Mod/overlay` are rebuilt by `build.py`.
+
+### Shipping it
+
+8. **Open a pull request against this repo's `main`.** Say what changed, how you tested it (bench runs and
+   screenshots), whether the protocol changed, and anything left unfinished.
+9. **SicksSens3 approves and merges** once the build check is green. Don't merge into `main` yourself
+   (`main` is protected anyway).
+10. **Only SicksSens3 releases to players** (see "Releasing"): a new version number, the update tested on a
+    test install, then the GitHub release. A protocol change means everyone must update before playing
+    together, so releases are announced, not slipped in.
+11. **After a merge or a release, everyone syncs again** (step 2) before starting the next thing.
+
+If you also publish in DR2C-Online, publish what's already merged here (same code), so the two don't drift
+apart. New work goes here first.
 
 ## Other contributors
 
-Anyone besides the two maintainers (SicksSens3, the repo owner, and Faceshots / Moki) works the same way
-with one difference: **their pull requests need SicksSens3's approval before they merge.**
+Anyone else (besides SicksSens3, the repo owner, and Faceshots / Moki) follows the same steps as above:
+check with SicksSens3 first, branch from the latest `main`, and open a pull request that SicksSens3 approves.
 
 1. Work on a branch named `<who>/<what>` (or in a fork), one piece of work per branch.
 2. Open a pull request against `main`. Say what you changed, how you tested it (the bench, with screenshots for
@@ -104,6 +150,8 @@ and copy `target/online/stage/Online Mod` over the test copy's `Online Mod`.
 Before release, also do a real two-PC test over Steam.
 
 ## Releasing
+
+SicksSens3 does the releases. Anyone else stops at the merged pull request and asks for one.
 
 1. On an up-to-date `main` that both have tested: `python build.py ...`, then `python tools/package.py <x.y.z>`
    with a **new** version number, higher than the last release (never reuse one; the in-game updater compares
