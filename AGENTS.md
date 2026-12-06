@@ -5,10 +5,12 @@ things. This file is how we stay out of each other's way. Read it before changin
 
 ## The project in one paragraph
 
-Online co-op mod for Death Road to Canada (Steam, 32-bit `prog.exe`). The host runs the game; guests'
-games show the host's world (mirrored memory, drawn by the game's own renderer) with their own camera and
-controls. Code: `src/online/` (C++, one DLL, `dr_online.dll`), game scripts in `Online Mod/overlay/*.df`,
-installer `install.ps1`. `NEXT.md` is the running log of what's known about the game's internals and where
+Online co-op mod for Death Road to Canada (Steam, 32-bit `prog.exe`). The host runs the simulation; guests
+get the host's actors and terrain (actor deltas, room preloading, their own movement predicted locally) and can
+explore a different room of the same mission. Since 2.0.0 the code base is Faceshots/DR2C-Online 0.5.0
+(Protocol 28), with Death Road Together's updater, version label, launcher fixes and test switches on top.
+Code: `src/online/` (C++, `dr_online.dll`), `src/steam_entry.c` (the launcher), game scripts in
+`Online Mod/overlay/*.df`, installer `install.ps1`. `NEXT.md` is the running log of what's known about the game's internals and where
 work stands: read the top of it, and add to it when you learn something.
 
 ## How we work together
@@ -30,18 +32,35 @@ work stands: read the top of it, and add to it when you learn something.
 6. **Releases ("prod") only from `main`**, only after both have tested what's in it, and only one person
    does it (say so first). See "Releasing".
 
+## Other contributors
+
+Anyone besides the two maintainers (SicksSens3, the repo owner, and Faceshots / Moki) works the same way
+with one difference: **their pull requests need SicksSens3's approval before they merge.**
+
+1. Work on a branch named `<who>/<what>` (or in a fork), one piece of work per branch.
+2. Open a pull request against `main`. Say what you changed, how you tested it (the bench, with screenshots for
+   anything visible), and whether it changes the protocol.
+3. Wait for the build check **and** an approval from SicksSens3. Don't merge your own pull request, and never
+   push to `main` directly (it's protected).
+4. Releases are only done by the maintainers.
+
 ## Rules that break things if forgotten
+
+- **Test every step.** Adding anything has tended to expose bugs elsewhere, so every feature gets its own round
+  of testing at every step: build, bench (two copies) and, before a release, a real two-PC session. Don't stack
+  several untested features into one pull request; land and test them one at a time. (Moki may send a more
+  exact wording of this rule; replace this paragraph with it.)
 
 - **Every release gets a new version number**, always, even for a one-line fix: `tools/package.py <x.y.z>`
   sets it, and the title screen shows it tiny in the top-left corner with the protocol number
-  ("v1.2.0  p22"). Before playing or testing together, check everyone's corner shows the same thing.
+  ("v2.0.0  p27"). Before playing or testing together, check everyone's corner shows the same thing.
   Use `x.y.z` for releases (bump `z` for fixes, `y` for features, `x` for big changes) and
   `x.y.z-something` (e.g. `1.3.0-moki1`) for builds you hand to the other developer to test, so a test
   build is never mistaken for a release.
 
 - **Protocol version.** If you change anything that goes over the network (a packet type, a record's size
-  or meaning, `world_mirror.h` records, validation in `protocol.h` / `mission_wire.h`), bump `Version` and
-  `VersionText` in `src/online/protocol.h` and say so in the pull request title ("protocol 22"). Two
+  or meaning, validation in `protocol.h` / `mission_wire.h`), bump `Version` and `VersionText` in
+  `src/online/protocol.h` and say so in the pull request title ("protocol 22"). Two
   pull requests that both bump it must be merged one after the other, renumbering the second.
   Different versions can't play together, so a protocol change always means everyone updates.
 - **The `.gitignore` is a whitelist.** New files are ignored unless a matching `!/path` line is added.
@@ -59,40 +78,98 @@ work stands: read the top of it, and add to it when you learn something.
 
 Windows, Git Bash, Python, Zig 0.14.1, the Steamworks SDK headers
 ([rlabrecque/SteamworksSDK@df2baab](https://github.com/rlabrecque/SteamworksSDK/tree/df2baabf574a738ef1ea90a7e89339107fc0a279/public/steam)).
-`tools/build_dll.sh` builds `target/online/dr_online.dll` and runs `tests/protocol_test.cpp` first. Set
-`ZIG`, `STEAMWORKS` (the `public/steam` folder) and `ZIG_CACHE` if your tools aren't in `~/tools`.
+`python build.py --zig <zig.exe> --headers <SDK public/steam folder>` runs `tests/protocol_test.cpp`, then
+builds `dr_online.dll`, `online-probe.exe` and `steam-entry.exe` straight into `Online Mod/overlay` and updates
+the manifest. `--road-bench` builds the bench variant (Moki's `DRTC_QA_ROAD_AUTOPICK` driver).
+**The launcher pins its helper scripts:** after editing `Launch Online.ps1`, `Sync Online.ps1`,
+`Installed Online.ps1`, `Cloud Profile.ps1`, `Feature Settings.ps1` or `Content Catalog.ps1`, put the file's new
+SHA-256 in `src/startup_helpers.inc` (the build refuses otherwise), or players get "Startup helper verification
+failed".
 
 ## Testing (the bench)
 
 `tests/two_copies.ps1` runs 2-4 copies of the game on one PC as different fake Steam users
 (`tests/fake_steam`, build with its `build.sh`), with fresh empty saves. Copy 1 hosts. Useful options:
-`-Players 3`, `-Seconds 90`, `-SkipTutorial`, `-Autoplay` (the host plays itself), `-Shots <prefix>
--ShotEvery 3` (screenshots), `-Env "2:DRTC_TEST_GUEST_WALK=1500"` (variables per copy), and
-`-HostEval "14000:0 saveslot! cyoa{ start-the-actual-game-here }"` (starts a run). The game windows go on
+`-Players 3`, `-Seconds 90`, `-SkipTutorial`, `-Shots <prefix> -ShotEvery 3` (screenshots), and `-Env` for variables per
+copy. A full run: `-HostEval "20000:0 14 dr-party-action drop 0 saveslot! cyoa{ start-the-actual-game-here }"`
+(party action 14 marks the shared run first) with `-Env "1:DRTC_QA_ROAD_AUTOPICK=1;2:DRTC_TEST_GUEST_WALK=1500;2:DRTC_TEST_GUEST_MELEE=1"`
+(the host votes and gets past the gear screen; the guest walks a square and swings). Switches:
+`DRTC_TEST_HOST`, `DRTC_TEST_EVAL`, `DRTC_TEST_GUEST_WALK`, `DRTC_TEST_GUEST_MELEE`, `DRTC_UPDATE_API`
+(a fake "latest release" URL), `DRTC_NO_UPDATE_CHECK`, `DRTC_QA_ROAD_AUTOPICK` (bench build only). The game windows go on
 a secondary monitor if there is one. Logs: `online_test/profile_N/.madgarden/DR2C/online.log`.
-The bench copies only the DLL: after changing `Online Mod/overlay/*.df`, run `tools/package.py <version>`
-and copy `target/online/stage/Online Mod/overlay` and `overlay-manifest.json` into the test copy.
+The bench copies only the DLL: after changing anything else in `Online Mod`, run `tools/package.py <version>`
+and copy `target/online/stage/Online Mod` over the test copy's `Online Mod`.
 Before release, also do a real two-PC test over Steam.
 
 ## Releasing
 
-1. On an up-to-date `main` that both have tested: `python tools/package.py <x.y.z>` with a **new** version
-   number (never reuse one; the in-game updater compares them, and the title screen shows it).
-2. Install the zip into a test game copy: `install.ps1 -Zip target/online/Online-Mod.zip -GameDir <copy> -NoPause`.
+1. On an up-to-date `main` that both have tested: `python build.py ...`, then `python tools/package.py <x.y.z>`
+   with a **new** version number, higher than the last release (never reuse one; the in-game updater compares
+   them, and the title screen shows it).
+2. Install the zip into a test game copy: `install.ps1 -Zip target/online/Online-Mod.zip -GameDir <copy> -NoPause`,
+   and test the update path too (see "How updating works" below).
 3. `gh release create v<x.y.z> target/online/Online-Mod.zip install.ps1 Install-Death-Road-Together.cmd`
    with notes written for players (what changed for them; "everyone needs x.y.z" if the protocol changed).
 4. Check the release lists a sha256 digest for `Online-Mod.zip` (the in-game updater needs it), and that
    it matches the package. Add a line to the top of `NEXT.md`.
 
+## How updating works (players)
+
+Players update from inside the game; nobody needs to download anything by hand after the first install.
+
+1. When the game starts, `dr_online.dll` (`src/online/update.h`) asks GitHub for the newest release of
+   SicksSens3/death-road-together and compares its tag (`v2.0.1`) with the installed version
+   (`Online Mod/overlay-manifest.json` "version", set by `tools/package.py`). The log says what it found
+   ("Update check: ..."). (1.3.x also had CHECK FOR UPDATES in EXTRA; 2.0.0 doesn't yet.)
+2. If the release is newer and has `Online-Mod.zip` with a sha256 digest, a pulsing gold **NEW UPDATE** button
+   appears in the title's bottom-right corner (never for a guest on the road).
+3. Clicking it starts `Online Mod/Update Online.ps1` and quits the game. The script waits for the game to close,
+   downloads the zip, checks its SHA-256 against GitHub's digest, copies the new `Online Mod` files over the old
+   ones (keeping settings, profiles, caches and backups), reruns `Setup Online.ps1`, and starts the game again
+   through Steam. It writes `Online Mod/update.log`, and shows a message box if anything fails.
+4. Everyone in a lobby must be on the same protocol (`p27` in the corner); a protocol change means everyone
+   updates before playing together.
+
+Rules that keep it working:
+- **The release asset must be named `Online-Mod.zip`** and contain an `Online Mod` folder with
+  `overlay-manifest.json`. Without the digest GitHub adds on upload, the button never appears.
+- **Tags are `v<x.y.z>`** and every release is newer than the last; a test build (`x.y.z-suffix`) is never
+  published as the latest release.
+- **Don't break the updater in a release:** it is the only way players get the next one. Keep `update.h`, the
+  NEW UPDATE button, `Update Online.ps1` and the launcher's lock handling (`Launch Online.ps1` starts the game
+  without `-Wait`; `Sync Online.ps1`'s `Online-Lock` waits and frees a stuck launcher). Before 1.3.2 a launcher
+  that waited on the updater deadlocked every update.
+- **Test the update path before releasing:** take a test copy on the previous release and run
+  `Update Online.ps1 -Url file:///<repo>/target/online/Online-Mod.zip -Sha256 <zip's sha256> -Version v<x.y.z> -NoRestart`,
+  then check `update.log` ends in "setup done", the manifest shows the new version, and
+  `prog.exe --verify-helpers` exits 0 (the launcher accepts the new helper scripts).
+- To see the button on the bench: `-Env "1:DRTC_UPDATE_API=<url of a fake latest-release JSON>"` (a local
+  `python -m http.server` is enough); `DRTC_NO_UPDATE_CHECK=1` turns the check off.
+- If an update fails for a player: `Online Mod/update.log` says why. The fallback is the installer from the
+  latest release (`Install-Death-Road-Together.cmd`), or `Online Mod/Setup Online.cmd` after copying the new
+  `Online Mod` folder in.
+
 Commits and pull requests: plain descriptions of what changed and why. Assistants add their own attribution
 line if their tool does that.
 
-## Two independent online mods
+## Where the code comes from
 
-Faceshots/DR2C-Online is the original Online Mod. SicksSens3/death-road-together is a separate implementation under active collaboration. Claude, Codex and human maintainers should name the receiving project before changing it. Each project owns its source, protocol, build, test evidence and releases. A change accepted in one project has to earn its place in the other.
+Since 2.0.0 this repo's code is Faceshots/DR2C-Online 0.5.0 (commit b0ab8ae), brought in as the shared baseline
+at Moki's request, with Death Road Together's additions on top: the in-game updater (`update.h`,
+`Update Online.ps1`), the version label, the launcher deadlock fixes in `Launch Online.ps1` / `Sync Online.ps1`,
+and the `DRTC_TEST_*` bench switches. Features from Death Road Together 1.3.x that aren't in it yet (title GAME
+MODE picker, bots in buddy seats, ready-up start, JOIN WITH FRIEND CODE screen, per-player car menu) get re-added
+one at a time, each tested (see "Test every step").
 
-When adapting a change in either direction, record the source repository and revision, the behavior carried over, and what passed in the receiving build. Credit original-mod contributions to Faceshots/DR2C-Online and contributions from Death Road Together to SicksSens3/death-road-together. Keep both implementations available for the owner's later comparison and decision.
+**Permission:** Faceshots/DR2C-Online is under the PolyForm Noncommercial License 1.0.0 with a required credit
+line, and Faceshots gave this repo written permission to use, modify and publish 0.5.0 and later:
+"I, Faceshots, give SicksSens3/death-road-together permission to use, modify and publish DR2C-Online 0.5.0 and
+later." (https://github.com/Faceshots/DR2C-Online/blob/acc10bf/LICENSE). Its full terms are in
+`LICENSE-DR2C-Online.md`, which `tools/package.py` puts in every release zip: keep it there and keep its
+`Required Notice:` credit line intact, since the permission depends on shipping it. Faceshots' code stays under
+those terms; Death Road Together's own additions stay under this repo's `LICENSE`. When bringing in a later
+DR2C-Online version, replace `LICENSE-DR2C-Online.md` with that version's LICENSE and check the permission
+still covers it.
 
-Before importing anything, compare it with the receiving project's latest local development build, including tested changes ahead of GitHub main or the last release. Keep the receiving implementation whenever it already covers or improves on the candidate. For each accepted port, record the remaining gap and verify it with a regression check. A higher version number in the other project does not establish that its behavior is newer.
-
-Voting art and rules: the d20 breaks a tie for the highest positive vote count in a timed ballot. The custom paint tags use seeded variations in the dripping artwork. Preserve their shapes, colours and variation when aligning the two implementations.
+Voting art and rules: the d20 breaks a tie for the highest positive vote count in a timed ballot. The custom
+paint tags use seeded variations in the dripping artwork. Preserve their shapes, colours and variation.

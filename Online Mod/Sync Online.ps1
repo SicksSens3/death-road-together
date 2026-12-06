@@ -153,7 +153,7 @@ function Online-ApplyScripts([string]$Destination,[string]$Recipe) {
     foreach($entry in $edits.added.PSObject.Properties){
         $path=Online-Child $Destination $entry.Name
         if(Test-Path -LiteralPath $path){throw "Main game already contains online script $($entry.Name)"}
-        [IO.File]::Copy((Online-Child (Split-Path -Parent $Recipe) $entry.Value),$path)
+        [IO.File]::WriteAllText($path,$entry.Value,$latin)
     }
 }
 function Online-ApplyStockRuntime([string]$Destination,[string]$Recipe) {

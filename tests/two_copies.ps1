@@ -11,14 +11,14 @@
 # (tests/fake_steam), with fresh, empty save folders. Copy 1 hosts (DRTC_TEST_HOST): it creates a lobby
 # and invites the others, who accept. Never touches the Steam install or the owner's saves.
 #   Root: a folder with ModdedGame (a clean game copy) and "Online Mod" (the mod), like online_test.
-#   Uses target/online/dr_online.dll and target/fake_steam/steam_api.dll from this repo.
+#   Uses Online Mod/overlay/dr_online.dll (built by build.py) and target/fake_steam/steam_api.dll from this repo.
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $mod = Join-Path $Root 'Online Mod'
 $state = & (Join-Path $mod 'Launch Online.ps1') -PrepareOnly | ConvertFrom-Json
 $game = $state.Game
 # the merged DLL and the fake Steam (the real DLL kept beside it as steam_api_real.dll)
-Copy-Item (Join-Path $repo 'target\online\dr_online.dll') (Join-Path $game 'dr_online.dll') -Force
+Copy-Item (Join-Path $repo 'Online Mod\overlay\dr_online.dll') (Join-Path $game 'dr_online.dll') -Force
 $realApi = Join-Path $game 'steam_api_real.dll'
 if (-not (Test-Path $realApi)) { Copy-Item (Join-Path $game 'steam_api.dll') $realApi }
 Copy-Item (Join-Path $repo 'target\fake_steam\steam_api.dll') (Join-Path $game 'steam_api.dll') -Force

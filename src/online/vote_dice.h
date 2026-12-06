@@ -7,12 +7,13 @@ namespace dice {
 static Roll roll{};
 static uint64_t started;
 constexpr float frame_ms=1000.f/60.f;
-constexpr uint64_t length_ms=2170;
+constexpr uint64_t length_ms=RollDuration;
 static int solid;
-static const bool test=getenv("DRTC_TEST_DICE")!=nullptr;
-static void start(const Roll &r){roll=r;started=GetTickCount64();}
+static uint64_t clock_ms(){return hold_since?hold_since:GetTickCount64();}
+static uint16_t elapsed(){return uint16_t(std::min<uint64_t>(length_ms,clock_ms()-started));}
+static void start(const Roll &r){roll=r;started=clock_ms()-r.elapsed_ms;}
 static void clear(){roll={};}
-static bool rolling(uint32_t id){return roll.id&&roll.id==id&&GetTickCount64()-started<length_ms;}
+static bool rolling(uint32_t id){return roll.id&&roll.id==id&&elapsed()<length_ms;}
 static int d20(){
     uint32_t v=0;
     if(BCryptGenRandom(nullptr,(PUCHAR)&v,sizeof(v),BCRYPT_USE_SYSTEM_PREFERRED_RNG))v=uint32_t(GetTickCount64()*2654435761u);
@@ -79,7 +80,7 @@ static void blessing(float gcx,float gcy,float u,float t){
 // Choice i's die, centered on its button (window pixels cx, cy).
 static void draw(int i,float cx,float cy,float u){
     if(!roll.id||i<0||i>=8||!roll.rolls[i]||u<=0)return;
-    float t=float(GetTickCount64()-started)/frame_ms;
+    float t=float(elapsed())/frame_ms;
     const float rad=14.f,pi=3.14159265f;
     float gcx=std::round(cx/u),gcy=std::round(cy/u);
     bool won=roll.winner==i;

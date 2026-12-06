@@ -14,7 +14,7 @@ static void kick_selected(){
     if(!removed(id))removed_guests.push_back(id);
     for(auto &invitee:guests)if(invitee==id)invitee=0;
     uint8_t reason=5;send_packet(p,Type::Activity,&reason,1);
-    close_connection(p,"Removed by the lobby host",4003);push_roster();
+    close_connection(p,"Removed by the lobby host",1003);push_roster();
     set_status("Player removed from the lobby.");
 }
 static uint8_t *action_button(const char *label,void (*action)()){
@@ -107,6 +107,15 @@ static void options(){
 // Wrapped event bodies call back into the same text renderer. Apply the
 // preference once, and restore the game's drawing state after each batch.
 static bool drawing_scaled;
+static bool drawing_console_buttons;
+static int cursor_typing(){
+    return drlocal::cursor_typing(drawing_console_buttons,FN(0x4343a0,int,void));
+}
+static void console_buttons(){
+    drlocal::ScopedDrawFlag native_font(drawing_scaled);
+    drlocal::ScopedDrawFlag text_entry(drawing_console_buttons);
+    FN(0x475770,void,void)();
+}
 template<class Draw> static int scaled(Draw draw){
     if(drawing_scaled)return draw();
     auto scale=(double*)0x4d10d8;double x=scale[0],y=scale[1];

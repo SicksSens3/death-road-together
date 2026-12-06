@@ -27,18 +27,7 @@ static int local_slot(){
     return -1;
 }
 static bool occupied(int i){return i>=0&&i<4&&(seats[i].id||(!lobby_id&&i==0));}
-// A bot: a buddy seat (2-4) with a character but no player. It joins the run as an AI party member.
-static bool is_bot(int i){return i>=1&&i<4&&!seats[i].id&&seats[i].character.name[0];}
-static Character roll();static void push_roster();
-// an empty buddy seat: a bot joins (a random character); clicking the bot again takes it away
-static void toggle_bot(int i){
-    if(i<1||i>3||occupied(i)||(lobby_id&&!hosting)||party_active)return;
-    if(is_bot(i))seats[i]={};else{seats[i]={};seats[i].character=roll();}
-    if(hosting)push_roster();
-}
-static bool is_bot(int i);
-// a seat its player can change; a bot's, the host's (or a solo player's)
-static bool editable(int i){return !party_active&&((occupied(i)&&(hosting||i==local_slot()))||(is_bot(i)&&(!lobby_id||hosting)));}
+static bool editable(int i){return occupied(i)&&!party_active&&(hosting||i==local_slot());}
 static bool engine_valid(const Character &c){
     if(!content_catalog.appearance(c))return false;
     if(game_mode&&c.name[0]){
@@ -146,19 +135,19 @@ static void prepare_run_setup(){
         run_setup.players[i]=seats[i].id;
         int slot=run_draft_slots[i];
         memcpy(run_setup.old_drafts[i],custom(slot),sizeof(run_setup.old_drafts[i]));
-        if((occupied(i)||is_bot(i))&&seats[i].character.name[0]){
+        if(occupied(i)&&seats[i].character.name[0]){
             FN(0x42c6b0,void,int)(slot);
             apply_character(custom(slot),seats[i].character,true);
         }
     }
     *(void**)0x71e0f4=perk;*(void**)0x71e0f0=trait;
-    if(lobby_id||occupied(1)||is_bot(1))solo_start=!(occupied(1)||is_bot(1));
+    if(lobby_id||occupied(1))solo_start=!occupied(1);
 }
 static bool has_run_draft(int i){
     return i>=0&&i<2&&run_setup.prepared&&run_setup.lobby==lobby_id&&run_setup.players[i]==seats[i].id;
 }
 static bool starting_slot(int i){
-    return occupied(i)||is_bot(i)||(i==1&&!lobby_id&&has_run_draft(i)&&!solo_start);
+    return occupied(i)||(i==1&&!lobby_id&&has_run_draft(i)&&!solo_start);
 }
 static int create_starting_character(int i){
     if(!starting_slot(i))return 0;
@@ -193,7 +182,7 @@ static void broadcast(Type type,const uint8_t *data,size_t size){
 }
 static bool freeze_party(){
     // Validate every local/remote pick again before applying any of them to a run.
-    for(int i=0;i<4;i++)if(occupied(i)||is_bot(i)){
+    for(int i=0;i<4;i++)if(occupied(i)){
         if(i<2&&has_run_draft(i)&&!engine_valid(describe(custom(run_draft_slots[i])))){
             set_status("The setup character uses cosmetics outside this mod pack. Choose a supported character.");return false;
         }
@@ -209,26 +198,6 @@ static bool freeze_party(){
     return true;
 }
 static int edit_pending=-1, draft_seat=-1, picker_pending=-1;
-static uint64_t mode_start_at; // host: a game mode was picked: start the run (a moment later, after the panel closes)
-static int game_mode_count(){int n=*(int*)0x7d1980;return n<0?0:n>36?36:n;}
-static uint8_t *game_mode_entry(int i){return i>=0&&i<game_mode_count()?(uint8_t*)0x7ceda0+i*0x138:nullptr;}
-static void game_mode_name(int i,char *out,size_t cap){
-    out[0]=0;auto e=game_mode_entry(i);if(!e)return;size_t n=0;
-    for(int k=0;k<40&&e[k]&&n+1<cap;k++)if(e[k]>=32&&e[k]<127)out[n++]=char(e[k]); // (the colour codes left out)
-    out[n]=0;
-    if(*(int*)(e+0x130)&&n+10<cap)strcat(out," (LOCKED)");
-}
-static int selected_game_mode(){return *(int*)0xa3f6b8;}
-static int pick_game_mode(int i){
-    auto e=game_mode_entry(i);
-    if(!e||(lobby_id&&!hosting))return 0;
-    if(*(int*)(e+0x130)){set_status("That mode is locked: win the modes it needs first.");return 0;}
-    *(int*)0xa3f6b8=i;
-    char t[128];char name[64];game_mode_name(i,name,sizeof(name));
-    if(lobby_id){snprintf(t,sizeof(t),"Game mode: %s. Ready up to start.",name);set_status(t);log_line(t);eval_local("dr-online-status topmsg");}
-    else{mode_start_at=GetTickCount64()+300;snprintf(t,sizeof(t),"Starting: %s",name);log_line(t);}
-    return 1;
-}
 static Character edit_source;
 static bool in_lobby_picker;
 static void clean_title_history(){
@@ -252,28 +221,10 @@ static void enter_town(){
     uint8_t mode=1;if(hosting)broadcast(Type::Activity,&mode,1);
     town_session=true;FN(0x472010,void,void)();
 }
-static void enter_run_native();
-// START GAME: pick a game mode (the characters are the lobby's), then the run starts in that mode.
 static void enter_run(){
-    if(lobby_id&&!hosting)return;
-    eval_local("dr-mode-screen");
-}
-static uint64_t restart_start_at;
-static void start_selected_run(){
-    if(lobby_id&&!hosting)return;
-    if(!at_title())eval_local("dr-close");
-    // the game's own start screens (New Game, slot, setup with the picked mode selected, START). A scripted
-    // start (cyoa{ start-the-actual-game-here }) made the invite screen's buttons fire over and over.
-    enter_run_native();
-}
-static void enter_run_native(){
     if(lobby_id&&!hosting)return;
     clean_title_history();
     FN(0x471fe0,void,void)();
-}
-static void restart_run(){
-    if(!hosting||!lobby_id||!party_active)return;
-    restart_requested=true;restart_at=0;return_requested=true;log_line("RESTART RUN: back to the lobby, then a new run.");
 }
 static int progress_baseline[128];
 static void received_award(unsigned key,unsigned amount){
@@ -285,7 +236,6 @@ static void earned(int key,int amount){
     if(!hosting||!party_active||key<0||key>=128||amount<1||amount>99)return;
     uint8_t body[]={uint8_t(key),uint8_t(amount)};broadcast(Type::Award,body,2);
 }
-static bool invite_registered;
 extern "C" void *dr_make_invite_callback();
 static_assert(sizeof(GameLobbyJoinRequested_t)==16,"Steam invite payload");
 struct LobbyInvite { uint64_t lobby, sender, deadline; };
@@ -312,21 +262,13 @@ static void pump_invite(){
     auto invite=queued_invite;queued_invite={};
     ReleaseSRWLockExclusive(&invite_lock);
     if(!invite.lobby)return;
-    // in your own lobby with nobody else: leave it for the friend's (with others there, say so)
-    if(lobby_id&&!pending_call&&!party_active&&invite.deadline>=GetTickCount64()){
-        bool alone=hosting;for(int i=1;i<4;i++)if(seats[i].id)alone=false;
-        if(!alone){show_invite_status("A friend invited you, but you're in a lobby with others. Leave it to join them.");return;}
-        log_line("Invite accepted: leaving our own empty lobby for the friend's.");leave();
-    }
     if(invite.deadline<GetTickCount64()||lobby_id||pending_call||preview_busy()){
-        log_line("Steam invite expired or another lobby action is active.");
-        show_invite_status("Couldn't accept the Steam invite (it expired or another lobby action was busy). Ask for a new one.");return;
+        log_line("Steam invite expired or another lobby action is active.");return;
     }
     if(invite.sender&&!friend_and_allowed(invite.sender)){show_invite_status("The inviting player is not a Steam friend.");return;}
     approved_host=invite.sender;accepted_lobby=owner_from_invite=invite.lobby;command=2;
     set_status("Accepted Steam invite. Checking the lobby...");
 }
-static CCallbackBase *on_invite;
 static void register_invites(){
     char startup[24]{};
     DWORD size=GetEnvironmentVariableA("DRTC_CONNECT_LOBBY",startup,sizeof(startup));
@@ -334,15 +276,39 @@ static void register_invites(){
         char *end=nullptr;uint64_t id=strtoull(startup,&end,10);
         if(*end==0&&id!=UINT64_MAX)queue_invite(CSteamID(id),0);
     }
-    on_invite=static_cast<CCallbackBase*>(dr_make_invite_callback());
-    p_SteamAPI_RegisterCallback(on_invite,GameLobbyJoinRequested_t::k_iCallback);invite_registered=true;
+    auto *on_invite=static_cast<CCallbackBase*>(dr_make_invite_callback());
+    p_SteamAPI_RegisterCallback(on_invite,GameLobbyJoinRequested_t::k_iCallback);
 }
-static void unregister_invites(){if(invite_registered)p_SteamAPI_UnregisterCallback(on_invite);invite_registered=false;}
 
 static uint64_t friend_page_ids[5];
 static int friend_page;
 static void party_number(void *vm){
-    int op=FN(0x425560,int,void*)(vm),arg=FN(0x425560,int,void*)(vm),result=0;
+    int op=FN(0x425560,int,void*)(vm);
+    if(!drlocal::guest_console_allows(op,lobby_id&&!hosting,console_captures())){
+        if(op==53)FN(0x425670,const char*,void*)(vm);
+        else FN(0x425560,int,void*)(vm);
+        if(op==54)FN(0x424b80,void,void*,const char*)(vm,"");
+        else FN(0x424b00,void,void*,int)(vm,0);
+        return;
+    }
+    if(op==53){
+        const char *save=FN(0x425670,const char*,void*)(vm);
+        resume_saved_run(save);FN(0x424b00,void,void*,int)(vm,0);return;
+    }
+    int arg=FN(0x425560,int,void*)(vm),result=0;
+    if(op==54){FN(0x424b80,void,void*,const char*)(vm,saved_owner(arg));return;}
+    if(op==55){
+        bool ready=!lobby_id||hosting;
+        if(lobby_id&&hosting){
+            for(const auto &p:peers)if(p.connection&&p.session.phase!=drnet::Phase::Ready)ready=false;
+            ready=ready&&joinable(false);
+        }
+        FN(0x424b00,void,void*,int)(vm,ready);return;
+    }
+    if(op==56){FN(0x424b00,void,void*,int)(vm,wait_option(arg));return;}
+    if(op==59){FN(0x424b00,void,void*,int)(vm,local_cheats.effective(lobby_id&&!hosting));return;}
+    if(op==drlocal::PingOption){FN(0x424b00,void,void*,int)(vm,ping_option(arg));return;}
+    if(op==drlocal::ConsoleOption){FN(0x424b00,void,void*,int)(vm,console_option(arg));return;}
     if(op==52){
         char path[MAX_PATH];
         snprintf(path,sizeof(path),"%s\\cloud-%llu.ini",config_dir,self_id);
@@ -351,27 +317,6 @@ static void party_number(void *vm){
         FN(0x424b00,void,void*,int)(vm,enabled);return;
     }
     if(op==51){FN(0x424b00,void,void*,int)(vm,arg>=0&&arg<16?guest_rule(9+arg):0);return;}
-    if(op==74){if(lobby_id&&!pending_call&&!hosting)leave();FN(0x424b00,void,void*,int)(vm,0);return;} // a guest leaves the party
-    // the invite screen's buttons only from the title (where the screen is): during a run something kept
-    // firing them every half second, which opened Steam's invite window over and over
-    if(op>=70&&op<=73&&!at_title()){
-        static uint64_t said;if(GetTickCount64()-said>10000){said=GetTickCount64();char t[80];snprintf(t,sizeof(t),"Ignored an invite-screen action outside the title (op %d, screen %x).",op,state());log_line(t);}
-        FN(0x424b00,void,void*,int)(vm,0);return;
-    }
-    if(op>=70&&op<=73){ // inviting: Steam's overlay, copy / refresh the friend code, join with a code
-        int r=op==70?invite_code::overlay():op==71?invite_code::copy(false):op==72?invite_code::copy(true):invite_code::join();
-        FN(0x424b00,void,void*,int)(vm,r);return;
-    }
-    // bots and game modes (before the >=35 range below, which is the progression's)
-    if(op>=53&&op<=57){
-        int r=0;
-        if(op==53)r=is_bot(arg);
-        if(op==54)r=pick_game_mode(arg);
-        if(op==55)r=game_mode_count();
-        if(op==56){eval_local("dr-close");enter_run_native();} // the game's own start menu (continue, slots)
-        if(op==57&&is_bot(arg)&&(!lobby_id||hosting)&&!party_active){seats[arg]={};if(hosting)push_roster();} // REMOVE BOT
-        FN(0x424b00,void,void*,int)(vm,r);return;
-    }
     if(op>=35){FN(0x424b00,void,void*,int)(vm,progress_action(op,arg));return;}
     switch(op){
     case 0: result=local_slot();break;
@@ -391,7 +336,7 @@ static void party_number(void *vm){
     case 10: result=lobby_id?(hosting?1:2):0;break;
     case 11: result=open_lobby;break;
     case 12: result=starting_slot(arg);break;
-    case 13: result=create_starting_character(arg);if(!is_bot(arg))mission_character(arg,result);break; // (a bot isn't a player's survivor)
+    case 13: result=create_starting_character(arg);mission_character(arg,result);break;
     case 14: if((!lobby_id||hosting)&&(lobby_id||seats[0].character.name[0])){
         result=party_active||freeze_party();if(result&&!town_session&&!in_shared_run){
             in_shared_run=true;uint8_t activity=2;if(hosting)broadcast(Type::Activity,&activity,1);
@@ -434,7 +379,11 @@ static void party_number(void *vm){
 static const char *persona(uint64_t id){return available&&id?(id==self_id?p_SteamAPI_ISteamFriends_GetPersonaName(friends_api):p_SteamAPI_ISteamFriends_GetFriendPersonaName(friends_api,id)):"You";}
 static void party_label(void *vm){
     int op=FN(0x425560,int,void*)(vm),i=FN(0x425560,int,void*)(vm);const char *s="";
-    if(op==0&&i>=0&&i<4)s=occupied(i)?persona(seats[i].id):is_bot(i)?"Bot":"Empty seat";
+    if(console_captures()){
+        static const char *labels[]={"P1","P2","P3","P4"};
+        FN(0x424b80,void,void*,const char*)(vm,op==0&&i>=0&&i<4?labels[i]:"");return;
+    }
+    if(op==0&&i>=0&&i<4)s=occupied(i)?persona(seats[i].id):"Empty seat";
     if(op==1&&i>=0&&i<4)s=seats[i].character.name[0]?seats[i].character.name:"?";
     if(op==2&&i>=0&&i<96&&engine_valid(describe(custom(i+2))))s=(char*)custom(i+2)+28;
     Character entry{};if(op==3&&i>=0&&i<library_size()){entry=library_character(i);if(engine_valid(entry))s=entry.name;}
@@ -442,14 +391,12 @@ static void party_label(void *vm){
     if(op==5)s=vote_setting_text();
     if(op==6)s=warning_label();
     if(op==7)s=road_crew_name(i);
-    char mode_name[64];if(op==8){game_mode_name(i,mode_name,sizeof(mode_name));s=mode_name;}
-    if(op==9){game_mode_name(selected_game_mode(),mode_name,sizeof(mode_name));s=mode_name;}
-    char safe[64];portable_text(safe,sizeof(safe),s);FN(0x424b80,void,void*,const char*)(vm,safe);
+    if(op==8)s=wait_label();
+    char safe[40];portable_text(safe,sizeof(safe),s);FN(0x424b80,void,void*,const char*)(vm,safe);
 }
-static void qa_arm_title(void*);
 static void qa_seats(void *vm){
     if(lobby_id||pending_call||!getenv("DRTC_RARE_QA_FILE"))return;
-    for(int i=1;i<4;i++){seats[i].id=76561198000000010ull+i;seats[i].character=i==3?Character{}:roll();}
+    for(int i=1;i<4;i++){seats[i].id=(uint64_t(1)<<56) | (uint64_t(1)<<52) | (uint64_t(1)<<32) | unsigned(39734282+i);seats[i].character=i==3?Character{}:roll();}
 }
 static void qa_foreign_rare(void *vm){
     auto c=seats[0].character;portable_text(c.name,sizeof(c.name),"Guest Wrestler");
@@ -489,7 +436,6 @@ static void bind_party(){
     FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-party-action-native",(void*)party_number,0);
     FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-party-label-native",(void*)party_label,0);
     FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-party-import-event",(void*)event_entry,0);
-    if(getenv("DRTC_RARE_QA_FILE"))FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-qa-title",(void*)qa_arm_title,0);
     if(getenv("DRTC_RARE_QA_FILE"))FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-qa-seats",(void*)qa_seats,0);
     if(getenv("DRTC_RARE_QA_FILE"))FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-qa-foreign",(void*)qa_foreign_rare,0);
     if(getenv("DRTC_RARE_QA_FILE"))FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-qa-content",(void*)qa_content,0);
@@ -537,7 +483,6 @@ static void draw_head(const Character &character,int seat,double x,double y,doub
     memcpy(portrait,saved_character,sizeof(saved_character));
     memcpy(turtle,saved_turtle,sizeof(saved_turtle));
 }
-static void lobby_tag(uint8_t *card,int seat);
 static void draw_character_card(uint8_t *button,const Character &character,int seat){
     const double x=*(float*)(button+0x10),y=*(float*)(button+0x14);
     const double height=FN(0x404e20,float,void)()*.1;
@@ -552,18 +497,17 @@ static int card(void *button,int event){
     if(event==3){
         FN(0x47acf0,int,void*,int)(b,event);
         if(editable(i))picker_pending=i;
-        else toggle_bot(i);
+        else if(!occupied(i)&&(!lobby_id||hosting))command=3;
         return 1;
     }
+    if(event==7&&tag==0&&at_title())version_label();
     if(event==7&&tag<4){
         const auto &c=seats[i].character;
         if(occupied(i)&&c.name[0]&&engine_valid(c))draw_character_card(b,c,i);
-        if(occupied(i))lobby_tag(b,i); // your vote tag, on the right of your card
     }
     return FN(0x47acf0,int,void*,int)(b,event);
 }
-static void test_seat_click(int i){if(i<0||i>3)return;if(editable(i))picker_pending=i;else toggle_bot(i);}
-static void leave_lobby(){if(lobby_id&&!pending_call)leave();}
+static void leave_lobby(){if(lobby_id&&!pending_call)leave(true);}
 static void open_extra(){eval_local("dr-extra");}
 static void invite(){if(guest_on_road&&!hosting){road_pause_key();return;}command=3;}
 static void toggle(){if(guest_on_road&&!hosting)eval_local("dr-road-roster");else command=6;}
@@ -601,7 +545,7 @@ static bool place_extra_in_menu(uint8_t *button){
     for(int i=0;i<*(int*)0x6ca2e0;i++){
         auto b=btn(i);auto label=*(const char**)(b+0xc8);
         if(!label||b[0xbd])continue;
-        for(int j=0;j<3;j++)if((!strcmp(label,labels[j])||(j==0&&!strcmp(label,"GAME MODE")))&& // (START GAME is GAME MODE now)
+        for(int j=0;j<3;j++)if(!strcmp(label,labels[j])&&
             std::abs(*(float*)(b+16)-x*sw)<1&&std::abs(*(float*)(b+20)-(y+j*step)*sh)<1&&
             std::abs(*(float*)(b+32)-w*sw)<1&&std::abs(*(float*)(b+36)-h*sh)<1)rows[j]=b;
     }
@@ -621,7 +565,6 @@ static void title_layout(){
     for(int j=0;j<n;j++){
         auto b=btn(j);
         if(*(uintptr_t*)(b+0xe8)==0x471fe0)*(void**)(b+0xe8)=(void*)enter_run;
-        if(*(uintptr_t*)(b+0xe8)==(uintptr_t)enter_run)*(const char**)(b+0xc8)="GAME MODE"; // (START GAME: picks the mode; ready-up starts)
         if(*(uintptr_t*)(b+0xe8)==0x472010)*(void**)(b+0xe8)=(void*)enter_town;
     }
     static bool extra_in_menu;
@@ -657,36 +600,26 @@ static void title_layout(){
         }
     };
     if(!extra_in_menu)hide(extra);
-    // a guest on the road: this screen is the road between stops, not the title. The main menu (START GAME,
-    // UNLOCKS, EXIT...) and NEW UPDATE stay hidden; the lobby, PAUSE ROAD, ROAD ROSTER and LEAVE LOBBY stay.
-    const bool guest_road=lobby_id&&!hosting&&party_active;
-    if(guest_road){
-        static const char *menu[]={"START GAME","CONTINUE","CUSTOM CHARACTERS","UNLOCKS","EXTRA","OPTIONS","EXIT","QUIT","CREDITS"};
-        for(int j=0;j<n;j++){auto b=btn(j);auto label=*(const char**)(b+0xc8);if(!label||IsBadReadPtr(label,1))continue;
-            for(auto m:menu)if(!strcmp(label,m)){hide(b);break;}}
-        hide(extra);
+    // Death Road Together: NEW UPDATE (a newer release on GitHub), its own button in the title's bottom-right
+    // corner, pulsing gold, only while an update is waiting (and never for a guest on the road)
+    {
+        const bool guest_road=lobby_id&&!hosting&&party_active;
+        auto update_button=title_control((void*)update::clicked);
+        if(update::available()&&!update_button&&*(int*)0x6ca2e0<287)update_button=action_button("NEW UPDATE",update::clicked);
+        if(update_button){
+            if(update::available()&&!guest_road){
+                show(update_button,.912f,.963f,.15f,.045f);
+                float t=float(GetTickCount64()%1400)/1400.f,k=.5f-.5f*std::cos(t*6.2831853f);
+                float *face=(float*)(update_button+0x30),*shade=(float*)(update_button+0x40);
+                static float base_face[3],base_shade[3];static bool saved;
+                if(!saved){memcpy(base_face,face,12);memcpy(base_shade,shade,12);saved=true;}
+                const float gold[3]={1.f,.72f,.16f};
+                for(int c=0;c<3;c++){face[c]=base_face[c]+(gold[c]-base_face[c])*k*.75f;shade[c]=base_shade[c]+(gold[c]*.55f-base_shade[c])*k*.75f;}
+            }else hide(update_button);
+        }
     }
-    // NEW UPDATE (a newer release on GitHub): its own button in the title's bottom-right corner, out of the
-    // way and in no menu, pulsing gold so it gets noticed; only while an update is waiting
-    auto update_button=title_control((void*)update::clicked);
-    if(update::available()&&!update_button&&n<287)update_button=action_button("NEW UPDATE",update::clicked);
-    if(update_button){
-        if(update::available()&&!guest_road){
-            show(update_button,.912f,.963f,.15f,.045f);
-            float t=float(GetTickCount64()%1400)/1400.f,k=.5f-.5f*std::cos(t*6.2831853f);
-            float *face=(float*)(update_button+0x30),*shade=(float*)(update_button+0x40);
-            static float base_face[3],base_shade[3];static bool saved;
-            if(!saved){memcpy(base_face,face,12);memcpy(base_shade,shade,12);saved=true;}
-            const float gold[3]={1.f,.72f,.16f};
-            for(int c=0;c<3;c++){face[c]=base_face[c]+(gold[c]-base_face[c])*k*.75f;shade[c]=base_shade[c]+(gold[c]*.55f-base_shade[c])*k*.75f;}
-        }else hide(update_button);
-    }
-    // READY UP: the fourth action in a lobby (before the run)
-    auto ready_button=title_control((void*)ready_toggle);
-    if(lobby_id&&!ready_button&&n<287)ready_button=action_button("READY UP",ready_toggle);
-    if(ready_button)*(const char**)(ready_button+0xc8)=ready_label();
-    uint8_t *actions[]={title_control((void*)invite),title_control((void*)toggle),title_control((void*)leave_lobby),ready_button};
-    for(auto b:actions)if(b)hide(b);
+    uint8_t *actions[]={title_control((void*)invite),title_control((void*)toggle),title_control((void*)leave_lobby)};
+    for(auto b:actions)hide(b);
     float offset=0;
     while(offset<.72f&&!free_area(.5f,.18475f+offset,3*lobby_column_pitch+lobby_column_width,.21f))offset+=.035f;
     bool full=offset<.72f;
@@ -694,7 +627,7 @@ static void title_layout(){
         if(full)show(b,lobby_column_center(j%4,4),(j<4?.18425f:.102f)+offset,lobby_column_width,j<4?.10f:.044f);
         else hide(b);
     }
-    const int count=lobby_id?(ready_button&&!party_active?4:3):2;
+    const int count=lobby_id?3:2;
     constexpr float action_height=.045f;
     float action_y=.267f+offset;
     bool row_fits=full;
@@ -711,13 +644,12 @@ static void title_layout(){
         if(row_fits)show(actions[i],lobby_column_center(i,count),action_y,lobby_column_width,action_height);
         else place_free(actions[i]);
     }
-    if(!extra_in_menu&&!guest_road)place_free(extra);
+    if(!extra_in_menu)place_free(extra);
     layout_kick(full,offset);
 }
 #include "title_check.h"
 static void party_frame(){
     static uint64_t sample_time;
-    qa_town_check();
     if(run_setup.prepared&&run_setup.lobby!=lobby_id)restore_run_setup();
     if(edit_pending>=0&&at_title()){
         if(!editable(edit_pending)){edit_pending=-1;return;}
@@ -727,16 +659,6 @@ static void party_frame(){
         return;
     }
     if(edit_pending>=0&&state()==0x4d1270)load_lobby_draft();
-    if(mode_start_at&&GetTickCount64()>=mode_start_at){
-        mode_start_at=0;
-        if((!lobby_id||hosting)&&at_title()){eval_local("dr-close");enter_run_native();}
-    }
-    // RESTART RUN, second step: past the game's start screen (New Game > slot > start), in the same save slot
-    if(restart_start_at&&GetTickCount64()>=restart_start_at){
-        restart_start_at=0;
-        // (the mode's own settings first: the game's setup screen would do this, and it's skipped here)
-        if((hosting||!lobby_id)&&!at_title()){if(!getenv("DRTC_TEST_NO_MODE_APPLY"))eval_local("gamemode_applyword execute");eval_local("cyoa{ start-the-actual-game-here }");}
-    }
     if(!at_title()){
         if(party_active)left_title=true;
         if(hosting&&party_active&&GetTickCount64()-sample_time>1000){sample_time=GetTickCount64();eval_local("dr-sample-unlocks");}
@@ -745,18 +667,13 @@ static void party_frame(){
     restore_run_setup();
     in_lobby_picker=false;
     if(party_active&&left_title&&(!lobby_id||hosting)){if(hosting)eval_local("dr-sample-unlocks");party_active=town_session=in_shared_run=left_title=false;reset_run_navigation();
-        if(hosting){uint8_t end=0;broadcast(Type::Activity,&end,1);joinable(true);}}
+        if(hosting){uint8_t end=0;broadcast(Type::Activity,&end,1);
+            for(int i=0;i<3;i++)if(!peers[i].connection)seats[i+1]={};
+            if(recovery_lobby&&open_lobby)p_SteamAPI_ISteamMatchmaking_SetLobbyType(matchmaking,lobby_id,k_ELobbyTypeFriendsOnly);
+            recovery_lobby=false;memset(skipped_members,0,sizeof(skipped_members));push_roster();joinable(true);}}
     if(!party_active)memset(progress_baseline,-1,sizeof(progress_baseline));
     static bool library_loaded;if(!library_loaded){library_loaded=true;eval_local("gstats{ load } filesave{ load-custchars }");}
     title_layout();
-    if(restart_requested){
-        if(!hosting||!lobby_id){restart_requested=false;restart_at=0;}
-        else if(!party_active){
-            auto now=GetTickCount64();
-            if(!restart_at)restart_at=now+1500;
-            else if(now>=restart_at){restart_at=0;restart_requested=false;log_line("Restarting the run.");enter_run_native();}
-        }
-    }
     if(picker_pending>=0){
         int seat=picker_pending;picker_pending=-1;
         if(editable(seat)){
@@ -765,10 +682,9 @@ static void party_frame(){
             return;
         }
     }
-    title_check();
     static uint64_t refresh;uint64_t now=GetTickCount64();if(now-refresh<100)return;refresh=now;
     for(int i=0;i<4;i++){
-        char nick[20];portable_text(nick,sizeof(nick),occupied(i)?persona(seats[i].id):is_bot(i)?"BOT":"EMPTY");
+        char nick[20];portable_text(nick,sizeof(nick),occupied(i)?persona(seats[i].id):"EMPTY");
         snprintf(name_labels[i],sizeof(name_labels[i]),"%s %d  %.15s",i?"BUDDY":"LEADER",i+1,nick);
         snprintf(character_labels[i],sizeof(character_labels[i]),"%.17s",seats[i].character.name[0]?seats[i].character.name:"?");
         uppercase_title_label(name_labels[i]);

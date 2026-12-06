@@ -1,5 +1,5 @@
 """Packages the merged mod: target/online/Online-Mod.zip (an "Online Mod" folder with the freshly built
-dr_online.dll, the manifest's hash and version updated). Prints the version and the zip's SHA-256.
+dr_online.dll from build.py, the manifest's hashes and version updated). Prints the version and the zip's SHA-256.
 Usage: python package.py <version, e.g. 0.4.29+drt.2> [output zip]"""
 import hashlib
 import json
@@ -17,7 +17,9 @@ stage = os.path.join(repo, 'target', 'online', 'stage')
 shutil.rmtree(stage, ignore_errors=True)
 shutil.copytree(src, os.path.join(stage, 'Online Mod'), ignore=shutil.ignore_patterns('GameCache*', 'Profile', 'install-backups', '*.log'))
 mod = os.path.join(stage, 'Online Mod')
-shutil.copy(os.path.join(repo, 'target', 'online', 'dr_online.dll'), os.path.join(mod, 'overlay', 'dr_online.dll'))
+# the DR2C-Online license and its required credit line ship with every release
+shutil.copy(os.path.join(repo, 'LICENSE-DR2C-Online.md'), mod)
+# build.py builds dr_online.dll (and the rest) straight into Online Mod/overlay
 manifest_path = os.path.join(mod, 'overlay-manifest.json')
 manifest = json.load(open(manifest_path, encoding='utf-8'))
 manifest['version'] = version

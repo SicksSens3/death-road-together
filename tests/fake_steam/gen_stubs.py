@@ -7,8 +7,9 @@ import sys
 H = sys.argv[1]
 OWN = {'ISteamNetworkingSockets': {'CreateListenSocketP2P', 'ConnectP2P', 'AcceptConnection', 'CloseConnection',
         'CloseListenSocket', 'SendMessageToConnection', 'ReceiveMessagesOnConnection', 'GetConnectionInfo',
-        'GetIdentity', 'InitAuthentication', 'GetAuthenticationStatus', 'RunCallbacks'},
-       'ISteamNetworkingUtils': {'GetRelayNetworkStatus'}}
+        'GetIdentity', 'InitAuthentication', 'GetAuthenticationStatus', 'RunCallbacks', 'ConfigureConnectionLanes',
+        'GetConnectionRealTimeStatus', 'FlushMessagesOnConnection', 'SendMessages'},
+       'ISteamNetworkingUtils': {'GetRelayNetworkStatus', 'AllocateMessage'}}
 BS = chr(92)
 out = []
 for cls, header in [('ISteamNetworkingSockets', 'isteamnetworkingsockets.h'), ('ISteamNetworkingUtils', 'isteamnetworkingutils.h')]:

@@ -1,7 +1,5 @@
 /* Steam lobby and host-authoritative co-op for the isolated online runtime. */
 #define WIN32_LEAN_AND_MEAN
-#include <set>
-#include <map>
 #include <windows.h>
 #include <GL/gl.h>
 #include <bcrypt.h>
@@ -17,7 +15,9 @@
 #include <vector>
 #include <algorithm>
 #include "protocol.h"
+#include "local_presentation.h"
 #include "content.h"
+#include "hiccup.h"
 static uint8_t dr_content_fingerprint[32];
 static char dr_content_fingerprint_hex[65];
 static drnet::ContentCatalog content_catalog;
@@ -54,10 +54,47 @@ struct Peer {
     HSteamNetConnection connection{};
     uint64_t peer_id{},connected_at{},last_message{},last_ping{};
     drnet::Session session{};
+    drlocal::PingColor ping_color=drlocal::PingColor::Unknown;
+    int ping_ms=-1;
+    uint64_t ping_sample_at=0;
+    drmission::PatchSlot patch_slot{};
+    drmission::RoomPatch pending_patch{};
+    uint64_t proof_until=0,patch_window=0;
+    unsigned patch_records=0;
+    bool patch_lane=false;
+    drmission::TerrainOut terrain_out{};       // host: location terrain still to stream to this guest (Protocol 27)
+    drnet::DoorProof door_proof{};             // host: the newest room published for this guest, for its cache
+    uint64_t door_proof_until=0;
+    uint8_t door_proof_room=0;
     drnet::Rate rate{};
     drmission::Input input{};
-    uint64_t input_at{},world_window{},controls_window{};
-    unsigned world_packets{},controls_packets{};
+    drmission::HostInputLatch latch{};
+    drnet::InputRate input_rate{};             // host: unreliable MissionInput limit
+    drmission::InputCounters input_counters{}; // host: baselines of this guest's running totals
+    drmission::GuestInputCounters guest_input{}; // guest (peers[0]): running totals sent to the host
+    uint64_t input_sent_us{};                  // guest: last MissionInput send
+    uint8_t eval_attack_seq{},last_attack_ack{},pending_attack_ticks{};
+    bool last_attack_accepted{};
+    uint16_t eval_prev_258{};
+    int eval_prev_22c{};
+    uint32_t soft_dropped_inputs{};
+    uint64_t last_switch_at{},last_weapon_at{};
+    uint64_t input_at{},world_window{},last_applied{};
+    unsigned world_packets{};
+    uint32_t input_barrier{},scene_probe{};
+    uint32_t direction_sequence{},applied_direction{};
+    uint32_t input_useq{},applied_input{};     // host: newest accepted / newest applied MissionInput counter
+    uint32_t input_ticks{};                    // host: native input ticks run for this guest's survivor
+    drmission::ReliableBacklog backlog{};      // host: reliable bytes sent this guest, for the backlog age
+    drmission::SeatSceneClock scene_clock{};
+    drmission::HiccupGate hiccup{};            // host: scene deltas stopped while this guest's backlog drains
+    drmission::InputAge input_age{};           // host: lateness of this guest's input packets
+    drmission::DoorVisit door_visit{};
+    drmission::DoorIntent pending_door{};
+    uint32_t door_ack{};
+    uint64_t input_rx_ms{};                    // host: arrival of the newest accepted MissionInput
+    uint64_t scene_probe_at{};
+    bool repairing_scene{};
     uint32_t mission_epoch{};
     bool has_view{};int last_living=-1;
     drvote::Rules last_rules{};
@@ -77,8 +114,6 @@ static bool preview_busy();
 static int selected_seat;
 static unsigned run_ending,shown_ending;
 static bool return_requested,quit_requested;
-static bool restart_requested; // host: everyone died, RESTART RUN: back to the lobby, then a new run at once
-static uint64_t restart_at;
 static bool receive_activity(unsigned);
 static bool receive_return(unsigned);
 // Published only while the native campaign is driving or its road menu is open.
@@ -87,8 +122,10 @@ static RoadState road_state=RoadUnavailable;
 static bool road_pause_key();
 static bool receive_road_pause(unsigned);
 static void update_online_ui();
+static void update_tick();
+static void version_label();
 namespace text_size {static void menu_button_gaps();}
-namespace mission { static void clear_followers(); }
+namespace mission { static void clear_followers(); static uint64_t monotonic_us(); }
 static void reset_run_navigation(){road_state=RoadUnavailable;mission::clear_followers();run_ending=shown_ending=0;return_requested=quit_requested=false;}
 static uint64_t last_poll;
 static bool engine_valid(const drnet::Character &c);
@@ -96,11 +133,13 @@ static void party_frame();
 static void open_friend_picker();
 static void push_roster();
 static bool receive_rare(const drnet::Character &c);
-static bool mission_receive(Peer &,const drnet::Packet &);
+static bool mission_receive(Peer &,const drnet::Packet &,bool soft_dropped=false);
 static void mission_tick();
 static void mission_reset();
 static bool mission_install();
 static void mission_character(int,int);
+static void resume_saved_run(const char *);
+static const char *saved_owner(int);
 static bool mission_owned(int);
 static int vote_setting(int,int);
 static const char *vote_setting_text();
@@ -119,24 +158,6 @@ static void extract_survivor(int);
 static unsigned living_seats();
 static void seat_tick();
 
-static bool sound_receive(const drnet::Packet &);
-static void ready_toggle();
-static bool particles_receive(const drnet::Packet &);
-static void particles_tick();
-static void particles_reset();
-static bool world_receive(const drnet::Packet &);
-static void world_reset();
-static void particle_draw(int,int,float,float,float,bool);
-static const char *ready_label();
-static bool ready_receive(Peer &,const drnet::Packet &);
-static void ready_tick();
-static void ready_reset();
-static bool light_receive(const drnet::Packet &);
-static void light_tick();
-static void light_reset();
-static void update_tick();
-static void sound_tick();
-static void sound_reset();
 static void vote_tick();
 static bool vote_receive(Peer &,const drnet::Packet &);
 static void vote_reset();
@@ -150,7 +171,7 @@ static Peer *by_id(uint64_t id){for(auto &p:peers)if(id&&p.peer_id==id)return &p
 static Peer *unused(){for(auto &p:peers)if(!p.connection)return &p;return nullptr;}
 static SteamAPICall_t pending_call;
 static int pending_kind,command;
-static bool hosting,started,available;
+static bool hosting,started,available,net_debug_overlay;
 static bool private_lobby_created,private_listener_created;
 static drnet::Access access;
 
@@ -197,7 +218,6 @@ API(int,SteamAPI_ISteamFriends_GetFriendCount,void*,int);
 API(uint64_t,SteamAPI_ISteamFriends_GetFriendByIndex,void*,int,int);
 API(bool,SteamAPI_ISteamMatchmaking_InviteUserToLobby,void*,uint64_t,uint64_t);
 API(void,SteamAPI_RegisterCallback,CCallbackBase*,int);
-API(void,SteamAPI_UnregisterCallback,CCallbackBase*);
 API(bool,SteamAPI_ISteamMatchmaking_SetLobbyJoinable,void*,uint64_t,bool);
 API(int,SteamAPI_ISteamFriends_GetFriendRelationship,void*,uint64_t);
 static bool joinable(bool value){
@@ -234,71 +254,233 @@ static bool granted(uint64_t id){for(auto g:guests)if(g&&g==id)return true;retur
 static bool friend_and_allowed(uint64_t id){
     return p_SteamAPI_ISteamFriends_GetFriendRelationship(friends_api,id)==k_EFriendRelationshipFriend;
 }
-#include "invite_code.h"
-static void leave();
-static void invite_code::leave_for_code(){leave();}
 static bool allowed(uint64_t id,bool authenticated){
-    return !removed(id) && access_valid && authenticated && drnet::individual_steam_id(id) && id!=self_id && member(id)
-        && (friend_and_allowed(id)||invite_code::holds_code(id)||(!hosting&&invite_code::joining[0]&&id==approved_host))
-        && (access.contains(id)||(hosting&&(open_lobby||granted(id)||invite_code::holds_code(id)||invite_code::overlay_used))||(!hosting&&id==approved_host));
+    return !removed(id) && access_valid && authenticated && drnet::individual_steam_id(id) && id!=self_id && member(id) && friend_and_allowed(id)
+        && (access.contains(id)||(hosting&&(open_lobby||granted(id)))||(!hosting&&id==approved_host));
 }
-static void close_connection(Peer &peer,const char *why,int reason=4001){
+static bool recovery_expired();
+static bool recovery_lobby;
+static uint64_t skipped_members[3];
+static void checkpoint_notice_tick();
+static uint64_t hold_since,retry_after;
+static uint32_t hold_generation,remote_generation;
+static unsigned waiting_seats;
+static int remote_wait=120,hold_limit=120;
+static bool host_missing,authority_lost,session_abandoned,skip_wait;
+static unsigned present_guests;
+static uint32_t run_serial,remote_run;
+static bool run_announced,verify_returning_run;
+static void end_hold();
+static void hold_peer(int seat);
+static void lose_host();
+static bool recovery_record(Peer &,const drnet::Packet &);
+static void recovery_tick();
+static void reconnect_owner();
+static int wait_option(int action);
+static const char *wait_label();
+static Peer *admission_slot(uint64_t id){
+    if(recovery_expired()||(hold_since&&skip_wait))return nullptr;
+    if(!party_active)return unused();
+    for(int i=0;i<3;i++)if(!peers[i].connection&&seats[i+1].id==id)return &peers[i];
+    return nullptr;
+}
+static void reserve_disconnect(int seat);
+static bool restore_guest(Peer &peer);
+static bool recovery_snapshot(Peer &);
+static bool check_scene(Peer &,const drmission::Frame &,const drmission::TileRow *,const drmission::Actor *);
+static bool send_wait_policy(Peer &);
+static void close_connection(Peer &peer,const char *why,int reason=1001){
     auto connection=peer.connection;
-    if(connection&&sockets){sockets->CloseConnection(connection,reason,why,reason==4003);connection=0;}
-    if(hosting){int i=int(&peer-peers)+1;seats[i]={};}
+    if(connection&&sockets){sockets->CloseConnection(connection,reason,why,false);connection=0;}
+    if(hosting){
+        int seat=int(&peer-peers)+1;
+        if(party_active&&seats[seat].id&&reason!=1003&&reason!=1004&&reason!=1005){
+            if(peer.session.phase==drnet::Phase::Ready)reserve_disconnect(seat);
+        }else seats[seat]={};
+    }
     peer=Peer{};
 }
-static void leave(){
+static void leave(bool explicit_leave=false){
+    end_hold();host_missing=authority_lost=session_abandoned=false;present_guests=0;remote_run=0;run_announced=verify_returning_run=false;remote_wait=120;remote_generation=0;
     clear_preview();reset_run_navigation();removed_guests.clear();
     vote_reset();
     mission_reset();
-    sound_reset();
-    ready_reset();
-    particles_reset();
-    light_reset();
-    world_reset();
-    for(auto &p:peers)close_connection(p,"Session closed");
+    party_active=false;recovery_lobby=false;memset(skipped_members,0,sizeof(skipped_members));
+    for(auto &p:peers)close_connection(p,"Session closed",explicit_leave?1004:1001);
     memset(guests,0,sizeof(guests));clear_party();owner_from_invite=0;want_open=open_lobby=invite_after_create=false;approved_host=accepted_lobby=0;
     if(listener){sockets->CloseListenSocket(listener);listener=0;}
     if(lobby_id&&matchmaking)p_SteamAPI_ISteamMatchmaking_LeaveLobby(matchmaking,lobby_id);
-    lobby_id=host_id=0;hosting=false;invite_code::reset();set_status("Lobby closed.");
+    lobby_id=host_id=0;hosting=false;set_status("Lobby closed.");
 }
 static bool connection_authorized(const SteamNetConnectionInfo_t &info){
     uint64_t id=info.m_identityRemote.GetSteamID64();
     bool authenticated=!(info.m_nFlags&(k_nSteamNetworkConnectionInfoFlags_Unauthenticated|k_nSteamNetworkConnectionInfoFlags_Unencrypted|k_nSteamNetworkConnectionInfoFlags_LoopbackBuffers));
     return allowed(id,authenticated)&&(hosting||id==host_id);
 }
+static bool configure_lanes(HSteamNetConnection conn){
+    if(!sockets||!conn)return false;
+    // Lane 0 (priority 0, highest-frequency 60 Hz packet): unreliable PlayerMotion.
+    // Lane 1 (priority 1): single ordered reliable stream (preserves causal order of MissionEnd/Recovery/Scenes).
+    // Optional resident terrain is served only after both gameplay lanes.
+    const int priorities[3]={0,1,2};
+    const uint16 weights[3]={1,1,1};
+    if(sockets->ConfigureConnectionLanes(conn,3,priorities,weights)==k_EResultOK)return true;
+    sockets->ConfigureConnectionLanes(conn,2,priorities,weights);
+    return false;
+}
 static bool send_packet(Peer &peer,Type type,const void *body,size_t size){
     auto connection=peer.connection;auto &session=peer.session;
     if(!connection||session.tx==UINT32_MAX)return false;
-    uint8_t data[drnet::MaxPacketBytes];size_t n=drnet::encode(data,type,++session.tx,session.nonce,body,size);
+    uint8_t data[drnet::MaxPacketBytes];size_t n=drnet::encode(data,type,session.tx+1,session.nonce,body,size);
     if(!n)return false;
-    return sockets->SendMessageToConnection(connection,data,uint32_t(n),k_nSteamNetworkingSend_Reliable,nullptr)==k_EResultOK;
+    bool sent=false;
+    if(netutils){
+        if(auto *msg=netutils->AllocateMessage(int(n))){
+            memcpy(msg->m_pData,data,n);
+            msg->m_conn=connection;
+            msg->m_nFlags=k_nSteamNetworkingSend_ReliableNoNagle;
+            msg->m_idxLane=1;
+            int64 res=0;
+            sockets->SendMessages(1,&msg,&res,true);
+            sent=res>0;
+        }
+    }else{
+        sent=sockets->SendMessageToConnection(connection,data,uint32_t(n),k_nSteamNetworkingSend_ReliableNoNagle,nullptr)==k_EResultOK;
+    }
+    if(sent)++session.tx;
+    if(sent&&session.host)peer.backlog.sent(n,mission::monotonic_us()); // Step 6 backlog age
+    return sent;
+}
+// Protocol 27 location terrain: host to guest, reliable on lane 2 (served after both gameplay lanes), numbered on
+// its own stream (session.tx2) so it never holds back the scene stream. Needs the three-lane configuration.
+static bool send_terrain(Peer &peer,Type type,const void *body,size_t size){
+    auto connection=peer.connection;auto &session=peer.session;
+    if(!connection||!session.host||session.phase!=drnet::Phase::Ready||session.tx2==UINT32_MAX||!drnet::terrain_type(type))return false;
+    uint8_t data[drnet::MaxPacketBytes];size_t n=drnet::encode(data,type,session.tx2+1,session.nonce,body,size);
+    if(!n)return false;
+    if(!peer.patch_lane||!netutils)return false;
+    bool sent=false;
+    if(auto *msg=netutils->AllocateMessage(int(n))){
+        memcpy(msg->m_pData,data,n);
+        msg->m_conn=connection;
+        msg->m_nFlags=k_nSteamNetworkingSend_ReliableNoNagle;
+        msg->m_idxLane=2;
+        int64 res=0;
+        sockets->SendMessages(1,&msg,&res,true);
+        sent=res>0;
+    }
+    if(sent)++session.tx2;
+    return sent;
+}
+// Lane 0, UnreliableNoNagle, newest-wins counter per direction (session.utx), direction-separated nonce.
+// Host->guest PlayerMotion and ActorMotion, guest->host MissionInput only.
+static bool send_unreliable(Peer &peer,Type type,const void *body,size_t size){
+    auto connection=peer.connection;auto &session=peer.session;
+    if(!connection||session.phase!=drnet::Phase::Ready||session.utx==UINT64_MAX)return false;
+    if(session.host?(type!=Type::PlayerMotion&&type!=Type::ActorMotion&&type!=Type::RoomPrefetch):type!=Type::MissionInput)return false;
+    uint8_t domain_nonce[16];drnet::Session::derive_unreliable_nonce(session.nonce,session.host,domain_nonce);
+    uint8_t data[drnet::MaxPacketBytes];
+    size_t n=drnet::encode_unreliable(data,type,session.utx+1,domain_nonce,body,size);
+    if(!n)return false;
+    if(!netutils)return false;
+    auto *msg=netutils->AllocateMessage(int(n));
+    if(!msg)return true;
+    memcpy(msg->m_pData,data,n);
+    msg->m_conn=connection;
+    msg->m_nFlags=type==Type::RoomPrefetch?k_nSteamNetworkingSend_UnreliableNoDelay:k_nSteamNetworkingSend_UnreliableNoNagle;
+    msg->m_idxLane=type==Type::RoomPrefetch?2:0;
+    int64 res=0;
+    sockets->SendMessages(1,&msg,&res,true);
+    if(res>0){++session.utx;return true;}
+    return res==-int64(k_EResultLimitExceeded);
+}
+static bool send_unreliable_motion(Peer &peer,const drmission::PlayerMotion &m){
+    return send_unreliable(peer,Type::PlayerMotion,&m,sizeof(m));
+}
+static bool send_unreliable_input(Peer &peer,const drmission::InputState &v){
+    return send_unreliable(peer,Type::MissionInput,&v,sizeof(v));
+}
+// Handles one decoded unreliable packet after Session::accept_unreliable (shared by the Steam and QA
+// transports). Returns false for a packet that counts as malformed. Sets kick on a sustained input flood.
+static bool receive_unreliable(Peer &peer,const drnet::Packet &packet,drnet::UnreliableStatus us,uint64_t now,bool &kick){
+    kick=false;
+    if(us==drnet::UnreliableStatus::Invalid)return false;
+    if(packet.type==Type::RoomPrefetch){
+        if(us==drnet::UnreliableStatus::Stale)return true;
+        if(now-peer.patch_window>=1000){peer.patch_window=now;peer.patch_records=0;}
+        if(peer.patch_records>=3)return true;
+        ++peer.patch_records;
+        return mission_receive(peer,packet);
+    }
+    if(packet.type==Type::PlayerMotion){
+        drmission::PlayerMotion pm{};memcpy(&pm,packet.body,sizeof(pm));
+        if(!drmission::valid_motion_wire(pm))return false;
+        if(packet.size>sizeof(pm)){
+            // Protocol 27 door proof: the published frame and window of the recipient's new room, and the
+            // prefetch ticket it matched (0: none).
+            drnet::DoorProof proof{};memcpy(&proof,packet.body+sizeof(pm),sizeof(proof));
+            if(!drnet::valid_door_proof(proof,pm.frame) || !(pm.own.flags&drmission::OwnPresent))return false;
+        }
+        if(us==drnet::UnreliableStatus::Stale)return true;
+        if(now-peer.world_window>=1000){peer.world_window=now;peer.world_packets=0;}
+        return ++peer.world_packets<=2048&&mission_receive(peer,packet);
+    }
+    if(packet.type==Type::ActorMotion){
+        if(packet.size<drmission::ActorMotionHeader||packet.size>sizeof(drmission::ActorMotion))return false;
+        drmission::ActorMotion am{};memcpy(&am,packet.body,packet.size);
+        if(!drmission::valid_actor_motion(am,packet.size))return false;
+        if(us==drnet::UnreliableStatus::Stale)return true;
+        if(now-peer.world_window>=1000){peer.world_window=now;peer.world_packets=0;}
+        return ++peer.world_packets<=2048&&mission_receive(peer,packet);
+    }
+    if(packet.type==Type::MissionInput){
+        drmission::InputState in{};memcpy(&in,packet.body,sizeof(in));
+        if(!drmission::valid_input_state(in))return false;
+        if(us==drnet::UnreliableStatus::Stale)return true;
+        const auto rr=peer.input_rate.check(now);
+        if(rr==drnet::RateResult::Kick){kick=true;return true;}
+        if(rr==drnet::RateResult::Drop){++peer.soft_dropped_inputs;return true;}
+        return mission_receive(peer,packet);
+    }
+    return false;
 }
 static void on_connection(SteamNetConnectionStatusChangedCallback_t *event){
     if(GetCurrentThreadId()!=main_thread)return;
     auto &info=event->m_info;auto handle=event->m_hConn;uint64_t id=info.m_identityRemote.GetSteamID64();
     Peer *p=by_handle(handle);
     if(info.m_eState==k_ESteamNetworkingConnectionState_Connecting){
-        if(!hosting){if(!p||id!=host_id)sockets->CloseConnection(handle,4002,"Unexpected peer",false);return;}
-        if(info.m_hListenSocket!=listener||party_active||by_id(id)||!allowed(id,true)||!(p=unused())){
-            sockets->CloseConnection(handle,4002,"Peer not permitted",false);return;
+        if(!hosting){if(!p||id!=host_id)sockets->CloseConnection(handle,1002,"Unexpected peer",false);return;}
+        if(party_active&&id&&std::find(skipped_members,skipped_members+3,id)!=skipped_members+3){
+            sockets->CloseConnection(handle,1004,"Recovery wait ended",false);return;
+        }
+        if(authority_lost||info.m_hListenSocket!=listener||by_id(id)||!allowed(id,true)||!(p=admission_slot(id))){
+            sockets->CloseConnection(handle,1002,"Peer not permitted",false);return;
         }
         p->connection=handle;p->peer_id=id;p->connected_at=GetTickCount64();
         if(sockets->AcceptConnection(handle)!=k_EResultOK)close_connection(*p,"Accept failed");
     }else if(info.m_eState==k_ESteamNetworkingConnectionState_Connected){
         if(!p||!connection_authorized(info)||p->peer_id!=id){
             if(p)close_connection(*p,"Authenticated peer not permitted");
-            else sockets->CloseConnection(handle,4002,"Unexpected peer",false);
+            else sockets->CloseConnection(handle,1002,"Unexpected peer",false);
             return;
         }
         p->last_message=p->connected_at=GetTickCount64();uint8_t seed[16]={};
         if(hosting&&BCryptGenRandom(nullptr,seed,sizeof(seed),BCRYPT_USE_SYSTEM_PREFERRED_RNG)<0){close_connection(*p,"Nonce generation failed");return;}
+        p->patch_lane=configure_lanes(handle);
         p->session.begin(hosting,dr_content_fingerprint,seed);
+        // Input totals and baselines restart with every connection (both sides start from zero).
+        p->guest_input={};p->input_counters={};p->input_rate={};p->input_sent_us=0;p->input_useq=p->applied_input=p->input_ticks=0;
+        p->backlog.reset();p->hiccup.reset();p->input_age.reset();p->input_rx_ms=0;
         if(hosting&&!send_packet(*p,Type::Challenge,dr_content_fingerprint,32))close_connection(*p,"Challenge failed");
     }else if(info.m_eState==k_ESteamNetworkingConnectionState_ClosedByPeer||info.m_eState==k_ESteamNetworkingConnectionState_ProblemDetectedLocally){
-        if(p){close_connection(*p,"Peer disconnected");if(hosting)push_roster();else {leave();if(info.m_eEndReason==4003)set_status("The host removed you from the lobby.");}}
-        else sockets->CloseConnection(handle,4001,"Closed",false);
+        if(p){close_connection(*p,"Peer disconnected",info.m_eEndReason==1004?1004:1001);
+            if(hosting){
+                if(hold_since&&info.m_eEndReason==1004&&std::none_of(seats+1,seats+4,[](const drnet::Seat &s){return s.id!=0;}))
+                    session_abandoned=true;
+                push_roster();
+            }else if(party_active&&(host_missing||info.m_eEndReason!=1002)&&info.m_eEndReason!=1003&&info.m_eEndReason!=1004&&info.m_eEndReason!=1005)lose_host();
+            else {leave();if(info.m_eEndReason==1003)set_status("The host removed you from the lobby.");else if(info.m_eEndReason==1005)set_status("Disconnected by host: packet rate limit exceeded.");}}
+        else sockets->CloseConnection(handle,1001,"Closed",false);
     }
 }
 static HSteamListenSocket listen_private(){
@@ -306,13 +488,6 @@ static HSteamListenSocket listen_private(){
     opts[0].SetPtr(k_ESteamNetworkingConfig_Callback_ConnectionStatusChanged,(void*)on_connection);
     opts[1].SetInt32(k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable,0); // SDR only; no direct-IP route
     return sockets->CreateListenSocketP2P(17,2,opts);
-}
-static void connect_host(){
-    SteamNetworkingIdentity identity{};identity.SetSteamID64(host_id);
-    SteamNetworkingConfigValue_t opts[2];opts[0].SetPtr(k_ESteamNetworkingConfig_Callback_ConnectionStatusChanged,(void*)on_connection);
-    opts[1].SetInt32(k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable,0);
-    auto &p=peers[0];p.peer_id=host_id;p.connection=sockets->ConnectP2P(identity,17,2,opts);p.connected_at=GetTickCount64();
-    if(!p.connection){leave();set_status("Steam relay connection failed.");}else set_status("Connecting to the authenticated lobby owner...");
 }
 static void poll_lobby(){
     if(!pending_call)return;bool failed=false;
@@ -336,11 +511,7 @@ static void poll_lobby(){
         if(invite_after_create&&game_mode)open_friend_picker();
     }else{
         LobbyEnter_t r{};
-        if(!p_SteamAPI_ISteamUtils_GetAPICallResult(utils,call,&r,sizeof(r),LobbyEnter_t::k_iCallback,&failed)||failed||r.m_EChatRoomEnterResponse!=k_EChatRoomEnterResponseSuccess){
-            int why=failed?-1:int(r.m_EChatRoomEnterResponse);char t[160];
-            snprintf(t,sizeof(t),"Couldn't join the lobby (Steam: %s). Ask your friend for a new invite or code.",
-                why==2?"it no longer exists":why==3?"not allowed (needs an invite or friend)":why==4?"it's full":why==6?"banned":why==7?"limited account":why==8?"clan disabled":why==9?"community ban":why==10?"blocked you":why==11?"you blocked them":why==-1?"no answer":"error");
-            log_line(t);clear_preview();approved_host=accepted_lobby=0;show_invite_status(t);return;}
+        if(!p_SteamAPI_ISteamUtils_GetAPICallResult(utils,call,&r,sizeof(r),LobbyEnter_t::k_iCallback,&failed)||failed||r.m_EChatRoomEnterResponse!=k_EChatRoomEnterResponseSuccess){clear_preview();approved_host=accepted_lobby=0;show_invite_status("Joining the private lobby failed. An invite may be required.");return;}
         if(game_mode)dismiss_local_panel();
         lobby_id=r.m_ulSteamIDLobby;hosting=false;host_id=p_SteamAPI_ISteamMatchmaking_GetLobbyOwner(matchmaking,lobby_id);
         if(game_mode&&!preview_matches(lobby_id)){leave();show_invite_status("The host upgrades changed. Join again to review them.");return;}
@@ -348,16 +519,19 @@ static void poll_lobby(){
             leave();set_status("Mod pack ID differs. Install the same mods and online version. No files will be downloaded.");return;
         }
         if(owner_from_invite==lobby_id&&!approved_host&&friend_and_allowed(host_id))approved_host=host_id;
-        if(invite_code::joining[0]&&!approved_host)approved_host=host_id; // (joined with a friend code)
         owner_from_invite=0;
         if((approved_host&&host_id!=approved_host)||!member(self_id)||!allowed(host_id,true)){
             leave();show_invite_status("Host is not allowed.");return;
         }
-        // with a friend code: our secret goes into our lobby member data first, and we connect once the
-        // host can see it (connect_host from the tick)
-        if(invite_code::joining[0]){invite_code::announce();invite_code::connect_at=GetTickCount64()+2000;set_status("Joining with the friend code...");return;}
-        connect_host();
+        reconnect_owner();
     }
+}
+static void reconnect_owner(){
+        SteamNetworkingIdentity identity{};identity.SetSteamID64(host_id);
+        SteamNetworkingConfigValue_t opts[2];opts[0].SetPtr(k_ESteamNetworkingConfig_Callback_ConnectionStatusChanged,(void*)on_connection);
+        opts[1].SetInt32(k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable,0);
+        auto &p=peers[0];p.peer_id=host_id;p.connection=sockets->ConnectP2P(identity,17,2,opts);p.connected_at=GetTickCount64();
+        if(!p.connection){if(!host_missing)leave();set_status("Steam relay connection failed.");}else set_status("Connecting to the authenticated lobby owner...");
 }
 static void push_roster(){
     uint8_t wire[drnet::SeatBytes];
@@ -369,44 +543,89 @@ static void poll_messages(Peer &peer,uint64_t now){
     auto &connection=peer.connection;auto &peer_id=peer.peer_id;auto &session=peer.session;
     auto &connected_at=peer.connected_at;auto &last_message=peer.last_message;auto &last_ping=peer.last_ping;auto &rate=peer.rate;
     if(!connection)return;
-    if(connected_at&&now-connected_at>15000&&session.phase!=drnet::Phase::Ready){close_connection(peer,"Handshake timeout");set_status("Transport handshake timed out.");return;}
+    if(connected_at&&now>connected_at+15000&&session.phase!=drnet::Phase::Ready){close_connection(peer,"Handshake timeout");set_status("Transport handshake timed out.");return;}
     SteamNetConnectionInfo_t info{};
-    if(!sockets->GetConnectionInfo(connection,&info))return;
+    if(!sockets->GetConnectionInfo(connection,&info)){if(now>std::max(last_message,connected_at)+15000)close_connection(peer,"Transport unavailable");return;}
     if(info.m_eState!=k_ESteamNetworkingConnectionState_Connected)return;
     if(!connection_authorized(info)||info.m_identityRemote.GetSteamID64()!=peer_id){close_connection(peer,"Permission revoked");set_status("Peer permission revoked.");return;}
-    SteamNetworkingMessage_t *messages[96];int count=sockets->ReceiveMessagesOnConnection(connection,messages,hosting?8:96);
+    SteamNetworkingMessage_t *messages[96];int count=sockets->ReceiveMessagesOnConnection(connection,messages,hosting?32:96);
     for(int i=0;i<count;i++){
         auto message=messages[i];drnet::Packet packet{};
         // A rejected packet closes the peer. Release the rest of this batch without
         // letting an already-queued packet act on the cleared peer or seat.
         if(!connection){message->Release();continue;}
+        const bool raw_unrel=message->m_cbSize>=6&&static_cast<const uint8_t*>(message->m_pData)[5]==1;
+        if(raw_unrel){
+            bool ok_unrel=false;
+            if(message->m_conn==connection&&message->m_identityPeer.GetSteamID64()==peer_id&&
+               drnet::decode(message->m_pData,size_t(message->m_cbSize),packet)&&packet.unreliable){
+                bool kick=false;
+                ok_unrel=receive_unreliable(peer,packet,session.accept_unreliable(packet),now,kick);
+                if(kick){
+                    message->Release();
+                    close_connection(peer,"Rate limit exceeded",1005);
+                    set_status("Peer disconnected: packet rate limit exceeded.");
+                    continue;
+                }
+                if(ok_unrel)last_message=now;
+            }
+            message->Release();
+            if(!ok_unrel&&rate.check_malformed_unreliable(now)==drnet::RateResult::Kick){
+                close_connection(peer,"Rate limit exceeded",1005);
+                set_status("Peer disconnected: packet rate limit exceeded.");
+            }
+            continue;
+        }
         bool valid=message->m_conn==connection&&message->m_identityPeer.GetSteamID64()==peer_id&&
                    message->m_cbSize>=0&&drnet::decode(message->m_pData,size_t(message->m_cbSize),packet)&&session.accept(packet);
         if(valid){
-            if(!hosting&&((packet.type>=Type::MissionFrame&&packet.type<=Type::MissionActors)||packet.type==Type::VoteText||
-                         packet.type==Type::CrewEntry||packet.type==Type::Resident||packet.type==Type::Appearance||packet.type==Type::MenuState||
-                         packet.type==Type::Sound||packet.type==Type::Light||packet.type==Type::Particles||packet.type==Type::World)){
+            if(!hosting&&(packet.type==Type::PlayerMotion||drnet::terrain_type(packet.type)||packet.type==Type::MissionTileCol||packet.type==Type::MissionActorRemovals||(packet.type>=Type::MissionFrame&&packet.type<=Type::MissionActors)||packet.type==Type::VoteText||
+                         packet.type==Type::CrewEntry||packet.type==Type::Resident||packet.type==Type::Appearance||packet.type==Type::MenuState)){
                 if(now-peer.world_window>=1000){peer.world_window=now;peer.world_packets=0;}
-                // Ten full 63-row scenes plus actor batches per second, with room for roster updates.
-                valid=++peer.world_packets<=1536;
-            }else if(hosting&&packet.type==Type::MissionInput){
-                // a guest's controls, every frame: their own allowance (90 a second)
-                if(now-peer.controls_window>=1000){peer.controls_window=now;peer.controls_packets=0;}
-                valid=++peer.controls_packets<=90;
-            }else valid=rate.take(now);
+                // 20 Hz delta scenes + 60 Hz player poses + room keyframes with room for roster updates.
+                valid=++peer.world_packets<=2048;
+            }else{
+                // MissionInput never arrives here (unreliable only since Protocol 24), so Drop does not occur.
+                const auto rr=rate.check(packet.type,now);
+                if(rr==drnet::RateResult::Drop){
+                    last_message=now;message->Release();continue;
+                }else if(rr==drnet::RateResult::Kick){
+                    message->Release();
+                    close_connection(peer,"Rate limit exceeded",1005);
+                    set_status("Peer disconnected: packet rate limit exceeded.");
+                    continue;
+                }
+            }
         }
         if(valid){
+            if((packet.type==Type::Ready||packet.type==Type::Hello)&&(recovery_expired()||(hold_since&&skip_wait))){
+                message->Release();close_connection(peer,"Recovery wait ended",1004);continue;
+            }
             last_message=now;
             if(packet.type==Type::Challenge)valid=send_packet(peer,Type::Hello,dr_content_fingerprint,32);
             else if(packet.type==Type::Hello)valid=send_packet(peer,Type::Ready,dr_content_fingerprint,32);
             else if(packet.type==Type::Ping)valid=send_packet(peer,Type::Pong,packet.body,8);
-            else if(packet.type==Type::Pong)pings_received++;
-            if(valid&&packet.type==Type::Hello){seats[1+(&peer-peers)].id=peer_id;push_roster();}
-            if(valid&&packet.type==Type::Ready&&game_mode&&!preview_matches(lobby_id)){
+            else if(packet.type==Type::Pong){
+                uint64_t stamp;memcpy(&stamp,packet.body,8);
+                if(stamp<=last_ping&&stamp>peer.last_applied)peer.last_applied=stamp;
+                pings_received++;
+            }
+            if(valid&&packet.type==Type::Hello){
+                if(game_mode)valid=send_wait_policy(peer);
+                if(valid){seats[1+(&peer-peers)].id=peer_id;push_roster();}
+                if(valid&&peer.connection&&party_active)valid=restore_guest(peer)&&recovery_snapshot(peer);}
+            if(valid&&packet.type==Type::Ready&&game_mode&&!host_missing&&!preview_matches(lobby_id)){
                 message->Release();leave();set_status("Host upgrades changed before joining. Review them again.");continue;
             }
+            if(valid&&packet.type==Type::Ready&&host_missing){
+                verify_returning_run=true;end_hold();vote_reset();mission_reset();host_missing=false;
+            }
             if(valid&&packet.type==Type::Ready){guest_draft=seats[0].character;memset(seats,0,sizeof(seats));if(game_mode)finish_join();set_status("Joined the party.");}
-            if(packet.type==Type::Pick){
+            if(packet.type==Type::Recovery){valid=recovery_record(peer,packet);}
+            else if((hold_since||peer.input_barrier)&&hosting&&(packet.type==Type::MenuCommand||
+                     packet.type==Type::VotePick||packet.type==Type::RoadPause||packet.type==Type::ReturnLobby)){
+                // The old connection can have reliable gameplay commands in flight.
+            }else if(packet.type==Type::Pick){
                 drnet::Character c{};memcpy(&c,packet.body,sizeof(c));
                 valid=drnet::valid_character(c)&&engine_valid(c);
                 if(valid&&!party_active){seats[1+(&peer-peers)].character=c;push_roster();}
@@ -426,31 +645,27 @@ static void poll_messages(Peer &peer,uint64_t now){
                 if(valid&&party_active)received_award(packet.body[0],packet.body[1]);}
             else if(packet.type==Type::LivingSeats)valid=mission_receive(peer,packet);
             else if(packet.type==Type::StatGain)valid=shared_progress(packet);
-            else if(packet.type==Type::Sound)valid=sound_receive(packet);
-            else if(packet.type==Type::Light)valid=light_receive(packet);
-            else if(packet.type==Type::Particles)valid=particles_receive(packet);
-            else if(packet.type==Type::World)valid=world_receive(packet);
-            else if(packet.type==Type::ReadyUp||packet.type==Type::ReadyState)valid=ready_receive(peer,packet);
-            else if(packet.type>=Type::VoteOpen)valid=vote_receive(peer,packet);
+            else if(packet.type>=Type::VoteOpen&&packet.type<=Type::VoteRoll)valid=vote_receive(peer,packet);
             else if(packet.type>=Type::MissionFrame)valid=mission_receive(peer,packet);
         }
         message->Release();
         if(!valid){close_connection(peer,"Invalid protocol message");set_status("Peer disconnected: invalid message or mismatched pack.");}
     }
     if(connection&&session.phase==drnet::Phase::Ready){
-        if(now-last_message>15000){close_connection(peer,"Heartbeat timeout");set_status("Peer timed out.");return;}
+        if(now>last_message+15000){close_connection(peer,"Heartbeat timeout");set_status("Peer timed out.");return;}
         if(now-last_ping>=1000){uint8_t t[8];memcpy(t,&now,8);if(!send_packet(peer,Type::Ping,t,8))close_connection(peer,"Send failed");last_ping=now;}
     }
 }
 static void report(){
+    // No Steam IDs (own or lobby) in the report: it sits in the save folder and gets shared with bug reports.
     char path[MAX_PATH];snprintf(path,sizeof(path),"%s\\online-probe.json",save_dir);FILE *f=fopen(path,"w");if(!f)return;
-    fprintf(f,"{\n \"interfaces_available\":%s,\n \"self_steam_id\":\"%llu\",\n \"auth_status\":%d,\n \"relay_status\":%d,\n \"private_lobby_created\":%s,\n \"private_listener_created\":%s,\n \"lobby_id\":\"%llu\",\n \"allowed_peers\":%u,\n \"transport_ready\":%s,\n \"pongs_received\":%u,\n \"playable_online\":false\n}\n",available?"true":"false",(unsigned long long)self_id,auth_status,relay_status,private_lobby_created?"true":"false",private_listener_created?"true":"false",(unsigned long long)lobby_id,(unsigned)access.count,(peers[0].session.phase==drnet::Phase::Ready||peers[1].session.phase==drnet::Phase::Ready||peers[2].session.phase==drnet::Phase::Ready)?"true":"false",pings_received);fclose(f);
+    fprintf(f,"{\n \"interfaces_available\":%s,\n \"self_identity_known\":%s,\n \"auth_status\":%d,\n \"relay_status\":%d,\n \"private_lobby_created\":%s,\n \"private_listener_created\":%s,\n \"lobby_present\":%s,\n \"allowed_peers\":%u,\n \"transport_ready\":%s,\n \"pongs_received\":%u,\n \"playable_online\":false\n}\n",available?"true":"false",self_id?"true":"false",auth_status,relay_status,private_lobby_created?"true":"false",private_listener_created?"true":"false",lobby_id?"true":"false",(unsigned)access.count,(peers[0].session.phase==drnet::Phase::Ready||peers[1].session.phase==drnet::Phase::Ready||peers[2].session.phase==drnet::Phase::Ready)?"true":"false",pings_received);fclose(f);
 }
 static bool init_steam(){
     api=GetModuleHandleA("steam_api.dll");if(!api){set_status("Steam API is not loaded.");return false;}
 #define BIND(name) p_##name=resolve<decltype(p_##name)>(api,#name);if(!p_##name){set_status("Steam API export unavailable: " #name);return false;}
     BIND(SteamAPI_ISteamFriends_GetFriendGamePlayed);BIND(SteamAPI_ISteamFriends_GetFriendCount);BIND(SteamAPI_ISteamFriends_GetFriendByIndex);BIND(SteamAPI_ISteamMatchmaking_InviteUserToLobby);
-    BIND(SteamAPI_RegisterCallback);BIND(SteamAPI_UnregisterCallback);BIND(SteamAPI_ISteamFriends_GetFriendPersonaName);BIND(SteamAPI_ISteamFriends_GetPersonaName);BIND(SteamAPI_ISteamMatchmaking_SetLobbyType);BIND(SteamAPI_ISteamMatchmaking_GetLobbyMemberLimit);
+    BIND(SteamAPI_RegisterCallback);BIND(SteamAPI_ISteamFriends_GetFriendPersonaName);BIND(SteamAPI_ISteamFriends_GetPersonaName);BIND(SteamAPI_ISteamMatchmaking_SetLobbyType);BIND(SteamAPI_ISteamMatchmaking_GetLobbyMemberLimit);
     BIND(SteamClient);BIND(SteamAPI_GetHSteamUser);BIND(SteamAPI_GetHSteamPipe);BIND(SteamAPI_RunCallbacks);
     BIND(SteamAPI_ISteamClient_GetISteamUser);BIND(SteamAPI_ISteamClient_GetISteamFriends);BIND(SteamAPI_ISteamClient_GetISteamMatchmaking);
     BIND(SteamAPI_ISteamClient_GetISteamUtils);BIND(SteamAPI_ISteamClient_GetISteamGenericInterface);
@@ -477,33 +692,23 @@ static bool init_steam(){
     netutils->InitRelayNetworkAccess();sockets->InitAuthentication();
     set_status("Steam ready. Invite a friend or open the lobby.");return true;
 }
-// Tests (two copies on one PC with tests/fake_steam): DRTC_TEST_HOST=1 makes this copy create a lobby
-// 6 s after the title and invite every friend (the other fake testers). The guests accept the invite.
-static void test_host(){
-    static const bool on=getenv("DRTC_TEST_HOST")!=nullptr;
-    static uint64_t at;static int stage;
+static void finish_vm_binding();
+// Tests only (two copies on one PC, tests/two_copies.ps1): DRTC_TEST_HOST creates a lobby and invites
+// everyone; DRTC_TEST_EVAL="ms:script|ms:script" runs game script at those times. Off unless set.
+static void bench_host(){
+    static const bool on=getenv("DRTC_TEST_HOST")!=nullptr;static uint64_t at;static int stage;
     if(!on||!available||!game_mode)return;
     if(!at)at=GetTickCount64()+6000;
     if(GetTickCount64()<at)return;
     if(stage==0&&!lobby_id&&!pending_call&&!command){command=1;stage=1;log_line("test: creating a lobby");}
     else if(stage==1&&lobby_id&&hosting&&private_listener_created){
         int n=p_SteamAPI_ISteamFriends_GetFriendCount(friends_api,k_EFriendFlagImmediate);
-        for(int i=0;i<n;i++){
-            uint64_t id=p_SteamAPI_ISteamFriends_GetFriendByIndex(friends_api,i,k_EFriendFlagImmediate);
-            if(id&&grant(id)&&p_SteamAPI_ISteamMatchmaking_InviteUserToLobby(matchmaking,lobby_id,id))log_line("test: invited a friend");
-        }
+        for(int i=0;i<n;i++){uint64_t id=p_SteamAPI_ISteamFriends_GetFriendByIndex(friends_api,i,k_EFriendFlagImmediate);
+            if(id&&grant(id)&&p_SteamAPI_ISteamMatchmaking_InviteUserToLobby(matchmaking,lobby_id,id))log_line("test: invited a friend");}
         stage=2;
     }
 }
-static void eval_local(const char *);
-static void test_pick(int);
-static void test_update();
-static void test_autoplay();
-static void toggle_bot(int);static void enter_run();
-static void test_seat_click(int);
-// Tests: DRTC_TEST_EVAL="ms:words|ms:words" runs those game script words that many ms after the first tick
-// ("!road": the road pause key; "!close": close the native popup; "!pick N": the host votes for choice N).
-static void test_eval(){
+static void bench_eval(){
     static const char *spec=getenv("DRTC_TEST_EVAL");static uint64_t start;static int done;
     if(!spec||!game_mode)return;
     if(!start)start=GetTickCount64();
@@ -513,39 +718,47 @@ static void test_eval(){
         char item[512];snprintf(item,sizeof(item),"%.*s",int(len<511?len:511),p);
         char *colon=strchr(item,':');
         if(colon&&i>=done&&GetTickCount64()-start>=strtoull(item,nullptr,10)){
-            done=i+1;char line[600];snprintf(line,sizeof(line),"test: eval %s",colon+1);log_line(line);
-            if(!strcmp(colon+1,"!road"))road_pause_key(); // the host's Space/Esc on the road: pause or drive on
-            else if(!strcmp(colon+1,"!close"))((void (__cdecl *)())0x4749f0)(); // close the open native popup (Esc)
-            else if(!strncmp(colon+1,"!pick ",6))test_pick(atoi(colon+7)); // the host votes for choice N
-            else if(!strcmp(colon+1,"!update"))test_update(); // the title's UPDATE button
-            else if(!strcmp(colon+1,"!ready"))ready_toggle(); // READY UP
-            else if(!strncmp(colon+1,"!bot ",5))toggle_bot(atoi(colon+6)); // a bot in that seat (1-3)
-            else if(!strncmp(colon+1,"!seat ",6))test_seat_click(atoi(colon+7)); // as if that seat's card was clicked
-            else if(!strcmp(colon+1,"!start"))enter_run(); // START GAME (the mode picker)
-            else if(!strcmp(colon+1,"!lobby")){if(!lobby_id&&!pending_call)command=1;} // open our own lobby
-            else eval_local(colon+1);
-            return;
-        }
+            done=i+1;log_line("test: eval");((void (__cdecl *)(const char*))(uintptr_t)0x48fb60)(colon+1);return;}
         if(i>=done)return;
         p=bar?bar+1:p+len;
     }
 }
+static void enforce_console_preference();
+static void enforce_console_preference();
+static void enforce_console_preference();
 extern "C" __declspec(dllexport) void __cdecl dr_online_tick(){
     if(!started||GetCurrentThreadId()!=main_thread)return;
+    finish_vm_binding();
+    enforce_console_preference();
     uint64_t now=GetTickCount64();
     if(available){
-        p_SteamAPI_RunCallbacks();sockets->RunCallbacks();poll_lobby();test_host();
-        if(invite_code::connect_at&&GetTickCount64()>=invite_code::connect_at){invite_code::connect_at=0;if(lobby_id&&!hosting&&!peers[0].connection)connect_host();}
+        p_SteamAPI_RunCallbacks();sockets->RunCallbacks();poll_lobby();bench_host();bench_eval();
         if(game_mode){pump_invite();preview_tick();}
         SteamNetAuthenticationStatus_t auth{};SteamRelayNetworkStatus_t relay{};
         auth_status=sockets->GetAuthenticationStatus(&auth);relay_status=netutils->GetRelayNetworkStatus(&relay);
         if(lobby_id&&now-last_poll>1000){
             load_access();last_poll=now;
             if(game_mode&&hosting&&!party_active)publish_shop();
-            if(!p_SteamAPI_ISteamUser_BLoggedOn(user)||p_SteamAPI_ISteamMatchmaking_GetLobbyOwner(matchmaking,lobby_id)!=host_id||!member(self_id)){leave();set_status("Steam connection or lobby ownership changed.");}
-            else if(!lobby_pack_matches()){leave();set_status("Mod pack ID or protocol changed. Lobby closed; no downloads allowed.");}
+            if(!p_SteamAPI_ISteamUser_BLoggedOn(user)||p_SteamAPI_ISteamMatchmaking_GetLobbyOwner(matchmaking,lobby_id)!=host_id||!member(self_id)){
+                if(party_active&&!hosting){if(peers[0].connection)close_connection(peers[0],"Host unavailable");lose_host();}
+                else if(party_active&&hosting){
+                    authority_lost=true;
+                    for(int i=0;i<3;i++)if(seats[i+1].id){
+                        if(peers[i].connection)close_connection(peers[i],"Host transport interrupted");
+                        hold_peer(i+1);
+                    }
+                }
+                else {leave();set_status("Steam connection or lobby ownership changed.");}
+            }
+            else if(!lobby_pack_matches()){leave();set_status("Different online version or installed mod pack. Lobby closed.");}
+            else if(authority_lost&&hosting){
+                authority_lost=false;
+                if(p_SteamAPI_ISteamMatchmaking_GetNumLobbyMembers(matchmaking,lobby_id)==1){
+                    session_abandoned=true;skip_wait=true;
+                }
+            }
         }
-        for(auto &p:peers){bool had=p.connection;poll_messages(p,now);if(had&&!p.connection){if(hosting)push_roster();else leave();}}
+        for(auto &p:peers){bool had=p.connection;poll_messages(p,now);if(had&&!p.connection){if(hosting)push_roster();else if(party_active)lose_host();else leave();}}
         if(command){int action=command;command=0;
             if((action==1||action==3||action==6)&&!lobby_id&&!pending_call){
                 if(!load_access())return;
@@ -566,21 +779,118 @@ extern "C" __declspec(dllexport) void __cdecl dr_online_tick(){
                     invite_after_create=false;open_lobby=!open_lobby;set_status(open_lobby?"Lobby open to Steam friends.":"Lobby is invite only.");
                 }
             }else if(action==3&&lobby_id&&hosting&&!party_active){if(game_mode)open_friend_picker();}
-            else if(action==4&&!pending_call)leave();
+            else if(action==4&&!pending_call)leave(true);
             else if(action==5)load_access();
         }
     }else command=0;
-    test_eval();
-    test_autoplay();
-    if(game_mode){update_online_ui();seat_tick();progression_tick();vote_tick();mission_tick();sound_tick();light_tick();update_tick();ready_tick();particles_tick();party_frame();text_size::menu_button_gaps();}
+    if(game_mode&&available){checkpoint_notice_tick();recovery_tick();}
+    if(game_mode&&hold_since)return;
+    if(game_mode){update_online_ui();seat_tick();progression_tick();vote_tick();mission_tick();update_tick();party_frame();text_size::menu_button_gaps();}
+    if(available&&sockets){for(auto &p:peers)if(p.connection)sockets->FlushMessagesOnConnection(p.connection);}
     static uint64_t last_report;if(now-last_report>1000){report();last_report=now;}
 }
 // Values 1..5 are local UI actions. The network parser never evaluates strings
 // or forwards packet data into the Forth interpreter.
 #define FN(a,ret,...) ((ret (__cdecl *)(__VA_ARGS__))(uintptr_t)(a))
-static void ui_command(void *vm){int n=FN(0x425560,int,void*)(vm);if(n>=1&&n<=6)command=n;}
-static void ui_status(void *vm){FN(0x424b80,void,void*,const char*)(vm,status_text);}
-static void ui_lobby(void *vm){char text[96];snprintf(text,sizeof(text),"Lobby: %llu | Allowed peers: %u",(unsigned long long)lobby_id,(unsigned)access.count);FN(0x424b80,void,void*,const char*)(vm,text);}
+static drlocal::ConsoleGate local_console;
+static drlocal::CheatSession local_cheats;
+static void submit_console_line(const char*);
+static bool refresh_cheat_menu=false;
+static char presentation_path[MAX_PATH];
+static bool ping_enabled=true;
+static bool ping_option(int arg){
+    if(arg==1 && *presentation_path && WritePrivateProfileStringA("Presentation","PingIndicator",ping_enabled?"0":"1",presentation_path))
+        ping_enabled=!ping_enabled;
+    return ping_enabled;
+}
+static bool console_ready=false;
+static void enter_private_console(){
+    // Start the interactive buffer afresh. Retail startup text includes platform diagnostics.
+    FN(0x42f2b0,void,void)();
+    FN(0x430950,void,void)();
+    *(int*)0x720630=0;
+    FN(0x42f4b0,void,void)();
+}
+static void render_private_console(){
+    // The supported console has 1000 fixed rows of 513 bytes. Suppress private diagnostics
+    // arriving during an open console before the native renderer submits any of those rows.
+    auto rows=reinterpret_cast<char (*)[513]>(0x720660);
+    for(int i=0;i<1000;++i)if(rows[i][0] && drlocal::filtered_console_line(rows[i],513)){
+        memset(rows[i],0,sizeof(rows[i]));
+        memcpy(rows[i],"[private output hidden]",sizeof("[private output hidden]"));
+    }
+    FN(0x42e980,void,void)();
+}
+static bool install_console_view(){
+    auto table=reinterpret_cast<uintptr_t*>(0x4d12d0);
+    if(table[0]!=0x42f4b0 || table[2]!=0x42e980)return false;
+    DWORD previous;
+    if(!VirtualProtect(table,3*sizeof(*table),PAGE_READWRITE,&previous))return false;
+    table[0]=uintptr_t(enter_private_console);table[2]=uintptr_t(render_private_console);
+    DWORD ignored;VirtualProtect(table,3*sizeof(*table),previous,&ignored);
+    return true;
+}
+static bool console_captures(){
+    return game_mode && (FN(0x4069e0,int,void)()==0x4d12d0 || *(int*)0x86c858==1);
+}
+static void close_local_console(){
+    if(!game_mode)return;
+    local_console.release=true;
+    if(FN(0x4069e0,int,void)()==0x4d12d0)FN(0x475130,void,void)();
+    else if(*(int*)0x86c858==1)*(int*)0x86c858=0;
+}
+static void enforce_console_preference(){
+    if(game_mode && (!console_ready || !local_console.enabled) && console_captures())close_local_console();
+}
+static void sync_cheat_effects(bool reload_season){
+    const bool allowed=local_cheats.effective(lobby_id && !hosting);
+    FN(0x48fb60,void,const char*)(allowed?"0 dr-recruit-starting!":"dr-stop-cheat-effects");
+    if(FN(0x4252c0,void*,void*,const char*)((void*)0xa3fb20,"dr-start-season")){
+        if(!allowed)FN(0x48fb60,void,const char*)("0 to dr-start-season");
+        else if(reload_season)FN(0x48fb60,void,const char*)("\"dr-start-season.save\" filesave{ $load-savefile }");
+    }
+}
+static void submit_console_line(const char *line){
+    const auto command=drlocal::cheat_command(line);
+    if(command==drlocal::CheatCommand::Other){
+        FN(0x48f9c0,void,const char*)(line);
+        return;
+    }
+    const bool guest=lobby_id && !hosting;
+    const bool available_console=console_ready && local_console.enabled && console_captures();
+    bool installed=false;
+    if(!guest && available_console){
+        FN(0x48fb60,void,const char*)("dr-cheat-feature-installed?");
+        installed=FN(0x425560,int,void*)((void*)0xa3fb20)!=0;
+    }
+    const bool previous=local_cheats.unlocked;
+    const bool accepted=local_cheats.change(command,available_console,guest,installed);
+    if(accepted && previous!=local_cheats.unlocked){sync_cheat_effects(true);refresh_cheat_menu=true;}
+    FN(0x4300f0,void,const char*)(drlocal::cheat_feedback(accepted,guest,local_cheats.unlocked));
+}
+static bool console_option(int arg){
+    if(!console_ready)return false;
+    if(arg==1 && *presentation_path){
+        const bool next=!local_console.enabled;
+        if(WritePrivateProfileStringA("Presentation","Console",next?"1":"0",presentation_path)){
+            local_console.enabled=next;
+            if(!next){
+                if(local_cheats.unlocked){
+                    local_cheats.unlocked=false;
+                    refresh_cheat_menu=true;
+                    sync_cheat_effects(false);
+                }
+                *(int*)0xa11008=0;close_local_console();
+            }
+        }
+    }
+    return local_console.enabled;
+}
+static void ui_command(void *vm){int n=FN(0x425560,int,void*)(vm);
+    if(n>=1&&n<=6 && drlocal::guest_console_allows(0,lobby_id&&!hosting,console_captures()))command=n;
+}
+static void ui_status(void *vm){FN(0x424b80,void,void*,const char*)(vm,console_captures()?"Local console":status_text);}
+static void ui_lobby(void *vm){FN(0x424b80,void,void*,const char*)(vm,lobby_id?"Lobby connected":"Outside lobby");}
 static void ui_pack(void *vm){char text[96];snprintf(text,sizeof(text),"Mod pack ID: %s",dr_content_fingerprint_hex[0]?dr_content_fingerprint_hex:"UNVERIFIED");FN(0x424b80,void,void*,const char*)(vm,text);}
 extern "C" {
 int dr_install_mouse(const char*,const char*);
@@ -597,33 +907,61 @@ int dr_replica_mouse_buttons();
 int dr_pointer(float*,float*);
 float dr_mouse_edge(float,float);
 }
-#include "update.h"
+static void eval_local(const char *word);
+#include "update.h" // Death Road Together: in-game updates from GitHub releases
 static void update_tick(){update::tick();}
 #include "party_game.h"
-#include "light_sync.h"
-static bool light_receive(const drnet::Packet &p){return light::receive(p);}
-static void light_tick(){light::tick();}
-static void light_reset(){light::reset();}
-static void test_update(){update::clicked();}
-#include "world_mirror.h"
 #include "mission_game.h"
 #include "vote_game.h"
-#include "sound_sync.h"
-#include "ready_up.h"
-#include "particle_sync.h"
-static bool particles_receive(const drnet::Packet &p){return particles::receive(p);}
-static void particles_tick(){particles::tick();}
-static void particles_reset(){particles::reset();}
-static void particle_draw(int lo,int hi,float ox,float oy,float sc,bool lit){particles::draw(lo,hi,ox,oy,sc,lit);}
-static bool world_receive(const drnet::Packet &p){return world::receive(p);}
-static void world_reset(){world::reset();}
-static void ready_toggle(){ready::toggle();}
-static const char *ready_label(){return ready::label();}
-static bool ready_receive(Peer &p,const drnet::Packet &k){return ready::receive(p,k);}
-static void ready_tick(){ready::tick();}
-static void ready_reset(){ready::reset();}
-// The mod's version and protocol, tiny in the title screen's top-left corner ("v1.2.0  p22"), so everyone
-// can see they're on the same build (the version is the installed package's, overlay-manifest.json).
+
+#include "progression.h"
+#include "mission_panel.h"
+static void reserve_disconnect(int seat){
+    hold_peer(seat);
+    mission::panel::view.opened&=~(1u<<seat);
+    mission::panel::sent[seat]={};
+    mission::panel::view.notice[seat]=0;
+    if(open_lobby&&!recovery_lobby&&!p_SteamAPI_ISteamMatchmaking_SetLobbyType(matchmaking,lobby_id,k_ELobbyTypePrivate))return;
+    recovery_lobby=true;
+    auto id=seats[seat].id;
+    if(p_SteamAPI_ISteamMatchmaking_InviteUserToLobby&&access_valid&&!removed(id)&&
+       (access.contains(id)||granted(id)||open_lobby)&&friend_and_allowed(id)&&joinable(true))
+        p_SteamAPI_ISteamMatchmaking_InviteUserToLobby(matchmaking,lobby_id,id);
+}
+static bool restore_guest(Peer &peer){
+    bool missing=false;
+    for(int seat=1;seat<4;seat++)
+        if(seats[seat].id&&peers[seat-1].session.phase!=drnet::Phase::Ready)missing=true;
+    if(!missing)joinable(false);
+    uint8_t activity=town_session?1:2;
+    if(!send_packet(peer,Type::Activity,&activity,1))return false;
+    if(run_ending){uint8_t ending=uint8_t(run_ending);return send_packet(peer,Type::Activity,&ending,1);}
+    if(!send_packet(peer,Type::RoadPause,&road_state,1))return false;
+    // Rebuild visual records from current engine objects on the next snapshot.
+    memset(mission::appearance,0,sizeof(mission::appearance));
+    memset(mission::residents,0,sizeof(mission::residents));
+    mission::invalidate_char_cache();
+    using namespace eventvote;
+    if(ballot.id){
+        auto current=host_prompt;current.members=members()&living_seats();
+        if(current.mode==drvote::Timed){
+            auto now=hold_since?hold_since:GetTickCount64();
+            current.seconds=uint8_t(ballot.deadline>now?(ballot.deadline-now+999)/1000:1);
+        }
+        if(!send_packet(peer,Type::VoteOpen,&current,sizeof(current)))return false;
+        for(int i=0;i<current.lines+current.count;i++)
+            if(!send_packet(peer,Type::VoteText,&host_parts[i],sizeof(Text)))return false;
+        if(marks.id==ballot.id&&!send_packet(peer,Type::VoteMarks,&marks,sizeof(marks)))return false;
+        if(dice::roll.id==ballot.id){
+            auto current_roll=dice::roll;current_roll.elapsed_ms=dice::elapsed();
+            if(!send_packet(peer,Type::VoteRoll,&current_roll,sizeof(current_roll)))return false;
+        }
+    }
+    return true;
+}
+#include "run_ui.h"
+// Death Road Together: the mod's version and protocol, tiny in the title screen's top-left corner ("v2.0.0  p27"),
+// so everyone can see they're on the same build (the version is the installed package's, overlay-manifest.json).
 // Drawn from the first lobby card's draw: the title paints over anything drawn earlier.
 static void version_label(){
     char text[64];snprintf(text,sizeof(text),"v%s  p%s",update::installed[0]?update::installed:"?",drnet::VersionText);
@@ -636,106 +974,28 @@ static void version_label(){
     FN(0x474b80,void,const char*,int)(text,0);
     memcpy((void*)0x4d10c0,keep,sizeof(keep));
 }
-// a seat's vote tag on its lobby card: right end, vertically centred, the same shape every time
-static void lobby_tag(uint8_t *card,int seat){
-    if(seat<0||seat>3)return;
-    if(seat==0&&at_title())version_label();
-    eventvote::load_paint();if(!eventvote::particles)return;
-    float x=*(float*)(card+0x10),y=*(float*)(card+0x14),w=*(float*)(card+0x20),h=*(float*)(card+0x24);
-    float pixel=std::max(1.f,std::floor(h/26.f));
-    uint8_t keep[96];memcpy(keep,(void*)0x4d10c0,sizeof(keep));
-    // faded until that player is ready (in a lobby)
-    eventvote::paint::tag(eventvote::particles+63,seat,x+w*.5f-11*pixel,y-2*pixel,pixel,uint64_t(seat+1)*1000003u+4242u,lobby_id&&!ready::is_ready(seat)?.35f:1.f);
-    if(seat==0)ready::draw_countdown();
-    memcpy((void*)0x4d10c0,keep,sizeof(keep));
+#include "recovery.h"
+// Boot reloads Online before the main addon registers its native words. Seal
+// once its extension callback returns control to us, or on the next game tick.
+static bool online_marker_pending;
+static void finish_vm_binding(){
+    if(!online_marker_pending)return;
+    online_marker_pending=false;
+    eval_local("dr-mark-online-vm");
+    sync_cheat_effects(false);
 }
-static bool sound_receive(const drnet::Packet &p){return sound::receive(p);}
-// Tests: DRTC_TEST_PARTICLES=1 logs a few live particles every 5 s (to learn their layout)
-static void particle_probe(){
-    static const bool on=getenv("DRTC_TEST_PARTICLES")!=nullptr;static uint64_t at;
-    if(!on||GetTickCount64()-at<5000)return;at=GetTickCount64();
-    int shown=0;
-    for(int i=0;i<1024&&shown<4;i++){
-        auto p=(uint32_t*)(0x6e3de0+i*0xe8);if(!p[0xd4/4])continue;
-        char line[1400];int n=snprintf(line,sizeof(line),"particle %d:",i);
-        for(int w=0;w<0xe8/4&&n<(int)sizeof(line)-12;w++)n+=snprintf(line+n,sizeof(line)-n," %x",p[w]);
-        log_line(line);++shown;
-    }
-}
-// Tests: DRTC_TEST_THINGS=1 logs non-people things and zombies' animation fields every 10 s
-static void thing_probe(){
-    static const bool on=getenv("DRTC_TEST_THINGS")!=nullptr;static uint64_t at;
-    if(!on||GetTickCount64()-at<10000||state()!=0x4d1400)return;at=GetTickCount64();
-    char line[2000];int n=snprintf(line,sizeof(line),"things near P1:");
-    float px=0,py=0;int room=-1;
-    for(int id=1;id<=599;id++){auto t=(uint8_t*)(0x9632e0+id*0x304);if(*(uint16_t*)t==id&&t[2]==1){px=*(float*)(t+0x2c);py=*(float*)(t+0x30);room=t[4];break;}}
-    for(int id=1;id<=599&&n<1900;id++){
-        auto t=(uint8_t*)(0x9632e0+id*0x304);if(*(uint16_t*)t!=id||t[2]==1||t[4]!=room)continue;
-        float dx=*(float*)(t+0x2c)-px,dy=*(float*)(t+0x30)-py;if(dx*dx+dy*dy>120*120)continue;
-        n+=snprintf(line+n,sizeof(line)-n," [%d t%d.%d spr%x it%x ai%x ii%x glow%d lay%d inv%d uns%d in%d d%.0f,%.0f]",id,t[2],t[3],*(uint16_t*)(t+0xd8),*(uint16_t*)(t+0xdc),
-            *(int*)(t+0xa4),*(int*)(t+0xa8),t[0x70],t[0x0b],t[0x13],t[0x12],*(uint16_t*)(t+0x54),dx,dy);
-    }
-    log_line(line);
-}
-static void sound_tick(){
-    particle_probe();thing_probe();
-    sound::tick();
-    static uint64_t at;auto now=GetTickCount64();
-    if(party_active&&now-at>10000){at=now;char t[96];snprintf(t,sizeof(t),"sound: sent %u, received %u, played %u",sound::sent,sound::received,sound::played);log_line(t);}
-}
-static void sound_reset(){sound::reset();memset(sound::local,0,sizeof(sound::local));}
-// Tests: DRTC_TEST_AUTOPLAY=1 on the host votes for the first choice of every event after 3 s and
-// closes the road's pause, status and gear panels after 3 s (what Esc does), so a run moves on alone.
-static void test_autoplay(){
-    static const bool on=getenv("DRTC_TEST_AUTOPLAY")!=nullptr;
-    if(!on||!hosting||!game_mode)return;
-    static uint32_t seen_ballot;static uint64_t ballot_at,popup_at;
-    auto now=GetTickCount64();
-    if(eventvote::ballot.id!=seen_ballot){seen_ballot=eventvote::ballot.id;ballot_at=now;}
-    if(seen_ballot&&eventvote::ballot.picks[0]<0&&now-ballot_at>3000&&eventvote::ballot.pick(0,0))log_line("test: autoplay voted 1");
-    int popup=*(int*)0x87b164;
-    static uint64_t logged;if(now-logged>10000){logged=now;char t[96];snprintf(t,sizeof(t),"test: screen %x popup %x",state(),popup);log_line(t);}
-    bool closable=state()==0x4d14ec&&(popup==0x4b4420||popup==0x4b4640||popup==0x4b4530);
-    if(!closable)popup_at=0;
-    else if(!popup_at)popup_at=now;
-    else if(now-popup_at>3000){popup_at=0;FN(0x4749f0,void,void)();log_line("test: autoplay closed a panel");}
-    // the pre-mission gear screen (0x4d14fc, to-pre-mission) goes on with its top-right button: clicked
-    // through the GUI widget table (0x6ca300, 0x150 each, count at 0x6ca2e0; centre +0x10/+0x14,
-    // handler +0xe4 called with event 3 = click)
-    static uint64_t gear_at;
-    if(state()!=0x4d14fc)gear_at=0;
-    else if(!gear_at)gear_at=now;
-    else if(now-gear_at>3000){
-        gear_at=0;uint8_t *best=nullptr;float score=-1e9f;
-        for(int i=0;i<*(int*)0x6ca2e0&&i<300;i++){
-            uint8_t *b=(uint8_t*)0x6ca300+i*0x150;
-            if(!*(uintptr_t*)(b+0xe4))continue;
-            float x=*(float*)(b+0x10),y=*(float*)(b+0x14),v=x-y;
-            if(v>score){score=v;best=b;}
-        }
-        if(best){((int(__cdecl*)(void*,int))*(uintptr_t*)(best+0xe4))(best,3);log_line("test: autoplay clicked the pre-mission go button");}
-    }
-}
-static void test_pick(int choice){
-    if(!hosting||!eventvote::ballot.id)return;
-    bool ok=eventvote::ballot.pick(0,unsigned(choice));
-    log_line(ok?"test: the host voted":"test: the host's vote was refused");
-}
-#include "progression.h"
-#include "mission_panel.h"
-#include "run_ui.h"
-static void ui_update_label(void *vm){FN(0x424b80,void,void*,const char*)(vm,update::menu_label());}
-static void ui_update_now(void *){update::menu_choose();}
 static void bind_online_vm(){
-    bind_party();void *vm=(void*)0xa3fb20;
+    void *vm=(void*)0xa3fb20;
+    bind_party();
+    // Modular title menus from newer feature packs defer these routes.
+    if(FN(0x4252c0,void*,void*,const char*)(vm,"dr-title-extra"))eval_local("' dr-extra to dr-title-extra");
+    if(FN(0x4252c0,void*,void*,const char*)(vm,"dr-title-mods"))eval_local("' dr-extra to dr-title-mods");
     FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-online-command-native",(void*)ui_command,0);
     FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-online-status-native",(void*)ui_status,0);
     FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-online-lobby-native",(void*)ui_lobby,0);
     FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-online-pack-native",(void*)ui_pack,0);
     FN(0x48fb60,void,const char*)("' dr-online-command-native to dr-online-command ' dr-online-status-native to dr-online-status ' dr-online-lobby-native to dr-online-lobby ' dr-online-pack-native to dr-online-pack");
-    FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-update-label-native",(void*)ui_update_label,0);
-    FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-update-now-native",(void*)ui_update_now,0);
-    FN(0x48fb60,void,const char*)("\"dr-update-now\" find if drop ' dr-update-label-native to dr-update-label ' dr-update-now-native to dr-update-now then");
+    online_marker_pending=FN(0x4252c0,void*,void*,const char*)(vm,"dr-mark-online-vm")!=nullptr;
 }
 static int __cdecl load_online_boot(const char *path){
     int result=FN(0x48fc20,int,const char*)(path);
@@ -764,6 +1024,7 @@ extern "C" __declspec(dllexport) int __cdecl dr_online_start(const char *game,co
         if(register_vm&&!FN(0x4252c0,void*,void*,const char*)((void*)0xa3fb20,"dr-online-status-native")){
             bind_online_vm();
         }
+        if(register_vm)finish_vm_binding();
         return available;
     }
     main_thread=GetCurrentThreadId();
@@ -771,7 +1032,15 @@ extern "C" __declspec(dllexport) int __cdecl dr_online_start(const char *game,co
     const char *installed=getenv("DRTC_ONLINE_CONFIG");
     if(installed&&*installed)snprintf(config_dir,sizeof(config_dir),"%s",installed);
     else snprintf(config_dir,sizeof(config_dir),"%s\\..\\config",game_dir);
+    if(register_vm && snprintf(presentation_path,sizeof(presentation_path),"%s\\online-presentation.ini",save_dir)<int(sizeof(presentation_path))){
+        ping_enabled=GetPrivateProfileIntA("Presentation","PingIndicator",1,presentation_path)!=0;
+        local_console.enabled=GetPrivateProfileIntA("Presentation","Console",0,presentation_path)==1;
+    }else presentation_path[0]=0;
     snprintf(config_path,sizeof(config_path),"%s\\access.ini",config_dir);
+    mission::prediction_enabled=GetPrivateProfileIntA("Presentation","PredictGuestWalking",1,config_path)!=0;
+    mission::remote_interp_enabled=GetPrivateProfileIntA("Presentation","InterpolateRemote",1,config_path)!=0;
+    mission::movement_hz=unsigned(std::clamp<int>(GetPrivateProfileIntA("Presentation","MovementHz",60,config_path),20,60));
+    mission::scene_hz=unsigned(std::clamp<int>(GetPrivateProfileIntA("Presentation","SceneHz",20,config_path),10,20));
     started=true;game_mode=register_vm!=0;load_access();
     if(load_fingerprint()&&load_content_catalog(game_dir)){
         available=init_steam();
@@ -780,9 +1049,11 @@ extern "C" __declspec(dllexport) int __cdecl dr_online_start(const char *game,co
     clear_party();if(available&&game_mode)register_invites();
     if(game_mode)update::begin();
     if(game_mode){
+        console_ready=install_console_view();
         if(!mission_install())log_line("Mission adapter unavailable for this executable.");
         if(!install_online_boot_hook())log_line("Online VM startup hook unavailable.");
         bind_online_vm();
+        finish_vm_binding();
     }
     report();
     return available;
@@ -790,9 +1061,20 @@ extern "C" __declspec(dllexport) int __cdecl dr_online_start(const char *game,co
 extern "C" __declspec(dllexport) int __cdecl dr_online_key(uint8_t *event){
     uint32_t type,scan;
     memcpy(&type,event,4);memcpy(&scan,event+16,4);
-    // Tests (several copies side by side): DRTC_TEST_KEEP_FOCUS hides focus losses, which pause the game.
-    static const bool keep_focus=getenv("DRTC_TEST_KEEP_FOCUS")!=nullptr;
-    if(keep_focus&&type==0x200&&event[12]==13)return 1;
+    // Tests only: two windows on one PC trade focus; the game pauses the road on focus loss. Hide that.
+    if(static const bool bench=getenv("DRTC_TEST_HOST")||getenv("DRTC_TEST_GUEST_WALK")||getenv("DRTC_QA_ROAD_AUTOPICK");bench&&type==0x200&&(event[12]==13||event[12]==11)){
+        static int n;if(n++<3)log_line("bench: hid a focus-lost window event");return 1;}
+    if(type==0x300&&!event[13]&&scan==66){net_debug_overlay=!net_debug_overlay;return 1;}
+    if(console_ready && local_console.toggle_key(type,scan,event[13]!=0)){
+        if(console_captures())close_local_console();
+        else if(!hold_since){local_console.release=true;dr_clear_mouse_buttons();FN(0x475120,void,void)();}
+        return 1;
+    }
+    if(console_captures())return 0; // The native console owns text, editing and escape.
+    if(hold_since){
+        if(type==0x300&&!event[13]&&scan==41)skip_wait=true;
+        if(type>=0x300&&type<=0x6ff)return 1;
+    }
     if(type>=0x200&&type<=0x403)
         dr_mouse_event(event,mission::replica_control(),mission::local_weapon_control());
     if(type==0x400||type==0x401||type==0x402){
@@ -818,9 +1100,15 @@ extern "C" __declspec(dllexport) int __cdecl dr_online_key(uint8_t *event){
 }
 extern "C" __declspec(dllexport) void __cdecl dr_online_stop(){
     if(!started||GetCurrentThreadId()!=main_thread)return;
-    if(available){if(game_mode)unregister_invites();leave();}report();started=false;
+    started=false;
+    // The game bridge registers this callback with atexit. UVULA has already
+    // destroyed its Forth dictionary and may have shut down Steam. In-game
+    // leave() restores native menus, so it is only valid during play.
+    if(!game_mode&&available)leave();
+    report();
 }
 #ifdef DRTC_PROBE
+// Exercise Steam's real transport while compiling test instrumentation only in the dedicated QA probe.
 #include "../../tests/steam_lobby_loopback.h"
 #include "cloud_storage.h"
 int main(int argc,char **argv){
@@ -836,7 +1124,14 @@ int main(int argc,char **argv){
     if(argc>=2&&!strncmp(argv[1],"--cloud-",8)){
         int result=cloud_storage(argc,argv);if(shutdown)shutdown();return result;
     }
-    int ok=dr_online_start(game,save,false);bool host_test=argc>1&&!strcmp(argv[1],"--host-test");
+    int ok=dr_online_start(game,save,false);
+    bool host_test=argc>1&&!strcmp(argv[1],"--host-test");
+    bool net_sim_test=argc>1&&!strcmp(argv[1],"--net-sim-test");
+    if(argc>1&&!strcmp(argv[1],"--net-sim-test-bench-traffic")){net_sim_test=true;probe_bench_traffic=true;}
+    if(net_sim_test&&ok){
+        bool sim_ok=test_network_conditions_and_flood();
+        dr_online_stop();if(shutdown)shutdown();return sim_ok?0:5;
+    }
     if(ok){for(int i=0;i<1000;i++){dr_online_tick();if(host_test&&!lobby_id&&!pending_call&&i%25==0&&auth_status==k_ESteamNetworkingAvailability_Current&&relay_status==k_ESteamNetworkingAvailability_Current)command=1;
         if(host_test&&private_listener_created)break;Sleep(20);}}
     bool passed=ok&&auth_status==k_ESteamNetworkingAvailability_Current&&relay_status==k_ESteamNetworkingAvailability_Current&&(!host_test||(private_listener_created&&lobby_id&&p_SteamAPI_ISteamMatchmaking_GetLobbyMemberLimit(matchmaking,lobby_id)==4));

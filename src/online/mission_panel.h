@@ -140,7 +140,7 @@ static void apply(int seat,const MenuCommand &cmd){
     if(cmd.action!=SwapGear){
         if(cmd.action==OpenMenu)view.opened|=1u<<seat;else view.opened&=~(1u<<seat);
         view.notice[seat]=None;
-        if(seat){peers[seat-1].input={};peers[seat-1].input_at=0;}
+        if(seat){peers[seat-1].latch.reset();peers[seat-1].input={};peers[seat-1].input_at=0;}
         return;
     }
     auto &status=view.notice[seat];int dest=cmd.target;
@@ -174,7 +174,6 @@ static bool receive(Peer &p,const drnet::Packet &packet){
     if(packet.type==Type::MenuCommand){
         auto cmd=mission_value<MenuCommand>(packet);
         if(!hosting||!valid_menu_command(cmd)||!p.mission_epoch||cmd.epoch>p.mission_epoch)return false;
-        if(cmd.action==CarMenu){if(active&&p.has_view&&cmd.epoch==epoch)car_menu_pick(1+int(&p-peers),cmd.target);return true;}
         if(active&&p.has_view&&cmd.epoch==epoch&&(cmd.action!=SwapGear||(in_mission()&&!vote_showing())))apply(1+int(&p-peers),cmd);
         return true;
     }
