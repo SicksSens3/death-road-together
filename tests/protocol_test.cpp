@@ -2657,6 +2657,27 @@ int main(int argc,char **argv){
         CHECK(four.pick(2,1)&&four.result(100)==1);
         char badText[]={'a',0,'b',0};CHECK(!plain(badText));CHECK(plain("Food\nfound"));CHECK(!plain("bad\ttext"));
         CHECK(plain("To start the \x9c\xd6 road"));CHECK(!plain("del\x7f"));CHECK(!plain("bell\x07"));
+        // The host's road HUD for guests (Protocol 32): round trip, then the rejections.
+        {
+            drroad::Hud hud{};hud.seq=7;hud.gas=73;hud.gas_max=100;hud.speed=0x42480000u;hud.supplies_y=866;hud.count=2;
+            strcpy(hud.supplies,"\x9c" "8 \x9d" "100 ");
+            hud.lines[0].y=255;hud.lines[0].kind=drroad::Reveal;strcpy(hud.lines[0].text,"\x9e Matias's composure revealed");
+            hud.lines[1].y=410;hud.lines[1].kind=drroad::Loot;strcpy(hud.lines[1].text,"\x9f GET food +8");
+            CHECK(drroad::valid(hud));
+            uint8_t nonce[16]={1},wire[MaxPacketBytes];const size_t n=encode(wire,Type::RoadHud,3,nonce,&hud,sizeof(hud));
+            Packet p{};CHECK(n&&decode(wire,n,p)&&p.type==Type::RoadHud&&p.size==sizeof(hud));
+            drroad::Hud back{};memcpy(&back,p.body,sizeof(back));CHECK(!memcmp(&back,&hud,sizeof(hud))&&drroad::valid(back));
+            auto bad=hud;bad.seq=0;CHECK(!drroad::valid(bad));
+            bad=hud;bad.count=6;CHECK(!drroad::valid(bad));
+            bad=hud;bad.lines[0].kind=3;CHECK(!drroad::valid(bad));
+            bad=hud;bad.lines[1].text[2]='\x07';CHECK(!drroad::valid(bad));
+            bad=hud;memset(bad.lines[0].text,'a',sizeof(bad.lines[0].text));CHECK(!drroad::valid(bad)); // unterminated
+            bad=hud;bad.lines[3].y=5;CHECK(!drroad::valid(bad)); // an unused line must be empty
+            bad=hud;bad.supplies_y=1001;CHECK(!drroad::valid(bad));
+            auto good=hud;good.lines[0].x=-300;good.morale[2]=-5;good.morale_known[2]=1;CHECK(drroad::valid(good));
+            bad=hud;bad.lines[1].x=2001;CHECK(!drroad::valid(bad));
+            bad=hud;bad.morale_known[0]=2;CHECK(!drroad::valid(bad));
+        }
     }
     {
         using namespace drmission;

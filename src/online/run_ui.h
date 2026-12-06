@@ -57,30 +57,145 @@ static bool receive_activity(unsigned activity){
     reset_run_navigation();party_active=activity!=0;guest_on_road=activity==2;town_session=activity==1;
     return true;
 }
+// Death Road Together (Protocol 32): the host's driving HUD for guests. The host reads its own HUD widgets (road
+// messages 0x4b6c00, the supplies row) and the gauges' native words; guests draw them.
+static drroad::Hud road_hud{},road_hud_sent{};
+static uint64_t road_hud_at;
+static void copy_text(char *dst,size_t n,const char *src){
+    size_t i=0;
+    for(;src&&src[i]&&i+1<n;++i){const auto u=uint8_t(src[i]);dst[i]=(u>=32&&u!=127)?src[i]:' ';}
+    memset(dst+i,0,n-i);
+}
+static void host_road_hud(){
+    const uint64_t now=GetTickCount64();if(now-road_hud_at<100)return;road_hud_at=now;
+    const float h=FN(0x404e20,float,void)(),sw=FN(0x404e00,float,void)();if(h<=0||sw<=0)return;
+    drroad::Hud hud{};
+    hud.gas=*(uint32_t*)0x9e2268;hud.gas_max=*(uint32_t*)0xa10310;hud.speed=*(uint32_t*)0xa10308;
+    for(int slot=0;slot<8;slot++){ // effective morale: the base and both bonus stat arrays (stat 0)
+        const int id=mission::road_team[slot];if(id<=0||id>255)continue;
+        auto c=FN(0x428ae0,uint8_t*,int)(id);
+        hud.morale[slot]=int8_t(std::clamp(int(int8_t(c[0x1c9]))+int8_t(c[0x1d6])+int8_t(c[0x1e3]),-127,127));
+        hud.morale_known[slot]=c[0x1bc]!=0;
+    }
+    for(int i=0;i<*(int*)0x6ca2e0;i++){
+        auto b=btn(i);if(b[0xbd])continue;
+        const uint32_t handler=*(uint32_t*)(b+0xe4);const char *label=*(char**)(b+0xc8);
+        const float y=*(float*)(b+0x14),wide=*(float*)(b+0x20);
+        if(handler==0x4b6c00&&hud.count<drroad::MaxLines&&label&&label[0]){
+            auto &l=hud.lines[hud.count++];
+            l.y=int16_t(std::clamp(int(y/h*1000.f),-200,1200));
+            l.x=int16_t(std::clamp(int((*(float*)(b+0x10)-wide*.5f)/sw*1000.f),-1000,2000));
+            const uint32_t kind=*(uint32_t*)(b+0xe8);l.kind=kind==0x4b6a50?drroad::Reveal:kind==0x4b5150?drroad::Loot:drroad::Plain;
+            copy_text(l.text,sizeof(l.text),label);
+        }else if(handler==0x47acf0&&label&&label[0]&&wide>h&&y>h*.7f&&strcmp(label,"fuel")&&strcmp(label,"speed")){
+            hud.supplies_y=int16_t(std::clamp(int(y/h*1000.f),0,1000));copy_text(hud.supplies,sizeof(hud.supplies),label);
+        }
+    }
+    hud.seq=road_hud_sent.seq;
+    if(!memcmp(&hud,&road_hud_sent,sizeof(hud)))return;
+    hud.seq=road_hud_sent.seq+1;if(!hud.seq)hud.seq=1;
+    road_hud_sent=hud;broadcast(Type::RoadHud,(const uint8_t*)&hud,sizeof(hud));
+}
+static bool receive_road_hud(const drnet::Packet &p){
+    if(hosting||p.size!=sizeof(drroad::Hud))return false;
+    drroad::Hud hud;memcpy(&hud,p.body,sizeof(hud));
+    if(!drroad::valid(hud))return false;
+    if(party_active&&guest_on_road)road_hud=hud;
+    return true;
+}
+// A guest's left-aligned HUD text at (left, y), the font's icons included.
+static void hud_text(const char *text,float left,float y,float scale,float r,float g,float b){
+    mission::set_position(left,y,scale); // drawn from its left end
+    FN(0x409d20,void,float,float,float,float)(r,g,b,1.f);
+    FN(0x474b80,void,const char*,int)(text,0);
+}
+// The fuel and speed gauges, drawn by the game's own widget routines from the host's values.
+static void hud_gauge(uintptr_t routine,const char *label,float x,float y,float w,float h,float native){
+    alignas(4) uint8_t gauge[0x150]{};
+    *(float*)(gauge+0x10)=x;*(float*)(gauge+0x14)=y;*(float*)(gauge+0x20)=w;*(float*)(gauge+0x24)=h;
+    uint8_t keep[96];memcpy(keep,(void*)0x4d10c0,sizeof(keep));
+    mission::set_position(x,y,native); // the routine draws at the cursor, as the widget pass would place it
+    FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
+    FN(routine,int,void*,int)(gauge,7);
+    memcpy((void*)0x4d10c0,keep,sizeof(keep));
+    mission::set_position(x,y+h*.75f,native*.75f);
+    FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
+    FN(0x474b80,void,const char*,int)(label,1);
+}
 // Death Road Together: a guest's road HUD, like the host's driving screen: the party's portraits in a centred
 // row along the bottom with their names (from the host's road team, CrewEntry).
 static void guest_road_hud(){
+    {
+        const float w=FN(0x404e00,float,void)(),h=FN(0x404e20,float,void)(),native=*(float*)0x4d14ac;
+        uint8_t keep[96];memcpy(keep,(void*)0x4d10c0,sizeof(keep));
+        if(road_hud.seq){
+            // The gauges read these native words; on a guest's title they're unused, so they carry the host's.
+            *(uint32_t*)0x9e2268=road_hud.gas;*(uint32_t*)0xa10310=road_hud.gas_max;*(uint32_t*)0xa10308=road_hud.speed;
+            if(road_hud.gas_max){
+                hud_gauge(0x4b15b0,"fuel",w*.094f,h*.907f,w*.1625f,h*.044f,native);
+                hud_gauge(0x4b13d0,"speed",w*.906f,h*.907f,w*.1625f,h*.044f,native);
+            }
+            if(road_hud.supplies[0]){
+                mission::set_position(w*.5f,h*road_hud.supplies_y*.001f,native);FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
+                FN(0x474b80,void,const char*,int)(road_hud.supplies,1);
+            }
+            for(unsigned i=0;i<road_hud.count;i++){
+                const auto &l=road_hud.lines[i];
+                const float r=l.kind==drroad::Loot?.55f:l.kind==drroad::Reveal?.45f:1.f,g=l.kind==drroad::Reveal?.85f:1.f,b=l.kind==drroad::Loot?.45f:1.f;
+                hud_text(l.text,w*(l.x*.001f+76.f/1280.f),h*l.y*.001f,native,r,g,b); // after the host's icons
+            }
+        }
+        memcpy((void*)0x4d10c0,keep,sizeof(keep));
+    }
     const float w=FN(0x404e00,float,void)(),h=FN(0x404e20,float,void)(),native=*(float*)0x4d14ac;
     int members[8],n=0;
     for(int i=0;i<8;i++)if(mission::crew[i].id)members[n++]=i;
     if(!n)return;
-    const float spacing=.1625f*w,left=w*.5f-spacing*(n-1)*.5f,portrait_y=h*.945f,name_y=h*.975f;
+    // Each member is drawn by the game's own road portrait (0x4b1bb0: face, health heart, morale face, name), as
+    // the host's widget draws it, from the spare character slot 255 filled with that member's look, health and
+    // stats, then put back.
+    const float spacing=.1625f*w,left=w*.5f-spacing*(n-1)*.5f,portrait_y=h*.929f;
     uint8_t keep[96];memcpy(keep,(void*)0x4d10c0,sizeof(keep));
+    auto ch=FN(0x428ae0,uint8_t*,int)(255);
+    static uint8_t original[0x2e0];memcpy(original,ch,sizeof(original));
     for(int k=0;k<n;k++){
         const auto &e=mission::crew[members[k]];
         const auto look=mission::crew_look(e);
+        memset(ch,0,sizeof(original));
+        if(e.pet){field(ch,0x96)=e.pet;field(ch,0xbc)=e.pet_body;}
+        else if(engine_valid(look))apply_character(ch,look,false);
+        else continue;
+        ch[15]=2;*(int*)(ch+320)=e.health;
+        for(int s=0;s<13;s++)((int8_t*)ch)[0x1c9+s]=e.stats[s];
+        if(road_hud.seq){((int8_t*)ch)[0x1c9]=road_hud.morale[members[k]];ch[0x1bc]=road_hud.morale_known[members[k]];}
+        alignas(4) uint8_t portrait[0x150]{};
         const float x=left+spacing*k;
-        if(!e.pet&&engine_valid(look))draw_head(look,e.owner?e.owner-1:0,x,portrait_y,h*.1/35.);
-        char name[24];snprintf(name,sizeof(name),"%.16s",look.name);
-        mission::set_position(x,name_y,native*.75f);
+        *(int*)(portrait+4)=255;*(float*)(portrait+0x10)=x;*(float*)(portrait+0x14)=portrait_y;
+        // The host's portrait widget geometry (1280-wide screen: 200 x 64, inner 98 x 30) and font flag (+0xc1).
+        *(float*)(portrait+0x20)=w*(200.f/1280.f);*(float*)(portrait+0x24)=w*(64.f/1280.f);
+        *(float*)(portrait+0x28)=w*(98.f/1280.f);*(float*)(portrait+0x2c)=w*(30.f/1280.f);portrait[0xc1]=1;
+        mission::set_position(x,portrait_y,native);
         FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
-        FN(0x474b80,void,const char*,int)(name,1);
+        FN(0x4b1bb0,int,void*,int)(portrait,7);
+        memcpy((void*)0x4d10c0,keep,sizeof(keep));
     }
+    memcpy(ch,original,sizeof(original));
     memcpy((void*)0x4d10c0,keep,sizeof(keep));FN(0x47c7d0,void,void)();
 }
 namespace native_spectator {
 template<uintptr_t State> static void (*original)();
 template<uintptr_t State> static void render(){
+    if(hosting&&lobby_id&&party_active&&in_shared_run&&(State==0x4d1364||State==0x4d1374))host_road_hud();
+    if(static const bool hl=getenv("DRTC_TEST_HUD_LOG")!=nullptr;hl&&hosting&&(State==0x4d1364||State==0x4d1374)){ // tests only
+        static int logged;static uint64_t at;
+        if(logged<10&&GetTickCount64()-at>1000){at=GetTickCount64();++logged;
+            for(int i=0;i<*(int*)0x6ca2e0&&i<40;i++){auto b=btn(i);const char *label=*(char**)(b+0xc8);char l[200];
+                snprintf(l,sizeof(l),"test: hud %d tag=%d e4=%08x e8=%08x at %.0f,%.0f size %.0f,%.0f hidden=%d '%.20s'",i,*(int*)(b+4),
+                         *(uint32_t*)(b+0xe4),*(uint32_t*)(b+0xe8),*(float*)(b+0x10),*(float*)(b+0x14),*(float*)(b+0x20),*(float*)(b+0x24),
+                         b[0xbd],label?label:"");log_line(l);
+                if(*(uint32_t*)(b+0xe4)==0x4b1bb0&&logged>3){for(int o=0;o<0x150;o+=32){int n=snprintf(l,sizeof(l),"test: hudw %d +%03x",i,o);
+                    for(int k=0;k<32&&n<190;k+=4)n+=snprintf(l+n,sizeof(l)-n," %08x",*(uint32_t*)(b+o+k));log_line(l);}}}}
+    }
     // On the road a guest's screen is the title's road scenery (menus hidden). The game frames its road higher
     // while driving; raise the scenery to the same line so both players see the road in the same place.
     static const float road_shift=[]{const char *v=getenv("DRTC_TEST_ROAD_SHIFT");return v?float(atof(v)):.47f;}();

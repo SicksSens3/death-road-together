@@ -102,7 +102,7 @@ approval from SicksSens3 or Moki before they merge, and only the maintainers rel
 
 - **Every release gets a new version number**, always, even for a one-line fix: `tools/package.py <x.y.z>`
   sets it, and the title screen shows it tiny in the top-left corner with the protocol number
-  ("v2.3.0  p31"). Before playing or testing together, check everyone's corner shows the same thing.
+  ("v2.4.0  p32"). Before playing or testing together, check everyone's corner shows the same thing.
   Use `x.y.z` for releases (bump `z` for fixes, `y` for features, `x` for big changes) and
   `x.y.z-something` (e.g. `1.3.0-moki1`) for builds you hand to the other developer to test, so a test
   build is never mistaken for a release.
@@ -151,7 +151,8 @@ picks GET OUT that long after its car menu shows; with the walker, its Use taps 
 runs the next script as P2, e.g. `pistol player .pos lt .pos!` drops a pistol at P2's feet), `DRTC_TEST_INTERACT_LOG` (host logs
 P2's presses and what P2 holds/carries), `DRTC_TEST_ZOMBIE_LOG` (host logs the zombie and prop fields the draw reads),
 `DRTC_TEST_GUEST_VOTE=<n>` (guest votes choice n in timed votes: with the host's road driver this makes a tie and a d20 roll),
-`DRTC_TEST_DICE` (draw any running roll), `DRTC_TEST_HOST_START=<ms>` (host presses START GAME into the game's start menus), `DRTC_TEST_GUEST_DOOR` (guest walks to
+`DRTC_TEST_DICE` (draw any running roll), `DRTC_TEST_HOST_START=<ms>` (host presses START GAME into the game's start menus), `DRTC_TEST_HUD_LOG` (host logs its road HUD widgets: handler, tag,
+position, label, and the portrait widget's memory), `DRTC_TEST_GUEST_DOOR` (guest walks to
 the nearest door, through it and straight back, repeatedly), `DRTC_TEST_DOOR_LOG` (both sides log room changes with times:
 the guest's view, marked guest first/preloaded/cached/host scene, and the host moving P2). A bad connection:
 `DRTC_FAKE_LAG_MS`, `DRTC_FAKE_JITTER_MS`, `DRTC_FAKE_LOSS_PCT` per copy (fake Steam: delay every received message, drop
@@ -191,7 +192,7 @@ Players update from inside the game; nobody needs to download anything by hand a
    downloads the zip, checks its SHA-256 against GitHub's digest, copies the new `Online Mod` files over the old
    ones (keeping settings, profiles, caches and backups), reruns `Setup Online.ps1`, and starts the game again
    through Steam. It writes `Online Mod/update.log`, and shows a message box if anything fails.
-4. Everyone in a lobby must be on the same protocol (`p31` in the corner); a protocol change means everyone
+4. Everyone in a lobby must be on the same protocol (`p32` in the corner); a protocol change means everyone
    updates before playing together.
 
 Rules that keep it working:

@@ -128,6 +128,7 @@ enum RoadState:uint8_t {RoadUnavailable,RoadDriving,RoadPaused};
 static RoadState road_state=RoadUnavailable;
 static bool road_pause_key();
 static bool receive_road_pause(unsigned);
+static bool receive_road_hud(const drnet::Packet &p);
 static void update_online_ui();
 static void update_tick();
 static void version_label();
@@ -689,6 +690,7 @@ static void poll_messages(Peer &peer,uint64_t now){
                 if(valid&&party_active)valid=receive_rare(c);
             }else if(packet.type==Type::Activity){valid=receive_activity(packet.body[0]);}
             else if(packet.type==Type::RoadPause)valid=receive_road_pause(packet.body[0]);
+            else if(packet.type==Type::RoadHud)valid=receive_road_hud(packet);
             else if(packet.type==Type::ReturnLobby)valid=receive_return(packet.body[0]);
             else if(packet.type==Type::Award){valid=packet.body[0]<=60&&packet.body[1]>0&&packet.body[1]<=99;
                 if(valid&&party_active)received_award(packet.body[0],packet.body[1]);}
