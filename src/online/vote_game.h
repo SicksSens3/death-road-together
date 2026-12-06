@@ -50,6 +50,14 @@ static int choice_button(void *ptr,int event){
     bool can_pick=local_voter(hosting?ballot.members:prompt.members)&&(hosting||prompt.mode!=Host);
     if(event==3&&(!can_pick||pending_choice>=0||dice::roll.id))return 0;
     int result=FN(0x4329e0,int,void*,int)(ptr,event);
+    if(event==7&&dice::roll.id&&(dice::test||dice::roll.id==(hosting?ballot.id:prompt.id))){
+        auto db=static_cast<uint8_t*>(ptr);int dc=*(int*)(db+4);
+        if(dc>=0&&dc<8&&dice::roll.rolls[dc]){
+            uint8_t keep[96];memcpy(keep,(void*)0x4d10c0,sizeof(keep));
+            dice::solid=particles+63;dice::draw(dc,*(float*)(db+16),*(float*)(db+20),*(float*)0x4d14ac);
+            memcpy((void*)0x4d10c0,keep,sizeof(keep));
+        }
+    }
     if(event!=7||!marks.id||marks.id!=(hosting?ballot.id:prompt.id))return result;
     auto b=static_cast<uint8_t*>(ptr);
     int choice=*(int*)(b+4);
@@ -57,7 +65,7 @@ static int choice_button(void *ptr,int event){
     // The native bevel occupies four UI pixels on each edge. Leave two paint
     // pixels of clear button face at that bevel and between visible silhouettes.
     float border=4.f*(*(float*)0x4d14ac);
-    float pixel=std::min({height*.44f/14.f,width*.075f/14.f,(height-2*border)/30.f});
+    float pixel=std::min({height*.44f/14.f,width*.075f/14.f,(height-2*border)/(paint::height+4)});
     if(pixel<=0)return result;
     float gap=std::max(1.f,std::round(2*pixel)),size=14*pixel;
     float left=*(float*)(b+16)-width*.5f+border+gap;
@@ -65,14 +73,10 @@ static int choice_button(void *ptr,int event){
     float right=std::round(*(float*)(b+16)+width*.5f-border)+1.f-gap;
     auto now=GetTickCount64();
     uint8_t saved[96];memcpy(saved,(void*)0x4d10c0,sizeof(saved));
-    if(dice::roll.id==marks.id){
-        dice::solid=particles+63;
-        dice::draw(choice,*(float*)(b+16),*(float*)(b+20),*(float*)0x4d14ac);
-    }
     for(int i=3;i>=0;i--)if(marks.picks[i]==choice){
-        // Leave room for the seeded tag's overspray as well as its drips.
-        float dest=right-11.f*pixel;
-        right-=22.f*pixel+gap;
+        const auto &ink=paint::extents[i];
+        float dest=right-(ink.right-paint::width*.5f)*pixel;
+        right-=(ink.right-ink.left)*pixel+gap;
         float t=std::min(1.f,float(now-launched[i])/flight_ms);
         float y=*(float*)(b+20);
         if(t<1.f){
@@ -81,7 +85,7 @@ static int choice_button(void *ptr,int event){
             float rise=std::clamp(height*.5f-border-gap-radius,0.f,size*.65f);
             paint_sprite(particles+148,i,start+(dest-start)*t,y-4*t*(1-t)*rise,size/23.f);
         }else{
-            paint::tag(particles+63,i,dest,y-3.f*pixel,pixel,uint64_t(i+1)*1000003u+uint64_t(marks.id)*7919u+uint64_t(choice)*31u);
+            paint::tag(particles+63,i,dest,y,pixel,uint64_t(i+1)*1000003u+uint64_t(marks.id)*7919u+uint64_t(choice)*31u);
         }
     }
     memcpy((void*)0x4d10c0,saved,sizeof(saved));
@@ -401,7 +405,16 @@ static void vote_tick(){
     lock_controls();
     if(!mission::installed)return;
     sound_impacts();
-    if(!hosting){if(displayed&&modal())decorate_choices();return;}
+    if(!hosting){
+        if(displayed&&modal())decorate_choices();
+        if(static const char *tv=getenv("DRTC_TEST_GUEST_VOTE");tv&&displayed&&prompt.id&&prompt.count>1&&!dice::roll.id&&
+           local_voter(prompt.members)&&prompt.mode==Timed){ // tests only: the guest votes for this choice (0-based) once per timed vote
+            static uint32_t voted;const int c=std::clamp(atoi(tv),0,int(prompt.count)-1);
+            if(voted!=prompt.id){voted=prompt.id;Pick p{prompt.id,uint8_t(c)};send_packet(peers[0],Type::VotePick,&p,sizeof(p));
+                char l[64];snprintf(l,sizeof(l),"test: guest voted %d",c);log_line(l);}
+        }
+        return;
+    }
     if(!modal()){mission::dialogue_seat=-1;local_menu=administrative=false;close_host();return;}
     if((!in_shared_run&&!town_session)||!party_active||local_menu){close_host();return;}
     if(resolving){
