@@ -1,5 +1,11 @@
 # Where we left off
 
+**2.4.0 RELEASED 2026-12-06** (Protocol 32; zip sha256 9d05eb6a...): guests see the host's road HUD (RoadHud:
+gauges via 0x4b15b0/0x4b13d0, supplies row, road messages, portraits via 0x4b1bb0 from char slot 255 with effective
+morale). Also on main: bad-connection fake Steam, door walker/logs (#31). Moki's P2 test results sent (door flicker on
+lag, no zombies/car in the guest-first window). NEXT: the host's car and scenery on the guest's road (the title's
+attract scene picks its own); message line icons/slide-in. Moki: main is p32, his next bump is 33.
+
 **2.3.0 RELEASED 2026-12-06** (Protocol 31; zip sha256 50d12e43...): guest zombie animations, car wheels,
 depth-sorted guest draw, our vote art back, lobby tags on the card's 3/4 line, dialog picture glyphs, guest road
 at the host's height without title menus, start waiting screen with character pick (#25, #26, #28). Tested: build
