@@ -71,8 +71,23 @@ struct Actor {
 };
 // A survivor's pose (kind 1 or 4): bit 0 = inside a vehicle (native word 0x54, the vehicle's id). The game
 // hides a survivor in a car, so the guest doesn't draw one either. Zombies use pose for their animation.
-constexpr uint8_t InVehicle=1;
+// With bit 0 set, the other bits describe that car for the guest's own car menu: CarArriving (its
+// .anim.state is -2: it just pulled in, LET'S BOOGIE), CarStopped (state 0: START THE CAR, otherwise
+// FLOOR IT!) and CarReady (slow enough, |vel.x| <= 1, for the menu to work, as the game's own requires).
+constexpr uint8_t InVehicle=1,CarArriving=2,CarStopped=4,CarReady=8;
 inline bool in_vehicle(const Actor &a){return (a.kind==1||a.kind==4)&&(a.pose&InVehicle);}
+inline bool survivor_pose_ok(uint8_t pose){return !pose||((pose&InVehicle)&&pose<16);}
+// A guest's own car menu (Death Road Together): the items, as car-logic.df car-menu-setup builds them.
+// word: 0 car-get-out (LET'S BOOGIE / GET OUT), 1 car-start, 2 car-go, 3 car-honk.
+constexpr int CarWords=4;
+inline int car_menu_items(uint8_t pose,int *word,const char **label){
+    if(!(pose&InVehicle)||!(pose&CarReady))return 0;
+    int n=0;
+    if(pose&CarArriving){word[n]=0;label[n++]="LET'S BOOGIE";}
+    if(pose&CarStopped){word[n]=1;label[n++]="START THE CAR";}else{word[n]=2;label[n++]="FLOOR IT!";}
+    word[n]=3;label[n++]="HONK";word[n]=0;label[n++]="GET OUT";
+    return n;
+}
 inline bool appearance_ready(uint32_t epoch,const Actor &actor,uint32_t look_epoch,uint32_t look_generation){
     return actor.kind!=4||actor.upper||(epoch==look_epoch&&actor.generation==look_generation);
 }
@@ -136,7 +151,7 @@ struct InputState {
     DoorIntent door{};
 };
 static_assert(sizeof(DoorSite)==4 && sizeof(DoorIntent)==11 && sizeof(Frame)==90 && sizeof(InputState)==33);
-enum MenuAction:uint8_t {OpenMenu=1,CloseMenu,SwapGear};
+enum MenuAction:uint8_t {OpenMenu=1,CloseMenu,SwapGear,CarMenu}; // CarMenu: a guest's car menu pick (target = word)
 struct MenuCommand {uint32_t epoch,revision;uint8_t action,target,from,to,target_id=0;};
 // One local roster position, including independent gear/status data for NPCs.
 struct CrewEntry {
@@ -468,7 +483,7 @@ struct Receiver {
             }else if(v.kind==2){
                 if(v.step>1||v.pose>3||v.weapon||v.aim_angle||v.swing_ticks)return false;
             }else if(v.kind==3&&(!v.visual||v.visual>=sprites||v.weapon||v.aim_angle||v.swing_ticks))return false;
-            if((v.kind==1||v.kind==4)&&(v.upper>2||v.step>2||v.pose>InVehicle))return false;
+            if((v.kind==1||v.kind==4)&&(v.upper>2||v.step>2||!survivor_pose_ok(v.pose)))return false;
             if(prefix){
                 if(!near_position(staging.header,v))return false;
                 if(v.kind==1){
@@ -679,6 +694,7 @@ struct GuestInputCounters {
 };
 inline bool valid_menu_command(const MenuCommand &v){
     if(!v.epoch)return false;
+    if(v.action==CarMenu)return !v.revision&&v.target<CarWords&&!v.from&&!v.to&&!v.target_id;
     if(v.action==SwapGear)return v.revision&&v.target<12&&bool(v.target_id)==(v.target>=4)&&v.from<3&&v.to<3;
     return (v.action==OpenMenu||v.action==CloseMenu)&&!v.revision&&!v.target&&!v.target_id&&!v.from&&!v.to;
 }
