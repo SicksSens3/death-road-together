@@ -68,7 +68,14 @@ struct Actor {
     uint8_t upper, step, pose;
     uint16_t weapon=0, aim_angle=0; // 0 = unarmed/default; aim_angle 1..3600 tenths of a degree
     uint8_t swing_ticks=0; // 0..15 host swing/recoil countdown
+    // Protocol 33. flash: the native int8 0x190, which every thing's update moves one tick toward 0 (0x456a5d).
+    //   Survivors and residents (kind 1, 4): the hurt flash when > 0 (30 on a hit), else 0. The car (a kind 3 with
+    //   a wheel step): its damage shake, negative (-30 on a crash). Zombies keep theirs in swing_ticks: 0 here.
+    // fatigue: a survivor's 0x278 (0..65; above 59 tired: the tired look and sweat). 0 for other kinds.
+    int8_t flash=0;
+    uint8_t fatigue=0;
 };
+constexpr int FlashLimit=64,FatigueLimit=100;
 // A survivor's pose (kind 1 or 4): bit 0 = inside a vehicle (native word 0x54, the vehicle's id). The game
 // hides a survivor in a car, so the guest doesn't draw one either. Zombies use pose for their animation.
 // With bit 0 set, the other bits describe that car for the guest's own car menu: CarArriving (its
@@ -86,6 +93,23 @@ inline bool in_vehicle(const Actor &a){return (a.kind==1||a.kind==4)&&(a.pose&In
 constexpr uint8_t ZombiePoseMax=63;
 // A prop's step (Protocol 31): 0, or 1 + the wheel frame of a car the game draws with wheels (the location's car):
 // its sprite group (6 sprites from the engine's cars base) has the wheels at +4 and +5, drawn under the body.
+// Such a car also sends (Protocol 33) what its draw (0x4bc180) shakes it by: seat = its angle 0x44 in whole
+// degrees (int8, like a zombie's tilt), aim_angle = its speed |0x38, 0x3c| in hundredths of a pixel per tick, and
+// flash. Other props send 0 in all three.
+inline uint16_t encode_car_speed(float vx,float vy){
+    const float v=std::sqrt(vx*vx+vy*vy)*100.f;
+    if(!(v==v))return 0;
+    return uint16_t(std::min(v,3600.f)+.5f);
+}
+inline float car_speed(const Actor &a){return a.aim_angle*.01f;}
+// The car draw's shake (0x4bc180): k = s/(s+1) with s the squared speed, h = flash/2, r in [0,1) from the draw's
+// seeded random; the wheels go up 8 + 3|a|k with a = r*k - 0.5, everything turns by angle + 3*a*k*h, and the body
+// goes up another (-0.5..0.5)*k.
+struct CarShake {float lift,turn;};
+inline CarShake car_shake(float speed,float angle,int flash,float r){
+    const float s=speed*speed,k=s/(s+1.f),h=flash*.5f,a=r*k-.5f;
+    return {8.f+3.f*std::fabs(a)*k,angle+3.f*a*k*h};
+}
 inline int car_wheel_frame(float vx,int odometer){ // as the game's car draw computes it (0x4bc1d4)
     const float v=(5.f*vx+float(odometer))*20.f;
     if(!(v==v)||v>2e9f||v<-2e9f)return 0;
@@ -347,7 +371,9 @@ inline void select_motion_candidates(MotionCandidate *p,unsigned n){
 }
 static_assert(sizeof(OwnMotion)==29&&sizeof(PlayerMotion)==87);
 static_assert(sizeof(ActorPose)==11&&ActorMotionHeader==10&&sizeof(ActorMotion)==10+56*11);
-static_assert(sizeof(TileRow)<=672 && sizeof(TileCol)<=672 && sizeof(Actors)<=224 && sizeof(ActorRemovals)<=224);
+// Actors grew to 229 bytes with Protocol 33's flash and fatigue; a reliable body may be 672 (704 - header).
+static_assert(sizeof(Actor)==28);
+static_assert(sizeof(TileRow)<=672 && sizeof(TileCol)<=672 && sizeof(Actors)<=672 && sizeof(ActorRemovals)<=224);
 static_assert(sizeof(MenuState)<=224);
 constexpr uint16_t UnknownTileSprite=0xffffu;
 inline void shift_tiles(TileRow rows[Rows],int dx,int dy,uint16_t fill_sprite=0){
@@ -502,14 +528,17 @@ struct Receiver {
             const auto &v=a.values[i];
             const unsigned index=upserted_recv+i;
             if(!v.id||v.id>Capacity||!v.generation||(index && index!=split && v.id<=(i?a.values[i-1].id:upserted_actors[index-1].id))||
-               v.room>=200||!v.kind||v.kind>4||v.facing>1||v.weapon>1025||v.aim_angle>3600||v.swing_ticks>15)return false;
+               v.room>=200||!v.kind||v.kind>4||v.facing>1||v.weapon>1025||v.aim_angle>3600||v.swing_ticks>15||
+               v.flash<-FlashLimit||v.flash>FlashLimit)return false;
             if(v.kind==1){
                 if(v.seat>3||v.step>2)return false;
                 if(v.seat==staging.header.seat&&v.room!=staging.header.room)return false;
             }else if(v.kind==2){
-                if(v.step>1||v.pose>ZombiePoseMax||v.weapon>1023)return false; // aim_angle and swing_ticks: checked above
-            }else if(v.kind==3&&(!v.visual||v.visual>=sprites||v.weapon||v.aim_angle||v.swing_ticks||v.step>2))return false;
-            if((v.kind==1||v.kind==4)&&(v.upper>2||v.step>2||!survivor_pose_ok(v.pose)))return false;
+                // aim_angle and swing_ticks: checked above
+                if(v.step>1||v.pose>ZombiePoseMax||v.weapon>1023||v.flash||v.fatigue)return false;
+            }else if(v.kind==3&&(!v.visual||v.visual>=sprites||v.weapon||v.swing_ticks||v.step>2||v.fatigue||
+                                 (!v.step&&(v.seat||v.aim_angle||v.flash))))return false;
+            if((v.kind==1||v.kind==4)&&(v.upper>2||v.step>2||!survivor_pose_ok(v.pose)||v.flash<0||v.fatigue>FatigueLimit))return false;
             if(prefix){
                 if(!near_position(staging.header,v))return false;
                 if(v.kind==1){

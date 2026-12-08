@@ -43,7 +43,7 @@ closes, installs the update and starts again by itself. Running the installer ag
 
 ![The invite screen](docs/images/invite-screen.png)
 
-**Your own view.** Everyone has their own camera and controls. Guests hear the host's sounds and see the host's lighting around their own survivor.
+**Your own view.** Everyone has their own camera and controls. Guests hear the host's sounds and see the host's lighting around their own survivor. Guests play the game's own animations: swings and punches in the direction and at the moment they happen, zombies' steps and attacks, hurt flashes, tired survivors sweating, the car bouncing and shaking when it's hit, and the bouncing EXIT arrows at the edge of the map.
 
 ![Host and guest in the same building](docs/images/host-and-guest.png)
 

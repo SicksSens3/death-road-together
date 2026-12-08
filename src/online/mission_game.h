@@ -540,9 +540,16 @@ static void host_blood_spray(uint8_t *thing,int count,int kind){
     blood_record(thing,drblood::Spray,count,kind);
     FN(0x4c30e0,void,uint8_t*,int,int)(thing,count,kind);
 }
-static void host_blood_drop(uint8_t *thing,int kind){
+// Callers use the particle it returns (0x45acf0, 0x466d70), so pass it on.
+static uint8_t *host_blood_drop(uint8_t *thing,int kind){
     if(thing && !*(const uint16_t*)(thing+0x54))blood_record(thing,drblood::Drop,1,kind); // the native returns early
-    FN(0x4c3260,void,uint8_t*,int)(thing,kind);
+    return FN(0x4c3260,uint8_t*,uint8_t*,int)(thing,kind);
+}
+// A tired survivor's sweat drop (0x466d69): the same native drop, sent as Sweat with the survivor's facing, so the
+// guest shows white sweat instead of a red blood drop.
+static uint8_t *host_sweat_drop(uint8_t *thing,int kind){
+    if(thing && !*(const uint16_t*)(thing+0x54))blood_record(thing,drblood::Sweat,1,thing[8]!=0);
+    return FN(0x4c3260,uint8_t*,uint8_t*,int)(thing,kind);
 }
 static bool hook_sites(){
     struct Call {uintptr_t address,original,replacement;uint8_t opcode=0xe8;};
@@ -571,7 +578,7 @@ static bool hook_sites(){
         // _human_update (2) and _zombie_update drop.
         {0x45da15,0x4c30e0,(uintptr_t)host_blood_spray},{0x4be004,0x4c30e0,(uintptr_t)host_blood_spray},
         {0x4c39ad,0x4c30e0,(uintptr_t)host_blood_spray},{0x4c4160,0x4c30e0,(uintptr_t)host_blood_spray},
-        {0x45ace7,0x4c3260,(uintptr_t)host_blood_drop},{0x466d69,0x4c3260,(uintptr_t)host_blood_drop},
+        {0x45ace7,0x4c3260,(uintptr_t)host_blood_drop},{0x466d69,0x4c3260,(uintptr_t)host_sweat_drop},
         {0x467017,0x4c3260,(uintptr_t)host_blood_drop},{0x4c4800,0x4c3260,(uintptr_t)host_blood_drop}
     };
     DWORD protections[sizeof(calls)/sizeof(*calls)]{};
@@ -688,6 +695,9 @@ static int collect(){
             a.aim_angle=encode_actor_aim(t);
             a.swing_ticks=*(int*)(t+0x22c)>0?uint8_t(std::clamp(*(int*)(t+0x22c),0,15)):0;
             a.pose=car_pose(t); // in the car: the game doesn't draw them; the car's state for the guest's menu
+            // The hurt flash (positive 0x190; negative is the swing's, which the guest plays itself) and fatigue.
+            a.flash=int8_t(std::clamp(int(int8_t(t[0x190])),0,FlashLimit));
+            a.fatigue=uint8_t(std::min<int>(t[0x278]<0x80?t[0x278]:0,FatigueLimit));
             if(field(c,0x96)){
                 unsigned bank=field(c,0x96),body=field(c,0xbc);
                 if(!pet_valid(bank,body))continue;
@@ -722,7 +732,13 @@ static int collect(){
             }
         }else{
             a.kind=3;a.visual=field(t,0xd8)&0x3fff;
-            if(id==mission_car&&mission_car_epoch==epoch)a.step=uint8_t(1+car_wheel_frame(*(float*)(t+0x38),*(int*)(t+0x228)));
+            if(id==mission_car&&mission_car_epoch==epoch){
+                a.step=uint8_t(1+car_wheel_frame(*(float*)(t+0x38),*(int*)(t+0x228)));
+                // What its draw shakes it by (Protocol 33): angle, speed and the damage flash.
+                a.seat=encode_zombie_tilt(*(float*)(t+0x44));
+                a.aim_angle=encode_car_speed(*(float*)(t+0x38),*(float*)(t+0x3c));
+                a.flash=int8_t(std::clamp(int(int8_t(t[0x190])),-FlashLimit,FlashLimit));
+            }
             if(static const bool zl=getenv("DRTC_TEST_ZOMBIE_LOG")!=nullptr;zl){ // tests only: each prop draw routine once
                 static uint32_t seen[64];static int nseen;const uint32_t d4=*(uint32_t*)(t+0xd4);
                 if(nseen<64&&std::find(seen,seen+nseen,d4)==seen+nseen){seen[nseen++]=d4;char l[160];
@@ -752,6 +768,7 @@ static void host_anim_log(){
         int kind,seat=-1;
         if(t[2]==1){seat=seat_of(t);kind=seat>=0?1:4;}
         else if(t[2]==2)kind=2;
+        else if(id==mission_car)kind=3;
         else continue;
         animlog::row(f,'H',now,tick,id,kind,seat,0,*(float*)(t+0x2c),*(float*)(t+0x30),t);
     }
@@ -981,6 +998,10 @@ static Actor display_actor(const Actor &a){
 struct ActorAnimClock {
     uint32_t epoch=0,generation=0,frame=0;uint8_t kind=0;
     guestanim::Countdown attack,flash;guestanim::ZombieLegs legs;
+    // Protocol 33: a survivor's hurt flash, or the car's shake (negative on the host: hurt_sign), counted down
+    // locally one per tick, as every thing's update does (0x456a5d).
+    guestanim::Countdown hurt;int hurt_sign=1;
+    int hurt_at(double t)const{return hurt_sign*hurt.value(t);}
     // A zombie's tilt (seat) and arm (aim_angle) per scene, read back at its drawn time.
     struct Held {double at;uint8_t seat;uint16_t aim;};
     Held held[8]{};unsigned held_count=0;
@@ -1006,7 +1027,11 @@ static ActorAnimClock &anim_clock(const Actor &raw,uint32_t scene_epoch){
             c.attack.observe(raw.weapon,59,at);c.flash.observe(raw.swing_ticks,9,at);
             if(c.held_count==8){std::move(c.held+1,c.held+8,c.held);--c.held_count;}
             c.held[c.held_count++]={at,raw.seat,raw.aim_angle};
-        }else c.attack.observe(raw.swing_ticks,14,at);
+        }else{
+            if(raw.kind!=3)c.attack.observe(raw.swing_ticks,14,at);
+            if(raw.flash)c.hurt_sign=raw.flash<0?-1:1;
+            c.hurt.follow(std::abs(int(raw.flash)),at);
+        }
     }
     return c;
 }
@@ -1803,6 +1828,10 @@ static void draw_shop_sign(const drtile::Sign& sign,uint8_t layer_bits){
     FN(0x474bb0,void,const char*,int)(text,1);
     memcpy((void*)0x4d10c0,saved,sizeof(saved));
 }
+// The guest's 60 Hz clock for things the game times with its update counter 0x7cba40. A guest never runs the
+// game's update, so that counter stands still there (one value for a whole bench run): the frame counter
+// 0x530320 advances instead.
+static uint32_t guest_tick(){return *(const uint32_t*)0x530320;}
 static void draw_room_exit(const Frame& frame,DrawPosition hero,float ox,float oy,float scale){
     if(terrain_cache.epoch!=frame.epoch||!terrain_cache.ready(frame.room))return;
     const auto& room=terrain_cache.rooms[frame.room];
@@ -1811,8 +1840,9 @@ static void draw_room_exit(const Frame& frame,DrawPosition hero,float ox,float o
                                            hero.x,hero.y,room.width,room.height);
     if(edge<0)return;
     constexpr int dx[]={0,1,0,-1},dy[]={-1,0,1,0};
-    // The guest's own update and frame counters drive the bob and blink (their phase is the guest's own).
-    const auto m=drlight::exit_marker(edge,hero.x,hero.y,*(const uint32_t*)0x7cba40,*(const uint32_t*)0x530320,
+    // The guest's own clock drives the bob and blink (their phase is the guest's own). The bob read 0x7cba40 before
+    // Protocol 33, which never moves on a guest: the arrows stood still.
+    const auto m=drlight::exit_marker(edge,hero.x,hero.y,guest_tick(),*(const uint32_t*)0x530320,
                                       (const float*)0x952720);
     const int label=*(int*)0x86c88c+m.label;
     if(label<=0||label+2>=sprites())return;
@@ -1889,7 +1919,7 @@ static void draw_clock(const Frame &frame){
             case 'P': *c=char(0xcf);break;
             case 'L': *c=char(0xd6);break;
             case ' ': *c=char(0xc1);break;
-            case ':': *c=char((*(int*)0x7cba40&0x40)?0xc1:0xcd);break;
+            case ':': *c=char((guest_tick()&0x40)?0xc1:0xcd);break;
             default: *c=char(uint8_t(*c)-0x6d);break;
         }
     }
@@ -2452,7 +2482,7 @@ static void draw_blood(bool landed,float ox,float oy,float scale){
     for(unsigned i=0;i<blood_sim.count;i++){
         const auto &b=blood_sim.bits[i];
         if((b.layer==3)!=landed)continue;
-        const int id=base+b.variant;
+        const int id=(b.sweat_sprite?*(const int*)0x86c938:base)+b.variant;
         if(id<=0||id>=sprites())continue;
         auto *sprite=atlas+32*id;
         if(!*(void**)(sprite+0x1c))continue;
@@ -2465,7 +2495,7 @@ static void draw_blood(bool landed,float ox,float oy,float scale){
 // Tests only (DRTC_TEST_ANIM_LOG, anim_log.h): the draw model as the guest hands it to the game's draw function.
 static void guest_anim_row(const Actor &a,DrawPosition xy,const uint8_t *model,bool own,bool preview){
     if(!animlog::enabled())return;
-    animlog::row(animlog::open(save_dir),'G',monotonic_us(),0,a.id,a.kind,a.kind==1?int(a.seat):-1,
+    animlog::row(animlog::open(save_dir),'G',monotonic_us(),guest_tick(),a.id,a.kind,a.kind==1?int(a.seat):-1,
                  own?0:preview?3:a.kind==1?1:2,xy.x,xy.y,model);
 }
 static void render(){
@@ -2637,9 +2667,23 @@ static void render(){
                 FN(0x409d20,void,float,float,float,float)(rgb[0],rgb[1],rgb[2],1.f);
             }
             if(a.kind==3){
-                if(a.step){ // the car's wheels, under its body, as the game draws them
+                if(a.step){
+                    // The car as its draw (0x4bc180) shakes it: up and turned, the wheels under the body, the body
+                    // up a little more. The random draw is seeded per tick like the game's; the guest's own tick.
+                    const int flash=items[k].live?anim_clock(raw,s.header.epoch).hurt_at(drawn_ms):int(a.flash);
+                    uint32_t seed=guest_tick()*0x12da00u;
+                    const float r=FN(0x405d20,float,uint32_t*,float,float)(&seed,0.f,1.f);
+                    const auto shake=car_shake(car_speed(a),zombie_tilt(a),flash,r);
+                    if(animlog::enabled()){ // tests only: the car's shake (0x44 = its turn, 0x38 = its speed)
+                        alignas(4) uint8_t m[0x304]{};m[8]=a.facing;*(float*)(m+0x44)=shake.turn;
+                        m[0x190]=uint8_t(int8_t(flash));*(float*)(m+0x38)=car_speed(a);
+                        guest_anim_row(a,xy,m,false,preview);
+                    }
+                    FN(0x409f60,void,double)(shake.lift);FN(0x409bb0,void,double)(shake.turn);
                     const int base=*(int*)0x86c898;
                     if(base>0&&a.visual>=base)draw_sprite(base+(a.visual-base)/6*6+4+(a.step-1),a.facing);
+                    const float s2=car_speed(a)*car_speed(a);
+                    FN(0x409f60,void,double)(FN(0x405d20,float,uint32_t*,float,float)(&seed,-.5f,.5f)*(s2/(s2+1.f)));
                 }
                 draw_sprite(a.visual,a.facing);continue;
             }
@@ -2722,6 +2766,13 @@ static void render(){
                         model[0x190]=uint8_t(pose.flash190);
                         if(swing_e>=0&&swing_e<14)*(int*)(model+0x22c)=14-int(swing_e);
                     }
+                }
+                // Protocol 33: the hurt flash wins over the swing's (both live in 0x190 on the host too), and
+                // fatigue, which the draw reads for the tired look (above 59).
+                {
+                    const int hurt=items[k].live?anim_clock(raw,s.header.epoch).hurt_at(a.kind==1?double(now_ms):drawn_ms):raw.flash;
+                    if(hurt>0)model[0x190]=uint8_t(hurt);
+                    model[0x278]=raw.fatigue;
                 }
                 guest_anim_row(a,xy,model,raw.id==hero->id&&!preview,preview);
                 if(char_cache_enabled){

@@ -710,7 +710,9 @@ int main(int argc,char **argv){
         Event v{};v.seq=1;v.rng=0x12345678;v.x=100;v.y=200;v.z=-4;v.vx=2;v.vy=-1;v.kind=Spray;v.count=5;v.red=1;
         CHECK(valid(v));
         {Event b=v;b.seq=0;CHECK(!valid(b));}
-        {Event b=v;b.kind=2;CHECK(!valid(b));b.count=1;CHECK(!valid(b));b.kind=255;CHECK(!valid(b));}
+        {Event b=v;b.kind=3;CHECK(!valid(b));b.count=1;CHECK(!valid(b));b.kind=255;CHECK(!valid(b));}
+        // Sweat (Protocol 33): one drop, red holds the facing.
+        {Event b=v;b.kind=Sweat;CHECK(!valid(b));b.count=1;CHECK(valid(b));b.red=0;CHECK(valid(b));b.red=2;CHECK(!valid(b));}
         {Event b=v;b.red=2;CHECK(!valid(b));}
         {Event b=v;b.reserved=1;CHECK(!valid(b));}
         {Event b=v;b.count=0;CHECK(!valid(b));b.count=SprayMax;CHECK(valid(b));b.count=SprayMax+1;CHECK(!valid(b));}
@@ -821,6 +823,28 @@ int main(int argc,char **argv){
             const Bit &b=sim.bits[5];
             CHECK(sim.count==6&&a.seed==expect.seed&&b.y==208&&b.z==-8&&std::abs(b.vz+.3f)<1e-6f&&b.state==1&&b.scale==.5f);
             CHECK(std::abs(b.vx-(speed+1))<1e-6f&&std::abs(b.vy-(angle/360.f-.5f))<1e-6f&&b.r==.1f);
+        }
+        {
+            // Sweat: the drop, then white, 4 up, 4 to the facing side, 0.5 more upward, the sweat sprite, state -1,
+            // flipped when facing left; it lands as a cyan splat for 30 ticks from the particle base, no stain state.
+            Sim w{};w.place(7,3);
+            Event d=v;d.kind=Sweat;d.count=1;d.red=1;
+            Mrand a{9};Mrand expect{9};
+            w.spawn(d,[&](float lo,float hi){return a.frnd(lo,hi);},fake_xy);
+            const float angle=expect.frnd(0,360),speed=expect.frnd(0,.25f);(void)angle;
+            const Bit &b=w.bits[0];
+            CHECK(w.count==1&&a.seed==expect.seed&&b.x==104&&b.y==208&&b.z==-12&&std::abs(b.vz+.8f)<1e-6f&&b.state==-1);
+            CHECK(b.r==1&&b.g==1&&b.b==1&&b.sweat_sprite==1&&b.variant==0x9b&&b.flip==0&&std::abs(b.vx-(speed+1))<1e-6f);
+            d.red=0;w.spawn(d,[&](float lo,float hi){return a.frnd(lo,hi);},fake_xy);
+            CHECK(w.count==2&&w.bits[1].x==96&&w.bits[1].flip==1);
+            Mrand l{5};
+            for(int t=0;t<40&&w.bits[0].state==-1;t++)
+                w.step([](float,float){return Surface{true,false,false};},[&]{return l.coin();},[&](int lo,int hi){return l.rnd(lo,hi);});
+            const Bit &s=w.bits[0];
+            CHECK(s.state==-2&&s.layer==3&&s.r==0&&s.g==1&&s.b==1&&s.life==30&&s.fade==30&&s.sweat_sprite==0&&
+                  s.variant>=0x10&&s.variant<=0x13&&s.z==0&&s.vz==0);
+            for(int t=0;t<31;t++)w.step([](float,float){return Surface{true,false,false};},[&]{return l.coin();},[&](int lo,int hi){return l.rnd(lo,hi);});
+            CHECK(w.count==0);
         }
         // Flight, landing, the brief surface, a missing tile and expiry.
         Mrand land{5};
@@ -2018,6 +2042,42 @@ int main(int argc,char **argv){
             // A car prop carries its wheel frame in step (0 none, 1-2).
             bz.values[2]={3,1,50,60,0,1,3,0,0,1,0,2,0,0,0,0};{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(tmp2.actors(bz,33));}
             bz.values[2].step=3;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
+            // Protocol 33: the car's shake (angle in seat, speed in aim_angle, flash), only on a car with wheels.
+            CHECK(sizeof(Actor)==28&&sizeof(Actors)==229);
+            bz.values[2]={3,1,50,60,0,1,3,0,0,1,0,2,0,0,0,0};
+            bz.values[2].seat=encode_zombie_tilt(-12.f);bz.values[2].aim_angle=encode_car_speed(3.f,4.f);bz.values[2].flash=-30;
+            {Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(tmp2.actors(bz,33));
+             const auto &c=tmp2.shown.actors[2];
+             CHECK(zombie_tilt(c)==-12.f&&c.aim_angle==500&&car_speed(c)==5.f&&c.flash==-30&&c.fatigue==0);}
+            bz.values[2].flash=-65;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
+            bz.values[2].flash=-30;bz.values[2].fatigue=1;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
+            bz.values[2].fatigue=0;bz.values[2].step=0; // a prop without wheels sends none of it
+            {Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
+            bz.values[2].flash=0;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
+            bz.values[2].aim_angle=0;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
+            bz.values[2].seat=0;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(tmp2.actors(bz,33));}
+            CHECK(encode_car_speed(0,0)==0&&encode_car_speed(100.f,0)==3600&&encode_car_speed(NAN,1)==0);
+            {
+                // At rest the car only sits 8 up; moving it bounces, and a crash turns it with the flash.
+                const auto rest=car_shake(0.f,0.f,-30,.3f);CHECK(rest.lift==8.f&&rest.turn==0.f);
+                const auto still=car_shake(3.f,0.f,0,.9f);CHECK(still.lift>8.f&&still.turn==0.f);
+                const float k=9.f/10.f,a=.9f*k-.5f;
+                const auto hit=car_shake(3.f,2.f,-30,.9f);
+                CHECK(std::abs(hit.lift-(8.f+3.f*std::fabs(a)*k))<1e-5f&&std::abs(hit.turn-(2.f+3.f*a*k*-15.f))<1e-4f);
+            }
+            // A zombie keeps its flash in swing_ticks: flash and fatigue must be 0.
+            bz.values[2]={3,1,50,60,0,1,2,0,0,1,0,0,0,0,0,0};
+            {Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(tmp2.actors(bz,33));}
+            bz.values[2].flash=3;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
+            bz.values[2].flash=0;bz.values[2].fatigue=3;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
+            // Survivors: the hurt flash 0..64 (never the swing's negative one), fatigue 0..100.
+            {Frame b2=bf;b2.count=2;Actors bs=batch;bs.number=2;bs.values[1].flash=30;bs.values[1].fatigue=62;
+             {Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(tmp2.actors(bs,33));
+              CHECK(tmp2.shown.header.number==2&&tmp2.shown.actors[1].flash==30&&tmp2.shown.actors[1].fatigue==62);}
+             bs.values[1].flash=-8;{Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}
+             bs.values[1].flash=65;{Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}
+             bs.values[1].flash=64;bs.values[1].fatigue=101;{Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}
+             bs.values[1].fatigue=100;{Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(tmp2.actors(bs,33));}}
             CHECK(car_wheel_frame(0.f,0)==1&&car_wheel_frame(0.f,1)==1&&car_wheel_frame(.1f,0)==0&&car_wheel_frame(NAN,3)==0);
             CHECK(encode_zombie_tilt(500.f)==127&&int8_t(encode_zombie_tilt(-500.f))==-127&&encode_zombie_tilt(NAN)==0);
             CHECK(encode_zombie_arm(0.f)==1&&encode_zombie_arm(-90.f)==2701&&encode_zombie_arm(359.99f)==1&&encode_zombie_arm(NAN)==0);
