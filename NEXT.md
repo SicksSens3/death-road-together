@@ -34,9 +34,11 @@ Bench (L2, 3 copies, 130 s, guests walking and swinging; frames with the effect,
 | guest clock (`tick` column, guest) | frozen at one value -> 60 Hz | 60 Hz |
 
 Not checked yet:
-- **No screenshots.** Both runs captured white windows (the display seemed to be off), so the 8 px car lift and the
-  sweat sprite are only checked in the logs and the tests. Look at the car next to its parking spot in the two-PC test:
-  before this change the guest drew it 8 px lower than the host.
+- **Screenshots:** the bench's pictures were white because it captured covered OpenGL windows from outside
+  (PrintWindow). Each copy now saves its own frame (`DRTC_TEST_SHOT`, set by `two_copies.ps1 -Shots`), so the pictures
+  work while you use the PC. A bench run at Yall-Mart (2026-12-08) showed the car the same on host and guest apart from
+  the missing wheels and the white disc below; the guest's camera sits higher than the host's, so compare pictures by
+  the car, not by the screen position. The 8 px lift itself is still best checked side by side in the two-PC test.
 - One 150 ms run with the host's fatigue set by script every 2.5 s had the host's game stop for exactly 15 s every
   ~17 s, the first stop before any of those scripts ran. The same build ran clean at 0 ms with the scripts and at
   150 ms without them. Not reproduced; watch for it.
@@ -98,7 +100,11 @@ Still open:
   - All three players see different cars on the road: each guest still shows its own title screen's car (item 3
     of "Still needed" below).
   - Also on main: guest cars have no wheels although the guest receives the wheel frame, and a white disc is drawn
-    near the car (a non-car prop the host never draws, e.g. id 14 sprite 11231 just above the car).
+    near the car (a non-car prop the host never draws, e.g. id 14 sprite 11231 just above the car). Both are in the
+    2026-12-08 bench pictures: no wheel under the guest's car in any frame, and the disc sits on the roof where the
+    host draws the leader's crown while the leader is inside the car. The game draws the wheels with
+    `_thing_shaded_sprite_plot` (0x44a860, through `_main_sprite_batch_plot`) at the same sprite id the guest picks,
+    so log the guest's wheel id, `_cars_base_id` and the sprite's texture next.
 - **Hit pause.** When a punch lands, the host holds the swing for up to ~10 ticks (14 → up to 24). The guest
   learns this only after it would have drawn it, so it plays the plain 14.
 - **Residents and pets**: the hit flash comes with Protocol 33; falls and the draw order by the layer byte `+0xb`

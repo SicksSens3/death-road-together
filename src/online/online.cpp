@@ -1054,6 +1054,7 @@ static void version_label(){
     memcpy((void*)0x4d10c0,keep,sizeof(keep));
 }
 #include "recovery.h"
+#include "test_shot.h" // tests only: DRTC_TEST_SHOT
 // Boot reloads Online before the main addon registers its native words. Seal
 // once its extension callback returns control to us, or on the next game tick.
 static bool online_marker_pending;
@@ -1129,6 +1130,7 @@ extern "C" __declspec(dllexport) int __cdecl dr_online_start(const char *game,co
     if(game_mode)update::begin();
     if(game_mode){
         console_ready=install_console_view();
+        testshot::install();
         if(!mission_install())log_line("Mission adapter unavailable for this executable.");
         if(!install_online_boot_hook())log_line("Online VM startup hook unavailable.");
         bind_online_vm();
