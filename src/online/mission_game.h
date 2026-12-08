@@ -2682,6 +2682,9 @@ static void render(){
                     float deg=aim_enc?(aim_enc-1)*.1f:(a.facing?180.f:0.f);
                     if(deg>180.f)deg-=360.f;
                     *(float*)(model+0x158)=deg;*(float*)(model+0x164)=deg;
+                    // The game's own look rule (0x461d40): aiming within 60 degrees of straight up turns the
+                    // survivor's back to the camera. Angle 0 is up the screen.
+                    if(aim_enc)model[0x153]=std::fabs(deg)<60.f;
                     // Ticks since this survivor's newest swing started, on the timeline its body is drawn on:
                     // the own swing from the press (its body is predicted), a teammate's from the pose history
                     // its body plays from, a resident's from its scene countdown at the actor delay.
