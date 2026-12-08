@@ -99,12 +99,25 @@ Still open:
   - Bouncing arrows, car damage, P1 being hurt, sweat and tiredness: done in Protocol 33 (the section above).
   - All three players see different cars on the road: each guest still shows its own title screen's car (item 3
     of "Still needed" below).
-  - Also on main: guest cars have no wheels although the guest receives the wheel frame, and a white disc is drawn
-    near the car (a non-car prop the host never draws, e.g. id 14 sprite 11231 just above the car). Both are in the
-    2026-12-08 bench pictures: no wheel under the guest's car in any frame, and the disc sits on the roof where the
-    host draws the leader's crown while the leader is inside the car. The game draws the wheels with
-    `_thing_shaded_sprite_plot` (0x44a860, through `_main_sprite_batch_plot`) at the same sprite id the guest picks,
-    so log the guest's wheel id, `_cars_base_id` and the sprite's texture next.
+  - Guest car wheels and the white disc on its roof: fixed on `moki/guest-car-wheels` (no protocol change).
+    - Wheels: the guest drew sprites centred (`_main_sprite_batch_plot_centered` 0x47c460); the game draws things
+      at the sprite's own offset (+0x14, +0x16; `_main_sprite_batch_plot` 0x47a720). The wheel sprite's offset is
+      (1, 19), so centred it sat hidden under the body. The car's wheels and body now use the game's way. Other
+      props still draw centred: most offsets are a few pixels (e.g. 8,12 for some), worth a look next to the host.
+    - Disc: an invisible item (sprite 11231, alpha 0 at float 0xcc) rides 30 px above the car and moves with it.
+      `_game_draw_things` multiplies the colour by that alpha, so the host never shows it, but it was sent and the
+      guest drew it plainly. Props with no alpha, or inside another thing (word 0x54, which `_game_sort_things`
+      0x44af10 leaves out), are no longer sent. Checked by log: the item isn't sent any more and the others are.
+      **Still to check:** a screenshot with the car in view (the bench's location is random; Yall-Mart and the
+      street with the purple car show it). The crown the host shows on the car is something else and isn't sent:
+      the guest shows no leader crown.
+  - **Car idle bounce missing on guests (owner, 2026-12-08):** a parked car with its engine running bounces on the
+    host, not on the guest. The guest copies only the shake at 0x4bc180, which is zero when the car isn't moving
+    (k = s/(s+1)). 0x4bc180 starts mid-function: read the code before it (and the car's update) for what moves
+    an idling car, e.g. the engine state the anim log calls `engine208`.
+  - Bench notes: the bench's fake Steam passes `SteamAPI_Init` to the real DLL, so Steam must be running ("Steam is
+    not initialized" otherwise). `DRTC_TEST_ZOMBIE_LOG=1` logs each prop once on both sides (sprite, offsets, tint,
+    scale); the host's autopick picks a random location, so rerun until the guest's log has a `step 1`/`2` car line.
 - **Hit pause.** When a punch lands, the host holds the swing for up to ~10 ticks (14 → up to 24). The guest
   learns this only after it would have drawn it, so it plays the plain 14.
 - **Residents and pets**: the hit flash comes with Protocol 33; falls and the draw order by the layer byte `+0xb`

@@ -731,6 +731,11 @@ static int collect(){
                 }
             }
         }else{
+            // Things the game never shows aren't sent (Death Road Together): one inside another (word 0x54;
+            // _game_sort_things 0x44af10 leaves it out), and one with no alpha (float 0xcc multiplies the colour in
+            // _game_draw_things). An invisible item rides 30 px above the car (sprite 11231, alpha 0): sent, the
+            // guest drew it as a white disc on the car's roof.
+            if(field(t,0x54)||!(*(const float*)(t+0xcc)>0.f))continue;
             a.kind=3;a.visual=field(t,0xd8)&0x3fff;
             if(id==mission_car&&mission_car_epoch==epoch){
                 a.step=uint8_t(1+car_wheel_frame(*(float*)(t+0x38),*(int*)(t+0x228)));
@@ -740,10 +745,14 @@ static int collect(){
                 a.flash=int8_t(std::clamp(int(int8_t(t[0x190])),-FlashLimit,FlashLimit));
             }
             if(static const bool zl=getenv("DRTC_TEST_ZOMBIE_LOG")!=nullptr;zl){ // tests only: each prop draw routine once
-                static uint32_t seen[64];static int nseen;const uint32_t d4=*(uint32_t*)(t+0xd4);
-                if(nseen<64&&std::find(seen,seen+nseen,d4)==seen+nseen){seen[nseen++]=d4;char l[160];
-                    snprintf(l,sizeof(l),"test: prop %d type %d d4=%08x d8=%08x 23a=%d 238=%d",id,t[2],d4,*(uint32_t*)(t+0xd8),
-                             int(int8_t(t[0x23a])),t[0x238]);log_line(l);}
+                static uint32_t seen[64];static int nseen;const uint32_t d8=*(uint32_t*)(t+0xd8);
+                if(nseen<64&&std::find(seen,seen+nseen,d8)==seen+nseen){seen[nseen++]=d8;char l[200];
+                    // _item_draw (0x46eae0) draws sprite d8 + int8 de * int8 df unless sub (byte 3) is 2.
+                    // _game_draw_things multiplies the colour by the thing's rgba (0xc0..0xcc) and the scale by 0xd0/0xd4.
+                    const float *c=(const float*)(t+0xc0);
+                    snprintf(l,sizeof(l),"test: prop %d type %d sub %d d8=%u da=%d de=%d df=%d 13=%d 14=%d 70=%d rgba %.2f %.2f %.2f %.2f scale %.2f %.2f at %.0f,%.0f",
+                             id,t[2],t[3],field(t,0xd8),t[0xda],int(int8_t(t[0xde])),int(int8_t(t[0xdf])),t[0x13],t[0x14],int(int8_t(t[0x70])),
+                             c[0],c[1],c[2],c[3],c[4],c[5],*(float*)(t+0x2c),*(float*)(t+0x30));log_line(l);}
             }
             if(!a.visual||a.visual>=limit)continue;
         }
@@ -1651,6 +1660,14 @@ static void draw_sprite(int id,int flip){
     if(id<=0||id>=sprites())return;
     auto sprite=*(uint8_t**)0x86ca3c+32*id;
     if(*(void**)(sprite+0x1c))FN(0x47c460,void,void*,int,int)(sprite,flip,0);
+}
+// As the game's things are drawn (_thing_shaded_sprite_plot 0x44a860 -> _main_sprite_batch_plot 0x47a720): the
+// sprite's own offset (+0x14, +0x16) applied, not centred. The car's wheels sit low in their frame, so drawn
+// centred they hide under the body (Death Road Together).
+static void draw_sprite_placed(int id,int flip){
+    if(id<=0||id>=sprites())return;
+    auto sprite=*(uint8_t**)0x86ca3c+32*id;
+    if(*(void**)(sprite+0x1c))FN(0x47a720,void,void*,int,int)(sprite,flip,0);
 }
 using drtile::TileColours;
 struct TileLightWindow {
@@ -2667,6 +2684,14 @@ static void render(){
                 FN(0x409d20,void,float,float,float,float)(rgb[0],rgb[1],rgb[2],1.f);
             }
             if(a.kind==3){
+                if(static const bool zl=getenv("DRTC_TEST_ZOMBIE_LOG")!=nullptr;zl){ // tests only: each prop sprite the guest draws, once
+                    static uint32_t seen[64];static int nseen;const uint32_t key=a.visual|(a.step?0x80000000u:0);
+                    if(nseen<64&&std::find(seen,seen+nseen,key)==seen+nseen){seen[nseen++]=key;
+                        const int base=*(int*)0x86c898,wheel=base>0&&a.visual>=base?base+(a.visual-base)/6*6+4+(a.step?a.step-1:0):0;
+                        auto off=[](int id,int k){return id>0&&id<sprites()?int(*(int16_t*)(*(uint8_t**)0x86ca3c+32*id+k)):0;};
+                        char l[200];snprintf(l,sizeof(l),"test: guest prop %d visual %d step %d offset %d,%d at %.0f,%.0f cars_base %d wheel %d offset %d,%d",
+                            a.id,a.visual,a.step,off(a.visual,0x14),off(a.visual,0x16),xy.x,xy.y,base,wheel,off(wheel,0x14),off(wheel,0x16));log_line(l);}
+                }
                 if(a.step){
                     // The car as its draw (0x4bc180) shakes it: up and turned, the wheels under the body, the body
                     // up a little more. The random draw is seeded per tick like the game's; the guest's own tick.
@@ -2681,9 +2706,10 @@ static void render(){
                     }
                     FN(0x409f60,void,double)(shake.lift);FN(0x409bb0,void,double)(shake.turn);
                     const int base=*(int*)0x86c898;
-                    if(base>0&&a.visual>=base)draw_sprite(base+(a.visual-base)/6*6+4+(a.step-1),a.facing);
+                    if(base>0&&a.visual>=base)draw_sprite_placed(base+(a.visual-base)/6*6+4+(a.step-1),a.facing);
                     const float s2=car_speed(a)*car_speed(a);
                     FN(0x409f60,void,double)(FN(0x405d20,float,uint32_t*,float,float)(&seed,-.5f,.5f)*(s2/(s2+1.f)));
+                    draw_sprite_placed(a.visual,a.facing);continue;
                 }
                 draw_sprite(a.visual,a.facing);continue;
             }
