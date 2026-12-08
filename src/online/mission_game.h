@@ -7,6 +7,7 @@
 #include "room_wait.h"
 #include "resident_room_study.h"
 #include "anim_log.h"
+#include "guest_anim.h"
 namespace mission {
 using namespace drmission;
 static bool installed,active;
@@ -971,6 +972,40 @@ static Actor display_actor(const Actor &a){
         else v.swing_ticks=0;
     }
     return v;
+}
+// Guest-side animation clocks of zombies and residents (guest_anim.h). Each reads the committed scene's
+// countdowns once per scene, on the arrival clock, and is read back at the actor's drawn (delayed) time.
+struct ActorAnimClock {
+    uint32_t epoch=0,generation=0,frame=0;uint8_t kind=0;
+    guestanim::Countdown attack,flash;guestanim::ZombieLegs legs;
+    // A zombie's tilt (seat) and arm (aim_angle) per scene, read back at its drawn time.
+    struct Held {double at;uint8_t seat;uint16_t aim;};
+    Held held[8]{};unsigned held_count=0;
+    Actor at(const Actor &a,double t)const{
+        Actor v=a;
+        for(unsigned i=held_count;i-->0;)if(held[i].at<=t||i==0){v.seat=held[i].seat;v.aim_angle=held[i].aim;break;}
+        return v;
+    }
+};
+static ActorAnimClock anim_clocks[Capacity+1];
+static guestanim::Rng anim_rng;
+static uint32_t anim_scene_frame,anim_scene_epoch;
+static uint64_t anim_scene_at;
+static ActorAnimClock &anim_clock(const Actor &raw,uint32_t scene_epoch){
+    auto &c=anim_clocks[std::min<unsigned>(raw.id,Capacity)];
+    if(c.epoch!=scene_epoch||c.generation!=raw.generation||c.kind!=raw.kind){
+        c=ActorAnimClock{};c.epoch=scene_epoch;c.generation=raw.generation;c.kind=raw.kind;
+    }
+    if(c.frame!=anim_scene_frame){
+        c.frame=anim_scene_frame;
+        const double at=double(anim_scene_at);
+        if(raw.kind==2){
+            c.attack.observe(raw.weapon,59,at);c.flash.observe(raw.swing_ticks,9,at);
+            if(c.held_count==8){std::move(c.held+1,c.held+8,c.held);--c.held_count;}
+            c.held[c.held_count++]={at,raw.seat,raw.aim_angle};
+        }else c.attack.observe(raw.swing_ticks,14,at);
+    }
+    return c;
 }
 static bool end_view(Peer &p){
     if(!p.has_view)return true;
@@ -2566,10 +2601,17 @@ static void render(){
         }
         if(layer!=3)continue;
         FN(0x47c7d0,void,void)();
-        struct DrawItem {const Actor *raw;Actor a;DrawPosition xy;float height;};
+        struct DrawItem {const Actor *raw;Actor a;DrawPosition xy;float height;RenderPose remote;bool live;};
         static DrawItem items[Capacity+1];unsigned item_count=0;
+        // Animation clocks read the committed scene: note when each scene first reaches the renderer.
+        if(!preview&&(s.header.number!=anim_scene_frame||s.header.epoch!=anim_scene_epoch)){
+            anim_scene_frame=s.header.number;anim_scene_epoch=s.header.epoch;anim_scene_at=now_ms;
+        }
+        // The drawn time of interpolated non-player actors: their body plays this far behind arrival.
+        const double drawn_ms=interp_active&&!preview?double(now_ms)-double(remote_interpolation.current_delay_ms(now_ms)):double(now_ms);
         for(unsigned i=0;i<actor_count+unsigned(predicted_room&&destination_actors);i++){
-            const auto &raw=predicted_room&&i==actor_count?speculative.scene.actors[0]:actors[i];
+            const bool speculative_actor=predicted_room&&i==actor_count;
+            const auto &raw=speculative_actor?speculative.scene.actors[0]:actors[i];
             if(raw.room!=hero->room || (predicted_room && destination_actors && i<actor_count && raw.id==hero->id))continue;
             if(!preview&&raw.id!=hero->id&&remote_player_interp.departed(raw,s.header.epoch,s.header.number))continue;
             RenderPose remote{};
@@ -2578,7 +2620,7 @@ static void render(){
                 remote_interpolation.draw(raw,s,interp_active,now_ms,&remote);
             const DrawPosition xy=raw.id==hero->id?center:remote.blended?DrawPosition{remote.x,remote.y}:
                 DrawPosition{a.x*.25f,a.y*.25f};
-            items[item_count++]={&raw,a,xy,remote.blended?remote.z:a.z*.25f};
+            items[item_count++]={&raw,a,xy,remote.blended?remote.z:a.z*.25f,remote,!preview&&!speculative_actor&&raw.id&&raw.id<=Capacity};
         }
         // The game draws its things back to front by y, so the nearer one covers the farther (Death Road
         // Together): without this, a zombie standing behind the car is drawn on its roof.
@@ -2607,6 +2649,21 @@ static void render(){
                 *(int*)(model+0x234)=(a.pose>>5)&1;
                 *(float*)(model+0x44)=zombie_tilt(a);*(int*)(model+0x22c)=a.weapon;
                 *(float*)(model+0x164)=zombie_arm(a);model[0x190]=a.swing_ticks;
+                if(items[k].live){
+                    // The zombie's own rules on its drawn timeline: legs and flop from its drawn movement, the
+                    // attack (59 ticks) and hit flash counted down at frame rate, the attack's opening flash
+                    // (-5 up to 0, never sent) from the attack's start. The turn bit 0x153 stays the host's.
+                    auto &c=anim_clock(raw,s.header.epoch);
+                    const Actor held=c.at(a,drawn_ms);
+                    *(float*)(model+0x44)=zombie_tilt(held);*(float*)(model+0x164)=zombie_arm(held);
+                    const int attack=c.attack.value(drawn_ms);
+                    *(int*)(model+0x22c)=attack;
+                    int flash=c.flash.value(drawn_ms);
+                    if(!flash&&attack>0&&c.attack.len-attack<5)flash=-5+(c.attack.len-attack);
+                    model[0x190]=uint8_t(int8_t(flash));
+                    c.legs.advance(raw.generation,int64_t(drawn_ms/guestanim::TickMs),xy.x,xy.y,a.pose&3,c.attack,drawn_ms,anim_rng);
+                    model[0x152]=c.legs.step;model[0x239]=c.legs.flop;
+                }
                 guest_anim_row(a,xy,model,false,preview);
                 FN(0x4c17f0,void,void*,int)(model,0);++zombies;
             }else{
@@ -2615,37 +2672,49 @@ static void render(){
                 const auto &look=residents[a.id];
                 if(!appearance_ready(s.header.epoch,a,look.epoch,look.generation))continue;
                 const uint16_t eff_weapon=(!a.upper&&a.weapon&&a.weapon<unsigned(weapon_limit))?a.weapon:0;
-                model[0x23a]=eff_weapon?0:11;
-                if(eff_weapon){
+                model[0x23a]=eff_weapon||!a.upper?0:11; // the host's state for a survivor, armed or not
+                if(!a.upper){
+                    const bool own=!preview&&raw.id==hero->id&&!s.header.spectator;
                     uint16_t aim_enc=a.aim_angle;
-                    if(!preview && raw.id==hero->id&&!s.header.spectator){
+                    if(own){
                         if(uint16_t local_aim=pointer_angle())aim_enc=local_aim;
                     }
                     float deg=aim_enc?(aim_enc-1)*.1f:(a.facing?180.f:0.f);
                     if(deg>180.f)deg-=360.f;
-                    *(float*)(model+0x158)=deg;*(float*)(model+0x15c)=deg;*(float*)(model+0x164)=deg;
-                    float swing_progress=0.f;bool swing_ranged=false;
-                    if(!preview && raw.id==hero->id&&!s.header.spectator){
-                        if(predicted_attack.active_seq&&predicted_attack.epoch==s.header.epoch&&predicted_attack.room==a.room&&now_ms>=predicted_attack.started_ms){
-                            const uint64_t el=now_ms-predicted_attack.started_ms;
-                            if(el<220){swing_progress=float(el)/220.f;swing_ranged=predicted_attack.ranged;}
-                            else predicted_attack.active_seq=0;
-                        }
-                    }else if(a.swing_ticks>0){
-                        swing_progress=float(16-std::min<int>(15,a.swing_ticks))/15.f;
-                        swing_ranged=weapon_is_ranged_def(eff_weapon);
-                    }
-                    if(swing_progress>0.f){
-                        if(!swing_ranged){
-                            model[0x208]=1;
-                            const float arc=std::sin(swing_progress*3.14159265f);
-                            *(float*)(model+0x218)=(a.facing?-95.f:95.f)*arc;
-                            *(float*)(model+0x21c)=4.f*arc;
-                        }else{
-                            const float kick=1.f-swing_progress;
+                    *(float*)(model+0x158)=deg;*(float*)(model+0x164)=deg;
+                    // Ticks since this survivor's newest swing started, on the timeline its body is drawn on:
+                    // the own swing from the press (its body is predicted), a teammate's from the pose history
+                    // its body plays from, a resident's from its scene countdown at the actor delay.
+                    double swing_e=-1;
+                    if(own){
+                        if(predicted_attack.started_ms&&predicted_attack.epoch==s.header.epoch&&predicted_attack.room==a.room&&now_ms>=predicted_attack.started_ms)
+                            swing_e=double(now_ms-predicted_attack.started_ms)/guestanim::TickMs;
+                    }else if(items[k].remote.anim){
+                        if(items[k].remote.swing_ms>=0)swing_e=items[k].remote.swing_ms/guestanim::TickMs;
+                    }else if(items[k].live){
+                        swing_e=anim_clock(raw,s.header.epoch).attack.ticks_since_start(a.kind==1?double(now_ms):drawn_ms);
+                    }else if(a.swing_ticks>0)swing_e=14-std::min<int>(14,a.swing_ticks);
+                    bool ranged=eff_weapon&&weapon_is_ranged_def(eff_weapon);
+                    if(own&&swing_e>=0&&swing_e<15)ranged=eff_weapon&&predicted_attack.ranged; // the host's word when it swung
+                    if(ranged){
+                        *(float*)(model+0x15c)=deg;
+                        if(swing_e>=0&&swing_e<15){
+                            const float kick=1.f-float(swing_e/15.);
                             *(float*)(model+0x21c)=-3.5f*kick;
                             *(float*)(model+0x218)=(a.facing?10.f:-10.f)*kick;
                         }
+                    }else{
+                        // The game's melee swing (fists when unarmed): _human_do_swing_anim's pose, then the
+                        // arm's ease back to rest. Never the hit check, lunge movement, particles or sounds.
+                        const auto *w=FN(0x4be5e0,const uint8_t*,int)(eff_weapon);
+                        const int recover=guestanim::melee_recover_ticks(FN(0x4bea50,float,int,int)(eff_weapon,1));
+                        const auto pose=guestanim::melee_pose(w,a.facing?1:-1,deg,swing_e,recover,
+                            [](float angle,float len,float *x,float *y){FN(0x41d2f0,void,float,float,float*,float*)(angle,len,x,y);});
+                        *(float*)(model+0x44)=pose.tilt44;*(float*)(model+0x15c)=pose.arm15c;
+                        *(float*)(model+0x21c)=pose.spin21c;*(float*)(model+0x220)=pose.spring220;*(float*)(model+0x224)=pose.spring224;
+                        *(float*)(model+0x24c)=pose.lunge24c;*(float*)(model+0x250)=pose.lunge250;
+                        model[0x190]=uint8_t(pose.flash190);
+                        if(swing_e>=0&&swing_e<14)*(int*)(model+0x22c)=14-int(swing_e);
                     }
                 }
                 guest_anim_row(a,xy,model,raw.id==hero->id&&!preview,preview);
@@ -3140,8 +3209,10 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
                 }
             }
         }
-        for(unsigned s=0;s<4;s++)if((m.mask&(1u<<s))&&s!=replica.shown.header.seat)
-            remote_player_interp.push(m.epoch,m.room,s,m.positions[s].x,m.positions[s].y,m.positions[s].z,now_ms,(m.own.flags&OwnPresent)?m.own.ticks:0,true);
+        for(unsigned s=0;s<4;s++)if((m.mask&(1u<<s))&&s!=replica.shown.header.seat){
+            const PlayerAnim anim{m.anim[s],m.weapon[s],m.attack_state[s]};
+            remote_player_interp.push(m.epoch,m.room,s,m.positions[s].x,m.positions[s].y,m.positions[s].z,now_ms,(m.own.flags&OwnPresent)?m.own.ticks:0,true,&anim);
+        }
         // The host lists every survivor still in this room. A teammate in the committed scene that this
         // newer motion omits has left (through a door, or is gone): stop drawing it at its last pose.
         for(int i=0;i<replica.shown.header.count;i++){
@@ -3192,8 +3263,10 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
         if(visible_motion.epoch!=sh.header.epoch||visible_motion.room!=sh.header.room||visible_motion.frame<sh.header.number){
             for(int i=0;i<sh.header.count;i++){
                 const auto &act=sh.actors[i];
-                if(act.kind==1&&act.room==sh.header.room&&act.seat!=sh.header.seat)
-                    remote_player_interp.push(sh.header.epoch,sh.header.room,act.seat,act.x,act.y,act.z,now_ms);
+                if(act.kind==1&&act.room==sh.header.room&&act.seat!=sh.header.seat){
+                    const PlayerAnim anim{uint8_t((act.facing?1u:0u)|(std::min<unsigned>(act.step,2)<<1)),act.weapon,uint8_t(act.swing_ticks?2u:0u)};
+                    remote_player_interp.push(sh.header.epoch,sh.header.room,act.seat,act.x,act.y,act.z,now_ms,0,false,&anim);
+                }
             }
         }
         // Native title/road effects can still be active when the first complete

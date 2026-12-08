@@ -10,7 +10,12 @@ namespace drmission {
 struct RenderPose {
     float x=0,y=0,z=0;
     bool blended=false;
+    // RemotePlayerInterp only: the teammate's animation at the drawn time (one clock with its body).
+    bool anim=false;
+    double swing_ms=-1; // since the newest swing that started at or before the drawn time; -1: none seen
 };
+// PlayerMotion's animation fields for one seat (anim: facing | step << 1; attack: attack_state bits).
+struct PlayerAnim { uint8_t anim=0; uint16_t weapon=0; uint8_t attack=0; };
 template<typename Pose>
 inline void interpolate_pose(Actor &actor,const Pose &a,const Pose &b,double alpha,RenderPose *render){
     const double x=a.x+(b.x-a.x)*alpha,y=a.y+(b.y-a.y)*alpha,z=a.z+(b.z-a.z)*alpha;
@@ -166,13 +171,16 @@ struct RemoteInterpolation {
 // Lightweight 4-seat smoother for remote teammates fed by 60 Hz unreliable PlayerMotion.
 struct RemotePlayerInterp {
     static constexpr unsigned History=12;
-    struct Pose {int16_t x,y,z; double at;};
+    static constexpr uint8_t NoAnim=0xff;
+    // anim/weapon/attack: that pose's animation, so it plays on the body's delayed timeline.
+    struct Pose {int16_t x,y,z; double at; uint8_t anim=NoAnim,attack=0; uint16_t weapon=0;};
     struct Slot {
         uint32_t epoch=0,tick=0,base_tick=0;
         uint8_t room=255,count=0;
         uint64_t received=0,base_at=0,motion_at=0;
         double period=1000./60.;
         Pose poses[History]{};
+        double swing_at[2]{-1e18,-1e18}; // the newest swing starts (attack bit 1 rising), newest first
     };
     // A teammate that fresh motion for the shown room no longer lists has left it (or is gone).
     // Hidden until motion lists it again or a scene newer than that motion commits.
@@ -189,7 +197,7 @@ struct RemotePlayerInterp {
         return d.active&&d.epoch==epoch&&d.room==raw.room&&d.frame>=shown_frame;
     }
     void push(uint32_t epoch,uint8_t room,unsigned seat,int16_t x,int16_t y,int16_t z,uint64_t now,
-              uint32_t tick=0,bool motion=false){
+              uint32_t tick=0,bool motion=false,const PlayerAnim *anim=nullptr){
         if(seat>=4)return;
         if(departures[seat].epoch==epoch&&departures[seat].room==room)departures[seat]={};
         auto &s=slots[seat];
@@ -232,12 +240,19 @@ struct RemotePlayerInterp {
         const double excess=at-double(now)-s.period;
         if(excess>0){
             for(unsigned i=0;i<s.count;++i)s.poses[i].at-=excess;
+            for(double &e:s.swing_at)e-=excess;
             at-=excess;
         }
+        Pose pose{x,y,z,at};
+        if(anim){
+            pose.anim=anim->anim;pose.attack=anim->attack;pose.weapon=anim->weapon;
+            const bool was=last&&last->anim!=NoAnim&&(last->attack&2u);
+            if((anim->attack&2u)&&!was){s.swing_at[1]=s.swing_at[0];s.swing_at[0]=at;}
+        }else if(last){pose.anim=last->anim;pose.attack=last->attack;pose.weapon=last->weapon;}
         if(s.count==History){
             std::move(s.poses+1,s.poses+History,s.poses);--s.count;
         }
-        s.poses[s.count++]={x,y,z,at};
+        s.poses[s.count++]=pose;
         s.epoch=epoch;s.room=room;s.tick=tick;s.received=now;
         if(motion)s.motion_at=now;
     }
@@ -252,6 +267,15 @@ struct RemotePlayerInterp {
         const double alpha=b.at>a.at?std::clamp((play-a.at)/(b.at-a.at),0.,1.):0.;
         Actor out=raw;
         interpolate_pose(out,a,b,alpha,render);
+        // The animation of the pose at or before the drawn time, not the newest motion's.
+        if(a.anim!=NoAnim){
+            out.facing=a.anim&1u;out.step=a.anim>>1;out.weapon=a.weapon;
+            out.swing_ticks=(a.attack&2u)?8:0;
+            if(render){
+                render->anim=true;
+                for(double e:s.swing_at)if(e>-1e17&&e<=play){render->swing_ms=play-e;break;}
+            }
+        }
         return out;
     }
 };

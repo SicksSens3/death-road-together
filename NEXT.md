@@ -1,5 +1,57 @@
 # Where we left off
 
+## Guest animations: played on the guest (Moki, 2026-12-08, `moki/guest-anim-local`, still Protocol 32)
+
+Stacked on `moki/anim-measure` (PR #37). New `src/online/guest_anim.h`. The guest plays the game's own animation
+rules on the same delayed timeline as each body. The rules are ported from the game, never called, because the
+native update functions also run hit checks, movement, particles and sounds. The host stays authoritative and
+nothing feeds back.
+- **Teammates.** `RemotePlayerInterp` now keeps facing, legs, weapon and the swing bit with each position it plays
+  back. It also records when each swing started, so the swing starts where the body is.
+- **Swings (own, teammates, residents).** `_human_do_swing_anim` (0x464c00) pose maths: tilt `0x44`, arm `0x15c`,
+  spin `0x21c`, `0x220`/`0x224`, lunge `0x24c`/`0x250`, the -8 flash on `0x190`. After the swing, the arm eases back
+  to rest (0x459c90) over the cooldown. This includes fists: punches are drawn now, and an unarmed survivor's arm
+  rests at the game's -45/+45 instead of 0.
+- **Zombies.**
+  - Legs `0x152` and flop `0x239` are stepped locally with `_zombie_update`'s rules. The host's turn bit stays in
+    `0x153`.
+  - The attack (59 ticks) and hit flash are counted down at frame rate, on the zombie's drawn timeline.
+  - The attack's opening flash (-5..0, never sent) is derived from the attack's start.
+  - Tilt and arm are read from the scene that matches the drawn time.
+
+3 copies, 120 s each (L2 bench, as the baseline below). Each cell gives before → after; both guests agree:
+
+| | 0 ms | 150 ms (30, 2%) | 250 ms (30, 2%) |
+|---|---|---|---|
+| zombie legs: guest leg changes / host's | 0.03 → 0.97 | 0.02 → 0.95 | 0.03 → 1.00 |
+| zombie attacks drawn / host | 245/409 → 204/204 | 113/205 → 389/389 | 60/142 → 270/272 |
+| zombie attack starts vs its body | -15 → -2 ms | -24 → +11 ms | -39 → +10 ms |
+| zombie hit flash: frames drawn / native | 3/9 → 9/9 | 3/9 → 8/9 | 3/9 → 8/9 |
+| zombie fall starts vs its body | -31 → +21 ms | -34 → +26 ms | -48 → +26 ms |
+| teammate swings drawn | 0/41 → 9/9 | 23/23 → 47/47 | 16/40 → 20/22 |
+| teammate swing starts vs its body | — → +16 ms | -39 → +12 ms | -42 → +6 ms |
+| teammate swing: frames drawn / native ticks | — → 14/19 | 3/19 → 14/14 | 3/14 → 13/14 |
+| own punches drawn | 0/109 → all | 5/90 → all | 17/78 → all |
+| own swing: press to first frame | — → 0.3 ms | 16 → 0.3 ms | 17 → 0.4 ms |
+
+These guest rows now match the host's values. Leg frames and flop are drawn from a local random roll, like the
+game's own, so they match only by chance (about 33%).
+
+Still open:
+- **Teammate swing direction** (91-121° off). p32 sends `0x158` (walk direction), and the swing reads `0x164`
+  (aim). This needs PR C's protocol bump.
+- **Hit pause.** When a punch lands, the host holds the swing for up to ~10 ticks (14 → up to 24). The guest
+  learns this only after it would have drawn it, so it plays the plain 14.
+- **Residents and pets**: no hit flash or falls (p32 doesn't send them). Draw order by the layer byte `+0xb` is
+  not sent either. Both wait for PR C.
+- **Zombie falls** are still 5-9 of 27 frames: the tilt only arrives at the scene rate. This was already so
+  before this change and needs a look.
+- **Armed melee and ranged are not benched.** The bench survivors are unarmed. Armed melee uses the same ported
+  formula with that weapon's table fields; ranged keeps the old recoil approximation. The cooldown ignores the
+  character's stat bonus and tiredness (at least 36 ticks, as the game clamps it). Check both in the real two-PC
+  session.
+- No real two-PC Steam test yet (no testers available). Don't ship before one.
+
 ## Guest animations: measured (Moki, 2026-12-08, `moki/anim-measure`, no protocol change)
 
 New test switch `DRTC_TEST_ANIM_LOG` (`src/online/anim_log.h`) and `tools/anim_compare.py` (see AGENTS.md, Testing).

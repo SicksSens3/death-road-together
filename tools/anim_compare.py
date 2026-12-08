@@ -249,7 +249,9 @@ def shot_extent(tr, name, i, host=False):
     def on(j):
         f = tr.f
         if name == "attack":
-            return f["attack22c"][j] > 0 or (not host and (f["sw218"][j] or f["sw21c"][j]))
+            if f["attack22c"][i] > 0:  # a guest that plays the game's swing writes the countdown too
+                return f["attack22c"][j] > 0
+            return not host and bool(f["sw218"][j] or f["sw21c"][j])
         if name == "hit_flash":
             return f["flash190"][j] > 0
         return abs(f["tilt44"][j]) >= 8.0 and abs(f["tilt44"][j]) < 89.5
@@ -392,6 +394,12 @@ def compare(host, guest, events):
     return rep
 
 
+def swing_frame(g, j):
+    # A drawn frame of a swing: the countdown (guests that play the game's swing write it), or the
+    # weapon pose fields older guests faked (fists leave those 0; 0x220/0x224 hold weapon constants).
+    return g.f["attack22c"][j] or g.f["sw218"][j] or g.f["sw21c"][j]
+
+
 def own_report(guest, events):
     own = [g for (aid, o), g in guest.items() if o]
     if not own:
@@ -416,15 +424,14 @@ def own_report(guest, events):
             if later:
                 i = bisect.bisect_left(g.t, t)
                 for j in range(i, min(len(g.t), i + 60)):
-                    if g.f["sw218"][j] or g.f["sw21c"][j] or g.f["sw220"][j] or g.f["sw224"][j]:
+                    if swing_frame(g, j):
                         react_swing.append(round(g.t[j] - t, 1))
                         break
         last = tuple(v)
     drawn = 0
     for s in swings:
         i = bisect.bisect_left(g.t, s)
-        drawn += any(g.f["sw218"][j] or g.f["sw21c"][j] or g.f["sw220"][j] or g.f["sw224"][j]
-                     for j in range(i, len(g.t)) if g.t[j] - s < 300)
+        drawn += any(swing_frame(g, j) for j in range(i, len(g.t)) if g.t[j] - s < 300)
     return {"stick_to_first_moving_frame_ms": summary(react_walk), "press_to_first_swing_frame_ms": summary(react_swing),
             "own_swings_started": len(swings), "own_swings_drawn": drawn}
 
