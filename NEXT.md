@@ -2,7 +2,7 @@
 
 ## Guest animations: played on the guest (Moki, 2026-12-08, `moki/guest-anim-local`, still Protocol 32)
 
-Stacked on `moki/anim-measure` (PR #37). New `src/online/guest_anim.h`. The guest plays the game's own animation
+Built on main (PR A is #37). New `src/online/guest_anim.h`. The guest plays the game's own animation
 rules on the same delayed timeline as each body. The rules are ported from the game, never called, because the
 native update functions also run hit checks, movement, particles and sounds. The host stays authoritative and
 nothing feeds back.
@@ -37,7 +37,17 @@ nothing feeds back.
 These guest rows now match the host's values. Leg frames and flop are drawn from a local random roll, like the
 game's own, so they match only by chance (about 33%).
 
+- **Which way survivors look.** The game turns a survivor's back to the camera when their aim is within 60° of
+  straight up (0x461d40 sets `0x153` from `0x164`; angle 0 is up). The guest never set `0x153` for survivors, so
+  the host always faced the camera on the guest's screen (the owner saw this in a test). It now uses the same rule
+  on the aim it draws with. `turn153` match on the bench: players 0% -> 26%, residents 0% -> 45-60%. The rest is the
+  bench's nonstop swinging: the game holds `0x164` during the attack cooldown, and p32 sends `0x158`.
+
 Still open:
+- **Seen by the owner on P2 (2026-12-08), not yet looked at:** the exit signs' bouncing arrows don't show; car
+  damage and P1 being hurt don't show. Also on main: guest cars have no wheels although the guest receives the wheel
+  frame, and a white disc is drawn near the car (a non-car prop the host never draws, e.g. id 14 sprite 11231
+  just above the car).
 - **Teammate swing direction** (91-121° off). p32 sends `0x158` (walk direction), and the swing reads `0x164`
   (aim). This needs PR C's protocol bump.
 - **Hit pause.** When a punch lands, the host holds the swing for up to ~10 ticks (14 → up to 24). The guest
