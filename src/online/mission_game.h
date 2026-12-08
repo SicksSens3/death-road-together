@@ -174,8 +174,11 @@ static unsigned weapon_cooldown_ms(uint16_t wid){
     float f=*(const float*)(wdef+0xd4);
     return std::isfinite(f)?unsigned(std::clamp<int>(int(f*16.67f+0.5f),180,900)):250u;
 }
+// Where a survivor looks: 0x164, which the human draw reads for left/right, the back view and the swing. Not 0x158
+// (where they walk): 0x461e30 turns 0x164 toward a locked target (0x1ec at 0x1f0/0x1f4) and holds it while an
+// attack recovers, so the two often differ.
 static uint16_t encode_actor_aim(uint8_t *t){
-    float deg=*(float*)(t+0x158);
+    float deg=*(float*)(t+0x164);
     if(!std::isfinite(deg))return 0;
     int tenths=int(std::lround(deg*10.f));
     return uint16_t(1+((tenths%3600)+3600)%3600);
