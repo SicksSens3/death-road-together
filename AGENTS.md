@@ -152,6 +152,11 @@ picks GET OUT that long after its car menu shows; with the walker, its Use taps 
 `DRTC_TEST_GUEST_WALK=still` (taps the buttons without walking), `DRTC_TEST_GUEST_DROPS="script|script"` (host: every 8 s
 runs the next script as P2, e.g. `pistol player .pos lt .pos!` drops a pistol at P2's feet), `DRTC_TEST_INTERACT_LOG` (host logs
 P2's presses and what P2 holds/carries), `DRTC_TEST_ZOMBIE_LOG` (host logs the zombie and prop fields the draw reads),
+`DRTC_TEST_ANIM_LOG` (both sides write `anim_log.csv` beside `online.log`: the host every animated thing in its players'
+rooms each native tick, the guest every thing it draws each frame, same fields; then
+`python tools/anim_compare.py <host csv> <guest csv>` lines them up by where each body is and reports body lag, field
+matches, missed states, walk rate, frozen legs, attack/flash/fall timing against the body, attack direction and the
+guest's own reaction time; works for a real two-PC session too, since it doesn't need the clocks to agree),
 `DRTC_TEST_GUEST_VOTE=<n>` (guest votes choice n in timed votes: with the host's road driver this makes a tie and a d20 roll),
 `DRTC_TEST_DICE` (draw any running roll), `DRTC_TEST_HOST_START=<ms>` (host presses START GAME into the game's start menus), `DRTC_TEST_HUD_LOG` (host logs its road HUD widgets: handler, tag,
 position, label, and the portrait widget's memory), `DRTC_TEST_GUEST_DOOR` (guest walks to
