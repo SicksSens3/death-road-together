@@ -1,0 +1,152 @@
+#pragma once
+// Guest-side animation (Protocol 32, local presentation only). The guest plays the game's own animation rules
+// on the same delayed timeline as each actor's drawn body. The rules are ported, never called: the native
+// update functions also run hit checks, movement, particles and sounds.
+//   _human_do_swing_anim 0x464c00 (pose part only) and its idle path 0x459c90 for survivors and residents;
+//   _zombie_update 0x4c3e00 (legs, flop, attack flash) for zombies.
+// Gameplay stays on the host: nothing here feeds back into the scene, prediction or input.
+#include <stdint.h>
+#include <string.h>
+#include <cmath>
+#include <algorithm>
+
+namespace guestanim {
+constexpr double TickMs=1000./60.;
+constexpr float DegToIndex=22.755556106567383f; // the game's 8192 / 360 (float constant 0x4d5bf0)
+
+// The game's sine table at 0x952720 (8192 steps per turn), indexed the way the game indexes it: the angle
+// times 8192/360, truncated toward zero, masked to the table. Falls back to sinf before the game filled it.
+inline float native_sin(float deg){
+    const float *table=(const float*)0x952720;
+    if(table[2048]!=1.f)return sinf(deg*0.017453292f);
+    return table[int(deg*DegToIndex)&0x1fff];
+}
+inline float wf(const uint8_t *w,unsigned off){float v;memcpy(&v,w+off,4);return std::isfinite(v)?v:0.f;}
+
+// The fields of the human draw model a melee swing writes. _flipx: -1 facing right (byte 8 == 0), else 1.
+struct HumanSwingPose {
+    float tilt44=0,arm15c=0,spin21c=0,spring220=0,spring224=0,lunge24c=0,lunge250=0;
+    int8_t flash190=0;
+};
+// Ticks the arm takes to return to rest after the swing ends: _human_cooldown_time 0x460900 (at least 36,
+// at most 300 ticks) less the 15 swing ticks. The character's stat bonus and tiredness are not known here.
+inline int melee_recover_ticks(float weapon_cooldown_s){
+    float t=weapon_cooldown_s*60.f;
+    if(!(t>=36.f))t=36.f;
+    if(t>300.f)t=300.f;
+    return std::max(1,int(t)-15);
+}
+// w: weapon_info of the swung weapon (0x8e0080 + id*0x1c4; id 0 = fists). fx: _flipx. aim: 0x164 in degrees.
+// e: ticks since the swing started (e = 0 is the tick on which the native countdown 0x22c reads 14);
+// negative = no swing seen. recover: melee_recover_ticks. calc_xy: the game's _calc_xy (pure).
+template<typename CalcXY>
+inline HumanSwingPose melee_pose(const uint8_t *w,int fx,float aim,double e,int recover,CalcXY calc_xy){
+    HumanSwingPose o;
+    const float B=fx*wf(w,0x90),A=fx*wf(w,0x94),C=fx*wf(w,0x98);
+    const float a8=wf(w,0xa8),w78=wf(w,0x78);
+    o.spring220=wf(w,0x100);o.spring224=wf(w,0x104);
+    o.arm15c=B;
+    if(e<0)return o;
+    auto tilt_at=[&](float p){const float q=1.f-p;return fx*(-30.f*native_sin((1.f-q*q)*360.f))*w78;};
+    auto spin_at=[&](float p){const float q=1.f-p;return 2.f*a8*q*q-a8*(1.f-p*p);};
+    // Native 0x190 = 0xf8 (-8) on the tick the countdown reads 4, then +1 a tick back to 0.
+    const int k=int(e)-10;
+    if(k>=0&&k<8)o.flash190=int8_t(-8+k);
+    if(e<14.){
+        const float n=float(14.-e),p=n/15.f;
+        float x=0,y=0;calc_xy(aim,4.f*native_sin(2.f*p*180.f),&x,&y);
+        o.lunge24c=x;o.lunge250=-y;
+        o.tilt44=tilt_at(p);
+        o.spin21c=spin_at(p);
+        const float q=(n-7.5f)/7.5f;
+        o.arm15c=n>=7.5f?B+(1.f-q)*(A-B):A+q*(A-C);
+        return o;
+    }
+    // The countdown reached 0: tilt halves and the spin decays (x weapon 0xac) each tick; the arm eases
+    // from the swing's end angle back to rest as the cooldown 0x258 runs out (0x459c90).
+    const double t=e-14.;
+    const float p1=1.f/15.f;
+    o.tilt44=float(tilt_at(p1)*pow(.5,t+1.));
+    const float ac=wf(w,0xac);
+    o.spin21c=ac>0.f&&ac<1.f?float(spin_at(p1)*pow(double(ac),t+1.)):0.f;
+    if(std::fabs(o.tilt44)<.01f)o.tilt44=0.f;
+    if(std::fabs(o.spin21c)<.01f)o.spin21c=0.f;
+    const float r=recover>0?float(std::max(0.,recover-t)/recover):0.f;
+    const float f=r>=1.f?1.f:.5f+.5f*native_sin(r*180.f-90.f);
+    o.arm15c=C+(1.f-f)*(B-C);
+    return o;
+}
+
+// A countdown the host runs on a thing (zombie attack 0x22c, hit flash 0x190, a human's swing 0x22c), seen
+// only at the scene rate. Anchor its start on the guest's arrival clock, then read it on the drawn (delayed)
+// timeline at full frame rate. len: the value on the countdown's first tick.
+struct Countdown {
+    double start=-1e18,stop=1e18;int len=0;
+    void reset(){*this=Countdown{};}
+    bool running(double t)const{return t>=start&&t<stop&&value(t)>0;}
+    void observe(int v,int first,double at){
+        if(v<=0){
+            // Ended early on the host (the thing died, was knocked back...): stop it there.
+            if(value(at)>3&&stop>at)stop=at;
+            return;
+        }
+        // Scenes arrive with jitter: keep the anchor unless the host's count disagrees by over 3 ticks
+        // (a new countdown cannot start that soon after the last).
+        const int l=std::max(v,first);
+        const double s=at-(l-v)*TickMs;
+        if(l!=len||std::fabs(s-start)>3*TickMs||at>=stop){start=s;len=l;stop=1e18;}
+    }
+    int value(double t)const{
+        if(t<start||t>=stop)return 0;
+        const int v=len-int((t-start)/TickMs);
+        return v>0?v:0;
+    }
+    double ticks_since_start(double t)const{return t>=start&&start>-1e17?(t-start)/TickMs:-1.;}
+};
+
+struct Rng {
+    uint32_t s=0x2545f491u;
+    uint32_t next(){s^=s<<13;s^=s>>17;s^=s<<5;return s;}
+    bool onein(unsigned n){return next()%n==0;}
+};
+
+// _zombie_update's leg step 0x152 and flop 0x239, run locally from the drawn movement.
+//   state 0: every 4th tick, 1 in 15: flop = 0..7; the other 3 ticks, while it wants to walk, 1 in 2:
+//            step = (step + 1) % 3
+//   state 1: 1 in 20: flop = 0..255
+//   state 2: 1 in 10: flop = 0..255; 1 in 10: step = (step + 1..255) % 3
+//   attacking, odd countdown: 1 in 2: flop = 0..255
+// "Wants to walk" is the host's intent vector, not sent. On the host it is set only part of the time, more
+// the faster the zombie goes: its legs change on about 0.7 x speed (px/tick) of ticks, at most 0.3
+// (anim_compare host logs). On the 3 stepping ticks of 4 the guest steps with chance 0.62 x drawn speed,
+// at most 0.27: the rate that brought the drawn walk ratio to the host's on the 3-copy bench.
+struct ZombieLegs {
+    uint32_t generation=0;uint8_t step=0,flop=0;
+    int64_t tick=-1;float x=0,y=0;
+    // at_ms: the drawn time (the attack countdown's clock) of now_tick.
+    void advance(uint32_t gen,int64_t now_tick,float nx,float ny,uint8_t state,const Countdown &attack,double at_ms,Rng &rng){
+        if(gen!=generation||tick<0||now_tick<tick||now_tick-tick>120){
+            *this=ZombieLegs{};generation=gen;tick=now_tick;x=nx;y=ny;step=uint8_t(rng.next()%3);return;
+        }
+        const int64_t n=now_tick-tick;
+        if(!n)return;
+        const float speed=std::hypot(nx-x,ny-y)/float(n);
+        const uint32_t walk=uint32_t(std::min(.27f,.62f*speed)*4294967295.f);
+        for(int64_t i=1;i<=n;i++){
+            const int64_t k=tick+i;
+            if(state==0){
+                if((k&3)==0){if(rng.onein(15))flop=uint8_t(rng.next()%8);}
+                else if(rng.next()<walk)step=uint8_t((step+1)%3);
+            }else if(state==1){
+                if(rng.onein(20))flop=uint8_t(rng.next());
+            }else if(state==2){
+                if(rng.onein(10))flop=uint8_t(rng.next());
+                if(rng.onein(10))step=uint8_t((step+1+rng.next()%255)%3);
+            }
+            const int a=attack.value(at_ms-double(n-i)*TickMs);
+            if(a>0&&(a&1)&&(rng.next()&1))flop=uint8_t(rng.next());
+        }
+        tick=now_tick;x=nx;y=ny;
+    }
+};
+}
