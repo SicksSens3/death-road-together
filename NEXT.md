@@ -1,5 +1,48 @@
 # Where we left off
 
+## Hurt flashes, sweat, the car's shake and the exit arrows (Moki, 2026-12-08, `moki/p33-anim`, Protocol 33)
+
+What the owner saw missing on P2. Everyone needs the new build (Protocol 33).
+- **Hurt flash.** Every thing's int8 `0x190` steps one tick toward 0 (the generic update at 0x456a5d, the sign from
+  0x41d0a0). A hit sets it positive on a survivor or resident (30, 20, 15...), negative on the car (-30, -10, -15...);
+  the swing's own -8 is negative too. Actors carry it in a new `flash` byte (survivors 0..64, the car -64..64). The
+  guest counts it down locally from the host's value (`Countdown::follow`) and puts it in the draw model's `0x190`,
+  over the swing's flash.
+- **Tiredness and sweat.** `fatigue` (new byte, the survivor's `0x278`, 0..65; above 59 tired) goes into the model's
+  `0x278` for the tired look. Sweat is a blood drop (0x466d69 calls `_game_blood_drop`) that the game then makes white,
+  raises 4, moves 4 to the facing side, throws up 0.5 more and gives the sweat sprite (`*0x86c938 + 0x9b`, state -1).
+  The host forwarded it as a red blood drop, so guests saw blood fall off tired survivors. It is now a blood event of
+  kind `Sweat` (its `red` byte holds the facing) and lands as the game's faint cyan splat for 30 ticks (0x4c0970), with
+  no stain. The drop hooks now also hand back the particle the native returns, which their callers use.
+- **The car.** Its draw (0x4bc180) sits it 8 up and, while it moves, bounces the wheels (8 + 3|a|k) and the body
+  (another (-0.5..0.5)k) and turns it by `0x44 + 3·a·k·h`: k = s/(s+1) with s the squared speed, h = `0x190`/2,
+  a = r·k - 0.5 from its random seeded per tick. The car record now sends its angle (seat, like a zombie's tilt), speed
+  (aim_angle, hundredths of a px per tick) and flash, and the guest draws the same shake (`car_shake`).
+- **Exit arrows (and the clock's colon).** The guest drew the EXIT marker's bob, and blinked the clock's colon, from the
+  game's update counter `0x7cba40`, which never moves on a guest (it doesn't run the game's update; one value for a
+  whole bench run). Both now use the frame counter `0x530320` (`guest_tick()`), which advances at 60 Hz there.
+- **Actors** grew from 26 to 28 bytes (`Actors` 229 bytes, under the 672-byte body limit).
+
+Bench (L2, 3 copies, 130 s, guests walking and swinging; frames with the effect, host / each guest):
+
+| | 0 ms | 150 ms (30, 2%) |
+|---|---|---|
+| survivors' hurt flash | 60 / 59 | 60, 9, 60 / 57-59, 10, 60 |
+| residents' hurt flash | 1077, 31 / 977-980, 28 | 652, 700 / 521-536, 572-587 |
+| tired survivors | 4980, 3454 / 4934-4939, 3254-3256 | 4132, 1985 / 3996-4008, 1833-1835 |
+| car damage flash | 654 / 561-563 | 414 / 318-324 |
+| guest clock (`tick` column, guest) | frozen at one value -> 60 Hz | 60 Hz |
+
+Not checked yet:
+- **No screenshots.** Both runs captured white windows (the display seemed to be off), so the 8 px car lift and the
+  sweat sprite are only checked in the logs and the tests. Look at the car next to its parking spot in the two-PC test:
+  before this change the guest drew it 8 px lower than the host.
+- One 150 ms run with the host's fatigue set by script every 2.5 s had the host's game stop for exactly 15 s every
+  ~17 s, the first stop before any of those scripts ran. The same build ran clean at 0 ms with the scripts and at
+  150 ms without them. Not reproduced; watch for it.
+- Car damage while moving is rare on the bench (the car turned on 7-10 frames), so the turn is checked mostly by
+  `tests/protocol_test.cpp`.
+
 ## Guest animations: played on the guest (Moki, 2026-12-08, `moki/guest-anim-local`, still Protocol 32)
 
 Built on main (PR A is #37). New `src/online/guest_anim.h`. The guest plays the game's own animation
@@ -51,21 +94,15 @@ game's own, so they match only by chance (about 33%).
 
 Still open:
 - **Seen by the owner on P2 (2026-12-08):**
-  - Bouncing arrows at the map edge don't show. Not found yet (not the door rattle `0x10a`, the EXIT label or the
-    unvisited-door marker, which the guest draws).
-  - Car damage and P1 being hurt don't show: p32 sends no hurt flash for survivors or the car (and p32 guests
-    reject a car record with those fields), so this needs the protocol bump.
-  - Sweat and tiredness don't show: fatigue `0x278` (0-65, above 59 = tired) isn't sent. Tired survivors drop a
-    sweat particle every 32 ticks (0x466d4c); only blood particles reach guests, so the guest should make them
-    itself from fatigue once it is sent (protocol bump).
+  - Bouncing arrows, car damage, P1 being hurt, sweat and tiredness: done in Protocol 33 (the section above).
   - All three players see different cars on the road: each guest still shows its own title screen's car (item 3
     of "Still needed" below).
   - Also on main: guest cars have no wheels although the guest receives the wheel frame, and a white disc is drawn
     near the car (a non-car prop the host never draws, e.g. id 14 sprite 11231 just above the car).
 - **Hit pause.** When a punch lands, the host holds the swing for up to ~10 ticks (14 → up to 24). The guest
   learns this only after it would have drawn it, so it plays the plain 14.
-- **Residents and pets**: no hit flash or falls (p32 doesn't send them). Draw order by the layer byte `+0xb` is
-  not sent either. Both wait for PR C.
+- **Residents and pets**: the hit flash comes with Protocol 33; falls and the draw order by the layer byte `+0xb`
+  are still not sent.
 - **Zombie falls** are still 5-9 of 27 frames: the tilt only arrives at the scene rate. This was already so
   before this change and needs a look.
 - **Armed melee and ranged are not benched.** The bench survivors are unarmed. Armed melee uses the same ported

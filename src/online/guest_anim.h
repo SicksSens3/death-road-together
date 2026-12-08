@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <cmath>
+#include <cstdlib>
 #include <algorithm>
 
 namespace guestanim {
@@ -95,6 +96,12 @@ struct Countdown {
         const int l=std::max(v,first);
         const double s=at-(l-v)*TickMs;
         if(l!=len||std::fabs(s-start)>3*TickMs||at>=stop){start=s;len=l;stop=1e18;}
+    }
+    // A countdown whose start value varies (hurt flash 30, 20, 15...; a car's shake): anchor on the host's value
+    // whenever the local count disagrees by over 3 ticks (a new hit, or the first look at one).
+    void follow(int v,double at){
+        if(v<=0){if(value(at)>3&&stop>at)stop=at;return;}
+        if(at>=stop||std::abs(value(at)-v)>3){start=at;len=v;stop=1e18;}
     }
     int value(double t)const{
         if(t<start||t>=stop)return 0;

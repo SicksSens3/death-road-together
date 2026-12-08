@@ -15,10 +15,15 @@ constexpr unsigned SprayMax=32;     // bits per spray event
 constexpr unsigned BitCap=384;      // guest bits alive at once
 constexpr unsigned LogCap=32;       // host events kept for repetition
 constexpr uint64_t RepeatMs=100;    // the host repeats an event in each send for this long
-enum Kind:uint8_t {Spray=0,Drop=1};
+// Sweat (Protocol 33): a tired survivor's drop (_human_update 0x466d69, fatigue 0x278 > 59, every 32 ticks) is a
+// _game_blood_drop the game then turns white, raises 4, moves 4 to the facing side, throws up 0.5 more, gives the
+// sweat sprite (*0x86c938 + 0x9b), state -1 and flip = facing left. It lands as a faint cyan splat for 30 ticks
+// (0x4c0970) and leaves no stain.
+enum Kind:uint8_t {Spray=0,Drop=1,Sweat=2};
 #pragma pack(push,1)
 // x,y,z: the thing's position (+0x2c/+0x30/+0x34); vx,vy: its velocity (+0x38/+0x3c); red: the native kind
-// argument was non-zero (red blood), else dark; rng: the native draw-RNG word (0x567f60) before the call.
+// argument was non-zero (red blood), else dark; for Sweat, the survivor's facing (byte 8 != 0) instead.
+// rng: the native draw-RNG word (0x567f60) before the call.
 struct Event { uint32_t seq,rng; float x,y,z,vx,vy; uint8_t kind,count,red,reserved; };
 struct Events { uint32_t epoch; uint8_t room,count; uint16_t reserved; Event events[EventCap]; };
 #pragma pack(pop)
@@ -26,7 +31,7 @@ static_assert(sizeof(Event)==32 && sizeof(Events)==8+32*EventCap);
 constexpr size_t EventsHeader=offsetof(Events,events);
 inline bool finite_in(float v,float lo,float hi){return std::isfinite(v)&&v>=lo&&v<=hi;}
 inline bool valid(const Event& e){
-    if(!e.seq||e.kind>Drop||e.red>1||e.reserved)return false;
+    if(!e.seq||e.kind>Sweat||e.red>1||e.reserved)return false;
     if(e.kind==Spray?(!e.count||e.count>SprayMax):e.count!=1)return false;
     return finite_in(e.x,-512.f,8704.f)&&finite_in(e.y,-512.f,8704.f)&&finite_in(e.z,-1024.f,1024.f)&&
            finite_in(e.vx,-64.f,64.f)&&finite_in(e.vy,-64.f,64.f);
@@ -109,8 +114,9 @@ struct Bit {
     float scale,grow;              // +0x40, +0x4c
     float r,g,b;                   // +0x84..+0x8c (alpha +0x90 stays 1)
     int life,start,fade;           // +0xbc, +0xc4, +0xcc (fade as an integer: 45, 180 or 30)
-    int state;                     // +0xe0: 1 drop and 2 spray in the air, 0 landed
+    int state;                     // +0xe0: 1 drop and 2 spray in the air, 0 landed; sweat -1 in the air, -2 landed
     uint8_t flip,variant,layer;    // +0x5c, sprite offset from the particle base, +0xe4
+    uint8_t sweat_sprite;          // 1: variant counts from the sweat base (*0x86c938), not the particle base
 };
 // What a landing bit needs from the room: whether the tile exists, whether its type stops a bit in the air
 // (tiledef +0x118, the 0xa3fcb8 table) and whether it is a short-lived surface (tile +0xe9).
@@ -139,6 +145,10 @@ struct Sim {
                 v.y+=8.f;v.z=-8.f;v.vz=-.3f;v.scale=.5f;v.grow=1.1f;v.state=1;
                 v.vx+=.5f*e.vx;v.vy+=.5f*e.vy;
             }
+            if(e.kind==Sweat){ // 0x466d6e..0x466dd5
+                v.r=v.g=v.b=1.f;v.z-=4.f;v.x+=e.red?4.f:-4.f;v.vz-=.5f;
+                v.sweat_sprite=1;v.variant=0x9b;v.state=-1;v.flip=e.red?0:1;
+            }
             *add()=v;
         }
     }
@@ -161,9 +171,11 @@ struct Sim {
                 v.z=v.vz=v.vx=v.vy=0.f;
                 v.flip=uint8_t(coin()!=0);
                 v.life=v.start=300;v.fade=180;
+                const bool sweat=v.state<0;
+                if(sweat){v.r=0.f;v.g=v.b=1.f;v.life=30;v.fade=30;} // 0x4c0970: a short cyan splat
                 if(s.brief){v.life=30;v.fade=30;}
-                v.variant=uint8_t(0x10+(v.state*4-4)+rnd(0,3));
-                v.scale=.5f;v.grow=1.1f;v.layer=3;v.state=0;
+                v.variant=uint8_t(0x10+(sweat?0:v.state*4-4)+rnd(0,3));v.sweat_sprite=0;
+                v.scale=.5f;v.grow=1.1f;v.layer=3;v.state=sweat?-2:0;
             }
             bits[kept++]=v;
         }
