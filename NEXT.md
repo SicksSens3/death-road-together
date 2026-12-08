@@ -1,5 +1,46 @@
 # Where we left off
 
+## Guest animations: measured (Moki, 2026-12-08, `moki/anim-measure`, no protocol change)
+
+New test switch `DRTC_TEST_ANIM_LOG` (`src/online/anim_log.h`) and `tools/anim_compare.py` (see AGENTS.md, Testing).
+Baseline on main (p32), 3 copies (host + 2 walking, swinging guests), 120 s each, guest copies with fake lag. The logs
+line up to within 0.2 px of where each body is drawn. Each guest's figures (both guests agree):
+
+| | 0 ms | 150 ms (30 jitter, 2% loss) | 250 ms (30, 2%) |
+|---|---|---|---|
+| body drawn behind the host | 50 ms | 250 ms | 350 ms |
+| zombie legs: guest leg changes / host's | 0.03 | 0.02 | 0.03 |
+| zombie leg frame (0x152) matches the host | 35% | 31% | 32% |
+| zombie flop (0x239) values never drawn | 95% | 95% | 95% |
+| zombie attacks drawn / host | 245/409 | 113/205 | 60/142 |
+| zombie attack starts vs its body | -15 ms | -24 ms | -39 ms |
+| zombie hit flash: frames drawn / native | 3/9 | 3/9 | 3/9 |
+| zombie fall: frames drawn / native ticks | 5/27 | 5/27 | 7.5/61 |
+| teammate swing starts vs its body | (unarmed) | -39 ms | -42 ms |
+| teammate swing: frames drawn / native ticks | (unarmed) | 3/19 | 3/14 |
+| teammate swing direction error (0x164) | (unarmed) | 126° | 122° |
+| resident/pet hit flashes drawn | 0/27 | 0/42 | 0/17 |
+| guest's own swing: press to first frame | (unarmed) | 16 ms | 17 ms |
+
+What this means (each one checked against the raw rows):
+- **Zombie legs barely move on guests.** p32 sends `t[0x153]&1` (the turn byte) as the step; the native leg frame
+  `0x152` changes ~30x more often. The flop `0x239` is almost never drawn.
+- **Short animations are cut down and early.** Hit flashes show 3 of 9 frames, falls 5 of 27, teammate swings 3 of
+  14-19; zombie attacks are missed 40-58% of the time. Everything that comes from the newest packet starts
+  15-50 ms *before* the drawn body gets there (the body is played back late, the animation is not).
+- **Teammates swing the wrong way.** The host sends `0x158` (the walking direction on the bench: 0/90/180/270) and the
+  guest writes it into `0x158`, `0x15c` and `0x164`; the native swing reads `0x164`, which on the host is a different
+  angle. The guest's swing shape is its own sine on `0x218`/`0x21c`, not `_human_do_swing_anim` (0x464c00).
+- **Punches are never drawn**: with no weapon the guest draws no swing at all, for teammates and for its own survivor
+  (0 of 109 own punches, 0 of 41 teammate punches in the 0 ms run).
+- **Residents and pets never flash when hit**, and `turn153`/`state23a` never match for them (p32 doesn't send them).
+- What works: facing (~100%), zombie turn (99.7%), zombie arm direction (0.5° error), survivor walk-cycle rate
+  (~1.0), the guest's own swing (one frame after the press, when armed), body positions.
+
+Bench note: building `tests/fake_steam` with zig instead of llvm-mingw works, but zig's linker writes the `.def`
+forwarders as `_steam_api_real.X`, so the game exits with 0xc0000135 (DLL not found). Rewrite them to
+`steam_api_real.X` in the built DLL (or use llvm-mingw as `build.sh` does).
+
 ## For Moki: what we did 2026-12-05/06, and what's still needed
 
 **Live: 2.4.1 (Protocol 32, `p32`).** Main is p32, so **your next protocol bump is 33.** Pull main before starting.

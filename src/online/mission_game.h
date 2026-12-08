@@ -6,6 +6,7 @@
 #include "remote_interpolation.h"
 #include "room_wait.h"
 #include "resident_room_study.h"
+#include "anim_log.h"
 namespace mission {
 using namespace drmission;
 static bool installed,active;
@@ -729,6 +730,28 @@ static int collect(){
         outbound.actors[n++]=a;
     }
     return n;
+}
+// Tests only (DRTC_TEST_ANIM_LOG, anim_log.h): every survivor, resident, pet and zombie in a player's room, once
+// per native tick (0x7cba40), as the host's game has it.
+static void host_anim_log(){
+    if(!animlog::enabled())return;
+    static uint32_t last_tick;const uint32_t tick=*(const uint32_t*)0x7cba40;
+    if(tick==last_tick)return;
+    last_tick=tick;
+    FILE *f=animlog::open(save_dir);if(!f)return;
+    uint8_t rooms[4];int room_count=0;
+    for(int i=0;i<4;i++)if(survivor[i]&&std::find(rooms,rooms+room_count,survivor[i][4])==rooms+room_count)rooms[room_count++]=survivor[i][4];
+    const uint64_t now=monotonic_us();
+    for(int id=1;id<=Capacity;id++){
+        auto t=thing(id);
+        if(field(t,0)!=id||t[4]>=200||std::find(rooms,rooms+room_count,t[4])==rooms+room_count)continue;
+        int kind,seat=-1;
+        if(t[2]==1){seat=seat_of(t);kind=seat>=0?1:4;}
+        else if(t[2]==2)kind=2;
+        else continue;
+        animlog::row(f,'H',now,tick,id,kind,seat,0,*(float*)(t+0x2c),*(float*)(t+0x30),t);
+    }
+    animlog::flush(f,now);
 }
 static void anchor_players(int seat,const Frame &h,int count){
     auto &a=anchors[seat];
@@ -2401,6 +2424,12 @@ static void draw_blood(bool landed,float ox,float oy,float scale){
         FN(0x406460,void,void*,int,int)(sprite,b.flip,0);
     }
 }
+// Tests only (DRTC_TEST_ANIM_LOG, anim_log.h): the draw model as the guest hands it to the game's draw function.
+static void guest_anim_row(const Actor &a,DrawPosition xy,const uint8_t *model,bool own,bool preview){
+    if(!animlog::enabled())return;
+    animlog::row(animlog::open(save_dir),'G',monotonic_us(),0,a.id,a.kind,a.kind==1?int(a.seat):-1,
+                 own?0:preview?3:a.kind==1?1:2,xy.x,xy.y,model);
+}
 static void render(){
     expire_speculation(monotonic_us());
     // A native mission updates global_scale through main_update_with_buttons.
@@ -2578,6 +2607,7 @@ static void render(){
                 *(int*)(model+0x234)=(a.pose>>5)&1;
                 *(float*)(model+0x44)=zombie_tilt(a);*(int*)(model+0x22c)=a.weapon;
                 *(float*)(model+0x164)=zombie_arm(a);model[0x190]=a.swing_ticks;
+                guest_anim_row(a,xy,model,false,preview);
                 FN(0x4c17f0,void,void*,int)(model,0);++zombies;
             }else{
                 if(in_vehicle(raw))continue; // inside the car, hidden like the host's game hides them
@@ -2618,6 +2648,7 @@ static void render(){
                         }
                     }
                 }
+                guest_anim_row(a,xy,model,raw.id==hero->id&&!preview,preview);
                 if(char_cache_enabled){
                     HumanCacheKey key{};
                     key.epoch=s.header.epoch;key.generation=a.generation;
@@ -2656,6 +2687,7 @@ static void render(){
     draw_ping_indicator(true);
     memcpy((void*)0x4d10c0,turtle,96);
     FN(0x47c7d0,void,void)();++rendered_frames;rendered_tiles=tiles;rendered_zombies=zombies;
+    if(animlog::enabled())animlog::flush(animlog::open(save_dir),now_us);
     if(predicted_room && !speculative.drawn){
         speculative.drawn=true;
         speculation_event("draw");
@@ -3250,6 +3282,7 @@ static void mission_tick(){
         reconcile_team(entering);
         panel::refresh();
         bool frozen=panel::freeze();
+        if(!frozen)host_anim_log();
         if(frozen&&std::none_of(peers,peers+3,[](const Peer &p){return p.session.phase==drnet::Phase::Ready&&!p.has_view;}))return;
         if(!frozen&&panel::native_menu()){
             panel::background=true;
@@ -3361,6 +3394,10 @@ static void mission_tick(){
             if(getenv("DRTC_TEST_GUEST_MELEE")&&t%400<120)v.buttons|=1;
             if(t%3000<150&&!car_menu.shown)v.buttons|=(t/3000)%2?4:2;} // (not in the car menu: DRTC_TEST_GUEST_CAR picks there)
         if(static const bool dw=getenv("DRTC_TEST_GUEST_DOOR")!=nullptr;dw)test_door_walk(replica.shown,v);
+        if(animlog::enabled()){ // tests only: when the guest's stick and buttons change (anim_log.h)
+            static int8_t lx,ly;static uint8_t lb;
+            if(v.x!=lx||v.y!=ly||v.buttons!=lb){animlog::event(animlog::open(save_dir),monotonic_us(),"input",v.x,v.y,v.buttons);lx=v.x;ly=v.y;lb=v.buttons;}
+        }
         constexpr bool read_pointer=true;
         if(read_pointer&&replica_control()){
             v.aim=pointer_angle();v.buttons|=uint8_t(dr_replica_mouse_buttons()&7);
@@ -3403,6 +3440,7 @@ static void mission_tick(){
                         predicted_attack.epoch=sh.header.epoch;
                         predicted_attack.room=hero->room;
                         ++predicted_swings_started;
+                        if(animlog::enabled())animlog::event(animlog::open(save_dir),monotonic_us(),"own_swing",is_ranged,int(wid));
                         if(is_ranged)eval_local("sfx{ crunch 650 filt! 0.45 q! 0.55 scale! 0.85 pitch! }");
                         else eval_local("sfx{ ruffle 0.55 scale! 0.85 pitch! }");
                         FN(0x4affe0,void,void)();
