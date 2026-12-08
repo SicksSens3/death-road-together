@@ -1,5 +1,6 @@
 ﻿param([int]$Seconds = 40, [int]$Players = 2, [string]$Shots = "", [int]$ShotEvery = 0, [string]$Root = "$HOME\Desktop\projects\online_test",
-      [string]$Keys = "", [string]$HostEval = "", [string]$GuestEval = "", [switch]$SkipTutorial, [switch]$Autoplay, [string]$Env = "", [switch]$NoHost, [string]$Dll = "")
+      [string]$Keys = "", [string]$HostEval = "", [string]$GuestEval = "", [switch]$SkipTutorial, [switch]$Autoplay, [string]$Env = "", [switch]$NoHost, [string]$Dll = "", [switch]$Primary)
+# Primary: put the copies on the main monitor (to watch a test) instead of a secondary one.
 # Dll: use this dr_online.dll instead of Online Mod/overlay's (e.g. build/road-bench/Online Mod/overlay/dr_online.dll
 # from build.py --road-bench, whose host drives the road by itself with Env "1:DRTC_QA_ROAD_AUTOPICK=1").
 # NoHost: copy 1 doesn't create a lobby (plain title screens).
@@ -92,7 +93,7 @@ $presses = @(if ($Keys) { $Keys -split ',' | ForEach-Object { $p, $rest = $_.Tri
 # the copies go on a secondary monitor (the owner may be using the main one), stacked, never focused
 Add-Type -AssemblyName System.Windows.Forms
 $screen = [System.Windows.Forms.Screen]::AllScreens | Where-Object { -not $_.Primary } | Select-Object -First 1
-if (-not $screen) { $screen = [System.Windows.Forms.Screen]::PrimaryScreen }
+if ($Primary -or -not $screen) { $screen = [System.Windows.Forms.Screen]::PrimaryScreen }
 $b = $screen.WorkingArea
 $cols = if ($Players -gt 3 -or $b.Width -gt $b.Height) { 2 } else { 1 }
 $cw = [int]($b.Width / $cols); $ch = [int][Math]::Min($cw * 9 / 16, $b.Height / [Math]::Ceiling($Players / $cols))

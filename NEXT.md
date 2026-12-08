@@ -40,16 +40,28 @@ game's own, so they match only by chance (about 33%).
 - **Which way survivors look.** The game turns a survivor's back to the camera when their aim is within 60° of
   straight up (0x461d40 sets `0x153` from `0x164`; angle 0 is up). The guest never set `0x153` for survivors, so
   the host always faced the camera on the guest's screen (the owner saw this in a test). It now uses the same rule
-  on the aim it draws with. `turn153` match on the bench: players 0% -> 26%, residents 0% -> 45-60%. The rest is the
-  bench's nonstop swinging: the game holds `0x164` during the attack cooldown, and p32 sends `0x158`.
+  on the aim it draws with. `turn153` match on the bench: players 0% -> 26%, residents 0% -> 45-60%.
+- **The look itself (`moki/host-look`, still p32).** The owner still saw the host looking another way. The host
+  sent `0x158` (where a survivor walks) as the aim, but the draw reads `0x164`, which 0x461e30 turns toward a locked
+  target (`0x1ec`, at `0x1f0`/`0x1f4`) and holds while an attack recovers. The draw never reads `0x158`. The host
+  now sends `0x164` in the same aim field (same range, so 2.4.x guests just draw the right look). Bench, 150 ms:
+  look `aim164` 0% -> 99.8%, `turn153` 26% -> 100% (residents 100%), teammate swing direction error 91-121° -> 0°.
+  `arm158` now matches 26% (the guest writes the look there too; nothing draws it). `tests/two_copies.ps1 -Primary`
+  puts the copies on the main monitor to watch a test.
 
 Still open:
-- **Seen by the owner on P2 (2026-12-08), not yet looked at:** the exit signs' bouncing arrows don't show; car
-  damage and P1 being hurt don't show. Also on main: guest cars have no wheels although the guest receives the wheel
-  frame, and a white disc is drawn near the car (a non-car prop the host never draws, e.g. id 14 sprite 11231
-  just above the car).
-- **Teammate swing direction** (91-121° off). p32 sends `0x158` (walk direction), and the swing reads `0x164`
-  (aim). This needs PR C's protocol bump.
+- **Seen by the owner on P2 (2026-12-08):**
+  - Bouncing arrows at the map edge don't show. Not found yet (not the door rattle `0x10a`, the EXIT label or the
+    unvisited-door marker, which the guest draws).
+  - Car damage and P1 being hurt don't show: p32 sends no hurt flash for survivors or the car (and p32 guests
+    reject a car record with those fields), so this needs the protocol bump.
+  - Sweat and tiredness don't show: fatigue `0x278` (0-65, above 59 = tired) isn't sent. Tired survivors drop a
+    sweat particle every 32 ticks (0x466d4c); only blood particles reach guests, so the guest should make them
+    itself from fatigue once it is sent (protocol bump).
+  - All three players see different cars on the road: each guest still shows its own title screen's car (item 3
+    of "Still needed" below).
+  - Also on main: guest cars have no wheels although the guest receives the wheel frame, and a white disc is drawn
+    near the car (a non-car prop the host never draws, e.g. id 14 sprite 11231 just above the car).
 - **Hit pause.** When a punch lands, the host holds the swing for up to ~10 ticks (14 → up to 24). The guest
   learns this only after it would have drawn it, so it plays the plain 14.
 - **Residents and pets**: no hit flash or falls (p32 doesn't send them). Draw order by the layer byte `+0xb` is
