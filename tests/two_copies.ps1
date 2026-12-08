@@ -1,6 +1,8 @@
 ﻿param([int]$Seconds = 40, [int]$Players = 2, [string]$Shots = "", [int]$ShotEvery = 0, [string]$Root = "$HOME\Desktop\projects\online_test",
       [string]$Keys = "", [string]$HostEval = "", [string]$GuestEval = "", [switch]$SkipTutorial, [switch]$Autoplay, [string]$Env = "", [switch]$NoHost, [string]$Dll = "", [switch]$Primary)
 # Primary: put the copies on the main monitor (to watch a test) instead of a secondary one.
+# Shots / ShotEvery: every ShotEvery seconds each copy saves its own frame as <Shots>_t<seconds>_p<n>.png (the game
+# reads its back buffer, DRTC_TEST_SHOT), so it works when the windows are covered; needs a DLL with that switch.
 # Dll: use this dr_online.dll instead of Online Mod/overlay's (e.g. build/road-bench/Online Mod/overlay/dr_online.dll
 # from build.py --road-bench, whose host drives the road by itself with Env "1:DRTC_QA_ROAD_AUTOPICK=1").
 # NoHost: copy 1 doesn't create a lobby (plain title screens).
@@ -28,6 +30,12 @@ if (-not (Test-Path $realApi)) { Copy-Item (Join-Path $game 'steam_api.dll') $re
 Copy-Item (Join-Path $repo 'target\fake_steam\steam_api.dll') (Join-Path $game 'steam_api.dll') -Force
 Get-ChildItem $game -Filter 'fake_steam_*.log' | Remove-Item
 [IO.File]::WriteAllText((Join-Path $game 'deathforth\mods\display.df'), "0 fullscreen`n", [Text.Encoding]::ASCII)
+$shotPrefix = ''
+if ($Shots) {
+    $shotPrefix = [IO.Path]::GetFullPath($Shots)   # the copies run in the game folder
+    New-Item -ItemType Directory -Force (Split-Path -Parent $shotPrefix) | Out-Null
+    Get-ChildItem (Split-Path -Parent $shotPrefix) -Filter "$(Split-Path -Leaf $shotPrefix)_p*_t*.bmp" -ErrorAction SilentlyContinue | Remove-Item
+}
 $procs = @()
 for ($n = 1; $n -le $Players; $n++) {
     $prof = Join-Path $Root "profile_$n"
@@ -52,6 +60,8 @@ for ($n = 1; $n -le $Players; $n++) {
     if ($n -eq 1 -and -not $NoHost) { $ev['DRTC_TEST_HOST'] = '1' }
     if ($n -eq 1 -and $HostEval) { $ev['DRTC_TEST_EVAL'] = $HostEval }
     if ($n -eq 1 -and $Autoplay) { $ev['DRTC_TEST_AUTOPLAY'] = '1' }
+    # Screenshots: each copy saves its own frame (DRTC_TEST_SHOT), so a covered window still gives a picture.
+    if ($Shots -and $ShotEvery -gt 0) { $ev['DRTC_TEST_SHOT'] = "${shotPrefix}_p$n"; $ev['DRTC_TEST_SHOT_EVERY'] = "$ShotEvery" }
     foreach ($item in @(if ($Env) { $Env -split ';' })) { $who, $kv = $item -split ':', 2; if ([int]$who -eq $n) { $k, $v = $kv -split '=', 2; $ev[$k] = $v } }
     if ($n -gt 1 -and $GuestEval) { $ev['DRTC_TEST_EVAL'] = $GuestEval }
     $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Minimized
@@ -61,9 +71,6 @@ for ($n = 1; $n -le $Players; $n++) {
 Add-Type -ReferencedAssemblies System.Drawing @"
 using System; using System.Runtime.InteropServices; using System.Drawing;
 public class TwoSnap {
-  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
-  [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
-  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
   public static void Key(IntPtr h, int vk) {
@@ -79,12 +86,6 @@ public class TwoSnap {
   public static void Place(IntPtr h, int x, int y, int w, int hh) {
     if (IsIconic(h)) ShowWindow(h, 4); // SW_SHOWNOACTIVATE
     SetWindowPos(h, IntPtr.Zero, x, y, w, hh, 0x0010 | 0x0004);
-  }
-  public static void Save(IntPtr h, string path) {
-    RECT r; GetWindowRect(h, out r); if (r.R - r.L < 10) return;
-    var bmp = new Bitmap(r.R - r.L, r.B - r.T);
-    using (var g = Graphics.FromImage(bmp)) { var dc = g.GetHdc(); PrintWindow(h, dc, 2); g.ReleaseHdc(dc); }
-    bmp.Save(path);
   }
 }
 "@
@@ -116,11 +117,20 @@ while ($t -lt $Seconds) {
         $code = if ($vk.ContainsKey($k.Key)) { $vk[$k.Key] } else { [int][char]$k.Key.ToUpper() }
         $proc = $procs[$k.Player - 1]; $proc.Refresh(); [TwoSnap]::Key($proc.MainWindowHandle, $code)
     }
-    if ($Shots -and $ShotEvery -gt 0 -and ($t % $ShotEvery) -eq 0) {
-        for ($n = 1; $n -le $Players; $n++) { $procs[$n - 1].Refresh(); if (-not $procs[$n - 1].HasExited -and $procs[$n - 1].MainWindowHandle -ne [IntPtr]::Zero) { [TwoSnap]::Save($procs[$n - 1].MainWindowHandle, "${Shots}_t${t}_p$n.png") } }
-    }
 }
 foreach ($p in $procs) { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force } }
+# The copies' own frames (<prefix>_p<n>_t<seconds>.bmp, seconds from each copy's first frame) become
+# <prefix>_t<seconds>_p<n>.png, the names the bench has always used.
+if ($shotPrefix) {
+    Add-Type -AssemblyName System.Drawing
+    $dir = Split-Path -Parent $shotPrefix; $leaf = Split-Path -Leaf $shotPrefix
+    foreach ($f in Get-ChildItem $dir -Filter "${leaf}_p*_t*.bmp") {
+        if ($f.BaseName -notmatch '_p(\d+)_t(\d+)$') { continue }
+        $img = [System.Drawing.Image]::FromFile($f.FullName)
+        try { $img.Save((Join-Path $dir "${leaf}_t$($Matches[2])_p$($Matches[1]).png"), [System.Drawing.Imaging.ImageFormat]::Png) } finally { $img.Dispose() }
+        Remove-Item $f.FullName
+    }
+}
 for ($n = 1; $n -le $Players; $n++) {
     "--- player $n online.log"
     Get-Content (Join-Path $Root "profile_$n\.madgarden\DR2C\online.log") -ErrorAction SilentlyContinue | Select-Object -Last 15
