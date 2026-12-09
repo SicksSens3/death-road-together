@@ -269,6 +269,18 @@ Still open:
       The EXIT marker draws over the lines on the host (seen 2026-12-09 in a real top exit: "KHAA[EXIT]AAN!!"). #63
       wrongly moved the guest's marker under them, guessing it was an older particle; `moki/exit-over-lines` puts it
       back after the lines, as before #63.
+    - **Varied lines (owner, 2026-12-09, `moki/varied-lines`, no protocol change):** survivors drawing from the same
+      pool shouldn't say the same thing. The shared pools are a dying survivor's last words
+      (`random-death-phrase`, `mission{ }` in mission-events-human.df), a bitten survivor's shield-of-hope lines
+      (`shieldofhope-phrase`) and a wrestler's slam names (`slamname`, `statmod{ }` in charstatmods.df). The
+      fencer/Carl/Lnk/anime sayings belong to one special character each, and the cold-steel and stamp sayings
+      already deal from shuffle bags. Script edits rename each pick word `<word>-pick` and define `<word>` as
+      `['] <word>-pick dr-varied` (base.df, after `rndpicks`): pick again, up to 8 times, while `dr-line-fresh?`
+      says the line was said lately. `dr-line-fresh?` is a defer (`drop 1` offline). The DLL binds it to a native
+      (`line_vary.h`) that, on the host of an online party only, remembers the last 8 lines for 60 s; on a guest or
+      solo it accepts every line, so the game picks as before. Bench (`DRTC_TEST_LINE_LOG=1` on the host; top-level
+      evals need `mission{ }` / `statmod{ }` around those words): both survivors' last words differ on both
+      screens; 60 death lines then 30 slam names in a row, 80 picked again, none repeated within 8.
     - The other float texts (looked up 2026-12-09, by scanning every `call` in .text):
       - `_game_float_text` (0x44f7d0) has two callers only: `_human_say` (0x45b3a0) and `_human_float_angst`.
       - `_human_say` and `_thing_message` (0x44f820) have no direct callers: nothing to send unless a pointer to

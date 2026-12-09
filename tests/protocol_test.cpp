@@ -8,6 +8,7 @@
 #include "../src/online/local_presentation.h"
 #include "../src/online/remote_interpolation.h"
 #include "../src/online/hiccup.h"
+#include "../src/online/line_vary.h"
 #define DRTC_RESIDENT_TILE_UNIT_TEST 1
 #include "../src/online/resident_room_study.h"
 #undef DRTC_RESIDENT_TILE_UNIT_TEST
@@ -21,6 +22,17 @@ using namespace drnet;
 static int checks;
 #define CHECK(x) do{checks++;if(!(x)){printf("FAIL line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 int main(int argc,char **argv){
+    { // Varied lines (line_vary.h): a line said lately is not fresh; another, an old one, or an empty one is.
+        drlines::Memory m;
+        CHECK(m.fresh("Ow my spleen",1000)&&!m.fresh("Ow my spleen",2000)&&m.fresh("ZOINKS!",2000));
+        CHECK(!m.fresh("Ow my spleen",1000+drlines::KeepMs)&&m.fresh("Ow my spleen",1001+drlines::KeepMs));
+        CHECK(m.fresh("",5)&&m.fresh(nullptr,5)&&m.fresh("",6));
+        drlines::Memory r;char line[8]="line 0";
+        for(int i=0;i<int(drlines::Recent)+1;i++){line[5]=char('0'+i);CHECK(r.fresh(line,10));} // 9 lines, 8 kept
+        CHECK(r.fresh("line 0",10)&&!r.fresh("line 8",10));
+        std::string longer(200,'a'),other=longer;other[150]='b';
+        CHECK(r.fresh(longer.c_str(),20)&&!r.fresh(other.c_str(),20)); // compared on the first 95 letters
+    }
     {
         using namespace drmission;
         CHECK(drtile::glint_index(0,0,0)==5461);
