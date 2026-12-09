@@ -118,6 +118,7 @@ static void host_road_hud(){
     const bool lit=*(uint32_t*)0x9d62b4!=0;
     for(int i=0;i<9;i++){const float t=((float*)0x9d62d0)[i];hud.tint[i]=!lit?1000:t>0.f&&t<4.f?uint16_t(t*1000.f+.5f):t>=4.f?drroad::MaxTint:0;}
     hud.backdrop=1;
+    if(const uint32_t theme=*(uint32_t*)0x9d62ac;theme<=drroad::MaxTheme)hud.theme=uint8_t(theme);
     hud.seq=road_hud_sent.seq;
     if(!memcmp(&hud,&road_hud_sent,sizeof(hud)))return;
     hud.seq=road_hud_sent.seq+1;if(!hud.seq)hud.seq=1;
@@ -333,7 +334,9 @@ static bool title_road_known(){
             if(!VirtualQuery((void*)page,&m,sizeof(m))||m.State!=MEM_COMMIT||
                (m.Protect&0xff)!=PAGE_EXECUTE_READWRITE&&(m.Protect&0xff)!=PAGE_EXECUTE_WRITECOPY)return 0;
         }
-        if(memcmp((void*)0xab2def,car,sizeof(car))||memcmp((void*)0xab2e2b,light,sizeof(light)))return 0;
+        const uint8_t theme[]={0xa1,0x88,0x0c,0xab,0x00,0xa3,0xac,0x62,0x9d,0x00};
+        if(memcmp((void*)0xab2def,car,sizeof(car))||memcmp((void*)0xab2e2b,light,sizeof(light))||
+           memcmp((void*)0xab2e0d,theme,sizeof(theme)))return 0;
         if(memcmp((void*)0xab1d68,"\xd8\x0d",2)||memcmp((void*)0xab1d73,"\xd8\x25",2)||memcmp((void*)0xab2e73,"\xd8\x0d",2))return 0;
         if(*(const float*)0x4d44d0!=.5f||*(const float*)0x4d44f0!=80.f)return 0;
         const auto address=uint32_t(reinterpret_cast<uintptr_t>(&one));
@@ -347,20 +350,36 @@ static void title_framing(bool host){
     for(const auto &p:title_patches)memcpy((void*)p.at,host?p.host:p.stock,p.n);
     FlushInstructionCache(GetCurrentProcess(),(void*)0xab1d60,0xab2e80-0xab1d60);
 }
+// The host's scenery set (theme, Protocol 38) goes in the title road's pick (0xab0c88, copied to 0x9d62ac) if every
+// layer of the title road's own block (0xab0ca0: eight layers of 0x190 bytes, sixteen 0x18-byte tiles, the sprite base
+// at +0x180 and the theme's stride at +0x184) still names an installed sprite with it.
+static bool title_theme_fits(unsigned theme){
+    const int sprites=mission::sprites();
+    for(int layer=0;layer<8;layer++){
+        const auto *block=(const uint8_t*)0xab0ca0+layer*0x190;
+        const int base=*(const int*)(block+0x180),stride=*(const int*)(block+0x184);
+        for(int tile=0;tile<16;tile++){
+            const int t=*(const int*)(block+tile*0x18);
+            if(t>=0&&(base<0||stride<0||int64_t(t)+base+int64_t(theme)*stride>=sprites))return false;
+        }
+    }
+    return true;
+}
 static void title_road_draw(){
     const auto &hud=road_hud;
     auto *pick=(uint32_t*)0xab0c80;const uint32_t row=pick[3];
     const bool car=hud.car&&row<64;
     float *light=(float*)(0xab1ca0+(car?row:0)*0x24);
-    uint32_t saved[2]={pick[0],pick[1]};float saved_light[9];memcpy(saved_light,light,sizeof(saved_light));
+    uint32_t saved[3]={pick[0],pick[1],pick[2]};float saved_light[9];memcpy(saved_light,light,sizeof(saved_light));
     if(car){
         pick[0]=hud.car;pick[1]=hud.car_variant;
         for(int i=0;i<9;i++)light[i]=hud.tint[i]*.001f;
+        if(title_theme_fits(hud.theme))pick[2]=hud.theme;
     }
     title_framing(true);
     FN(0x4512c0,void,void)();
     title_framing(false);
-    if(car){pick[0]=saved[0];pick[1]=saved[1];memcpy(light,saved_light,sizeof(saved_light));}
+    if(car){pick[0]=saved[0];pick[1]=saved[1];pick[2]=saved[2];memcpy(light,saved_light,sizeof(saved_light));}
 }
 // Under a panel the host's road shows only while its screen is a road screen (Protocol 38 backdrop); the event
 // screen is black behind its panel.

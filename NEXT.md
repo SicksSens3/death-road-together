@@ -373,7 +373,14 @@ Still needed:
      panel the guest draws the road only while it's 1, so a location event no longer shows road scenery behind it.
    - Event pictures (same branch): the card's colour and hint were read 16 bytes off (0xa61838/0xa61848; the runtime's
      prog.exe keeps them at 0xa61848/0xa61858), so a card picture reached guests black. Now read from the setters.
-   - Still different: the road's weather (the host's rain doesn't show on the guest), the scenery layers, and the
+   - Scenery set (same branch, Protocol 38 theme): each layer of the road block (*0x79db80 on the host, 0xab0ca0 for the
+     title road; eight layers of 0x190 bytes: sixteen 0x18-byte tiles {sprite, x, y, angle, flags}, sprite base +0x180,
+     theme stride +0x184, parallax factor +0x18c) draws sprite = tile + base + theme 0x9d62ac x stride
+     (_draw_road_layer 0x434430). Both blocks have the same bases and strides, so the guest takes the host's theme
+     into the title road's pick (0xab0c88) and its scenery is the host's kind (bench: the purple city on both). The
+     tiles' order and the trip position stay the guest's own; matching those needs the host's tiles (~70 non-zero
+     dwords) and trip position (0x79db70) sent, and the title road's clock offset (0xab2ca0) set to follow it.
+   - Still different: the road's weather (the host's rain doesn't show on the guest), the tiles' order, and the
      ~1.5 s after a location vote where the guest's panel has closed and it shows the road while the host's game is
      still finishing its panel and fading into the location.
 4. Road message lines: done in Protocol 36 (faces, icons, colours, slide-in, scroll, typing; see "Road messages" above).
