@@ -265,10 +265,10 @@ Still open:
       instant or typed, its ticks, its colour, and its lift (20, or a survivor's head sprite's +0xe). The same line on
       the same thing within 10 ticks isn't sent again. The guest keeps one per thing, draws it over its replica with
       the game's float text draw, typed a letter every other tick and rising as 0x446e50 does. Bench (`.report` on
-      every team member from a host eval): both lines on both screens, typed in, over each survivor's head. The
-      guest's EXIT marker drew over a line (the host's marker is a particle made with the room, so lines draw on
-      top); it now draws before the pickup prompt and the lines. Bench with `DRTC_TEST_EXIT_EDGE=0` on the guest: the
-      line sits over the EXIT arrow, as on the host.
+      every team member from a host eval): both lines on both screens, typed in, over each survivor's head.
+      The EXIT marker draws over the lines on the host (seen 2026-12-09 in a real top exit: "KHAA[EXIT]AAN!!"). #63
+      wrongly moved the guest's marker under them, guessing it was an older particle; `moki/exit-over-lines` puts it
+      back after the lines, as before #63.
     - The other float texts (looked up 2026-12-09, by scanning every `call` in .text):
       - `_game_float_text` (0x44f7d0) has two callers only: `_human_say` (0x45b3a0) and `_human_float_angst`.
       - `_human_say` and `_thing_message` (0x44f820) have no direct callers: nothing to send unless a pointer to
