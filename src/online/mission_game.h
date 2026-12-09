@@ -749,6 +749,24 @@ static int collect(){
             // guest drew it as a white disc on the car's roof.
             if(field(t,0x54)||!(*(const float*)(t+0xcc)>0.f))continue;
             a.kind=3;a.visual=field(t,0xd8)&0x3fff;
+            if(t[3]==2){
+                // A weapon lying on the floor (_item_draw 0x46ebd0): turned to its angle 0x44 - 90 * _flipx, and
+                // plotted centred when its weapon info's byte 0x82 is set (see mission_wire.h, LyingWeapon).
+                const int w=field(t,0xdc);
+                const uint8_t *info=w>0&&w<weapon_limit?FN(0x4be5e0,const uint8_t*,int)(w):nullptr;
+                if(!a.visual&&info){
+                    auto *sprite=FN(0x4bea00,uint8_t*,int)(w),*base=*(uint8_t**)0x86ca3c;
+                    if(sprite>base)a.visual=uint16_t(std::min<ptrdiff_t>((sprite-base)/32,0x3fff));
+                }
+                a.pose=LyingWeapon|(info&&info[0x82]?WeaponCentred:0);
+                a.upper=encode_lying_angle(*(const float*)(t+0x44)-90.f*(t[8]?1.f:-1.f));
+            }else if(!(id==mission_car&&mission_car_epoch==epoch)){
+                // _item_draw (0x46eae0) moves an item by (+0x24c times _flipx, +0x250 up) before plotting it:
+                // wrecked cars sit 3.5-6.5 px up that way. Sent in x and z (a guest draws z as that lift), or the
+                // guest drew them that far low.
+                auto add=[](int16_t v,float d){return std::isfinite(d)?int16_t(std::clamp(v+d*4.f,-32768.f,32767.f)):v;};
+                a.x=add(a.x,(t[8]?1.f:-1.f)**(const float*)(t+0x24c));a.z=add(a.z,*(const float*)(t+0x250));
+            }
             if(id==mission_car&&mission_car_epoch==epoch){
                 a.step=uint8_t(1+car_wheel_frame(*(float*)(t+0x38),*(int*)(t+0x228)));
                 // What its draw shakes it by (Protocol 33): angle, speed and the damage flash.
@@ -758,13 +776,13 @@ static int collect(){
             }
             if(static const bool zl=getenv("DRTC_TEST_ZOMBIE_LOG")!=nullptr;zl){ // tests only: each prop draw routine once
                 static uint32_t seen[64];static int nseen;const uint32_t d8=*(uint32_t*)(t+0xd8);
-                if(nseen<64&&std::find(seen,seen+nseen,d8)==seen+nseen){seen[nseen++]=d8;char l[200];
+                if(nseen<64&&std::find(seen,seen+nseen,d8)==seen+nseen){seen[nseen++]=d8;char l[280];
                     // _item_draw (0x46eae0) draws sprite d8 + int8 de * int8 df unless sub (byte 3) is 2.
                     // _game_draw_things multiplies the colour by the thing's rgba (0xc0..0xcc) and the scale by 0xd0/0xd4.
                     const float *c=(const float*)(t+0xc0);
-                    snprintf(l,sizeof(l),"test: prop %d type %d sub %d d8=%u da=%d de=%d df=%d 13=%d 14=%d 70=%d rgba %.2f %.2f %.2f %.2f scale %.2f %.2f at %.0f,%.0f",
+                    snprintf(l,sizeof(l),"test: prop %d type %d sub %d d8=%u da=%d de=%d df=%d 13=%d 14=%d 70=%d rgba %.2f %.2f %.2f %.2f scale %.2f %.2f at %.0f,%.0f z %.1f 24c %.1f 250 %.1f 8=%d",
                              id,t[2],t[3],field(t,0xd8),t[0xda],int(int8_t(t[0xde])),int(int8_t(t[0xdf])),t[0x13],t[0x14],int(int8_t(t[0x70])),
-                             c[0],c[1],c[2],c[3],c[4],c[5],*(float*)(t+0x2c),*(float*)(t+0x30));log_line(l);}
+                             c[0],c[1],c[2],c[3],c[4],c[5],*(float*)(t+0x2c),*(float*)(t+0x30),*(float*)(t+0x34),*(float*)(t+0x24c),*(float*)(t+0x250),t[8]);log_line(l);}
             }
             if(!a.visual||a.visual>=limit)continue;
         }
@@ -2730,8 +2748,9 @@ static void render(){
                     if(nseen<64&&std::find(seen,seen+nseen,key)==seen+nseen){seen[nseen++]=key;
                         const int base=*(int*)0x86c898,wheel=base>0&&a.visual>=base?base+(a.visual-base)/6*6+4+(a.step?a.step-1:0):0;
                         auto off=[](int id,int k){return id>0&&id<sprites()?int(*(int16_t*)(*(uint8_t**)0x86ca3c+32*id+k)):0;};
-                        char l[200];snprintf(l,sizeof(l),"test: guest prop %d visual %d step %d offset %d,%d at %.0f,%.0f cars_base %d wheel %d offset %d,%d",
-                            a.id,a.visual,a.step,off(a.visual,0x14),off(a.visual,0x16),xy.x,xy.y,base,wheel,off(wheel,0x14),off(wheel,0x16));log_line(l);}
+                        char l[240];snprintf(l,sizeof(l),"test: guest prop %d visual %d step %d offset %d,%d at %.0f,%.0f cars_base %d wheel %d offset %d,%d pose %d angle %.0f",
+                            a.id,a.visual,a.step,off(a.visual,0x14),off(a.visual,0x16),xy.x,xy.y,base,wheel,off(wheel,0x14),off(wheel,0x16),
+                            a.pose,lying_angle(a));log_line(l);}
                 }
                 if(a.step){
                     // The car as its draw (0x4bc180) shakes it: up and turned, the wheels under the body, the body
@@ -2752,7 +2771,30 @@ static void render(){
                     FN(0x409f60,void,double)(FN(0x405d20,float,uint32_t*,float,float)(&seed,-.5f,.5f)*(s2/(s2+1.f)));
                     draw_sprite_placed(a.visual,a.facing);continue;
                 }
-                draw_sprite(a.visual,a.facing);continue;
+                if(a.pose&LyingWeapon){
+                    // _item_draw's floor weapon (0x46ebd0): turned, moved by the sprite's +0x16, then plotted
+                    // centred with the colour reset (_sprite_batch_plot) or placed and lit.
+                    if(a.visual<=0||a.visual>=sprites())continue;
+                    auto sprite=*(uint8_t**)0x86ca3c+32*a.visual;
+                    if(!*(void**)(sprite+0x1c))continue;
+                    FN(0x409c60,void,double)(lying_angle(a));
+                    FN(0x409f10,void,double,double)(0.,double(*(int16_t*)(sprite+0x16)));
+                    if(a.pose&WeaponCentred){
+                        FN(0x409d20,void,float,float,float,float)(1,1,1,1);
+                        FN(0x406460,void,void*,int,int)(sprite,a.facing,0);
+                    }else FN(0x47a720,void,void*,int,int)(sprite,a.facing,0);
+                    continue;
+                }
+                // Every other prop the host sends is an item. _item_draw (0x46eae0, byte 0xda zero as every logged
+                // prop has it) first moves the turtle by the sprite's own offset (+0x14 times _flipx, which is -1
+                // facing right, and +0x16; plus +0x24c/+0x250, which the host adds to x and z), then plots it with
+                // _thing_shaded_sprite_plot, which applies that offset again. Drawn centred, they were 3-6 px off
+                // (8,12 for sprite 11221). Weapons lying on the floor (sub 2) are drawn above (LyingWeapon).
+                if(a.visual>0&&a.visual<sprites()){
+                    auto sprite=*(uint8_t**)0x86ca3c+32*a.visual;
+                    FN(0x409f10,void,double,double)((a.facing?1:-1)*double(*(int16_t*)(sprite+0x14)),double(*(int16_t*)(sprite+0x16)));
+                }
+                draw_sprite_placed(a.visual,a.facing);continue;
             }
             // Construct only local renderer inputs. Never deserialize native structures.
             alignas(4) uint8_t model[0x304]{};
