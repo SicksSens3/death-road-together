@@ -44,10 +44,14 @@ struct Hud {
     uint8_t theme=0;
     // Protocol 39: the weather (0x9d62b0), in thousandths: rain on the road (its drops and the darker colours).
     int16_t weather=0;
+    // Protocol 40: 1 while the host's screen isn't its road (0x4d1364/0x4d1374): an event panel, or the loadout screen
+    // and fade before a location. A guest keeps its own panel up after a vote closes until the host is back on its
+    // road, the next page replaces it, or the location starts.
+    uint8_t away=0;
 };
 #pragma pack(pop)
 constexpr uint8_t MaxCar=30,MaxTheme=15;constexpr uint16_t MaxTint=4000;constexpr int16_t MaxWeather=10000;
-static_assert(sizeof(Line)==87&&sizeof(Hud)==4*4+2+2+1+SupplyBytes+MaxLines*87+16+2+18+2+2);
+static_assert(sizeof(Line)==87&&sizeof(Hud)==4*4+2+2+1+SupplyBytes+MaxLines*87+16+2+18+2+2+1);
 inline bool text_ok(const char *s,size_t n){
     size_t i=0;
     for(;i<n&&s[i];++i){const auto u=uint8_t(s[i]);if(!(u>=32&&u!=127))return false;}
@@ -58,7 +62,7 @@ inline bool text_ok(const char *s,size_t n){
 inline bool valid(const Hud &h){
     if(!h.seq||h.count>MaxLines||h.supplies_y<0||h.supplies_y>1000||h.line_h<0||h.line_h>300||!text_ok(h.supplies,SupplyBytes))return false;
     for(auto k:h.morale_known)if(k>1)return false;
-    if(h.car>MaxCar||h.car_variant>3||h.backdrop>1||h.theme>MaxTheme||h.weather<-MaxWeather||h.weather>MaxWeather)return false;
+    if(h.car>MaxCar||h.car_variant>3||h.backdrop>1||h.away>1||h.theme>MaxTheme||h.weather<-MaxWeather||h.weather>MaxWeather)return false;
     for(auto t:h.tint)if(t>MaxTint)return false;
     for(unsigned i=0;i<MaxLines;i++){
         const auto &l=h.lines[i];

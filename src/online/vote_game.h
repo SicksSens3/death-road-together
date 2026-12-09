@@ -129,6 +129,11 @@ static void publish_marks(){
 static char body[5200],labels[8][80];
 static unsigned receivedParts;
 static bool displayed,resolving,local_menu,administrative;
+// Protocol 40: after a vote closes, the host's game keeps its panel up until it opens the next page (the same panel,
+// _cyoa_start over its resume state) or closes it: back to the road, or the loadout screen and a fade into a location.
+// The guest keeps its own panel up until the host is back on its road (lingering), so it doesn't show the road
+// while the host doesn't. host_away is the host's RoadHud.away.
+static bool lingering,host_away;static uint64_t linger_since;
 static int mode,seconds=drvote::DefaultSeconds;
 // Local preferences are the only values ever written to multiplayer.ini.
 static Rules remote_rules{};
@@ -219,11 +224,13 @@ static void restore_icon_slot(){
     if(!icon_slot_held)return;
     memcpy(FN(0x428ae0,uint8_t*,int)(IconSlot),icon_slot_saved,sizeof(icon_slot_saved));icon_slot_held=false;
 }
-static void clear_prompt(){
+static void clear_prompt(bool linger=false){
     sound_impacts(true);
-    if(displayed&&modal())FN(0x4749f0,void,void)();
-    icon={};restore_icon_slot();
-    displayed=false;prompt={};marks={};dice::clear();receivedParts=0;body[0]=0;memset(labels,0,sizeof(labels));
+    linger=linger&&displayed&&modal();
+    if((displayed||lingering)&&modal()&&!linger)FN(0x4749f0,void,void)();
+    icon={};
+    if(linger)linger_since=GetTickCount64();else restore_icon_slot(); // the lingering panel still shows the picture
+    lingering=linger;displayed=false;prompt={};marks={};dice::clear();receivedParts=0;body[0]=0;memset(labels,0,sizeof(labels));
 }
 static void close_host(){
     if(ballot.id)broadcast(Type::VoteClose,(uint8_t*)&ballot.id,4);
@@ -374,7 +381,15 @@ static void open_host(){
     }
     add_host_footer();
 }
+// The host's panel closed (or the guest left the road, or the host's word never came): the lingering panel goes.
+static void end_linger(){
+    if(!lingering)return;
+    if(modal())FN(0x4749f0,void,void)();
+    lingering=false;restore_icon_slot();
+}
+static bool panel_up(){return displayed||lingering;}
 static void display(){
+    lingering=false; // the next page takes over a lingering panel, as the host's game does
     load_paint();
     if(!strcmp(settings_page(),"ROAD ROSTER"))FN(0x4749f0,void,void)();
     FN(0x433ae0,void,int)(0);
@@ -499,7 +514,7 @@ static bool vote_receive(Peer &peer,const drnet::Packet &p){
     }
     if(p.type==Type::VoteClose){
         if(mission_value<uint32_t>(p)!=prompt.id||!prompt.id)return false;
-        clear_prompt();return true;
+        clear_prompt(guest_on_road&&host_away);return true;
     }
     if(p.type==Type::VoteIcon){
         auto i=mission_value<Icon>(p);
@@ -530,6 +545,8 @@ static void vote_tick(){
     if(!mission::installed)return;
     sound_impacts();
     if(!hosting){
+        // (The host's loadout screen before a location waits on its player, so the last resort is a minute.)
+        if(lingering&&(!modal()||!host_away||!guest_on_road||GetTickCount64()-linger_since>=60000))end_linger();
         if(displayed&&modal())decorate_choices();
         if(static const char *tv=getenv("DRTC_TEST_GUEST_VOTE");tv&&displayed&&prompt.id&&prompt.count>1&&!dice::roll.id&&
            local_voter(prompt.members)&&prompt.mode==Timed){ // tests only: the guest votes for this choice (0-based) once per timed vote
