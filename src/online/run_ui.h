@@ -45,10 +45,15 @@ static bool receive_activity(unsigned activity){
     if(hosting||activity>6)return false;
     if(activity==6){host_setting_up=!party_active;return true;} // the host is in the start menus
     host_setting_up=false;
+    if(activity!=3&&activity!=4)mission::release_ending();
     if(activity==5){leave();set_status("The host removed you from the lobby.");return true;}
     if(activity==3||activity==4){
         if(!party_active||!guest_on_road)return false;
-        eventvote::clear_prompt();mission::clear_view();run_ending=activity;return true;
+        eventvote::clear_prompt();run_ending=activity;
+        // A loss over a location keeps the view for the game-over screen (run tick), as the host's game does.
+        if(activity==4&&mission::ending_view_live())mission::ending.hold=true;
+        else mission::clear_view();
+        return true;
     }
     if(!activity&&party_active){
         eventvote::clear_prompt();mission_reset();
@@ -182,6 +187,13 @@ static void guest_road_hud(){
     memcpy(ch,original,sizeof(original));
     memcpy((void*)0x4d10c0,keep,sizeof(keep));FN(0x47c7d0,void,void)();
 }
+// The game-over screen's button on a guest (relabelled QUIT TO MAIN MENU): its own action (to the title), and a
+// request that the host return the party to the lobby, as the guests' defeat panel (dr-return-party) sends.
+static int (*guest_game_over_native)(void*,int);
+static int guest_game_over_quit(void *button,int event){
+    if(event==3&&run_ending&&lobby_id&&!hosting&&peers[0].connection){uint8_t done=1;send_packet(peers[0],Type::ReturnLobby,&done,1);}
+    return guest_game_over_native?guest_game_over_native(button,event):0;
+}
 namespace native_spectator {
 template<uintptr_t State> static void (*original)();
 template<uintptr_t State> static void render(){
@@ -312,17 +324,33 @@ static void update_online_ui(){
         shown_ending=run_ending;
         if(hosting){
             eventvote::close_host();
+            // The result before the views end (both on the ordered reliable stream): a guest keeps its view
+            // for the game-over screen instead of dropping it first.
+            uint8_t result=uint8_t(run_ending);broadcast(Type::Activity,&result,1);
             for(auto &p:peers)if(p.connection)mission::end_view(p);
             mission::active=false;mission::panel::reset();
-            uint8_t result=uint8_t(run_ending);broadcast(Type::Activity,&result,1);
         }
         if(run_ending==3)eval_local("dr-show-victory");
-        else if(!hosting)eval_local("dr-show-defeat");
+        else if(!hosting&&mission::ending.hold&&mission::ending_view_live())FN(0x474780,void,int)(0x4d13f0);
+        else if(!hosting){mission::release_ending();eval_local("dr-show-defeat");}
     }
-    if(hosting&&run_ending==4&&state()==0x4d13f0){
+    if(!hosting&&mission::ending.hold){
+        if(state()==0x4d13f0)mission::ending.shown=true;
+        else if(mission::ending.shown)mission::release_ending(); // the screen was left
+    }
+    if(run_ending==4&&state()==0x4d13f0){
         for(int i=0;i<*(int*)0x6ca2e0;i++){
             auto b=btn(i);
-            if(*(int*)(b+0xe0)==0x4d147c)*(const char**)(b+0xc8)="QUIT TO MAIN MENU";
+            if(*(int*)(b+0xe0)!=0x4d147c)continue;
+            *(const char**)(b+0xc8)="QUIT TO MAIN MENU";
+            // A guest's quit also asks the host to bring the party back to the lobby, as dr-return-party does.
+            if(!hosting&&*(void**)(b+0xe4)!=(void*)guest_game_over_quit){
+                guest_game_over_native=*(int(**)(void*,int))(b+0xe4);*(void**)(b+0xe4)=(void*)guest_game_over_quit;
+            }
+            if(static const char *tq=getenv("DRTC_TEST_GUEST_QUIT");tq&&!hosting){ // tests only: press it after this many ms
+                static uint64_t since;static bool pressed;const uint64_t now=GetTickCount64();if(!since)since=now;
+                if(!pressed&&now-since>strtoull(tq,nullptr,10)){pressed=true;log_line("test: pressing QUIT TO MAIN MENU");guest_game_over_quit(b,3);break;}
+            }
         }
     }
     if(hosting&&return_requested){
