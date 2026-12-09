@@ -47,7 +47,8 @@ inline void row(FILE *f,char side,uint64_t t_us,uint32_t tick,int id,int kind,in
             rd<int32_t>(p,0x234),p[0x238],p[0x239],int(int8_t(p[0x23a])),p[0x23d],rd<int32_t>(p,0x254),p[0x278],p[0x27f],
             rd<int32_t>(p,0x7c),p[0x70],rd<float>(p,0x38),rd<float>(p,0x3c),rd<int32_t>(p,0x228));
 }
-// An event row: E,t_us,name,a,b,c (the guest's input changes, its own predicted swings).
+// An event row: E,t_us,name,a,b,c (the guest's input changes, its own predicted swings, and "breath": each survivor's
+// idle breathing in thousandths as its draw uses it, with the host's tick or the counter the guest's draw replaced).
 inline void event(FILE *f,uint64_t t_us,const char *name,int a=0,int b=0,int c=0){
     if(f)fprintf(f,"E,%llu,%s,%d,%d,%d\n",(unsigned long long)t_us,name,a,b,c);
 }

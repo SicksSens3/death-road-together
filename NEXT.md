@@ -116,7 +116,16 @@ Still open:
     used (dx, -dy), the same for a side exit but turned around for a top or bottom one, so that arrow pointed back
     into its EXIT text (drawn over it). Checked in screenshots with `DRTC_TEST_EXIT_EDGE=0` and `=2`: the arrow sits
     above the text pointing up, and below it pointing down.
-  - **Host's idle animation (owner, 2026-12-08):** the guest doesn't see the host's player play its idle animation.
+  - **Host's idle animation (owner, 2026-12-08):** the guest didn't see the host's player breathe. Fixed on
+    `moki/guest-idle-anim` (no protocol change). The survivor draw computes the breathing in `_human_breath`
+    (0x45c600): -0.5 + 0.5 sin of ticks * (1 + character +0x13c) * 5 (x2 when tired) + 123 * the thing's word `+0x7c`,
+    on the update counter `0x7cba40`, which never moves on a guest (the same cause as the exit arrows before p33). The
+    guest now draws survivors with that counter set to its own 60 Hz clock and puts it back after (this also moves
+    `_human_skin_colour` 0x45c898, the only other reader in the draw). `+0x7c` is a random word per thing on the host
+    (only the breathing reads it in the draw) and isn't sent, so the guest gives each body its own fixed one.
+    Bench (3 copies, guests still): the guests' counter stayed at one value all run (1365, 1268); the host's survivors
+    breathe 0.84 times a second, and both guests now draw the host's survivor at 0.83 over the same range (-1..0).
+    The anim log has a `breath` event per survivor on both sides. Breathing phase is the guest's own, not the host's.
   - **Car idle bounce missing on guests (owner, 2026-12-08):** a parked car with its engine running bounces on the
     host, not on the guest. The guest copies only the shake at 0x4bc180, which is zero when the car isn't moving
     (k = s/(s+1)). 0x4bc180 starts mid-function: read the code before it (and the car's update) for what moves
