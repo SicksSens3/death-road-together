@@ -107,10 +107,12 @@ Still open:
     - Disc: an invisible item (sprite 11231, alpha 0 at float 0xcc) rides 30 px above the car and moves with it.
       `_game_draw_things` multiplies the colour by that alpha, so the host never shows it, but it was sent and the
       guest drew it plainly. Props with no alpha, or inside another thing (word 0x54, which `_game_sort_things`
-      0x44af10 leaves out), are no longer sent. Checked by log: the item isn't sent any more and the others are.
-      **Still to check:** a screenshot with the car in view (the bench's location is random; Yall-Mart and the
-      street with the purple car show it). The crown the host shows on the car is something else and isn't sent:
-      the guest shows no leader crown.
+      0x44af10 leaves out), are no longer sent. Checked by log (the item isn't sent any more, the others are) and
+      by bench screenshots: the guest's car has both wheels and nothing on its roof, like the host's.
+    - The crown the host shows above the leader is something else and isn't sent: the guest shows no leader crown.
+  - **Exit arrows (owner, 2026-12-08):** they bounce on the guest now, but the up arrow is missing; the side arrows
+    show.
+  - **Host's idle animation (owner, 2026-12-08):** the guest doesn't see the host's player play its idle animation.
   - **Car idle bounce missing on guests (owner, 2026-12-08):** a parked car with its engine running bounces on the
     host, not on the guest. The guest copies only the shake at 0x4bc180, which is zero when the car isn't moving
     (k = s/(s+1)). 0x4bc180 starts mid-function: read the code before it (and the car's update) for what moves
