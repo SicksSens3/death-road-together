@@ -119,6 +119,9 @@ static void host_road_hud(){
     for(int i=0;i<9;i++){const float t=((float*)0x9d62d0)[i];hud.tint[i]=!lit?1000:t>0.f&&t<4.f?uint16_t(t*1000.f+.5f):t>=4.f?drroad::MaxTint:0;}
     hud.backdrop=1;
     if(const uint32_t theme=*(uint32_t*)0x9d62ac;theme<=drroad::MaxTheme)hud.theme=uint8_t(theme);
+    if(const float w=*(float*)0x9d62b0;w==w&&w!=0.f){ // a light drizzle stays rain, not rounded to none
+        const int k=int(std::lround(std::clamp(w,-10.f,10.f)*1000.f));hud.weather=int16_t(k?k:w>0?1:-1);
+    }
     hud.seq=road_hud_sent.seq;
     if(!memcmp(&hud,&road_hud_sent,sizeof(hud)))return;
     hud.seq=road_hud_sent.seq+1;if(!hud.seq)hud.seq=1;
@@ -324,6 +327,11 @@ static TitlePatch title_patches[]={
     {0xab1d75,4,{0x74,0x1c,0xab,0x00},{0xf0,0x44,0x4d,0x00}},
     {0xab1d99,10,{0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90},{0x83,0xfb,0x20,0x7e,0x05,0xbb,0x20,0x00,0x00,0x00}},
     {0xab2e75,4,{0x70,0x1c,0xab,0x00},{}},
+    // Protocol 39: the copy has nops where the road screen draws its particles; the road's rain is on layers 3 and 4
+    // (0x435170 spawns them on 4, its update moves some behind to 3), so those two calls to _particles_draw_ex
+    // (0x41f280) come back while the guest draws.
+    {0xab1eb6,5,{0x90,0x90,0x90,0x90,0x90},{0xe8,0xc5,0xd3,0x96,0xff}},
+    {0xab2389,5,{0x90,0x90,0x90,0x90,0x90},{0xe8,0xf2,0xce,0x96,0xff}},
 };
 static bool title_road_known(){
     static const int known=[]{
@@ -338,6 +346,9 @@ static bool title_road_known(){
         if(memcmp((void*)0xab2def,car,sizeof(car))||memcmp((void*)0xab2e2b,light,sizeof(light))||
            memcmp((void*)0xab2e0d,theme,sizeof(theme)))return 0;
         if(memcmp((void*)0xab1d68,"\xd8\x0d",2)||memcmp((void*)0xab1d73,"\xd8\x25",2)||memcmp((void*)0xab2e73,"\xd8\x0d",2))return 0;
+        if(memcmp((void*)0xab2e17,"\xc7\x05\xb0\x62\x9d\x00\x00\x00\x00\x00",10))return 0; // weather 0x9d62b0 = 0
+        // the particle draws' arguments (layers 3 and 4) just before the nops
+        if(memcmp((void*)0xab1e9f,"\xc7\x44\x24\x0c\x03\x00\x00\x00",8)||memcmp((void*)0xab2372,"\xc7\x44\x24\x0c\x04\x00\x00\x00",8))return 0;
         if(*(const float*)0x4d44d0!=.5f||*(const float*)0x4d44f0!=80.f)return 0;
         const auto address=uint32_t(reinterpret_cast<uintptr_t>(&one));
         memcpy(title_patches[3].host,&address,4);
@@ -376,17 +387,57 @@ static void title_road_draw(){
         for(int i=0;i<9;i++)light[i]=hud.tint[i]*.001f;
         if(title_theme_fits(hud.theme))pick[2]=hud.theme;
     }
-    title_framing(true);
+    // Protocol 39: the title road clears the weather (0x9d62b0) with an immediate at 0xab2e1d; with the host's, the
+    // road screen darkens its colours as the host's does in rain.
+    const float weather=car?hud.weather*.001f:0.f;
+    title_framing(true);memcpy((void*)0xab2e1d,&weather,4);
     FN(0x4512c0,void,void)();
-    title_framing(false);
+    title_framing(false);memset((void*)0xab2e1d,0,4);
     if(car){pick[0]=saved[0];pick[1]=saved[1];pick[2]=saved[2];memcpy(light,saved_light,sizeof(saved_light));}
+}
+// Rain on a guest's road (Protocol 39). The host's road update (0x435720, from 0x4358d2) spawns the road's own drops
+// (0x435170: screen-space streaks, layer 4, updated by 0x435510, which reads the car's speed 0xa10308 and type
+// 0xa102f8): 15 a frame from weather 1, 15 x weather a frame from 1/15, otherwise one drop at one-in-int((2 - weather)
+// x 5). The guest does the same once per game frame (0x530320) while it shows the road, with a seed of its own in the
+// game's random word (0x567f60) and the host's speed and car for that moment. The particles move, age and join the
+// draw order only in _particles_update (0x41f140), which runs in _update; the title doesn't run that, so the guest runs
+// it once a game frame while it rains and for three seconds after (the drops' life), then leaves the pool to its own
+// game again (a location's _update).
+static bool road_rain_known(){
+    static const bool known=!memcmp((void*)0x435170,"\x53\x83\xec\x38\xdb\x05\x3c\xc9\x86\x00",10)&&
+                            !memcmp((void*)0x4352b7,"\xc7\x83\xd4\x00\x00\x00\x10\x55\x43\x00",10)&&
+                            !memcmp((void*)0x41f140,"\x57\x56\x53\x83\xec\x10",6);
+    return known;
+}
+static void guest_rain(){
+    static uint32_t last,seed=0x2545f491u,dry_frames=9999;
+    const uint32_t now=*(const uint32_t*)0x530320;const uint32_t frames=std::min<uint32_t>(now-last,4);last=now;
+    const float w=road_hud.weather*.001f;
+    dry_frames=w?0:dry_frames+frames;
+    if(!frames||dry_frames>180||!road_rain_known())return;
+    const uint32_t saved=*(uint32_t*)0x567f60,speed=*(uint32_t*)0xa10308,car=*(uint32_t*)0xa102f8;
+    *(uint32_t*)0x567f60=seed;*(uint32_t*)0xa10308=road_hud.speed;*(uint32_t*)0xa102f8=road_hud.car;
+    for(uint32_t f=0;f<frames;f++){
+        int drops;const float n=w>0?15.f*w:0.f;
+        if(!w)drops=0;
+        else if(w>=1.f)drops=15;
+        else if(n>=1.f)drops=int(std::ceil(n));
+        else drops=FN(0x405f50,int,int)(int((2.f-w)*5.f))?1:0;
+        for(int i=0;i<drops;i++)FN(0x435170,void,void)();
+        FN(0x41f140,void,void)();
+    }
+    seed=*(uint32_t*)0x567f60;
+    *(uint32_t*)0x567f60=saved;*(uint32_t*)0xa10308=speed;*(uint32_t*)0xa102f8=car;
 }
 // Under a panel the host's road shows only while its screen is a road screen (Protocol 38 backdrop); the event
 // screen is black behind its panel.
 static void __cdecl title_scenery(){
     if(!guest_road_view()){FN(0x4512c0,void,void)();return;}
     if(eventvote::displayed&&!road_hud.backdrop)return;
-    if(title_road_known()){title_road_draw();return;}
+    if(title_road_known()){
+        if(!eventvote::displayed)guest_rain(); // the host's event screen doesn't run the road's update
+        title_road_draw();return;
+    }
     // Another runtime's title road: its own car, raised by a share of the height tuned at 1024x576.
     static const float road_shift=[]{const char *v=getenv("DRTC_TEST_ROAD_SHIFT");return v?float(atof(v)):.47f;}();
     glMatrixMode(GL_MODELVIEW);glPushMatrix();
@@ -423,7 +474,8 @@ template<uintptr_t State> static void render(){
                     for(int k=0;k<32&&n<190;k+=4)n+=snprintf(l+n,sizeof(l)-n," %08x",*(uint32_t*)(b+o+k));log_line(l);}}}}
     }
     // On the road a guest's screen is the title's road scenery (menus hidden); title_scenery puts it in place.
-    if((State==0x4d147c||State==0x4d145c)&&state()==int(State)&&guest_road_view()){
+    // The event screen (0x4d1344) stays a moment after its panel closes; while the host drives, it shows the HUD too.
+    if((State==0x4d147c||State==0x4d145c||(State==0x4d1344&&road_hud.backdrop))&&state()==int(State)&&guest_road_view()){
         original<State>();
         if(!eventvote::displayed)guest_road_hud(); // until the host's panel is up (its picture sent), its HUD shows
     }else original<State>();
