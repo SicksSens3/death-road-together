@@ -3212,10 +3212,9 @@ static void render(){
         }
     }
     if(blood)draw_blood(false,ox,oy,scale); // bits in the air: native particle layer 0 after map layer 4
-    // The exit marker is a particle the host made with the room, before any line: the lines draw over it.
-    if(!cover)draw_room_exit(s.header,center,ox,oy,scale);
     if(blood)pickup::draw(ox,oy,scale);     // the pickup prompt: particles too
     if(blood)floats::draw(s.header.epoch,hero->room,ox,oy,scale); // the host's lines over things (Protocol 42)
+    if(!cover)draw_room_exit(s.header,center,ox,oy,scale); // over the lines, as the host draws it
     if(cover){
         // Flush native world sprites before clearing. The clock and network overlay draw above the cover.
         FN(0x47c7d0,void,void)();
