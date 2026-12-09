@@ -9,7 +9,7 @@ Online co-op mod for Death Road to Canada (Steam, 32-bit `prog.exe`). The host r
 get the host's actors and terrain (actor deltas, room preloading, their own movement predicted locally) and can
 explore a different room of the same mission. The code base is Faceshots/DR2C-Online (since 2.0.0; now
 0.6.0-preview.1, Protocol 29, plus our car controls (Protocol 30), guest animations (Protocol 31), the guest's
-road HUD (Protocol 32) and hurt flashes, sweat and the car's shake for guests (Protocol 33) and the lobby's READY UP (Protocol 34); live release 2.4.1, p32), with Death Road Together's updater, version label, launcher fixes and test switches on top.
+road HUD (Protocol 32) and hurt flashes, sweat and the car's shake for guests (Protocol 33) the lobby's READY UP (Protocol 34) and the event's picture for guests (Protocol 35); live release 2.4.1, p32), with Death Road Together's updater, version label, launcher fixes and test switches on top.
 Code: `src/online/` (C++, `dr_online.dll`), `src/steam_entry.c` (the launcher), game scripts in
 `Online Mod/overlay/*.df`, installer `install.ps1`. `NEXT.md` is the running log of what's known about the game's internals and where
 work stands: read the top of it, and add to it when you learn something.

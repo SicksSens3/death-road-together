@@ -698,6 +698,7 @@ static void poll_messages(Peer &peer,uint64_t now){
             else if(packet.type==Type::StatGain)valid=shared_progress(packet);
             else if(packet.type>=Type::VoteOpen&&packet.type<=Type::VoteRoll)valid=vote_receive(peer,packet);
             else if(packet.type==Type::ReadyUp||packet.type==Type::ReadyState)valid=ready_receive(peer,packet);
+            else if(packet.type==Type::VoteIcon)valid=vote_receive(peer,packet);
             else if(packet.type>=Type::MissionFrame)valid=mission_receive(peer,packet);
         }
         message->Release();
@@ -1016,6 +1017,7 @@ static bool restore_guest(Peer &peer){
         if(!send_packet(peer,Type::VoteOpen,&current,sizeof(current)))return false;
         for(int i=0;i<current.lines+current.count;i++)
             if(!send_packet(peer,Type::VoteText,&host_parts[i],sizeof(Text)))return false;
+        if(host_icon.id==current.id&&!send_packet(peer,Type::VoteIcon,&host_icon,sizeof(host_icon)))return false;
         if(marks.id==ballot.id&&!send_packet(peer,Type::VoteMarks,&marks,sizeof(marks)))return false;
         if(dice::roll.id==ballot.id){
             auto current_roll=dice::roll;current_roll.elapsed_ms=dice::elapsed();

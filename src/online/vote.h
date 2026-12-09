@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <string.h>
+#include "party.h"
 namespace drvote {
 constexpr int DefaultSeconds=15;
 enum Mode:uint8_t {Timed,Host,First};
@@ -88,7 +89,19 @@ struct Marks {uint32_t id;int8_t picks[4];};
 // Death Road Together roll, with elapsed time for an original-mod reconnect.
 constexpr unsigned RollDuration=2170;
 struct Roll {uint32_t id;uint8_t rolls[8],winner;uint16_t elapsed_ms;};
+// Death Road Together (Protocol 35): the event's picture beside its text, as the host's game shows it. The game's
+// event scripts set it (cyoa-set-char-icon / cyoa-set-image-icon): a character (kind 1: its look; kind 2: a pet or
+// other drawn body, bank 1-2 and body), or an event card (kind 3: a sprite of the installed content, tinted).
+enum IconKind:uint8_t {NoIcon,CharacterIcon,PetIcon,CardIcon};
+struct Icon {uint32_t id;uint8_t kind,hint,upper,rgb[3];uint16_t visual;uint32_t image;drnet::Character look;};
 #pragma pack(pop)
+inline bool valid_icon(const Icon &i,unsigned sprite_count){
+    if(!i.id||i.kind>CardIcon)return false;
+    if(i.kind==CharacterIcon)return !i.upper&&!i.visual&&!i.image&&i.look.name[0]&&drnet::valid_character(i.look);
+    if(i.kind==PetIcon)return i.upper>=1&&i.upper<=2&&!i.image;
+    if(i.kind==CardIcon)return i.image>0&&i.image<sprite_count&&!i.upper&&!i.visual;
+    return !i.upper&&!i.visual&&!i.image;
+}
 inline bool valid_roll(const Roll &r,const Open &open,const Marks &marks){
     if(!r.id||r.id!=open.id||r.id!=marks.id||open.mode!=Timed||open.count>8||
        r.winner>=open.count||!r.rolls[r.winner]||r.elapsed_ms>RollDuration)return false;

@@ -4,6 +4,12 @@ static Ballot ballot;
 static uint32_t sequence,last_remote;
 static Open prompt{},host_prompt{};
 static Text host_parts[34]{};
+// Protocol 35: the event's picture (vote.h Icon). The guest draws a character in its own spare slot 236 (220-235
+// are the road's drawing cache, 240-243 the panels'), kept and put back when the event closes.
+static Icon host_icon{},icon{};
+static uint64_t icon_since;
+constexpr int IconSlot=236;
+static uint8_t icon_slot_saved[0x2e0];static bool icon_slot_held;
 static Marks marks{};
 #include "vote_paint.h"
 static int particles;
@@ -209,9 +215,14 @@ static void lock_controls(){
         *(void**)(b+0xe4)=(void*)locked_control;
     }
 }
+static void restore_icon_slot(){
+    if(!icon_slot_held)return;
+    memcpy(FN(0x428ae0,uint8_t*,int)(IconSlot),icon_slot_saved,sizeof(icon_slot_saved));icon_slot_held=false;
+}
 static void clear_prompt(){
     sound_impacts(true);
     if(displayed&&modal())FN(0x4749f0,void,void)();
+    icon={};restore_icon_slot();
     displayed=false;prompt={};marks={};dice::clear();receivedParts=0;body[0]=0;memset(labels,0,sizeof(labels));
 }
 static void close_host(){
@@ -262,6 +273,59 @@ static void add_host_footer(){
     FN(0x433d30,void,const char*)(host_footer);
     if(num(0x17ac)<=0)num(0x17ac)=1;
 }
+// What the host's event shows beside its text: the game's event scripts set it with cyoa-set-char-icon or
+// cyoa-set-image-icon, and the event's layout (_layout_more 0x43351c) puts it on the text button: the draw
+// handler at +0xe8 (0x433360 a character, 0x433140 a card) and its value at +0x114 (the character's slot or the
+// card's sprite). The card's colour (cyoa-set-image-iconrgb, 0xa61838) and the icon hint (0xa61848) stay global.
+static Icon read_icon(uint32_t id,uintptr_t handler,int value){
+    Icon i{};i.id=id;i.hint=uint8_t(*(int*)0xa61848);
+    if(handler==0x433140&&value>0&&value<mission::sprites()){
+        i.kind=CardIcon;i.image=uint32_t(value);
+        for(int c=0;c<3;c++){float f=((float*)0xa61838)[c];i.rgb[c]=f>=1?255:f>0?uint8_t(f*255+.5f):0;}
+    }else if(handler==0x433360&&value>0&&value<256){
+        auto c=FN(0x428ae0,uint8_t*,int)(value);
+        if(!c||FN(0x428b10,int,uint8_t*)(c))return i; // the game draws no one for a dead character
+        if(field(c,0x96)){
+            if(mission::pet_valid(field(c,0x96),field(c,0xbc))){i.kind=PetIcon;i.upper=uint8_t(field(c,0x96));i.visual=field(c,0xbc);}
+        }else{
+            auto look=describe(c);
+            if(look.name[0]&&engine_valid(look)&&drnet::valid_character(look)){i.kind=CharacterIcon;i.look=look;}
+        }
+    }
+    return i;
+}
+// The guest shows the host's picture with the game's own setters, so the game draws it as it does its own events.
+static void apply_icon(){
+    if(icon.kind==CardIcon){
+        FN(0x434320,void,int)(int(icon.image));
+        FN(0x434340,void,float,float,float)(icon.rgb[0]/255.f,icon.rgb[1]/255.f,icon.rgb[2]/255.f);
+    }else if(icon.kind==CharacterIcon||icon.kind==PetIcon){
+        auto ch=FN(0x428ae0,uint8_t*,int)(IconSlot);
+        if(!icon_slot_held){memcpy(icon_slot_saved,ch,sizeof(icon_slot_saved));icon_slot_held=true;}
+        memset(ch,0,0x2e0);
+        if(icon.kind==PetIcon){field(ch,0x96)=icon.upper;field(ch,0xbc)=icon.visual;}
+        else apply_character(ch,icon.look,false);
+        for(int off=268;off<=280;off+=4)*(float*)(ch+off)=1.f;
+        *(int*)(ch+320)=6;ch[684]=1;
+        FN(0x434380,void,int)(IconSlot);
+    }else FN(0x433cd0,void,int,void*)(0,nullptr);
+    FN(0x434360,void,int)(icon.hint);
+}
+// The event is laid out on a later frame than the one its ballot opens on: its title button (the one that opens
+// the game's menu, action 0x432e90) and text button are made together. Once they're there, the host sends the
+// picture (or none); a guest shows the event when it has the text and this. After a second it sends none.
+static void send_icon(){
+    if(host_icon.id==ballot.id)return;
+    bool laid_out=false;uintptr_t handler=0;int value=0;
+    for(int k=0;k<*(int*)0x6ca2e0;k++){
+        auto b=btn(k);const auto h=*(uintptr_t*)(b+0xe8);
+        if(*(uintptr_t*)(b+0xe4)==0x432e90)laid_out=true;
+        if(h==0x433360||h==0x433140){handler=h;value=*(int*)(b+0x114);}
+    }
+    if(!laid_out&&GetTickCount64()-icon_since<1000)return;
+    host_icon=read_icon(ballot.id,handler,value);
+    broadcast(Type::VoteIcon,(uint8_t*)&host_icon,sizeof(host_icon));
+}
 static void open_host(){
     int scripted=num(0x13fc);if(scripted<0||scripted>8)return;
     // Native CYOA draws choice zero (OK) when a script supplies no choices.
@@ -288,6 +352,7 @@ static void open_host(){
     ballot.deadline=GetTickCount64()+1000*seconds;
     host_prompt=o;
     broadcast(Type::VoteOpen,(uint8_t*)&o,sizeof(o));
+    host_icon={};icon_since=GetTickCount64();
     for(int i=0;i<o.lines+count;i++){
         Text t{};t.id=o.id;t.index=i;
         if(i<o.lines)memcpy(t.text,text+199*i,std::min<size_t>(199,bytes-199*i));
@@ -302,6 +367,7 @@ static void display(){
     load_paint();
     if(!strcmp(settings_page(),"ROAD ROSTER"))FN(0x4749f0,void,void)();
     FN(0x433ae0,void,int)(0);
+    apply_icon();
     FN(0x433c70,void,const char*)(prompt.title);
     char text[5500],footer[48];
     vote_footer(footer,prompt,labels[0],labels[1]);
@@ -424,6 +490,14 @@ static bool vote_receive(Peer &peer,const drnet::Packet &p){
         if(mission_value<uint32_t>(p)!=prompt.id||!prompt.id)return false;
         clear_prompt();return true;
     }
+    if(p.type==Type::VoteIcon){
+        auto i=mission_value<Icon>(p);
+        if(!prompt.id||i.id!=prompt.id||icon.id||displayed||!valid_icon(i,unsigned(mission::sprites())))return false;
+        if(i.kind==PetIcon&&!mission::pet_valid(i.upper,i.visual))return false;
+        if(i.kind==CharacterIcon&&!engine_valid(i.look))return false;
+        icon=i;if(receivedParts==unsigned(prompt.lines+prompt.count))display();
+        return true;
+    }
     if(p.type!=Type::VoteText)return false;
     auto t=mission_value<Text>(p);
     if(!prompt.id||t.id!=prompt.id||t.index!=receivedParts||receivedParts>=unsigned(prompt.lines+prompt.count)||!plain(t.text))return false;
@@ -434,7 +508,7 @@ static bool vote_receive(Peer &peer,const drnet::Packet &p){
     }else{
         if(len>=80)return false;memcpy(labels[receivedParts-prompt.lines],t.text,len+1);
     }
-    if(++receivedParts==unsigned(prompt.lines+prompt.count))display();
+    if(++receivedParts==unsigned(prompt.lines+prompt.count)&&icon.id)display(); // and the picture (Protocol 35)
     return true;
 }
 static void vote_tick(){
@@ -462,6 +536,7 @@ static void vote_tick(){
     }
     if(!ballot.id)open_host();
     if(!ballot.id)return;
+    send_icon();
     if(pending_choice<0)ballot.members=members()&living_seats();
     capture();
     decorate_choices();if(pending_choice<0)publish_marks();
