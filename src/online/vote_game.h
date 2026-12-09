@@ -52,6 +52,49 @@ static void paint_sprite(int id,int seat,float x,float y,float scale){
 static bool local_voter(unsigned mask){
     int seat=local_slot();return seat>=0&&seat<4&&(mask&(1u<<seat));
 }
+// The 3, 2, 1 once everyone has picked (vote.h SettleMs), the seconds left to show (0: none). The host counts to its
+// ballot's deadline (settle() brought it forward). A guest starts its own count when the host's marks first show every
+// voter picked, and ends it no later than the vote's own timer (from when the vote opened).
+static uint32_t settle_for;static uint64_t settle_since,prompt_since;
+static int settle_seconds(){
+    const auto now=GetTickCount64();
+    uint64_t end;
+    if(hosting){
+        if(!ballot.id||ballot.mode!=Timed||pending_choice>=0||dice::roll.id||!all_picked(ballot.members,ballot.picks))return 0;
+        end=std::min<uint64_t>(ballot.deadline,now+SettleMs); // (the tick that brings the deadline forward may not have run yet)
+    }else{
+        if(!prompt.id||prompt.mode!=Timed||dice::roll.id||marks.id!=prompt.id||!all_picked(prompt.members,marks.picks)){
+            settle_for=0;return 0;
+        }
+        if(settle_for!=prompt.id){settle_for=prompt.id;settle_since=now;}
+        end=std::min<uint64_t>(settle_since+SettleMs,prompt_since+1000ull*prompt.seconds);
+    }
+    return now<end?int((end-now+999)/1000):0;
+}
+static void settle_text(const char *text,float x,float y,float scale,float r,float g,float b){
+    mission::set_position(x+scale*.5f,y+scale*.5f,scale);
+    FN(0x409d20,void,float,float,float,float)(0.f,0.f,0.f,.8f);
+    FN(0x474b80,void,const char*,int)(text,0);
+    mission::set_position(x,y,scale);
+    FN(0x409d20,void,float,float,float,float)(r,g,b,1.f);
+    FN(0x474b80,void,const char*,int)(text,0);
+}
+// Drawn with the first choice (top row): a big gold number and "EVERYONE VOTED" under it, centred in the bottom of the
+// event's text box, just above the choices (the font is 6 units a letter, 8 high).
+static void draw_settle(const uint8_t *first){
+    const int left=settle_seconds();
+    if(left<=0)return;
+    const float n=*(float*)0x4d14ac,w=FN(0x404e00,float,void)();
+    const float top=*(float*)(first+20)-*(float*)(first+0x24)*.5f;
+    char digit[4];snprintf(digit,sizeof(digit),"%d",left);
+    static const char label[]="EVERYONE VOTED";
+    const float big=4.f*n,small=1.5f*n;
+    const float label_y=top-10.f*n-8.f*small,digit_y=label_y-3.f*n-8.f*big;
+    uint8_t keep[96];memcpy(keep,(void*)0x4d10c0,sizeof(keep));
+    settle_text(digit,w*.5f-3.f*big,digit_y,big,1.f,.85f,.25f);
+    settle_text(label,w*.5f-3.f*small*float(sizeof(label)-1),label_y,small,1.f,1.f,1.f);
+    memcpy((void*)0x4d10c0,keep,sizeof(keep));
+}
 // _cyoa_btn_choice (0x4329e0) draws a choice only once the event's text has finished typing (shown count >= its
 // length) and while two other screen states are clear (the second one only for a plain button, +0xbc zero). The
 // tags followed only the ballot, so a voter's tag showed under the text before any choice was there. The addresses
@@ -76,6 +119,8 @@ static int choice_button(void *ptr,int event){
             memcpy((void*)0x4d10c0,keep,sizeof(keep));
         }
     }
+    if(event==7&&*(int*)(static_cast<uint8_t*>(ptr)+4)==0&&choice_drawn(static_cast<uint8_t*>(ptr)))
+        draw_settle(static_cast<uint8_t*>(ptr));
     if(event!=7||!marks.id||marks.id!=(hosting?ballot.id:prompt.id))return result;
     auto b=static_cast<uint8_t*>(ptr);
     if(!choice_drawn(b))return result;
@@ -510,7 +555,7 @@ static bool vote_receive(Peer &peer,const drnet::Packet &p){
         auto o=mission_value<Open>(p);
         if(prompt.id||!o.id||o.id<=last_remote||!o.count||o.count>8||!o.seconds||o.seconds>60||
             o.members>15||o.mode>First||o.lines>26||!plain(o.title))return false;
-        prompt=o;last_remote=o.id;return true;
+        prompt=o;last_remote=o.id;prompt_since=GetTickCount64();return true;
     }
     if(p.type==Type::VoteClose){
         if(mission_value<uint32_t>(p)!=prompt.id||!prompt.id)return false;
@@ -570,6 +615,7 @@ static void vote_tick(){
     decorate_choices();if(pending_choice<0)publish_marks();
     auto now=GetTickCount64();
     if(pending_choice<0){
+        ballot.settle(now); // everyone has picked: decided in 3 seconds (vote.h SettleMs)
         pending_choice=ballot.result(now);
         if(pending_choice==Ballot::Tie){
             Roll r{};r.id=ballot.id;

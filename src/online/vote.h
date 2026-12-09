@@ -4,7 +4,16 @@
 #include "party.h"
 namespace drvote {
 constexpr int DefaultSeconds=15;
+// Once every voter has picked, a timed vote is decided SettleMs later, or at its deadline if that's sooner (the owner,
+// 2026-12-09: a 3 second countdown after everyone picks). Picks can still change until then. Every screen works out
+// the countdown from the same marks (all_picked), so it needs nothing new on the wire.
+constexpr unsigned SettleMs=3000;
 enum Mode:uint8_t {Timed,Host,First};
+inline bool all_picked(unsigned members,const int8_t picks[4]){
+    if(!members)return false;
+    for(int i=0;i<4;i++)if((members&(1u<<i))&&picks[i]<0)return false;
+    return true;
+}
 struct Ballot {
     uint32_t id=0;uint64_t deadline=0;uint8_t count=0,members=0,mode=Timed;
     int8_t picks[4]{-1,-1,-1,-1};int first=-1,first_seat=-1;
@@ -20,17 +29,10 @@ struct Ballot {
             for(int i=0;i<4;i++)if((members&(1<<i))&&picks[i]>=0)return picks[i];
             return -1;
         }
+        // Until the deadline (brought forward by settle() once everyone has picked), nothing is decided.
+        if(now<deadline)return -1;
         int tally[8]{};
-        for(int i=0;i<4;i++)if(members&(1<<i)){
-            if(picks[i]<0){if(now<deadline)return -1;}
-            else ++tally[picks[i]];
-        }
-        if(now<deadline){
-            int voters=0;
-            for(int i=0;i<4;i++)if(members&(1<<i))++voters;
-            for(int i=0;i<count;i++)if(tally[i]==voters)return i;
-            return -1;
-        }
+        for(int i=0;i<4;i++)if((members&(1<<i))&&picks[i]>=0)++tally[picks[i]];
         // Most votes wins. Any tie for the most votes is settled by a d20 roll-off
         // (Tie, then roll_off over tie_mask()); with no votes at all, the first choice.
         int best=0;
@@ -38,6 +40,11 @@ struct Ballot {
         if(!tally[best])return 0;
         for(int i=0;i<count;i++)if(i!=best&&tally[i]==tally[best])return Tie;
         return best;
+    }
+    // Every tick on the host, before result(): everyone has picked, so the vote ends SettleMs from the first tick that
+    // saw it (later ticks leave that deadline alone: now + SettleMs is past it).
+    void settle(uint64_t now){
+        if(mode==Timed&&all_picked(members,picks)&&now+SettleMs<deadline)deadline=now+SettleMs;
     }
     static constexpr int Tie=-2;
     // The choices tied for the most votes (bit per choice); only meaningful when result() is Tie.

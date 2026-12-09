@@ -1,5 +1,24 @@
 # Where we left off
 
+## 3 second countdown once everyone has voted (owner, 2026-12-09, `moki/vote-countdown`, no protocol change)
+
+- **Before.** A timed vote ended the moment everyone picked the same choice, and waited out its whole timer
+  (15 s by default) when the picks were split.
+- **Now.** Once every voter has picked, the vote is decided 3 seconds later (`drvote::SettleMs`), or at its own
+  deadline if that's sooner. A big gold 3, 2, 1 and "EVERYONE VOTED" show in the bottom of the event's text box, just
+  above the choices, on every screen (spectators too). Picks can still change during the count. A tie then rolls the
+  d20s as before. Host-choice and first-choice votes (dialogues, the admin menus) are decided at once, as before.
+- **How.** The host's `Ballot::settle` brings the deadline forward the first tick everyone has picked. A guest
+  starts its own count when the host's `VoteMarks` first show every voter picked (`drvote::all_picked`), capped at
+  the vote's own timer from when it opened, so nothing new goes on the wire.
+- **Bench** (`endgame_bench.ps1`, `2:DRTC_TEST_GUEST_VOTE=1`, 250 ms shots): the first event ("Embarking on the
+  Death Road") split 1-1. Both screens counted 3, 2, 1 (about a second each), then rolled the dice and went to the same
+  place. The host's frames trailed the guest's by ~1.25 s throughout, the host's own dice too: capture lag of the
+  host window, not the count.
+- **Not checked:** a guest whose survivor died during the vote. The host stops counting that guest, but the guest's
+  own countdown waits for the vote list it got when the vote opened, so its screen shows no countdown; the host still
+  decides 3 s later. Also needs a real two-PC test with lag.
+
 ## Flames on burning things (Moki, 2026-12-09, `moki/guest-flames`, Protocol 43)
 
 Guests showed no fire. Everyone needs the new build (Protocol 43).

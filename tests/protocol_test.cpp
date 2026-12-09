@@ -2839,13 +2839,24 @@ int main(int argc,char **argv){
         Ballot b;b.members=7;b.count=3;b.deadline=10000;
         CHECK(!b.pick(3,0));CHECK(!b.pick(0,3));CHECK(b.result(9999)==-1);
         CHECK(b.pick(0,2)&&b.pick(1,1));CHECK(b.result(10000)==Ballot::Tie&&b.tie_mask()==6);CHECK(b.pick(2,1));CHECK(b.result(100)==-1);CHECK(b.result(10000)==1);
-        CHECK(b.pick(1,2)&&b.pick(2,2)&&b.result(100)==2);
+        // Everyone has picked: the vote is decided SettleMs (3 s) after the first tick that saw it, not at once.
+        CHECK(b.pick(1,2)&&b.pick(2,2)&&b.result(100)==-1);
+        b.settle(100);CHECK(b.deadline==100+SettleMs);
+        b.settle(2000);CHECK(b.deadline==100+SettleMs); // later ticks keep the first countdown
+        CHECK(b.result(99+SettleMs)==-1&&b.result(100+SettleMs)==2);
+        CHECK(b.pick(0,1)&&b.pick(1,1)&&b.result(100+SettleMs)==1); // picks can change in the countdown
+        CHECK(b.pick(0,2)&&b.pick(1,2));
         b.mode=Host;CHECK(!b.pick(1,2));CHECK(b.result(0)==2);
         b.mode=First;CHECK(b.result(0)==2);
         Ballot four;four.members=15;four.count=2;four.deadline=10000;
         for(int seat:{0,1,3})CHECK(four.pick(seat,1));
-        CHECK(four.picks[2]==-1&&four.result(100)==-1);
-        CHECK(four.pick(2,1)&&four.result(100)==1);
+        CHECK(four.picks[2]==-1&&four.result(100)==-1&&!all_picked(four.members,four.picks));
+        four.settle(100);CHECK(four.deadline==10000); // someone hasn't picked: no countdown
+        CHECK(four.pick(2,1)&&all_picked(four.members,four.picks)&&four.result(100)==-1);
+        four.settle(9000);CHECK(four.deadline==10000); // less than 3 s left: the vote's own timer ends it
+        CHECK(four.result(9999)==-1&&four.result(10000)==1);
+        {Ballot host=four;host.mode=Host;host.settle(100);CHECK(host.deadline==10000);} // only timed votes count down
+        {int8_t none[4]{-1,-1,-1,-1};CHECK(!all_picked(0,none));}
         char badText[]={'a',0,'b',0};CHECK(!plain(badText));CHECK(plain("Food\nfound"));CHECK(!plain("bad\ttext"));
         CHECK(plain("To start the \x9c\xd6 road"));CHECK(!plain("del\x7f"));CHECK(!plain("bell\x07"));
         // The host's road HUD for guests (Protocol 32): round trip, then the rejections.
