@@ -6,6 +6,7 @@
 #include <cmath>
 #include "party.h"
 #include "tile_art.h"
+#include "fire.h"
 
 // UVULA uses a 600-entry thing pool. A complete snapshot replaces the
 // previous one, including removals. No native addresses cross this boundary.
@@ -74,6 +75,10 @@ struct Actor {
     // fatigue: a survivor's 0x278 (0..65; above 59 tired: the tired look and sweat). 0 for other kinds.
     int8_t flash=0;
     uint8_t fatigue=0;
+    // Protocol 43 (fire.h): any kind. fire: 0 when its burn timer (int 0x68) isn't above 0, else 1 + its
+    //   flammability (int8 0x6d, 0..126) in bits 0-6 and FireTwice in bit 7. fire_w, fire_h: how far its flames
+    //   spread across and up (_flame_base: 0xac and 0xb0, at least half its sprite), whole pixels; 0 unless burning.
+    uint8_t fire=0,fire_w=0,fire_h=0;
 };
 constexpr int FlashLimit=64,FatigueLimit=100;
 // A survivor's pose (kind 1 or 4): bit 0 = inside a vehicle (native word 0x54, the vehicle's id). The game
@@ -102,7 +107,10 @@ constexpr uint8_t ZombiePoseMax=63;
 // Protocol 33 host sends 0 (the guest draws the weapon upright, as before), an earlier guest ignores both.
 // Protocol 41: a lying weapon's weapon is its type (1..1025) when a survivor could pick it up, else 0; the guest
 // shows the game's pickup prompt from it (pickup.h). Other props still send 0.
-constexpr uint8_t LyingWeapon=1,WeaponCentred=2;
+// Protocol 43: FireOnly is a burning thing the game draws invisible (alpha 0, e.g. a fire patch, things.df
+// burnpatch): sent for its flames only, with visual 0 and no other prop field.
+constexpr uint8_t LyingWeapon=1,WeaponCentred=2,FireOnly=4;
+inline bool fire_only(const Actor &a){return a.kind==3&&a.pose==FireOnly;}
 inline uint8_t encode_lying_angle(float degrees){
     if(!(degrees==degrees)||std::fabs(degrees)>1e6f)return 0;
     return uint8_t(int(std::lround(degrees*256.f/360.f))&255);
@@ -383,8 +391,9 @@ inline void select_motion_candidates(MotionCandidate *p,unsigned n){
 }
 static_assert(sizeof(OwnMotion)==29&&sizeof(PlayerMotion)==87);
 static_assert(sizeof(ActorPose)==11&&ActorMotionHeader==10&&sizeof(ActorMotion)==10+56*11);
-// Actors grew to 229 bytes with Protocol 33's flash and fatigue; a reliable body may be 672 (704 - header).
-static_assert(sizeof(Actor)==28);
+// Actors grew to 229 bytes with Protocol 33's flash and fatigue, and to 253 with Protocol 43's fire; a reliable
+// body may be 672 (704 - header).
+static_assert(sizeof(Actor)==31);
 static_assert(sizeof(TileRow)<=672 && sizeof(TileCol)<=672 && sizeof(Actors)<=672 && sizeof(ActorRemovals)<=224);
 static_assert(sizeof(MenuState)<=224);
 constexpr uint16_t UnknownTileSprite=0xffffu;
@@ -541,13 +550,17 @@ struct Receiver {
             const unsigned index=upserted_recv+i;
             if(!v.id||v.id>Capacity||!v.generation||(index && index!=split && v.id<=(i?a.values[i-1].id:upserted_actors[index-1].id))||
                v.room>=200||!v.kind||v.kind>4||v.facing>1||v.weapon>1025||v.aim_angle>3600||v.swing_ticks>15||
-               v.flash<-FlashLimit||v.flash>FlashLimit)return false;
+               v.flash<-FlashLimit||v.flash>FlashLimit||!drfire::valid_fire(v.fire,v.fire_w,v.fire_h))return false;
             if(v.kind==1){
                 if(v.seat>3||v.step>2)return false;
                 if(v.seat==staging.header.seat&&v.room!=staging.header.room)return false;
             }else if(v.kind==2){
                 // aim_angle and swing_ticks: checked above
                 if(v.step>1||v.pose>ZombiePoseMax||v.weapon>1023||v.flash||v.fatigue)return false;
+            }else if(v.kind==3&&v.pose==FireOnly){
+                // Flames only: nothing else of a prop.
+                if(!drfire::burning(v.fire)||v.visual||v.upper||v.step||v.seat||v.weapon||v.aim_angle||v.swing_ticks||
+                   v.flash||v.fatigue)return false;
             }else if(v.kind==3&&(!v.visual||v.visual>=sprites||(v.weapon&&!(v.pose&LyingWeapon))||v.swing_ticks||v.step>2||v.fatigue||
                                  (!v.step&&(v.seat||v.aim_angle||v.flash))||v.pose>(LyingWeapon|WeaponCentred)||
                                  ((v.step||!(v.pose&LyingWeapon))&&(v.pose||v.upper))))return false;
