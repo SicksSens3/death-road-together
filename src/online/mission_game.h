@@ -840,6 +840,11 @@ static int collect(){
                 a.seat=encode_zombie_tilt(*(float*)(t+0x44));
                 a.aim_angle=encode_car_speed(*(float*)(t+0x38),*(float*)(t+0x3c));
                 a.flash=int8_t(std::clamp(int(int8_t(t[0x190])),-FlashLimit,FlashLimit));
+                if(static const bool zl=getenv("DRTC_TEST_ZOMBIE_LOG")!=nullptr;zl&&t[0x190]){ // tests only: the car's shudder
+                    static uint64_t at;const uint64_t now=GetTickCount64();
+                    if(now-at>=100){at=now;char l[128];snprintf(l,sizeof(l),"test: car shudder %d vector %.2f,%.2f speed %.3f",
+                        int(int8_t(t[0x190])),*(float*)(t+0x194),*(float*)(t+0x198),std::hypot(*(float*)(t+0x38),*(float*)(t+0x3c)));log_line(l);}
+                }
             }
             if(static const bool zl=getenv("DRTC_TEST_ZOMBIE_LOG")!=nullptr;zl){ // tests only: each prop draw routine once
                 static uint32_t seen[64];static int nseen;const uint32_t d8=*(uint32_t*)(t+0xd8);
@@ -2652,6 +2657,18 @@ static void draw_blood(bool landed,float ox,float oy,float scale){
 //   ticks run out (_game_update_float_text 0x446e50).
 // Both take the player's cursor colour (_icon_buddy_colour 0x45a280 -> _cursor_colour 0x4319c0). The name is drawn
 // by the game's own float text draw (0x44a520) on a local particle: shadow, outline and the name in 6x8.
+// _game_draw_things (0x44b030) moves every thing by its int8 0x190 before drawing it (Death Road Together):
+// - above 0 (a hurt survivor, resident or zombie): across by 2 sin(60 * 0x190 degrees), a shake every tick;
+// - below 0: by 2 sin(60 * 0x190) along its vector (0x194, 0x198), or along its heading (up) when that is (0, 0).
+//   The car's shudder is negative (-30 on a crash, and its engine sets it while it runs: the idle bounce).
+// The guest applies the first for every kind and the second for the car, whose vector is zero; a survivor's swing
+// flash (-8) and a zombie's attack opening (-5..-1) move along a vector the guest doesn't get, so not those.
+static void flash_shake(int flash){
+    if(!flash)return;
+    const float d=2.f*guestanim::native_sin(float(flash*60));
+    if(flash>0)FN(0x409f10,void,double,double)(d,0.);
+    else FN(0x409f60,void,double)(d);
+}
 namespace pickup {
 struct Survivor {uint8_t seat;float x,y;};
 struct Weapon {uint16_t id,weapon;float x,y,z;};
@@ -2936,6 +2953,12 @@ static void render(){
                     uint32_t seed=guest_tick()*0x12da00u;
                     const float r=FN(0x405d20,float,uint32_t*,float,float)(&seed,0.f,1.f);
                     const auto shake=car_shake(car_speed(a),zombie_tilt(a),flash,r);
+                    flash_shake(flash);
+                    if(static const bool zl=getenv("DRTC_TEST_ZOMBIE_LOG")!=nullptr;zl&&flash){ // tests only: the shudder drawn
+                        static uint64_t at;const uint64_t now=GetTickCount64();
+                        if(now-at>=100){at=now;char l[96];snprintf(l,sizeof(l),"test: guest car shudder %d up %.2f",flash,
+                            2.f*guestanim::native_sin(float(flash*60)));log_line(l);}
+                    }
                     if(animlog::enabled()){ // tests only: the car's shake (0x44 = its turn, 0x38 = its speed)
                         alignas(4) uint8_t m[0x304]{};m[8]=a.facing;*(float*)(m+0x44)=shake.turn;
                         m[0x190]=uint8_t(int8_t(flash));*(float*)(m+0x38)=car_speed(a);
@@ -2998,6 +3021,7 @@ static void render(){
                     model[0x152]=c.legs.step;model[0x239]=c.legs.flop;
                 }
                 guest_anim_row(a,xy,model,false,preview);
+                if(int8_t(model[0x190])>0)flash_shake(int8_t(model[0x190]));
                 FN(0x4c17f0,void,void*,int)(model,0);++zombies;
             }else{
                 if(in_vehicle(raw))continue; // inside the car, hidden like the host's game hides them
@@ -3059,6 +3083,7 @@ static void render(){
                     const int hurt=items[k].live?anim_clock(raw,s.header.epoch).hurt_at(a.kind==1?double(now_ms):drawn_ms):raw.flash;
                     if(hurt>0)model[0x190]=uint8_t(hurt);
                     model[0x278]=raw.fatigue;
+                    if(hurt>0)flash_shake(hurt); // the swing's own negative flash: not yet (see flash_shake)
                 }
                 field(model,0x7c)=breath_phase(a);
                 guest_anim_row(a,xy,model,raw.id==hero->id&&!preview,preview);

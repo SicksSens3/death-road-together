@@ -283,9 +283,18 @@ Still open:
       mod 20 <= 9, which also picks the body's sprite).
     - So an idle bounce has to come from an input the guest gets rounded: the angle 0x44 is sent in whole degrees,
       the speed in hundredths (`encode_car_speed`).
-    - Next: an anim log (`DRTC_TEST_ANIM_LOG`, kind 3 rows) of a parked car after a `car-start` host eval, in a
-      location that has the car. The bench's autopick went to an indoor hotel (no car rows), so force a car
-      location first.
+    - Found (2026-12-09, `moki/flash-shake`, no protocol change): the bounce isn't in the car's draw but in
+      `_game_draw_things` (0x44b030), which moves every thing by its int8 0x190 before drawing it: above 0, across by
+      2 sin(60 x 0x190 degrees) (a hurt survivor, resident or zombie shakes every tick); below 0, by the same along
+      the thing's (0x194, 0x198), or up when that is (0, 0). Only the script word `shudderxy` writes 0x194/0x198, and
+      no script uses it on the car, so the car goes up and down. Its shudder comes from car-logic.df: -3 every 4 ticks
+      while the engine revs (car-go), -30 when it starts, -2 per start attempt, +2 on a honk. The guest had none of
+      this; `flash_shake` now applies it to the car (both signs) and to survivors, residents and zombies (above 0).
+      Not applied: a survivor's swing flash (-8) and a zombie's attack opening (-5..-1), which move along a vector the
+      guest doesn't get. Bench (`62000:60 player .shudder!`): the host's survivor on the guest's frames went 330, 337,
+      334, 337 px (+-1.7 game px at 2x) for a second, then back to 334. The car isn't benched: the bench's location
+      (the Rail Yard) has no car (`mission.vehicle@ .pos!` moved nothing); check a parked, revving car in the
+      two-PC test.
   - Bench notes: the bench's fake Steam passes `SteamAPI_Init` to the real DLL, so Steam must be running ("Steam is
     not initialized" otherwise). `DRTC_TEST_ZOMBIE_LOG=1` logs each prop once on both sides (sprite, offsets, tint,
     scale); the host's autopick picks a random location, so rerun until the guest's log has a `step 1`/`2` car line.
