@@ -292,6 +292,7 @@ static void update_online_ui(){
     if(refresh_cheat_menu && !console_captures()){
         refresh_cheat_menu=false;
         if(!strcmp(eventvote::settings_page(),"EXTRA"))eval_local("dr-extra");
+        else if(!strcmp(eventvote::settings_page(),"MODS"))eval_local("dr-extra-mods"); // (CHEATS comes and goes)
         else if(!local_cheats.effective(lobby_id && !hosting) && eventvote::modal()){
             eval_local("dr-menu-active");
             if(FN(0x425560,int,void*)((void*)0xa3fb20)){

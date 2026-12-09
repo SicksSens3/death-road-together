@@ -198,6 +198,32 @@ static bool freeze_party(){
     return true;
 }
 static int edit_pending=-1, draft_seat=-1, picker_pending=-1;
+// Death Road Together: GAME MODE (SicksSens3's 2026-11-30 design, restored on the 2.x base). The title's START GAME
+// is GAME MODE: a list of the game's own modes (gamedef{ modedefs }: count 0x7d1980, entries 0x138 bytes from
+// 0x7ceda0, +0x130 locked), the picked one in the game's selection (0xa3f6b8), which its setup screen starts with.
+// Alone, picking starts the run at once; in a lobby the host's pick only sets it, and everyone readying up starts
+// the run (ready_up.h).
+static void ready_toggle();static const char *ready_label();static void ready_card(const uint8_t*,int);static void ready_countdown();
+static uint64_t mode_start_at; // alone: a mode was picked: start the run a moment later, after the panel closes
+static int game_mode_count(){int n=*(int*)0x7d1980;return n<0?0:n>36?36:n;}
+static uint8_t *game_mode_entry(int i){return i>=0&&i<game_mode_count()?(uint8_t*)0x7ceda0+i*0x138:nullptr;}
+static void game_mode_name(int i,char *out,size_t cap){
+    out[0]=0;auto e=game_mode_entry(i);if(!e)return;size_t n=0;
+    for(int k=0;k<40&&e[k]&&n+1<cap;k++)if(e[k]>=32&&e[k]<127)out[n++]=char(e[k]); // (the colour codes left out)
+    out[n]=0;
+    if(*(int*)(e+0x130)&&n+10<cap)strcat(out," (LOCKED)");
+}
+static int selected_game_mode(){return *(int*)0xa3f6b8;}
+static int pick_game_mode(int i){
+    auto e=game_mode_entry(i);
+    if(!e||(lobby_id&&!hosting))return 0;
+    if(*(int*)(e+0x130)){set_status("That mode is locked: win the modes it needs first.");eval_local("dr-online-status topmsg");return 0;}
+    *(int*)0xa3f6b8=i;
+    char t[128],name[64];game_mode_name(i,name,sizeof(name));
+    if(lobby_id){snprintf(t,sizeof(t),"Game mode: %s. Ready up to start.",name);set_status(t);log_line(t);eval_local("dr-online-status topmsg");}
+    else{mode_start_at=GetTickCount64()+300;snprintf(t,sizeof(t),"Starting: %s",name);log_line(t);}
+    return 1;
+}
 static Character edit_source;
 static bool in_lobby_picker;
 static void clean_title_history(){
@@ -226,6 +252,10 @@ static void enter_run(){
     clean_title_history();
     if(lobby_id&&hosting){uint8_t setup=6;broadcast(Type::Activity,&setup,1);setup_announced=true;} // guests: waiting screen
     FN(0x471fe0,void,void)();
+}
+static void open_mode_screen(){
+    if(lobby_id&&!hosting){set_status("The host picks the game mode. Ready up when you're set.");eval_local("dr-online-status topmsg");return;}
+    eval_local("dr-mode-screen");
 }
 static int progress_baseline[128];
 static void received_award(unsigned key,unsigned amount){
@@ -318,6 +348,9 @@ static void party_number(void *vm){
         FN(0x424b00,void,void*,int)(vm,enabled);return;
     }
     if(op==51){FN(0x424b00,void,void*,int)(vm,arg>=0&&arg<16?guest_rule(9+arg):0);return;}
+    if(op==60){FN(0x424b00,void,void*,int)(vm,pick_game_mode(arg));return;} // GAME MODE: pick mode arg
+    if(op==61){FN(0x424b00,void,void*,int)(vm,game_mode_count());return;}    // GAME MODE: how many modes
+    if(op==62){ready_toggle();FN(0x424b00,void,void*,int)(vm,0);return;}           // READY UP (tests and scripts)
     if(op>=35){FN(0x424b00,void,void*,int)(vm,progress_action(op,arg));return;}
     switch(op){
     case 0: result=local_slot();break;
@@ -393,6 +426,8 @@ static void party_label(void *vm){
     if(op==6)s=warning_label();
     if(op==7)s=road_crew_name(i);
     if(op==8)s=wait_label();
+    char mode_name[64];if(op==9){game_mode_name(i,mode_name,sizeof(mode_name));s=mode_name;}
+    if(op==10){game_mode_name(selected_game_mode(),mode_name,sizeof(mode_name));s=mode_name;}
     char safe[40];portable_text(safe,sizeof(safe),s);FN(0x424b80,void,void*,const char*)(vm,safe);
 }
 static void qa_seats(void *vm){
@@ -516,10 +551,11 @@ static int card(void *button,int event){
         else if(!occupied(i)&&(!lobby_id||hosting))command=3;
         return 1;
     }
-    if(event==7&&tag==0&&at_title()){version_label();if(lobby_id&&!hosting&&host_setting_up&&!party_active)setup_waiting_label();}
+    if(event==7&&tag==0&&at_title()){version_label();ready_countdown();if(lobby_id&&!hosting&&host_setting_up&&!party_active)setup_waiting_label();}
     if(event==7&&tag<4){
         const auto &c=seats[i].character;
         if(occupied(i)&&c.name[0]&&engine_valid(c))draw_character_card(b,c,i);
+        ready_card(b,i);
     }
     if(event==6&&lobby_id&&occupied(i)){frame_seat=i;const int r=FN(0x47acf0,int,void*,int)(b,event);frame_seat=-1;return r;}
     return FN(0x47acf0,int,void*,int)(b,event);
@@ -562,7 +598,7 @@ static bool place_extra_in_menu(uint8_t *button){
     for(int i=0;i<*(int*)0x6ca2e0;i++){
         auto b=btn(i);auto label=*(const char**)(b+0xc8);
         if(!label||b[0xbd])continue;
-        for(int j=0;j<3;j++)if(!strcmp(label,labels[j])&&
+        for(int j=0;j<3;j++)if((!strcmp(label,labels[j])||(j==0&&!strcmp(label,"GAME MODE")))&& // (START GAME is GAME MODE)
             std::abs(*(float*)(b+16)-x*sw)<1&&std::abs(*(float*)(b+20)-(y+j*step)*sh)<1&&
             std::abs(*(float*)(b+32)-w*sw)<1&&std::abs(*(float*)(b+36)-h*sh)<1)rows[j]=b;
     }
@@ -581,7 +617,7 @@ static void title_layout(){
     if(n<2)return;
     for(int j=0;j<n;j++){
         auto b=btn(j);
-        if(*(uintptr_t*)(b+0xe8)==0x471fe0)*(void**)(b+0xe8)=(void*)enter_run;
+        if(*(uintptr_t*)(b+0xe8)==0x471fe0){*(void**)(b+0xe8)=(void*)open_mode_screen;*(const char**)(b+0xc8)="GAME MODE";}
         if(*(uintptr_t*)(b+0xe8)==0x472010)*(void**)(b+0xe8)=(void*)enter_town;
     }
     static bool extra_in_menu;
@@ -647,8 +683,13 @@ static void title_layout(){
             }else hide(update_button);
         }
     }
-    uint8_t *actions[]={title_control((void*)invite),title_control((void*)toggle),title_control((void*)leave_lobby)};
-    for(auto b:actions)hide(b);
+    // READY UP: the fourth action in a lobby, before the run (not for a guest while the host sets the run up)
+    auto ready_button=title_control((void*)ready_toggle);
+    if(lobby_id&&!ready_button&&n<287)ready_button=action_button("READY UP",ready_toggle);
+    if(ready_button)*(const char**)(ready_button+0xc8)=ready_label();
+    const bool show_ready=lobby_id&&ready_button&&!party_active&&(hosting||!host_setting_up);
+    uint8_t *actions[]={title_control((void*)invite),title_control((void*)toggle),title_control((void*)leave_lobby),ready_button};
+    for(auto b:actions)if(b)hide(b);
     float offset=0;
     while(offset<.72f&&!free_area(.5f,.18475f+offset,3*lobby_column_pitch+lobby_column_width,.21f))offset+=.035f;
     bool full=offset<.72f;
@@ -656,7 +697,7 @@ static void title_layout(){
         if(full)show(b,lobby_column_center(j%4,4),(j<4?.18425f:.102f)+offset,lobby_column_width,j<4?.10f:.044f);
         else hide(b);
     }
-    const int count=lobby_id?3:2;
+    const int count=lobby_id?(show_ready?4:3):2;
     constexpr float action_height=.045f;
     float action_y=.267f+offset;
     bool row_fits=full;
@@ -688,6 +729,10 @@ static void party_frame(){
         return;
     }
     if(edit_pending>=0&&state()==0x4d1270)load_lobby_draft();
+    if(mode_start_at&&GetTickCount64()>=mode_start_at){ // alone: the picked mode starts at once
+        mode_start_at=0;
+        if(!lobby_id&&at_title())enter_run();
+    }
     if(!at_title()){
         if(party_active)left_title=true;
         if(hosting&&party_active&&GetTickCount64()-sample_time>1000){sample_time=GetTickCount64();eval_local("dr-sample-unlocks");}
