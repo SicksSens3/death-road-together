@@ -587,6 +587,9 @@ static void draw_player_ring(int seat){
     }
     memcpy((void*)0x4d10c0,keep,sizeof(keep));
 }
+// A survivor's position is about 6 pixels above its soles: the ring's centre goes down that far, so the survivor
+// stands in the middle of it.
+constexpr float RingDrop=6.f;
 static int seat_alive(const uint8_t *t){return t&&t[2]==1&&FN(0x45c800,int,const void*)(t)>0;}
 // The host's rings, under every thing: _base_render (0x44be9b) draws the things right after the floor's sprites,
 // from the turtle at the camera, each at (x, -y) from there (_game_draw_things 0x44b030).
@@ -597,7 +600,7 @@ static void host_draw_things(){
             auto t=survivor[seat];
             if(!t||(seat&&!seats[seat].id)||t[4]!=view||field(t,0x54)||!seat_alive(t))continue;
             uint8_t keep[96];memcpy(keep,(void*)0x4d10c0,sizeof(keep));
-            FN(0x409f10,void,double,double)(double(*(float*)(t+0x2c)-cx),-double(*(float*)(t+0x30)-cy));
+            FN(0x409f10,void,double,double)(double(*(float*)(t+0x2c)-cx),-double(*(float*)(t+0x30)+RingDrop-cy));
             draw_player_ring(seat);
             memcpy((void*)0x4d10c0,keep,sizeof(keep));
         }
@@ -635,7 +638,13 @@ static bool hook_sites(){
         {0x467017,0x4c3260,(uintptr_t)host_blood_drop},{0x4c4800,0x4c3260,(uintptr_t)host_blood_drop},
         // The leader's crown (_human_update, _cycle_set_buddy, _human_buddy_join_logic) and the players' rings.
         {0x465d87,0x45d170,(uintptr_t)quiet_leader_report},{0x45d340,0x45d170,(uintptr_t)quiet_leader_report},
-        {0x45d7b4,0x45d170,(uintptr_t)quiet_leader_report},{0x44be9b,0x44b030,(uintptr_t)host_draw_things}
+        {0x45d7b4,0x45d170,(uintptr_t)quiet_leader_report},{0x44be9b,0x44b030,(uintptr_t)host_draw_things},
+        // A lobby seat's button frame in its player's colour (party_game.h, seat_frame_plot): the 8 frame pieces of
+        // _main_btn_frame_draw_ex, not its fill (0x47a9dd).
+        {0x47aac6,0x47a720,(uintptr_t)seat_frame_plot},{0x47aaf9,0x47a720,(uintptr_t)seat_frame_plot},
+        {0x47ab51,0x47a720,(uintptr_t)seat_frame_plot},{0x47ab8b,0x47a720,(uintptr_t)seat_frame_plot},
+        {0x47abe9,0x47a720,(uintptr_t)seat_frame_plot},{0x47ac1c,0x47a720,(uintptr_t)seat_frame_plot},
+        {0x47ac52,0x47a720,(uintptr_t)seat_frame_plot},{0x47ac8a,0x47a720,(uintptr_t)seat_frame_plot}
     };
     DWORD protections[sizeof(calls)/sizeof(*calls)]{};
     for(auto c:calls){
@@ -2056,11 +2065,13 @@ static void draw_ping_indicator(bool field){
     const int seat_count=hosting?int(std::count_if(peers,peers+3,[](const Peer &p){return p.connection && p.session.phase==drnet::Phase::Ready;})):1;
     int column=0;
     drlocal::ScopedDrawFlag native_font(text_size::drawing_scaled);
-    // Which player this screen is, first (white): the host is P1, a guest its own seat; then the others' pings.
+    // Which player this screen is, first (white): "YOU P1" on the host (P1 is always the host), "YOU P<seat>" on a
+    // guest. Then the pings: every ping is a guest's link to the host, the same number on both ends, so the host
+    // names each one by its guest ("P2 40 ms") and a guest shows just its own number after its tag ("YOU P2  40 ms").
     {
         char own[16];const int me=local_slot();
-        if(hosting)snprintf(own,sizeof(own),"P1 HOST");
-        else if(me>0&&me<4)snprintf(own,sizeof(own),"P%d",me+1);
+        if(hosting)snprintf(own,sizeof(own),"YOU P1");
+        else if(me>0&&me<4)snprintf(own,sizeof(own),"YOU P%d",me+1);
         else own[0]=0;
         const float x=width-drlocal::ping_right_units(seat_count+1,column++)*scale,y=14.f*scale;
         if(own[0]){
@@ -2085,12 +2096,14 @@ static void draw_ping_indicator(bool field){
             peer.ping_color=drlocal::classify_ping(sample,peer.ping_color);
             peer.ping_sample_at=now;
         }
-        // A guest's one connection is to the host.
-        char who[8];if(hosting)snprintf(who,sizeof(who),"P%d",i+2);else snprintf(who,sizeof(who),"HOST");
+        // On the host, the guest's seat by its id; a guest's one connection is its own link to the host.
+        char who[8]{};
+        if(hosting){int seat=0;for(int s=1;s<4&&!seat;s++)if(peer.peer_id&&seats[s].id==peer.peer_id)seat=s;
+            if(seat)snprintf(who,sizeof(who),"P%d ",seat+1);}
         char label[32];
-        if(peer.ping_color==drlocal::PingColor::Unknown)snprintf(label,sizeof(label),"%s --",who);
-        else if(peer.ping_ms>9999)snprintf(label,sizeof(label),"%s >9999 ms",who);
-        else snprintf(label,sizeof(label),"%s %d ms",who,peer.ping_ms);
+        if(peer.ping_color==drlocal::PingColor::Unknown)snprintf(label,sizeof(label),"%s--",who);
+        else if(peer.ping_ms>9999)snprintf(label,sizeof(label),"%s>9999 ms",who);
+        else snprintf(label,sizeof(label),"%s%d ms",who,peer.ping_ms);
         const float x=width-drlocal::ping_right_units(seat_count+1,column++)*scale,y=14.f*scale;
         set_position(x+scale,y+scale,scale);
         FN(0x409d20,void,float,float,float,float)(0.f,0.f,0.f,1.f);
@@ -2811,7 +2824,7 @@ static void render(){
         for(unsigned k=0;k<item_count;k++){
             const auto &a=items[k].a;
             if(a.kind!=1||a.seat>3||in_vehicle(a)||(remote_living>=0&&!(remote_living&(1<<a.seat))))continue;
-            set_position(ox+items[k].xy.x*scale,oy+items[k].xy.y*scale,scale);
+            set_position(ox+items[k].xy.x*scale,oy+(items[k].xy.y+RingDrop)*scale,scale);
             draw_player_ring(a.seat);
         }
         for(unsigned k=0;k<item_count;k++){

@@ -491,20 +491,20 @@ static void draw_character_card(uint8_t *button,const Character &character,int s
     // The button draws its name after the callback, below the portrait.
     FN(0x409ca0,void,double,double)(x,y+height*.25);
 }
-// Death Road Together: while a lobby is open, a player's name plate is outlined in that player's colour, the colour
-// of their ring in the game (_cursor_colour 0x4319c0), over the plate's own border: _game_draw_box_ex (0x447d10)
-// draws a one-pixel box at the half sizes it's given around the turtle (the button's centre). Event 7 comes right
-// after the plate is drawn. Empty plates, and every plate out of a lobby, keep their grey border.
-static void player_plate(uint8_t *b,int seat){
-    const float native=*(float*)0x4d14ac;
-    const float x=*(float*)(b+0x10),y=*(float*)(b+0x14),w=*(float*)(b+0x20),h=*(float*)(b+0x24);
-    if(native<=0||w<=0||h<=0)return;
-    uint8_t keep[96];memcpy(keep,(void*)0x4d10c0,sizeof(keep));
-    float rgb[4]{};FN(0x4319c0,void,float*,int)(rgb,seat);
-    FN(0x409ca0,void,double,double)(x,y);FN(0x409ce0,void,double)(native);FN(0x409c60,void,double)(0);
-    FN(0x409d20,void,float,float,float,float)(rgb[0],rgb[1],rgb[2],1.f);
-    FN(0x447d10,void,float,float,int)(w*.5f/native,h*.5f/native,0);
-    memcpy((void*)0x4d10c0,keep,sizeof(keep));
+// Death Road Together: while a lobby is open, an occupied seat's buttons (character card and name plate) have their
+// frame in that player's colour, the colour of their ring in the game (_cursor_colour 0x4319c0), in place of the
+// grey. _main_btn_frame_draw_ex (0x47a950) plots the button's fill, sets the frame's grey (0.5, white when the cursor
+// is on it) and plots the frame's 8 pieces: those 8 calls come here (mission_game.h's hook_sites), and while
+// frame_seat is set the grey becomes the colour (halfway to white for the cursor). Out of a lobby, and for empty
+// seats, the frame stays grey.
+static int frame_seat=-1;
+static void seat_frame_plot(void *sprite,int flip,int index){
+    if(frame_seat>=0){
+        auto *c=(float*)0x4d1110;const bool hover=c[0]>.75f;
+        float rgb[4]{};FN(0x4319c0,void,float*,int)(rgb,frame_seat);
+        for(int k=0;k<3;k++)c[k]=hover?.5f*(rgb[k]+1.f):rgb[k];
+    }
+    FN(0x47a720,void,void*,int,int)(sprite,flip,index);
 }
 static int card(void *button,int event){
     auto *b=(uint8_t*)button;int tag=*(int*)(b+4);
@@ -521,7 +521,7 @@ static int card(void *button,int event){
         const auto &c=seats[i].character;
         if(occupied(i)&&c.name[0]&&engine_valid(c))draw_character_card(b,c,i);
     }
-    if(event==7&&tag>=4&&lobby_id&&occupied(i))player_plate(b,i);
+    if(event==6&&lobby_id&&occupied(i)){frame_seat=i;const int r=FN(0x47acf0,int,void*,int)(b,event);frame_seat=-1;return r;}
     return FN(0x47acf0,int,void*,int)(b,event);
 }
 static void leave_lobby(){if(lobby_id&&!pending_call)leave(true);}
