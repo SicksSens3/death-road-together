@@ -11,14 +11,25 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+      # Windows' own tar (bsdtar) unpacks zips: the runner image doesn't always have unzip ("unzip: command not
+      # found" failed three builds on 2026-12-09).
       - name: Zig 0.14.1
+        shell: pwsh
         run: |
-          curl -sSL -o zig.zip https://ziglang.org/download/0.14.1/zig-x86_64-windows-0.14.1.zip
-          unzip -q zig.zip -d "$RUNNER_TEMP"
+          curl.exe -sSL --retry 3 --fail -o zig.zip https://ziglang.org/download/0.14.1/zig-x86_64-windows-0.14.1.zip
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$env:SystemRoot\System32\tar.exe" -xf zig.zip -C "$env:RUNNER_TEMP"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (-not (Test-Path "$env:RUNNER_TEMP\zig-x86_64-windows-0.14.1\zig.exe")) { throw 'zig.exe missing' }
       - name: Steamworks headers
+        shell: pwsh
         run: |
-          curl -sSL -o sdk.zip https://github.com/rlabrecque/SteamworksSDK/archive/df2baabf574a738ef1ea90a7e89339107fc0a279.zip
-          unzip -q sdk.zip -d "$RUNNER_TEMP" && mv "$RUNNER_TEMP/SteamworksSDK-df2baabf574a738ef1ea90a7e89339107fc0a279" "$RUNNER_TEMP/sdk"
+          curl.exe -sSL --retry 3 --fail -o sdk.zip https://github.com/rlabrecque/SteamworksSDK/archive/df2baabf574a738ef1ea90a7e89339107fc0a279.zip
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$env:SystemRoot\System32\tar.exe" -xf sdk.zip -C "$env:RUNNER_TEMP"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Move-Item "$env:RUNNER_TEMP\SteamworksSDK-df2baabf574a738ef1ea90a7e89339107fc0a279" "$env:RUNNER_TEMP\sdk"
+          if (-not (Test-Path "$env:RUNNER_TEMP\sdk\public\steam\steam_api.h")) { throw 'Steamworks headers missing' }
       - name: Build (runs the protocol tests first)
         run: python build.py --zig "$RUNNER_TEMP/zig-x86_64-windows-0.14.1/zig.exe" --headers "$RUNNER_TEMP/sdk/public/steam"
       - uses: actions/upload-artifact@v4
