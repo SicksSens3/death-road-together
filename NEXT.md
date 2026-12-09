@@ -346,6 +346,16 @@ Still needed:
    Copying the block + globals and calling the whole road renderer 0x434800 on a guest showed the host's
    scenery once, then crashed the guest -- don't call 0x434800 on a guest. Plan: draw only the layers + the car
    sprites from host-sent data.
+   - The guest's road no longer jumps (2026-12-09, `moki/road-drift`): the raise (0.47 of the window height) only
+     applied on the title screens outside panels, while the guest's event screen (0x4d1344) draws the same scenery
+     unraised, so the road dropped under every event panel and vote and jumped back after. Now the raise wraps the
+     scenery's own call (`_game_title_render` from 0x47c85a) and draws its batched sprites (0x47c7d0) inside it, and
+     under a panel or vote the guest draws no scenery: black, as the host's screen is.
+   - Still wrong: the raise is a fixed 0.47 of the height, tuned at 1024x576. At 640x427 (scale 2) the guest's road
+     sits about 130 px above the host's (needs ~70, gets 200). The host's road is at clamp(scaled_h/2 - 80, 0, 32) - 38
+     scaled px (0x434800); the title road (a patched copy at 0xab1d10 in GameCache's prog.exe, scale x1.05) at
+     max(scaled_h - 150, 0) - 38, but that model doesn't explain both sizes yet. The bench windows stay 640x427 now
+     whatever size two_copies asks for, so other sizes need a hand-run copy.
 4. Road message lines: done in Protocol 36 (faces, icons, colours, slide-in, scroll, typing; see "Road messages" above).
 5. Animations stage 2 is yours; the zombie fields above are already in (p31), so build on them.
 

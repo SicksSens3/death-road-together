@@ -5,6 +5,7 @@
 // owner's own windows. Instead, the game reads its back buffer just before it shows the frame (the SDL_GL_SwapWindow
 // import, slot 0xa426b0) and writes <prefix>_t<seconds>.bmp, seconds counted from the first frame. It holds no names
 // or Steam IDs beyond what the game shows. Does nothing unless DRTC_TEST_SHOT is set.
+// DRTC_TEST_SHOT_MS=<ms> instead: a frame every <ms> milliseconds, written <prefix>_m<milliseconds>.bmp.
 #include <windows.h>
 #include <GL/gl.h>
 #include <stdio.h>
@@ -15,7 +16,7 @@
 namespace testshot {
 static void (__cdecl *original_swap)(void*);
 static char prefix[MAX_PATH];
-static uint64_t first_ms,next_ms,every_ms;
+static uint64_t first_ms,next_ms,every_ms;static bool by_ms;
 // A 24-bit bottom-up BMP: the row order glReadPixels gives, so the rows go out as read.
 static bool write_bmp(const char *path,int w,int h,const uint8_t *bgr,int stride){
     FILE *f=fopen(path,"wb");if(!f)return false;
@@ -37,7 +38,9 @@ static void save_frame(){
     glReadPixels(0,0,w,h,0x80E0 /* GL_BGR */,GL_UNSIGNED_BYTE,pixels.data());
     glPixelStorei(GL_PACK_ALIGNMENT,pack);
     char path[MAX_PATH+32];
-    snprintf(path,sizeof(path),"%s_t%llu.bmp",prefix,(unsigned long long)((GetTickCount64()-first_ms)/1000));
+    const unsigned long long since=GetTickCount64()-first_ms;
+    if(by_ms)snprintf(path,sizeof(path),"%s_m%06llu.bmp",prefix,since);
+    else snprintf(path,sizeof(path),"%s_t%llu.bmp",prefix,since/1000);
     write_bmp(path,w,h,pixels.data(),stride);
 }
 static void __cdecl swap(void *window){
@@ -50,6 +53,7 @@ static void install(){
     const char *p=getenv("DRTC_TEST_SHOT");if(!p||!*p||strlen(p)>=sizeof(prefix))return;
     const char *e=getenv("DRTC_TEST_SHOT_EVERY");const int seconds=e?atoi(e):5;
     every_ms=uint64_t(seconds>0?seconds:5)*1000;
+    if(const char *m=getenv("DRTC_TEST_SHOT_MS");m&&atoi(m)>=50){every_ms=uint64_t(atoi(m));by_ms=true;}
     snprintf(prefix,sizeof(prefix),"%s",p);
     auto *slot=reinterpret_cast<uintptr_t*>(0xa426b0); // prog.exe's import of SDL2.dll!SDL_GL_SwapWindow
     if(!*slot||*slot==uintptr_t(swap))return;

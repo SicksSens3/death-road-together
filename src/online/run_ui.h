@@ -284,6 +284,36 @@ static int guest_game_over_quit(void *button,int event){
     if(event==3&&run_ending&&lobby_id&&!hosting&&peers[0].connection){uint8_t done=1;send_packet(peers[0],Type::ReturnLobby,&done,1);}
     return guest_game_over_native?guest_game_over_native(button,event):0;
 }
+static bool guest_road_view(){return !hosting&&party_active&&guest_on_road&&!run_ending;}
+// The title screen's road scenery (_game_title_render 0x4512c0, called from the title render at 0x47c85a, before
+// the title's particles and buttons). On a guest's road it stands in for the host's road. The game frames its road
+// higher while driving, so the scenery goes up to the same line. Under an event panel or a vote (screen 0x4d1344,
+// which draws the same scenery) the host's road is gone (black behind the panel), so the guest draws none either.
+// The shift used to wrap the whole title render, only on the title screens and not under panels (their buttons draw
+// in that layer), so the road dropped and jumped back at every panel.
+static void __cdecl title_scenery(){
+    static const float road_shift=[]{const char *v=getenv("DRTC_TEST_ROAD_SHIFT");return v?float(atof(v)):.47f;}();
+    if(!guest_road_view()){FN(0x4512c0,void,void)();return;}
+    if(vote_showing())return;
+    glMatrixMode(GL_MODELVIEW);glPushMatrix();
+    glTranslatef(0.f,-road_shift*FN(0x404e20,float,void)(),0.f);
+    FN(0x4512c0,void,void)();
+    FN(0x47c7d0,void,void)(); // the scenery's sprites are batched: draw them while the shift applies
+    glMatrixMode(GL_MODELVIEW);glPopMatrix();
+}
+static bool install_title_scenery(){
+    constexpr uintptr_t call=0x47c85a;
+    auto *site=reinterpret_cast<uint8_t*>(call);
+    const uint8_t stock_call[]={0xe8,0x61,0x4a,0xfd,0xff}; // call 0x4512c0
+    if(memcmp(site,stock_call,sizeof(stock_call)))return false;
+    DWORD protection;
+    if(!VirtualProtect(site,sizeof(stock_call),PAGE_EXECUTE_READWRITE,&protection))return false;
+    const uint32_t relative=uint32_t(reinterpret_cast<uintptr_t>(title_scenery)-call-sizeof(stock_call));
+    memcpy(site+1,&relative,sizeof(relative));
+    FlushInstructionCache(GetCurrentProcess(),site,sizeof(stock_call));
+    DWORD previous;VirtualProtect(site,sizeof(stock_call),protection,&previous);
+    return true;
+}
 namespace native_spectator {
 template<uintptr_t State> static void (*original)();
 template<uintptr_t State> static void render(){
@@ -298,14 +328,9 @@ template<uintptr_t State> static void render(){
                 if(*(uint32_t*)(b+0xe4)==0x4b1bb0&&logged>3){for(int o=0;o<0x150;o+=32){int n=snprintf(l,sizeof(l),"test: hudw %d +%03x",i,o);
                     for(int k=0;k<32&&n<190;k+=4)n+=snprintf(l+n,sizeof(l)-n," %08x",*(uint32_t*)(b+o+k));log_line(l);}}}}
     }
-    // On the road a guest's screen is the title's road scenery (menus hidden). The game frames its road higher
-    // while driving; raise the scenery to the same line so both players see the road in the same place.
-    static const float road_shift=[]{const char *v=getenv("DRTC_TEST_ROAD_SHIFT");return v?float(atof(v)):.47f;}();
-    if((State==0x4d147c||State==0x4d145c)&&state()==int(State)&&!vote_showing()&&!hosting&&party_active&&guest_on_road&&!run_ending&&road_shift!=0.f){ // (not under a vote or popup: its buttons draw in this layer)
-        glMatrixMode(GL_MODELVIEW);glPushMatrix();
-        glTranslatef(0.f,-road_shift*FN(0x404e20,float,void)(),0.f);
+    // On the road a guest's screen is the title's road scenery (menus hidden); title_scenery puts it in place.
+    if((State==0x4d147c||State==0x4d145c)&&state()==int(State)&&guest_road_view()){
         original<State>();
-        glMatrixMode(GL_MODELVIEW);glPopMatrix();
         if(!vote_showing())guest_road_hud();
     }else original<State>();
     if(State!=0x4d1400 && lobby_id && ping_enabled){
@@ -397,6 +422,7 @@ static void update_online_ui(){
         using namespace native_spectator;
         install<0x4d1400>();install<0x4d1364>();install<0x4d1374>();
         install<0x4d1354>();install<0x4d1344>();install<0x4d147c>();install<0x4d145c>();
+        if(!install_title_scenery())log_line("Guest road scenery hook unavailable.");
     }
     if(state()==0x4d14bc){
         text_size::options();options_tabs::layout("SETTINGS");
