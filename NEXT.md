@@ -211,6 +211,8 @@ Still open:
       `card()` draws an occupied seat's card or plate in a lobby. Out of a lobby and for empty seats: grey.
     - Ping: "YOU P1" then "P2 40 ms" (by the guest's seat, from its id) on the host; "YOU P2" then "40 ms" on a guest.
       The old "P2 · HOST 1 ms" on the guest read as the wrong name next to the number.
+      The owner then read the host's "YOU P1  P2 1 ms" the same way (2026-12-09, `moki/host-ping-label`): with one
+      guest the host now shows "YOU P1  1 ms" like the guest; the "P2"/"P3" names stay only with two or more guests.
     - Guests' event portrait: done in Protocol 35 (next entries).
     - SicksSens3's 2026-11-30 lobby work removed by #14 (2.0.0 baseline): see the next entry.
   - **Road messages like the host's (2026-12-09):** on `moki/road-message-icons` (Protocol 36, RoadHud lines).

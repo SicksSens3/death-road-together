@@ -2165,8 +2165,10 @@ static void draw_ping_indicator(bool field){
     int column=0;
     drlocal::ScopedDrawFlag native_font(text_size::drawing_scaled);
     // Which player this screen is, first (white): "YOU P1" on the host (P1 is always the host), "YOU P<seat>" on a
-    // guest. Then the pings: every ping is a guest's link to the host, the same number on both ends, so the host
-    // names each one by its guest ("P2 40 ms") and a guest shows just its own number after its tag ("YOU P2  40 ms").
+    // guest. Then the pings: every ping is a guest's link to the host, the same number on both ends. A guest shows
+    // just its own number after its tag ("YOU P2  40 ms"), and so does a host with one guest ("YOU P1  40 ms"; the
+    // owner read "YOU P1  P2 40 ms" as P2's tag on P1's number). With two or more guests the host names each
+    // number by its guest ("YOU P1  P2 40 ms  P3 55 ms").
     {
         char own[16];const int me=local_slot();
         if(hosting)snprintf(own,sizeof(own),"YOU P1");
@@ -2197,7 +2199,7 @@ static void draw_ping_indicator(bool field){
         }
         // On the host, the guest's seat by its id; a guest's one connection is its own link to the host.
         char who[8]{};
-        if(hosting){int seat=0;for(int s=1;s<4&&!seat;s++)if(peer.peer_id&&seats[s].id==peer.peer_id)seat=s;
+        if(hosting&&seat_count>1){int seat=0;for(int s=1;s<4&&!seat;s++)if(peer.peer_id&&seats[s].id==peer.peer_id)seat=s;
             if(seat)snprintf(who,sizeof(who),"P%d ",seat+1);}
         char label[32];
         if(peer.ping_color==drlocal::PingColor::Unknown)snprintf(label,sizeof(label),"%s--",who);
