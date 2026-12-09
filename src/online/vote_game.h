@@ -276,12 +276,23 @@ static void add_host_footer(){
 // What the host's event shows beside its text: the game's event scripts set it with cyoa-set-char-icon or
 // cyoa-set-image-icon, and the event's layout (_layout_more 0x43351c) puts it on the text button: the draw
 // handler at +0xe8 (0x433360 a character, 0x433140 a card) and its value at +0x114 (the character's slot or the
-// card's sprite). The card's colour (cyoa-set-image-iconrgb, 0xa61838) and the icon hint (0xa61848) stay global.
+// card's sprite). The card's colour (cyoa-set-image-iconrgb) and the icon hint stay global; their addresses move
+// between builds (0xa61848 and 0xa61858 in the runtime's prog.exe, 16 bytes lower in others), so they're read from
+// the game's own setters (0x434340 stores the three floats, 0x434360 the hint), as the card's draw handler reads them.
+static const float *icon_rgb(int c){
+    static const uintptr_t at[3]={0x434346,0x434350,0x43435a};
+    if(memcmp((void*)(at[c]-2),"\xd9\x1d",2))return nullptr;
+    const float *p;memcpy(&p,(void*)at[c],4);return p;
+}
+static int icon_hint(){
+    if(*(const uint8_t*)0x434364!=0xa3)return 0;
+    const int *p;memcpy(&p,(void*)0x434365,4);return *p;
+}
 static Icon read_icon(uint32_t id,uintptr_t handler,int value){
-    Icon i{};i.id=id;i.hint=uint8_t(*(int*)0xa61848);
+    Icon i{};i.id=id;i.hint=uint8_t(icon_hint());
     if(handler==0x433140&&value>0&&value<mission::sprites()){
         i.kind=CardIcon;i.image=uint32_t(value);
-        for(int c=0;c<3;c++){float f=((float*)0xa61838)[c];i.rgb[c]=f>=1?255:f>0?uint8_t(f*255+.5f):0;}
+        for(int c=0;c<3;c++){const float *p=icon_rgb(c);const float f=p?*p:1.f;i.rgb[c]=f>=1?255:f>0?uint8_t(f*255+.5f):0;}
     }else if(handler==0x433360&&value>0&&value<256){
         auto c=FN(0x428ae0,uint8_t*,int)(value);
         if(!c||FN(0x428b10,int,uint8_t*)(c))return i; // the game draws no one for a dead character

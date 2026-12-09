@@ -36,10 +36,13 @@ struct Hud {
     // 1000 while the road isn't lit, 0x9d62b4 clear).
     uint8_t car=0,car_variant=0;
     uint16_t tint[9]{};
+    // Protocol 38: 1 while the host's screen draws its road (the road screens, also behind a road event's panel);
+    // 0 on its other screens (the event screen: black behind the panel).
+    uint8_t backdrop=0;
 };
 #pragma pack(pop)
 constexpr uint8_t MaxCar=30;constexpr uint16_t MaxTint=4000;
-static_assert(sizeof(Line)==87&&sizeof(Hud)==4*4+2+2+1+SupplyBytes+MaxLines*87+16+2+18);
+static_assert(sizeof(Line)==87&&sizeof(Hud)==4*4+2+2+1+SupplyBytes+MaxLines*87+16+2+18+1);
 inline bool text_ok(const char *s,size_t n){
     size_t i=0;
     for(;i<n&&s[i];++i){const auto u=uint8_t(s[i]);if(!(u>=32&&u!=127))return false;}
@@ -50,7 +53,7 @@ inline bool text_ok(const char *s,size_t n){
 inline bool valid(const Hud &h){
     if(!h.seq||h.count>MaxLines||h.supplies_y<0||h.supplies_y>1000||h.line_h<0||h.line_h>300||!text_ok(h.supplies,SupplyBytes))return false;
     for(auto k:h.morale_known)if(k>1)return false;
-    if(h.car>MaxCar||h.car_variant>3)return false;
+    if(h.car>MaxCar||h.car_variant>3||h.backdrop>1)return false;
     for(auto t:h.tint)if(t>MaxTint)return false;
     for(unsigned i=0;i<MaxLines;i++){
         const auto &l=h.lines[i];
