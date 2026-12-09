@@ -157,7 +157,8 @@ rooms each native tick, the guest every thing it draws each frame, same fields; 
 `python tools/anim_compare.py <host csv> <guest csv>` lines them up by where each body is and reports body lag, field
 matches, missed states, walk rate, frozen legs, attack/flash/fall timing against the body, attack direction and the
 guest's own reaction time; works for a real two-PC session too, since it doesn't need the clocks to agree),
-`DRTC_TEST_GUEST_VOTE=<n>` (guest votes choice n in timed votes: with the host's road driver this makes a tie and a d20 roll),
+`DRTC_TEST_EXIT_EDGE=<0-3>` (guest: draws the EXIT marker for that edge, 0 top, 1 right, 2 bottom, 3 left, wherever
+its survivor is), `DRTC_TEST_GUEST_VOTE=<n>` (guest votes choice n in timed votes: with the host's road driver this makes a tie and a d20 roll),
 `DRTC_TEST_DICE` (draw any running roll), `DRTC_TEST_HOST_START=<ms>` (host presses START GAME into the game's start menus), `DRTC_TEST_HUD_LOG` (host logs its road HUD widgets: handler, tag,
 position, label, and the portrait widget's memory), `DRTC_TEST_GUEST_DOOR` (guest walks to
 the nearest door, through it and straight back, repeatedly), `DRTC_TEST_DOOR_LOG` (both sides log room changes with times:
