@@ -363,11 +363,26 @@ Still needed:
    - Scenery next: the title road builds its own layer block (0xab0ca0, 0xfb8 bytes, via [0xab0b80](0xab0c80,
      mode)) from its theme; the host's block (*0x79db80) changes as it drives (250-300 non-zero bytes), so
      matching it means sending it (chunked) or setting the theme and regenerating (mode 4 after a pick?).
-   - Still wrong: the raise is a fixed 0.47 of the height, tuned at 1024x576. At 640x427 (scale 2) the guest's road
-     sits about 130 px above the host's (needs ~70, gets 200). The host's road is at clamp(scaled_h/2 - 80, 0, 32) - 38
-     scaled px (0x434800); the title road (a patched copy at 0xab1d10 in GameCache's prog.exe, scale x1.05) at
-     max(scaled_h - 150, 0) - 38, but that model doesn't explain both sizes yet. The bench windows stay 640x427 now
-     whatever size two_copies asks for, so other sizes need a hand-run copy.
+   - Road height (2026-12-09, moki/road-match, Protocol 38): the 0.47 raise is gone. The title road is a copy of
+     the road screen with three framing changes (x1.05 zoom at 0xab2e73, line max(scaled_h - 150, 0) at 0xab1d68/73,
+     no cap of 32: nops at 0xab1d99); the guest points those instructions at the host's constants (0x4d44d0 .5,
+     0x4d44f0 80, the cap's bytes from 0x434889) for the moment it draws, so the road is the host's height at any
+     window size (bench: same car line on both drives at 640x427). Another runtime keeps the old 0.47 raise.
+   - Backdrop (Protocol 38): RoadHud.backdrop is 1 while the host renders a road screen (also behind its road
+     panels: the event screen draws the road under them) and goes 0 300 ms after it stops (a location). Under a
+     panel the guest draws the road only while it's 1, so a location event no longer shows road scenery behind it.
+   - Event pictures (same branch): the card's colour and hint were read 16 bytes off (0xa61838/0xa61848; the runtime's
+     prog.exe keeps them at 0xa61848/0xa61858), so a card picture reached guests black. Now read from the setters.
+   - Scenery set (same branch, Protocol 38 theme): each layer of the road block (*0x79db80 on the host, 0xab0ca0 for the
+     title road; eight layers of 0x190 bytes: sixteen 0x18-byte tiles {sprite, x, y, angle, flags}, sprite base +0x180,
+     theme stride +0x184, parallax factor +0x18c) draws sprite = tile + base + theme 0x9d62ac x stride
+     (_draw_road_layer 0x434430). Both blocks have the same bases and strides, so the guest takes the host's theme
+     into the title road's pick (0xab0c88) and its scenery is the host's kind (bench: the purple city on both). The
+     tiles' order and the trip position stay the guest's own; matching those needs the host's tiles (~70 non-zero
+     dwords) and trip position (0x79db70) sent, and the title road's clock offset (0xab2ca0) set to follow it.
+   - Still different: the road's weather (the host's rain doesn't show on the guest), the tiles' order, and the
+     ~1.5 s after a location vote where the guest's panel has closed and it shows the road while the host's game is
+     still finishing its panel and fading into the location.
 4. Road message lines: done in Protocol 36 (faces, icons, colours, slide-in, scroll, typing; see "Road messages" above).
 5. Animations stage 2 is yours; the zombie fields above are already in (p31), so build on them.
 

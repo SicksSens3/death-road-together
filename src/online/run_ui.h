@@ -72,8 +72,9 @@ static void copy_text(char *dst,size_t n,const char *src){
     for(;src&&src[i]&&i+1<n;++i){const auto u=uint8_t(src[i]);dst[i]=(u>=32&&u!=127)?src[i]:' ';}
     memset(dst+i,0,n-i);
 }
+static uint64_t road_drawn_at; // the host's last frame on a road screen
 static void host_road_hud(){
-    const uint64_t now=GetTickCount64();if(now-road_hud_at<100)return;road_hud_at=now;
+    const uint64_t now=GetTickCount64();road_drawn_at=now;if(now-road_hud_at<100)return;road_hud_at=now;
     const float h=FN(0x404e20,float,void)(),sw=FN(0x404e00,float,void)();if(h<=0||sw<=0)return;
     drroad::Hud hud{};
     hud.gas=*(uint32_t*)0x9e2268;hud.gas_max=*(uint32_t*)0xa10310;hud.speed=*(uint32_t*)0xa10308;
@@ -116,9 +117,20 @@ static void host_road_hud(){
     // The road screen applies the scales only while 0x9d62b4 is set (0x434893); otherwise its colours are plain.
     const bool lit=*(uint32_t*)0x9d62b4!=0;
     for(int i=0;i<9;i++){const float t=((float*)0x9d62d0)[i];hud.tint[i]=!lit?1000:t>0.f&&t<4.f?uint16_t(t*1000.f+.5f):t>=4.f?drroad::MaxTint:0;}
+    hud.backdrop=1;
+    if(const uint32_t theme=*(uint32_t*)0x9d62ac;theme<=drroad::MaxTheme)hud.theme=uint8_t(theme);
     hud.seq=road_hud_sent.seq;
     if(!memcmp(&hud,&road_hud_sent,sizeof(hud)))return;
     hud.seq=road_hud_sent.seq+1;if(!hud.seq)hud.seq=1;
+    if(!road_hud_sent.backdrop&&getenv("DRTC_TEST_HUD_LOG")){char l[64];snprintf(l,sizeof(l),"test: backdrop on, state %x",state());log_line(l);} // tests only
+    road_hud_sent=hud;broadcast(Type::RoadHud,(const uint8_t*)&hud,sizeof(hud));
+}
+// Protocol 38: once the host's screen leaves its road (the event screen draws black behind its panel), the guests
+// hear it, so a guest's panel has the same backdrop.
+static void host_road_backdrop(){
+    if(!hosting||!lobby_id||!party_active||!in_shared_run||!road_hud_sent.backdrop||GetTickCount64()-road_drawn_at<300)return;
+    auto hud=road_hud_sent;hud.backdrop=0;hud.seq=road_hud_sent.seq+1;if(!hud.seq)hud.seq=1;
+    if(getenv("DRTC_TEST_HUD_LOG")){char l[64];snprintf(l,sizeof(l),"test: backdrop off, state %x",state());log_line(l);} // tests only
     road_hud_sent=hud;broadcast(Type::RoadHud,(const uint8_t*)&hud,sizeof(hud));
 }
 // The guest's own clock for the message lines (the game's frame count): when each line first showed, and when the
@@ -291,44 +303,95 @@ static int guest_game_over_quit(void *button,int event){
 }
 static bool guest_road_view(){return !hosting&&party_active&&guest_on_road&&!run_ending;}
 // The title screen's road scenery (_game_title_render 0x4512c0, called from the title render at 0x47c85a, before
-// the title's particles and buttons). On a guest's road it stands in for the host's road. The game frames its road
-// higher while driving, so the scenery goes up to the same line. Under an event panel or a vote (screen 0x4d1344,
-// which draws the same scenery) the host's road is gone (black behind the panel), so the guest draws none either.
-// The shift used to wrap the whole title render, only on the title screens and not under panels (their buttons draw
-// in that layer), so the road dropped and jumped back at every panel.
+// the title's particles and buttons). On a guest's road it stands in for the host's road, also under the guest's
+// event panels (screen 0x4d1344 draws the same scenery). It used to be raised by a fixed share of the window height
+// (right only near 1024x576), and only outside panels, so the road jumped at every panel.
 // The road on the title is the online runtime's title road (0x4512c0 -> its own code at 0xab2d00): it draws with
 // its own car (0xab0c80 type, 0xab0c84 variant) and light (row *0xab0c8c of the nine-scale table at 0xab1ca0).
 // For a guest on the road it takes the host's for the moment it draws. Its code is checked first: other runtimes
 // keep their own title car.
+// Its road framing differs from the host's road screen (0x434800) in three places, which the guest puts back to the
+// host's for the moment it draws, so the road sits where the host's does at any window size:
+//  - it zooms in 5% (global scale x 1.05 at 0xab2e73; the scaled height follows);
+//  - its road line is max(scaled_h - 150, 0) (0xab1d68, 0xab1d73) where the host's is max(scaled_h * .5 - 80, 0)
+//    (the host's own constants 0x4d44d0, 0x4d44f0);
+//  - the host's caps that line at 32 (0x434889), where the copy has ten nops (0xab1d99).
+// The patched instructions read the host's constants instead of the copy's (which other code may share).
+struct TitlePatch{uintptr_t at;uint8_t n;uint8_t stock[10],host[10];};
+static const float one=1.f;
+static TitlePatch title_patches[]={
+    {0xab1d6a,4,{0x60,0x26,0xab,0x00},{0xd0,0x44,0x4d,0x00}},
+    {0xab1d75,4,{0x74,0x1c,0xab,0x00},{0xf0,0x44,0x4d,0x00}},
+    {0xab1d99,10,{0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90},{0x83,0xfb,0x20,0x7e,0x05,0xbb,0x20,0x00,0x00,0x00}},
+    {0xab2e75,4,{0x70,0x1c,0xab,0x00},{}},
+};
 static bool title_road_known(){
     static const int known=[]{
         const uint8_t car[]={0xa1,0x80,0x0c,0xab,0x00,0xa3,0xf8,0x02,0xa1,0x00,0xa1,0x84,0x0c,0xab,0x00,0xa3,0xfc,0x02,0xa1,0x00};
         const uint8_t light[]={0xa1,0x8c,0x0c,0xab,0x00,0x6b,0xc0,0x24,0x8d,0xb0,0xa0,0x1c,0xab,0x00};
-        MEMORY_BASIC_INFORMATION m{};
-        if(!VirtualQuery((void*)0xab2def,&m,sizeof(m))||m.State!=MEM_COMMIT)return 0;
-        return !memcmp((void*)0xab2def,car,sizeof(car))&&!memcmp((void*)0xab2e2b,light,sizeof(light))?1:0;
+        for(uintptr_t page:{0xab1d00u,0xab2d00u}){ // writable code (.drmod), as the title road's own saves need
+            MEMORY_BASIC_INFORMATION m{};
+            if(!VirtualQuery((void*)page,&m,sizeof(m))||m.State!=MEM_COMMIT||
+               (m.Protect&0xff)!=PAGE_EXECUTE_READWRITE&&(m.Protect&0xff)!=PAGE_EXECUTE_WRITECOPY)return 0;
+        }
+        const uint8_t theme[]={0xa1,0x88,0x0c,0xab,0x00,0xa3,0xac,0x62,0x9d,0x00};
+        if(memcmp((void*)0xab2def,car,sizeof(car))||memcmp((void*)0xab2e2b,light,sizeof(light))||
+           memcmp((void*)0xab2e0d,theme,sizeof(theme)))return 0;
+        if(memcmp((void*)0xab1d68,"\xd8\x0d",2)||memcmp((void*)0xab1d73,"\xd8\x25",2)||memcmp((void*)0xab2e73,"\xd8\x0d",2))return 0;
+        if(*(const float*)0x4d44d0!=.5f||*(const float*)0x4d44f0!=80.f)return 0;
+        const auto address=uint32_t(reinterpret_cast<uintptr_t>(&one));
+        memcpy(title_patches[3].host,&address,4);
+        for(const auto &p:title_patches)if(memcmp((void*)p.at,p.stock,p.n))return 0;
+        return 1;
     }();
     return known==1;
 }
+static void title_framing(bool host){
+    for(const auto &p:title_patches)memcpy((void*)p.at,host?p.host:p.stock,p.n);
+    FlushInstructionCache(GetCurrentProcess(),(void*)0xab1d60,0xab2e80-0xab1d60);
+}
+// The host's scenery set (theme, Protocol 38) goes in the title road's pick (0xab0c88, copied to 0x9d62ac) if every
+// layer of the title road's own block (0xab0ca0: eight layers of 0x190 bytes, sixteen 0x18-byte tiles, the sprite base
+// at +0x180 and the theme's stride at +0x184) still names an installed sprite with it.
+static bool title_theme_fits(unsigned theme){
+    const int sprites=mission::sprites();
+    for(int layer=0;layer<8;layer++){
+        const auto *block=(const uint8_t*)0xab0ca0+layer*0x190;
+        const int base=*(const int*)(block+0x180),stride=*(const int*)(block+0x184);
+        for(int tile=0;tile<16;tile++){
+            const int t=*(const int*)(block+tile*0x18);
+            if(t>=0&&(base<0||stride<0||int64_t(t)+base+int64_t(theme)*stride>=sprites))return false;
+        }
+    }
+    return true;
+}
 static void title_road_draw(){
     const auto &hud=road_hud;
-    if(!hud.car||!title_road_known()){FN(0x4512c0,void,void)();return;}
     auto *pick=(uint32_t*)0xab0c80;const uint32_t row=pick[3];
-    if(row>=64){FN(0x4512c0,void,void)();return;}
-    float *light=(float*)(0xab1ca0+row*0x24);
-    uint32_t saved[2]={pick[0],pick[1]};float saved_light[9];memcpy(saved_light,light,sizeof(saved_light));
-    pick[0]=hud.car;pick[1]=hud.car_variant;
-    for(int i=0;i<9;i++)light[i]=hud.tint[i]*.001f;
+    const bool car=hud.car&&row<64;
+    float *light=(float*)(0xab1ca0+(car?row:0)*0x24);
+    uint32_t saved[3]={pick[0],pick[1],pick[2]};float saved_light[9];memcpy(saved_light,light,sizeof(saved_light));
+    if(car){
+        pick[0]=hud.car;pick[1]=hud.car_variant;
+        for(int i=0;i<9;i++)light[i]=hud.tint[i]*.001f;
+        if(title_theme_fits(hud.theme))pick[2]=hud.theme;
+    }
+    title_framing(true);
     FN(0x4512c0,void,void)();
-    pick[0]=saved[0];pick[1]=saved[1];memcpy(light,saved_light,sizeof(saved_light));
+    title_framing(false);
+    if(car){pick[0]=saved[0];pick[1]=saved[1];pick[2]=saved[2];memcpy(light,saved_light,sizeof(saved_light));}
 }
+// Under a panel the host's road shows only while its screen is a road screen (Protocol 38 backdrop); the event
+// screen is black behind its panel.
 static void __cdecl title_scenery(){
-    static const float road_shift=[]{const char *v=getenv("DRTC_TEST_ROAD_SHIFT");return v?float(atof(v)):.47f;}();
     if(!guest_road_view()){FN(0x4512c0,void,void)();return;}
-    if(vote_showing())return;
+    if(eventvote::displayed&&!road_hud.backdrop)return;
+    if(title_road_known()){title_road_draw();return;}
+    // Another runtime's title road: its own car, raised by a share of the height tuned at 1024x576.
+    static const float road_shift=[]{const char *v=getenv("DRTC_TEST_ROAD_SHIFT");return v?float(atof(v)):.47f;}();
     glMatrixMode(GL_MODELVIEW);glPushMatrix();
     glTranslatef(0.f,-road_shift*FN(0x404e20,float,void)(),0.f);
-    title_road_draw();
+    FN(0x4512c0,void,void)();
     FN(0x47c7d0,void,void)(); // the scenery's sprites are batched: draw them while the shift applies
     glMatrixMode(GL_MODELVIEW);glPopMatrix();
 }
@@ -362,7 +425,7 @@ template<uintptr_t State> static void render(){
     // On the road a guest's screen is the title's road scenery (menus hidden); title_scenery puts it in place.
     if((State==0x4d147c||State==0x4d145c)&&state()==int(State)&&guest_road_view()){
         original<State>();
-        if(!vote_showing())guest_road_hud();
+        if(!eventvote::displayed)guest_road_hud(); // until the host's panel is up (its picture sent), its HUD shows
     }else original<State>();
     if(State!=0x4d1400 && lobby_id && ping_enabled){
         uint8_t saved[96];memcpy(saved,(void*)0x4d10c0,sizeof(saved));
@@ -435,6 +498,7 @@ static void update_online_ui(){
     road_bench::tick();
 #endif
     text_size::load();
+    host_road_backdrop();
     if(refresh_cheat_menu && !console_captures()){
         refresh_cheat_menu=false;
         if(!strcmp(eventvote::settings_page(),"EXTRA"))eval_local("dr-extra");
