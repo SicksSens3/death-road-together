@@ -116,6 +116,18 @@ Still open:
     used (dx, -dy), the same for a side exit but turned around for a top or bottom one, so that arrow pointed back
     into its EXIT text (drawn over it). Checked in screenshots with `DRTC_TEST_EXIT_EDGE=0` and `=2`: the arrow sits
     above the text pointing up, and below it pointing down.
+  - **Vote tag before the choices (owner, 2026-12-08):** a voter's paint tag showed under the event text while it
+    was still typing, before any choice was there (host and guest). Fixed on `moki/vote-tag-wait` (no protocol
+    change): `_cyoa_btn_choice` (0x4329e0) draws a choice only once the text has finished typing and while two other
+    screen states are clear; the tags now follow the same test (addresses read from those instructions). Bench, 1 s
+    screenshots of the opening event: no tag while it types, the host's tag with the choices once they show.
+  - **Last survivor alive (owner, 2026-12-08), to do:** when the run ends, spectators get the game's YOU HAVE DIED
+    screen (the dead body and the Death Road to Canada logo), which the owner likes; the last player alive goes back
+    to the car instead. Give the last one the same screen.
+  - **Exit arrow, real check:** the owner saw a top-exit arrow pointing down. That matches the bug before #43 and the
+    forced bottom-edge test (`DRTC_TEST_EXIT_EDGE=2` while standing at the top). Since #43 the guest turns the arrow
+    with the same arguments as `_exit_draw`. Check a real top exit in the two-PC test (an open map, e.g. the unlock
+    area, not random bench locations).
   - **Host's idle animation (owner, 2026-12-08):** the guest didn't see the host's player breathe. Fixed on
     `moki/guest-idle-anim` (no protocol change). The survivor draw computes the breathing in `_human_breath`
     (0x45c600): -0.5 + 0.5 sin of ticks * (1 + character +0x13c) * 5 (x2 when tired) + 123 * the thing's word `+0x7c`,
