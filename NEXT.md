@@ -380,7 +380,17 @@ Still needed:
      into the title road's pick (0xab0c88) and its scenery is the host's kind (bench: the purple city on both). The
      tiles' order and the trip position stay the guest's own; matching those needs the host's tiles (~70 non-zero
      dwords) and trip position (0x79db70) sent, and the title road's clock offset (0xab2ca0) set to follow it.
-   - Still different: the road's weather (the host's rain doesn't show on the guest), the tiles' order, and the
+   - Rain (2026-12-09, moki/road-rain, Protocol 39): RoadHud.weather is the host's 0x9d62b0 x 1000 (±10000; a drizzle
+     under 0.0005 sends ±1, never 0). The title road clears the weather with an immediate (0xab2e1d); the guest
+     writes the host's there for the moment it draws, so the road darkens as the host's does. The road's drops are
+     its own (spawn 0x435170, layer 4, update 0x435510 reads speed 0xa10308 and car 0xa102f8; 15 a frame from
+     weather 1, ceil(15w) from 1/15, else one-in-int((2-w)x5)) and the copy had nops where the road screen draws
+     particle layers 3 and 4 (0xab1eb6, 0xab2389); the guest puts the two calls to _particles_draw_ex back while it
+     draws, spawns by the host's rule once per game frame with its own seed and the host's speed and car, and runs
+     _particles_update (0x41f140; the title doesn't) until 180 frames after the rain stops. (The layer-0 drops
+     0x445d30 belong to locations, not the road.) Bench (forced `4.0 weather!`): streaks on both copies, both drives.
+     The event screen (0x4d1344) also shows the guest's HUD now while the host's road shows under it.
+   - Still different: the tiles' order, and the
      ~1.5 s after a location vote where the guest's panel has closed and it shows the road while the host's game is
      still finishing its panel and fading into the location.
 4. Road message lines: done in Protocol 36 (faces, icons, colours, slide-in, scroll, typing; see "Road messages" above).
