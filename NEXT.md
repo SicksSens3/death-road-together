@@ -245,8 +245,21 @@ Still open:
       the weapon's +0x88. So the host makes the label for a guest's survivor too.
     - Guests get no particles but blood from the world mirror, so no float text reaches them: pickup names, the
       `_human_report_*` lines (health, ammo, fuel), `_human_say`, `_thing_say`.
-    - The fix is a new typed message, e.g. FloatText: room, thing id and generation, bounded text, colour and
-      duration. The guest draws it over the replica the way 0x446e50 draws it.
+    - Done for the pickup prompt (2026-12-09, `moki/float-text`, Protocol 41), without a new message: a lying
+      weapon's actor now carries its weapon type (`weapon`, 1..1025, only when `_check_for_weapon` would offer it:
+      bytes 0x11 and 0xe0 and word 0x25e clear), and the guest works the prompt out itself each frame
+      (`pickup::draw` in mission_game.h), as the game does: a weapon 10 px or less across, 10 above to 15 below a
+      player's survivor gets the hand icon (sprite particles base + 0x33 turned 180, 16 up, bobbing 2 + 2 sin(16 ticks));
+      while the survivor stands still, the weapon's name (weapon info +0, 15 ticks, renewed each tick) over it, 20 up,
+      rising 16 (10/(10+t))^3 as it runs out once the survivor moves off; both in the player's cursor colour
+      (`_cursor_colour` 0x4319c0). The name goes through the game's own float text draw (0x44a520) on a local
+      particle, so the shadow, outline and font are the game's. Bench (`54000:: qa-drop WEAPON_BASESWORD weapon
+      .thing@ lt-to-thing ; ' qa-drop foreach-team-char`): "Bonesword" and the arrow over it on both screens.
+    - Still different: the game skips the name while that survivor has its own float text (human +0x88, e.g. a
+      "BUAF!" in a fight) and reads its movement (0x16c/0x170) rather than its feet; the guest shows the name then.
+    - Still missing: the other float texts (`_human_report_*`, `_human_say`, `_thing_say`). Those need a typed
+      message (room, thing id and generation, bounded printable text, colour, duration); the guest can draw them
+      the same way.
   - **Exit arrow, real check:** the owner saw a top-exit arrow pointing down. That matches the bug before #43 and the
     forced bottom-edge test (`DRTC_TEST_EXIT_EDGE=2` while standing at the top). Since #43 the guest turns the arrow
     with the same arguments as `_exit_draw`. Check a real top exit in the two-PC test (an open map, e.g. the unlock
