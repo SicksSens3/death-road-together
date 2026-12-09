@@ -165,6 +165,19 @@ Still open:
       place") shows on the host only, and its text is indented beside it. It's the panel's image (CYOA +0x17b4 into
       the text button's +0xe8), not in the text, so a guest needs it sent: the next protocol bump.
     - Still different: the guest's text types a little faster than the host's.
+  - **Player rings, no crown, lobby plates (owner, 2026-12-08):** on `moki/player-rings` (no protocol change).
+    - Crown: `_human_update` (0x465d23) makes the team leader the leader again when the leader it sees isn't the
+      team leader's character, and `_human_leader_report` (0x45d170) shows the crown (glyph 0x94, a 30-tick report)
+      with a sound. `with_owner` makes each guest's survivor the leader while it updates, so the host's survivor got
+      the crown again every tick. Online, the report's three callers are skipped.
+    - Rings: each player's survivor stands on a 19 x 9 pixel ellipse in that player's colour (`_cursor_colour`
+      0x4319c0, the game's colour for player N: P1 yellow, P2 magenta). The host draws them just before the things
+      (`_base_render` 0x44be9b -> `_game_draw_things`); the guest before its sorted actors. Not in a car, not dead.
+    - Lobby: the paint splats on the cards are gone. While a lobby is open, an occupied name plate is outlined in
+      its player's colour over its grey border (`_game_draw_box_ex` 0x447d10 at button event 7); empty plates, and
+      every plate out of a lobby, stay grey.
+    - Bench: `town_bench.ps1` (git-ignored; `DRTC_TEST_HOST_TOWN=<ms>` makes the host press UNLOCKS) puts both in
+      the unlock area: both screens show the same two rings under the survivors' feet and the same plates.
   - **Pickup prompt (owner's bench, 2026-12-08):** the host shows the name of the item at the survivor's feet
     (e.g. "Spatula"); a guest standing on one shows nothing.
   - **Exit arrow, real check:** the owner saw a top-exit arrow pointing down. That matches the bug before #43 and the
