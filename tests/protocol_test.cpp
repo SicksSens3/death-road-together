@@ -1857,6 +1857,12 @@ int main(int argc,char **argv){
         CHECK(deliver(host,guest,Type::Collect,&pick,sizeof(pick)));
         uint8_t town=1;CHECK(deliver(host,guest,Type::Activity,&town,1));
         CHECK(!deliver(guest,host,Type::Activity,&town,1));guest.tx--;
+        // Ready up (Protocol 34): a guest's ready goes to the host, the host's ready mask and countdown to guests.
+        uint8_t ready=1;CHECK(deliver(guest,host,Type::ReadyUp,&ready,1));
+        CHECK(!deliver(host,guest,Type::ReadyUp,&ready,1));host.tx--;
+        uint8_t ready_state[2]={3,5};CHECK(deliver(host,guest,Type::ReadyState,ready_state,2));
+        CHECK(p.type==Type::ReadyState&&p.size==2&&p.body[0]==3&&p.body[1]==5);
+        CHECK(!deliver(guest,host,Type::ReadyState,ready_state,2));guest.tx--;
         CHECK(deliver(guest,host,Type::ReturnLobby,&town,1));
         CHECK(!deliver(host,guest,Type::ReturnLobby,&town,1));
         wire[0]=4;CHECK(!read_seat(wire,copy));

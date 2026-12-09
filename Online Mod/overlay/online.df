@@ -24,12 +24,19 @@ defer dr-upgrade-warning
 : dr-extra-open-tileset "dr-open-tileset-builder" find if execute then ;
 : dr-cheat-feature-installed? "dr-feature-cheats" find if execute else 1 then ;
 : dr-extra-cheats 1 to dr-menu-active dr-menu ;
-: dr-extra
- dr-panel "EXTRA" cyoa-title!
- "Community links and game credits." text!
+defer dr-extra
+// MODS (SicksSens3's wording): the installed mod menus, or a line saying there are none.
+: dr-extra-mods
+ dr-panel "MODS" cyoa-title!
  dr-cheats-permitted? dr-cheat-feature-installed? and if
+  "Installed mod menus." text!
   choice( "CHEATS" )choice: dr-extra-cheats
- then
+ else "No mod menus are enabled." text! then
+ choice( "BACK" )choice: dr-extra back-esc ;
+: dr-extra-native
+ dr-panel "EXTRA" cyoa-title!
+ "Mod menus, community links, and game credits." text!
+ choice( "MODS" )choice: dr-extra-mods
  "dr-feature-map-builder" find if execute else 0 then if
   "dr-open-map-builder" find if drop
    "dr-open-tileset-builder" find if drop
@@ -41,3 +48,4 @@ defer dr-upgrade-warning
  choice( "JOIN DISCORD" )choice: dr-extra-discord
  choice( "INFO / CREDITS" )choice: dr-extra-info
  choice( "BACK" )choice: dr-close back-esc ;
+' dr-extra-native to dr-extra

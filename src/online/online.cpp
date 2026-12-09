@@ -139,6 +139,7 @@ static void reset_run_navigation(){road_state=RoadUnavailable;mission::clear_fol
 static uint64_t last_poll;
 static bool engine_valid(const drnet::Character &c);
 static void party_frame();
+static bool ready_receive(Peer &,const drnet::Packet &);static void ready_tick(); // ready_up.h
 static void open_friend_picker();
 static void push_roster();
 static bool receive_rare(const drnet::Character &c);
@@ -696,6 +697,7 @@ static void poll_messages(Peer &peer,uint64_t now){
             else if(packet.type==Type::LivingSeats)valid=mission_receive(peer,packet);
             else if(packet.type==Type::StatGain)valid=shared_progress(packet);
             else if(packet.type>=Type::VoteOpen&&packet.type<=Type::VoteRoll)valid=vote_receive(peer,packet);
+            else if(packet.type==Type::ReadyUp||packet.type==Type::ReadyState)valid=ready_receive(peer,packet);
             else if(packet.type>=Type::MissionFrame)valid=mission_receive(peer,packet);
         }
         message->Release();
@@ -777,7 +779,10 @@ static void bench_eval(){
         char item[512];snprintf(item,sizeof(item),"%.*s",int(len<511?len:511),p);
         char *colon=strchr(item,':');
         if(colon&&i>=done&&GetTickCount64()-start>=strtoull(item,nullptr,10)){
-            done=i+1;log_line("test: eval");((void (__cdecl *)(const char*))(uintptr_t)0x48fb60)(colon+1);return;}
+            done=i+1;log_line("test: eval");
+            if(!strcmp(colon+1,"!close"))((void (__cdecl *)())(uintptr_t)0x4749f0)(); // close the open panel, as its BACK would
+            else ((void (__cdecl *)(const char*))(uintptr_t)0x48fb60)(colon+1);
+            return;}
         if(i>=done)return;
         p=bar?bar+1:p+len;
     }
@@ -844,7 +849,7 @@ extern "C" __declspec(dllexport) void __cdecl dr_online_tick(){
     }else command=0;
     if(game_mode&&available){checkpoint_notice_tick();recovery_tick();}
     if(game_mode&&hold_since)return;
-    if(game_mode){update_online_ui();seat_tick();progression_tick();vote_tick();mission_tick();update_tick();party_frame();text_size::menu_button_gaps();}
+    if(game_mode){update_online_ui();seat_tick();progression_tick();vote_tick();mission_tick();update_tick();ready_tick();party_frame();text_size::menu_button_gaps();}
     if(available&&sockets){for(auto &p:peers)if(p.connection)sockets->FlushMessagesOnConnection(p.connection);}
     static uint64_t last_report;if(now-last_report>1000){report();last_report=now;}
 }
@@ -972,6 +977,7 @@ static void update_tick(){update::tick();}
 #include "party_game.h"
 #include "mission_game.h"
 #include "vote_game.h"
+#include "ready_up.h" // Death Road Together: READY UP and the countdown (after mission_game.h: it draws with it)
 
 #include "progression.h"
 #include "mission_panel.h"
