@@ -46,6 +46,18 @@ static void paint_sprite(int id,int seat,float x,float y,float scale){
 static bool local_voter(unsigned mask){
     int seat=local_slot();return seat>=0&&seat<4&&(mask&(1u<<seat));
 }
+// _cyoa_btn_choice (0x4329e0) draws a choice only once the event's text has finished typing (shown count >= its
+// length) and while two other screen states are clear (the second one only for a plain button, +0xbc zero). The
+// tags followed only the ballot, so a voter's tag showed under the text before any choice was there. The addresses
+// are read from the native's own instructions, as data() does, since the main mod moves CYOA storage in some builds.
+static bool choice_drawn(const uint8_t *b){
+    static const bool known=!memcmp((void*)0x432a2b,"\xa1",1)&&!memcmp((void*)0x432a30,"\x39\x05",2)&&
+                            !memcmp((void*)0x432a41,"\x8b\x15",2)&&!memcmp((void*)0x432a5c,"\xa1",1);
+    if(!known)return true; // not the code we read: draw the tags as before
+    auto at=[](uintptr_t code){int *p;memcpy(&p,(void*)code,4);return *p;};
+    if(at(0x432a32)<at(0x432a2c)||at(0x432a43))return false;
+    return b[0xbc]||!at(0x432a5d);
+}
 static int choice_button(void *ptr,int event){
     bool can_pick=local_voter(hosting?ballot.members:prompt.members)&&(hosting||prompt.mode!=Host);
     if(event==3&&(!can_pick||pending_choice>=0||dice::roll.id))return 0;
@@ -60,6 +72,7 @@ static int choice_button(void *ptr,int event){
     }
     if(event!=7||!marks.id||marks.id!=(hosting?ballot.id:prompt.id))return result;
     auto b=static_cast<uint8_t*>(ptr);
+    if(!choice_drawn(b))return result;
     int choice=*(int*)(b+4);
     float height=*(float*)(b+0x24),width=*(float*)(b+0x20);
     // The native bevel occupies four UI pixels on each edge. Leave two paint
