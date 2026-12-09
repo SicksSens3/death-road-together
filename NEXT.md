@@ -238,6 +238,15 @@ Still open:
     - Not restored: bots in buddy seats (REMOVE BOT).
   - **Pickup prompt (owner's bench, 2026-12-08):** the host shows the name of the item at the survivor's feet
     (e.g. "Spatula"); a guest standing on one shows nothing.
+    - Found (2026-12-09): it is a float text, not HUD or script. `_human_update` calls `_check_for_weapon`
+      (0x45e830) for every survivor. When a player's survivor (slots 0x9e20e8..0x9e20f4) stands still on a weapon,
+      it does two things: `_thing_show_icon` (0x45a8d0), and `_thing_report_ex` (0x44f8c0), which goes through
+      `_float_text_ex` (0x44f720). That makes a particle with update `_game_update_float_text` (0x446e50), hung on
+      the weapon's +0x88. So the host makes the label for a guest's survivor too.
+    - Guests get no particles but blood from the world mirror, so no float text reaches them: pickup names, the
+      `_human_report_*` lines (health, ammo, fuel), `_human_say`, `_thing_say`.
+    - The fix is a new typed message, e.g. FloatText: room, thing id and generation, bounded text, colour and
+      duration. The guest draws it over the replica the way 0x446e50 draws it.
   - **Exit arrow, real check:** the owner saw a top-exit arrow pointing down. That matches the bug before #43 and the
     forced bottom-edge test (`DRTC_TEST_EXIT_EDGE=2` while standing at the top). Since #43 the guest turns the arrow
     with the same arguments as `_exit_draw`. Check a real top exit in the two-PC test (an open map, e.g. the unlock
@@ -256,6 +265,14 @@ Still open:
     host, not on the guest. The guest copies only the shake at 0x4bc180, which is zero when the car isn't moving
     (k = s/(s+1)). 0x4bc180 starts mid-function: read the code before it (and the car's update) for what moves
     an idling car, e.g. the engine state the anim log calls `engine208`.
+    - Checked (2026-12-09): 0x4bc180 is the car's draw case in `_item_vehicle_action` (0x4bba60). The guest
+      already ports it exactly: `car_shake` (k = s/(s+1)), and `car_wheel_frame` (int((5 vx + odometer 0x228) x 20)
+      mod 20 <= 9, which also picks the body's sprite).
+    - So an idle bounce has to come from an input the guest gets rounded: the angle 0x44 is sent in whole degrees,
+      the speed in hundredths (`encode_car_speed`).
+    - Next: an anim log (`DRTC_TEST_ANIM_LOG`, kind 3 rows) of a parked car after a `car-start` host eval, in a
+      location that has the car. The bench's autopick went to an indoor hotel (no car rows), so force a car
+      location first.
   - Bench notes: the bench's fake Steam passes `SteamAPI_Init` to the real DLL, so Steam must be running ("Steam is
     not initialized" otherwise). `DRTC_TEST_ZOMBIE_LOG=1` logs each prop once on both sides (sprite, offsets, tint,
     scale); the host's autopick picks a random location, so rerun until the guest's log has a `step 1`/`2` car line.
@@ -338,6 +355,14 @@ Still needed:
    guest's view flips back to the source room for ~120 ms (log: guest-first 0->1 at +0, host moves P2 at +220,
    guest view 1->0 "host scene" at +300, back to 1 at +420) -- looks like the speculative lease ends before
    `replica.shown` reaches the destination. In that window the destination also shows terrain only: no zombies, no car.
+   Not re-measured since (2026-12-09).
+   - The door code has had rounds since this note (speculative leases, chained returns, `expire_speculation`).
+   - The view-lag harness that forced rapid returns (`tests/view_lag_qa.h`, `DRTC_QA_RAPID_RETURN`) exists only in
+     the pre-shared-checkout backup, not in this repo.
+   - `endgame_bench.ps1` with `DRTC_TEST_GUEST_DOOR` walked the guest to the hotel's exit (the leave vote), not
+     through a door.
+   - `2:DRTC_FAKE_LAG_MS=150` still showed a 1 ms ping. Check that the lag reaches the copy.
+   - Needs a location with an inside door, forced rather than picked at random.
 2. **Not yet tested** from your list: signs at a parking lot/store vs the host, and a siege.
 3. **Guest road view, car and scenery:** the car is the host's now (Protocol 37, below); the scenery is still the
    title road's own. Findings:
