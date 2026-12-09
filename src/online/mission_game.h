@@ -1853,10 +1853,11 @@ static void draw_room_exit(const Frame& frame,DrawPosition hero,float ox,float o
     if(terrain_cache.epoch!=frame.epoch||!terrain_cache.ready(frame.room))return;
     const auto& room=terrain_cache.rooms[frame.room];
     if(!room.lights.ready)return;
-    const int edge=drlight::exit_direction(room.lights.exit_edges,frame.exit_marker_eligible,
-                                           hero.x,hero.y,room.width,room.height);
+    int edge=drlight::exit_direction(room.lights.exit_edges,frame.exit_marker_eligible,
+                                     hero.x,hero.y,room.width,room.height);
+    if(static const char* forced=getenv("DRTC_TEST_EXIT_EDGE");forced&&*forced>='0'&&*forced<='3')
+        edge=*forced-'0'; // tests only: draw the marker for that edge wherever the survivor is
     if(edge<0)return;
-    constexpr int dx[]={0,1,0,-1},dy[]={-1,0,1,0};
     // The guest's own clock drives the bob and blink (their phase is the guest's own). The bob read 0x7cba40 before
     // Protocol 33, which never moves on a guest: the arrows stood still.
     const auto m=drlight::exit_marker(edge,hero.x,hero.y,guest_tick(),*(const uint32_t*)0x530320,
@@ -1868,7 +1869,10 @@ static void draw_room_exit(const Frame& frame,DrawPosition hero,float ox,float o
     auto* arrow_sprite=atlas+(label+2)*32;
     if(!*(void**)(text_sprite+0x1c)||!*(void**)(arrow_sprite+0x1c))return;
     set_position(ox+(m.x+m.arrow_x)*scale,oy+(m.y+m.arrow_y)*scale,scale);
-    FN(0x409c60,void,double)(FN(0x41d4e0,float,float,float)(float(dx[edge]),float(-dy[edge])));
+    // _exit_draw turns the arrow to _calc_angle_to_point(+0x2c, -+0x30) of the particle's own (y-up) offset, i.e. to
+    // the on-screen offset. The guest turned it to (dx, -dy): right for side exits, but a top or bottom exit's arrow
+    // pointed back into its EXIT text, which is drawn over it, so the up arrow looked missing.
+    FN(0x409c60,void,double)(FN(0x41d4e0,float,float,float)(m.arrow_x,m.arrow_y));
     FN(0x406460,void,void*,int,int)(arrow_sprite,0,0);
     set_position(ox+m.x*scale,oy+m.y*scale,scale);
     FN(0x406460,void,void*,int,int)(text_sprite,0,0);

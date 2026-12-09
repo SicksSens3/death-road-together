@@ -99,7 +99,7 @@ Still open:
   - Bouncing arrows, car damage, P1 being hurt, sweat and tiredness: done in Protocol 33 (the section above).
   - All three players see different cars on the road: each guest still shows its own title screen's car (item 3
     of "Still needed" below).
-  - Guest car wheels and the white disc on its roof: fixed on `moki/guest-car-wheels` (no protocol change).
+  - Guest car wheels and the white disc on its roof: fixed in #42 (no protocol change).
     - Wheels: the guest drew sprites centred (`_main_sprite_batch_plot_centered` 0x47c460); the game draws things
       at the sprite's own offset (+0x14, +0x16; `_main_sprite_batch_plot` 0x47a720). The wheel sprite's offset is
       (1, 19), so centred it sat hidden under the body. The car's wheels and body now use the game's way. Other
@@ -110,8 +110,12 @@ Still open:
       0x44af10 leaves out), are no longer sent. Checked by log (the item isn't sent any more, the others are) and
       by bench screenshots: the guest's car has both wheels and nothing on its roof, like the host's.
     - The crown the host shows above the leader is something else and isn't sent: the guest shows no leader crown.
-  - **Exit arrows (owner, 2026-12-08):** they bounce on the guest now, but the up arrow is missing; the side arrows
-    show.
+  - **Exit arrows (owner, 2026-12-08):** they bounced on the guest, but the up arrow was missing. Fixed on
+    `moki/guest-exit-arrows` (no protocol change). `_exit_draw` (0x45a5f0) turns the arrow to
+    `_calc_angle_to_point(+0x2c, -+0x30)`, the particle's own offset as it shows on screen: (6dx, 4dy). The guest
+    used (dx, -dy), the same for a side exit but turned around for a top or bottom one, so that arrow pointed back
+    into its EXIT text (drawn over it). Checked in screenshots with `DRTC_TEST_EXIT_EDGE=0` and `=2`: the arrow sits
+    above the text pointing up, and below it pointing down.
   - **Host's idle animation (owner, 2026-12-08):** the guest doesn't see the host's player play its idle animation.
   - **Car idle bounce missing on guests (owner, 2026-12-08):** a parked car with its engine running bounces on the
     host, not on the guest. The guest copies only the shake at 0x4bc180, which is zero when the car isn't moving
