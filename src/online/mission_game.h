@@ -824,6 +824,9 @@ static int collect(){
                 }
                 a.pose=LyingWeapon|(info&&info[0x82]?WeaponCentred:0);
                 a.upper=encode_lying_angle(*(const float*)(t+0x44)-90.f*(t[8]?1.f:-1.f));
+                // Protocol 41: its weapon, for the guest's own pickup prompt (pickup.h), when _check_for_weapon
+                // would offer it: not held (byte 0x11), not taken (byte 0xe0), word 0x25e clear.
+                if(info&&w<=1025&&!t[0x11]&&!t[0xe0]&&!field(t,0x25e))a.weapon=uint16_t(w);
             }else if(!(id==mission_car&&mission_car_epoch==epoch)){
                 // _item_draw (0x46eae0) moves an item by (+0x24c times _flipx, +0x250 up) before plotting it:
                 // wrecked cars sit 3.5-6.5 px up that way. Sent in x and z (a guest draws z as that lift), or the
@@ -2640,6 +2643,84 @@ static void draw_blood(bool landed,float ox,float oy,float scale){
         FN(0x406460,void,void*,int,int)(sprite,b.flip,0);
     }
 }
+// The game's pickup prompt (Protocol 41), worked out by the guest as _check_for_weapon (0x45e830) does each tick for
+// every player's survivor, from the weapon type the host now sends with a lying weapon:
+// - a weapon lying 10 px or less across from the survivor's feet, 10 above to 15 below, gets the hand icon
+//   (_thing_show_icon 0x45a8d0: sprite particles base + 0x33 turned 180, 16 px up, bobbing 2 + 2 sin(16 ticks));
+// - while the survivor stands still, the weapon's name over it (_thing_report_ex 0x44f8c0: 20 px up, 15 ticks,
+//   shown whole, renewed every tick). Once the survivor moves off, the name rises 16 (10/(10+t))^3 px as its 15
+//   ticks run out (_game_update_float_text 0x446e50).
+// Both take the player's cursor colour (_icon_buddy_colour 0x45a280 -> _cursor_colour 0x4319c0). The name is drawn
+// by the game's own float text draw (0x44a520) on a local particle: shadow, outline and the name in 6x8.
+namespace pickup {
+struct Survivor {uint8_t seat;float x,y;};
+struct Weapon {uint16_t id,weapon;float x,y,z;};
+struct Label {uint16_t id=0,weapon=0;uint8_t seat=0;uint32_t renewed=0;float x=0,y=0,z=0;};
+static Survivor survivors[4];static unsigned survivor_count;
+static Weapon weapons[64];static unsigned weapon_count;
+static Label labels[8];
+struct Still {float x=0,y=0;uint32_t since=0;bool known=false;};
+static Still still[4];
+static void begin(){survivor_count=weapon_count=0;}
+static void add_survivor(uint8_t seat,float x,float y){if(seat<4&&survivor_count<4)survivors[survivor_count++]={seat,x,y};}
+static void add_weapon(const Actor &a,float x,float y,float z){
+    if(a.kind==3&&(a.pose&LyingWeapon)&&a.weapon&&a.weapon<unsigned(weapon_limit)&&weapon_count<64)
+        weapons[weapon_count++]={a.id,a.weapon,x,y,z};
+}
+static void colour(uint8_t seat,float rgb[4]){
+    rgb[0]=rgb[1]=rgb[2]=rgb[3]=1.f;
+    FN(0x4319c0,void,float*,int)(rgb,seat);
+}
+static void draw(float ox,float oy,float scale){
+    const uint32_t now=*(const uint32_t*)0x530320;
+    for(unsigned i=0;i<survivor_count;i++){
+        const auto &s=survivors[i];auto &st=still[s.seat];
+        // Standing still: the native reads the survivor's movement (0x16c, 0x170); the guest, its drawn feet.
+        if(!st.known||std::fabs(st.x-s.x)>.05f||std::fabs(st.y-s.y)>.05f){st={s.x,s.y,now,true};}
+        const Weapon *best=nullptr;float best_d=1e9f;
+        for(unsigned k=0;k<weapon_count;k++){
+            const auto &w=weapons[k];const float dx=w.x-s.x,dy=w.y-s.y;
+            if(std::fabs(dx)>10.f||dy>15.f||dy< -10.f||w.z< -1.f)continue;
+            if(dx*dx+dy*dy<best_d){best_d=dx*dx+dy*dy;best=&w;}
+        }
+        if(!best)continue;
+        float rgb[4];colour(s.seat,rgb);
+        auto *const atlas=*(uint8_t**)0x6e3dc4;const int id=*(const int*)0x86c88c+0x33;
+        if(atlas&&id>0&&id<sprites()&&*(void**)(atlas+32*id+0x1c)){
+            const float bob=2.f*guestanim::native_sin(float((now*16u)%360u))+2.f;
+            set_position(ox+best->x*scale,oy+(best->y-16.f+best->z+bob)*scale,scale);
+            FN(0x409c60,void,double)(180.);
+            FN(0x409d20,void,float,float,float,float)(rgb[0],rgb[1],rgb[2],1.f);
+            FN(0x406460,void,void*,int,int)(atlas+32*id,0,0);
+        }
+        if(now==st.since)continue; // moving this frame
+        Label *slot=nullptr;
+        for(auto &l:labels)if(l.id==best->id){slot=&l;break;}
+        if(!slot)for(auto &l:labels)if(!slot||l.renewed<slot->renewed)slot=&l;
+        *slot={best->id,best->weapon,s.seat,now,best->x,best->y,best->z};
+    }
+    for(auto &l:labels){
+        if(!l.id)continue;
+        const uint32_t age=now-l.renewed;
+        if(age>=15||l.weapon>=unsigned(weapon_limit)){l={};continue;}
+        const auto *info=FN(0x4be5e0,const char*,int)(l.weapon);
+        if(!info)continue;
+        const size_t length=strnlen(info,63);
+        if(!length)continue;
+        char text[64];memcpy(text,info,length);text[length]=0;
+        const float t=float(15-age),k=10.f/(10.f+t),rise=16.f*k*k*k;
+        float rgb[4];colour(l.seat,rgb);
+        alignas(4) uint8_t particle[0x100]{};
+        *(float*)(particle+0x14)=l.x;*(float*)(particle+0x18)=l.y-20.f-rise;*(float*)(particle+0x1c)=l.z;
+        *(float*)(particle+0x40)=*(float*)(particle+0x44)=*(float*)(particle+0x48)=1.f;
+        *(int*)(particle+0x70)=*(int*)(particle+0x74)=int(length);*(int*)(particle+0x68)=1;
+        *(int*)(particle+0xbc)=15-int(age);*(int*)(particle+0xe0)=1;*(char**)(particle+0xdc)=text;
+        set_position(ox+l.x*scale,oy+(l.y-20.f-rise+l.z)*scale,scale);
+        FN(0x409d20,void,float,float,float,float)(rgb[0],rgb[1],rgb[2],1.f);
+        FN(0x44a520,void,void*)(particle);
+    }
+}
+}
 // Tests only (DRTC_TEST_ANIM_LOG, anim_log.h): the draw model as the guest hands it to the game's draw function.
 // The survivor draw reads the game's update counter 0x7cba40 for the idle breathing (_human_breath 0x45c600: a sine of
 // ticks * (1 + character +0x13c) * 5, twice as fast when tired, plus 123 * the thing's own word +0x7c) and the skin
@@ -2821,9 +2902,12 @@ static void render(){
         // Together): without this, a zombie standing behind the car is drawn on its roof.
         std::stable_sort(items,items+item_count,[](const DrawItem &l,const DrawItem &r){return l.xy.y<r.xy.y;});
         // The players' rings (draw_player_ring) at their feet, under every thing, as on the host.
+        pickup::begin();
         for(unsigned k=0;k<item_count;k++){
             const auto &a=items[k].a;
+            if(a.kind==3)pickup::add_weapon(a,items[k].xy.x,items[k].xy.y,a.z*.25f);
             if(a.kind!=1||a.seat>3||in_vehicle(a)||(remote_living>=0&&!(remote_living&(1<<a.seat))))continue;
+            pickup::add_survivor(a.seat,items[k].xy.x,items[k].xy.y);
             set_position(ox+items[k].xy.x*scale,oy+(items[k].xy.y+RingDrop)*scale,scale);
             draw_player_ring(a.seat);
         }
@@ -3001,6 +3085,7 @@ static void render(){
         }
     }
     if(blood)draw_blood(false,ox,oy,scale); // bits in the air: native particle layer 0 after map layer 4
+    if(blood)pickup::draw(ox,oy,scale);     // the pickup prompt: particles too
     if(!cover)draw_room_exit(s.header,center,ox,oy,scale);
     if(cover){
         // Flush native world sprites before clearing. The clock and network overlay draw above the cover.

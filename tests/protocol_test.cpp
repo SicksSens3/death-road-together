@@ -2067,6 +2067,15 @@ int main(int argc,char **argv){
             bz.values[2].flash=0;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
             bz.values[2].aim_angle=0;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
             bz.values[2].seat=0;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(tmp2.actors(bz,33));}
+            // Protocol 41: a lying weapon carries its weapon type for the guest's pickup prompt; no other prop does.
+            bz.values[2]={3,1,50,60,0,1,3,0,0,1,0,0,0,0,0,0};bz.values[2].pose=LyingWeapon;bz.values[2].upper=64;
+            bz.values[2].weapon=37;
+            {Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(tmp2.actors(bz,33));CHECK(tmp2.shown.actors[2].weapon==37);}
+            bz.values[2].weapon=1025;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(tmp2.actors(bz,33));}
+            bz.values[2].weapon=1026;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
+            bz.values[2].weapon=37;bz.values[2].pose=0;bz.values[2].upper=0;
+            {Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
+            bz.values[2].weapon=0;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(tmp2.actors(bz,33));}
             CHECK(encode_car_speed(0,0)==0&&encode_car_speed(100.f,0)==3600&&encode_car_speed(NAN,1)==0);
             {
                 // At rest the car only sits 8 up; moving it bounces, and a crash turns it with the flash.

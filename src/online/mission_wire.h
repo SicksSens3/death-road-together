@@ -100,6 +100,8 @@ constexpr uint8_t ZombiePoseMax=63;
 // (_item_draw 0x46ebd0) turns it to, 0x44 - 90 * _flipx, in 256ths of a turn in upper; WeaponCentred when that draw
 // plots it centred (its weapon info's byte 0x82). Other props send 0 in both. Added within Protocol 33: an earlier
 // Protocol 33 host sends 0 (the guest draws the weapon upright, as before), an earlier guest ignores both.
+// Protocol 41: a lying weapon's weapon is its type (1..1025) when a survivor could pick it up, else 0; the guest
+// shows the game's pickup prompt from it (pickup.h). Other props still send 0.
 constexpr uint8_t LyingWeapon=1,WeaponCentred=2;
 inline uint8_t encode_lying_angle(float degrees){
     if(!(degrees==degrees)||std::fabs(degrees)>1e6f)return 0;
@@ -546,7 +548,7 @@ struct Receiver {
             }else if(v.kind==2){
                 // aim_angle and swing_ticks: checked above
                 if(v.step>1||v.pose>ZombiePoseMax||v.weapon>1023||v.flash||v.fatigue)return false;
-            }else if(v.kind==3&&(!v.visual||v.visual>=sprites||v.weapon||v.swing_ticks||v.step>2||v.fatigue||
+            }else if(v.kind==3&&(!v.visual||v.visual>=sprites||(v.weapon&&!(v.pose&LyingWeapon))||v.swing_ticks||v.step>2||v.fatigue||
                                  (!v.step&&(v.seat||v.aim_angle||v.flash))||v.pose>(LyingWeapon|WeaponCentred)||
                                  ((v.step||!(v.pose&LyingWeapon))&&(v.pose||v.upper))))return false;
             if((v.kind==1||v.kind==4)&&(v.upper>2||v.step>2||!survivor_pose_ok(v.pose)||v.flash<0||v.fatigue>FatigueLimit))return false;
