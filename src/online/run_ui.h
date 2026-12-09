@@ -59,6 +59,7 @@ static bool receive_activity(unsigned activity){
         eventvote::clear_prompt();mission_reset();
         if(!at_title())eval_local("quit-to-title");
     }
+    if(activity!=2)eventvote::end_linger(); // a location starts: the panel kept up since the vote goes first
     reset_run_navigation();party_active=activity!=0;guest_on_road=activity==2;town_session=activity==1;
     return true;
 }
@@ -73,6 +74,7 @@ static void copy_text(char *dst,size_t n,const char *src){
     memset(dst+i,0,n-i);
 }
 static uint64_t road_drawn_at; // the host's last frame on a road screen
+static uint8_t host_away(){const int s=state();return s!=0x4d1364&&s!=0x4d1374;} // Protocol 40
 static void host_road_hud(){
     const uint64_t now=GetTickCount64();road_drawn_at=now;if(now-road_hud_at<100)return;road_hud_at=now;
     const float h=FN(0x404e20,float,void)(),sw=FN(0x404e00,float,void)();if(h<=0||sw<=0)return;
@@ -117,7 +119,7 @@ static void host_road_hud(){
     // The road screen applies the scales only while 0x9d62b4 is set (0x434893); otherwise its colours are plain.
     const bool lit=*(uint32_t*)0x9d62b4!=0;
     for(int i=0;i<9;i++){const float t=((float*)0x9d62d0)[i];hud.tint[i]=!lit?1000:t>0.f&&t<4.f?uint16_t(t*1000.f+.5f):t>=4.f?drroad::MaxTint:0;}
-    hud.backdrop=1;
+    hud.backdrop=1;hud.away=host_away();
     if(const uint32_t theme=*(uint32_t*)0x9d62ac;theme<=drroad::MaxTheme)hud.theme=uint8_t(theme);
     if(const float w=*(float*)0x9d62b0;w==w&&w!=0.f){ // a light drizzle stays rain, not rounded to none
         const int k=int(std::lround(std::clamp(w,-10.f,10.f)*1000.f));hud.weather=int16_t(k?k:w>0?1:-1);
@@ -130,10 +132,15 @@ static void host_road_hud(){
 }
 // Protocol 38: once the host's screen leaves its road (the event screen draws black behind its panel), the guests
 // hear it, so a guest's panel has the same backdrop.
+// Protocol 40: also the moment the host's screen leaves its road or comes back to it (away), with no delay.
 static void host_road_backdrop(){
-    if(!hosting||!lobby_id||!party_active||!in_shared_run||!road_hud_sent.backdrop||GetTickCount64()-road_drawn_at<300)return;
-    auto hud=road_hud_sent;hud.backdrop=0;hud.seq=road_hud_sent.seq+1;if(!hud.seq)hud.seq=1;
-    if(getenv("DRTC_TEST_HUD_LOG")){char l[64];snprintf(l,sizeof(l),"test: backdrop off, state %x",state());log_line(l);} // tests only
+    if(!hosting||!lobby_id||!party_active||!in_shared_run||!road_hud_sent.seq)return;
+    auto hud=road_hud_sent;
+    if(hud.backdrop&&GetTickCount64()-road_drawn_at>=300)hud.backdrop=0;
+    hud.away=host_away();
+    if(hud.backdrop==road_hud_sent.backdrop&&hud.away==road_hud_sent.away)return;
+    hud.seq=road_hud_sent.seq+1;if(!hud.seq)hud.seq=1;
+    if(getenv("DRTC_TEST_HUD_LOG")){char l[80];snprintf(l,sizeof(l),"test: backdrop %d away %d, state %x",hud.backdrop,hud.away,state());log_line(l);} // tests only
     road_hud_sent=hud;broadcast(Type::RoadHud,(const uint8_t*)&hud,sizeof(hud));
 }
 // The guest's own clock for the message lines (the game's frame count): when each line first showed, and when the
@@ -156,7 +163,7 @@ static bool receive_road_hud(const drnet::Packet &p){
     if(hosting||p.size!=sizeof(drroad::Hud))return false;
     drroad::Hud hud;memcpy(&hud,p.body,sizeof(hud));
     if(!drroad::valid(hud))return false;
-    if(party_active&&guest_on_road){road_hud=hud;track_lines(hud);}
+    if(party_active&&guest_on_road){road_hud=hud;track_lines(hud);eventvote::host_away=hud.away!=0;}
     return true;
 }
 // Protocol 36: a guest draws a road message's picture and colours its text as the host's game does. The line's
@@ -433,9 +440,9 @@ static void guest_rain(){
 // screen is black behind its panel.
 static void __cdecl title_scenery(){
     if(!guest_road_view()){FN(0x4512c0,void,void)();return;}
-    if(eventvote::displayed&&!road_hud.backdrop)return;
+    if(eventvote::panel_up()&&!road_hud.backdrop)return;
     if(title_road_known()){
-        if(!eventvote::displayed)guest_rain(); // the host's event screen doesn't run the road's update
+        if(!eventvote::panel_up())guest_rain(); // the host's event screen doesn't run the road's update
         title_road_draw();return;
     }
     // Another runtime's title road: its own car, raised by a share of the height tuned at 1024x576.
@@ -477,7 +484,7 @@ template<uintptr_t State> static void render(){
     // The event screen (0x4d1344) stays a moment after its panel closes; while the host drives, it shows the HUD too.
     if((State==0x4d147c||State==0x4d145c||(State==0x4d1344&&road_hud.backdrop))&&state()==int(State)&&guest_road_view()){
         original<State>();
-        if(!eventvote::displayed)guest_road_hud(); // until the host's panel is up (its picture sent), its HUD shows
+        if(!eventvote::panel_up())guest_road_hud(); // until the host's panel is up (its picture sent), its HUD shows
     }else original<State>();
     if(State!=0x4d1400 && lobby_id && ping_enabled){
         uint8_t saved[96];memcpy(saved,(void*)0x4d10c0,sizeof(saved));

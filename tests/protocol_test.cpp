@@ -2759,6 +2759,7 @@ int main(int argc,char **argv){
         good.backdrop=1;CHECK(drroad::valid(good));bad=good;bad.backdrop=2;CHECK(!drroad::valid(bad));
         good.theme=15;CHECK(drroad::valid(good));bad=good;bad.theme=16;CHECK(!drroad::valid(bad));
         good.weather=-10000;CHECK(drroad::valid(good));good.weather=10000;CHECK(drroad::valid(good));bad=good;bad.weather=10001;CHECK(!drroad::valid(bad));bad.weather=-10001;CHECK(!drroad::valid(bad));
+        good.away=1;CHECK(drroad::valid(good));bad=good;bad.away=2;CHECK(!drroad::valid(bad));
         bad=good;bad.lines[0].flags=2;CHECK(!drroad::valid(bad));bad=good;bad.line_h=301;CHECK(!drroad::valid(bad));bad=good;bad.line_h=-1;CHECK(!drroad::valid(bad));
             bad=hud;bad.lines[1].text[2]='\x07';CHECK(!drroad::valid(bad));
             bad=hud;memset(bad.lines[0].text,'a',sizeof(bad.lines[0].text));CHECK(!drroad::valid(bad)); // unterminated

@@ -390,9 +390,16 @@ Still needed:
      _particles_update (0x41f140; the title doesn't) until 180 frames after the rain stops. (The layer-0 drops
      0x445d30 belong to locations, not the road.) Bench (forced `4.0 weather!`): streaks on both copies, both drives.
      The event screen (0x4d1344) also shows the guest's HUD now while the host's road shows under it.
-   - Still different: the tiles' order, and the
-     ~1.5 s after a location vote where the guest's panel has closed and it shows the road while the host's game is
-     still finishing its panel and fading into the location.
+   - Road flash between panels (2026-12-09, moki/vote-gap, Protocol 40): the guest closed its panel at VoteClose and
+     showed the road until the next VoteOpen (a follow-up page) or the location (the host's loadout screen 0x4d14fc
+     and fade) while the host still showed its panel. RoadHud.away is 1 while the host's state isn't a road screen
+     (0x4d1364/0x4d1374), sent the moment it changes (host_road_backdrop). After a VoteClose on the road while the
+     host is away, the guest keeps its panel up (eventvote::lingering, the picture's slot still held) until the host
+     is back on its road, the next page replaces it (_cyoa_start over an open panel, as the host's game does), the
+     location starts (activity 1), or a minute passes. Bench: panel to panel and panel to location with no road in
+     between on the guest; a road event still goes back to the road with the host. (The host's own game shows its
+     road for a moment between a location vote and its next page; the guest does too.)
+   - Still different: the tiles' order and trip position.
 4. Road message lines: done in Protocol 36 (faces, icons, colours, slide-in, scroll, typing; see "Road messages" above).
 5. Animations stage 2 is yours; the zombie fields above are already in (p31), so build on them.
 
