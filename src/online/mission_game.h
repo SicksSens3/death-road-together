@@ -552,6 +552,58 @@ static uint8_t *host_sweat_drop(uint8_t *thing,int kind){
     if(thing && !*(const uint16_t*)(thing+0x54))blood_record(thing,drblood::Sweat,1,thing[8]!=0);
     return FN(0x4c3260,uint8_t*,uint8_t*,int)(thing,kind);
 }
+// Death Road Together: the crown over the host's survivor. _human_update (0x465d23) makes the team leader the
+// leader again whenever the leader it sees isn't the team leader's character, and shows the new leader's crown
+// (_human_leader_report 0x45d170: glyph 0x94 as a 30-tick report, and a sound). with_owner makes each guest's
+// survivor the leader while it updates, so the host's survivor got the crown again every tick, for good. Online,
+// players are told apart by their rings (draw_player_ring), so no crown.
+static void quiet_leader_report(void *leader){
+    if(!active)FN(0x45d170,void,void*)(leader);
+}
+// Death Road Together: each player's survivor stands on a ring in that player's colour: the game's own colour for
+// player N (_cursor_colour 0x4319c0, also the menu cursors' and the pickup prompts'). A pixel ellipse 19 x 9 around
+// the turtle at the feet, one game pixel thick: each pixel is the game's line sprite (particle 0xf, the 2 x 2 dot its
+// debug circles and boxes are drawn with, 0x447e40 and 0x447d10) at half size.
+static void draw_player_ring(int seat){
+    auto *atlas=*(uint8_t**)0x86ca3c;const int id=*(const int*)0x86c88c+0xf;
+    if(seat<0||seat>3||!atlas||id<=0||id>=sprites())return;
+    auto *dot=atlas+32*id;
+    if(!*(void**)(dot+0x1c))return;
+    static int8_t pixels[96][2];static int count;
+    if(!count)for(int k=0;k<360;k++){ // every pixel the ellipse passes through, once
+        const double a=k*3.14159265358979/180.;
+        const int8_t x=int8_t(std::lround(9.*std::cos(a))),y=int8_t(std::lround(4.*std::sin(a)));
+        bool seen=false;for(int j=0;j<count&&!seen;j++)seen=pixels[j][0]==x&&pixels[j][1]==y;
+        if(!seen&&count<96){pixels[count][0]=x;pixels[count][1]=y;++count;}
+    }
+    uint8_t keep[96];memcpy(keep,(void*)0x4d10c0,sizeof(keep));
+    float rgb[4]{};FN(0x4319c0,void,float*,int)(rgb,seat);
+    for(int j=0;j<count;j++){
+        memcpy((void*)0x4d10c0,keep,sizeof(keep));
+        FN(0x409f10,void,double,double)(pixels[j][0],pixels[j][1]);
+        *(double*)0x4d10d8*=.5;*(double*)0x4d10e0*=.5;
+        FN(0x409d20,void,float,float,float,float)(rgb[0],rgb[1],rgb[2],1.f);
+        FN(0x406460,void,void*,int,int)(dot,0,0);
+    }
+    memcpy((void*)0x4d10c0,keep,sizeof(keep));
+}
+static int seat_alive(const uint8_t *t){return t&&t[2]==1&&FN(0x45c800,int,const void*)(t)>0;}
+// The host's rings, under every thing: _base_render (0x44be9b) draws the things right after the floor's sprites,
+// from the turtle at the camera, each at (x, -y) from there (_game_draw_things 0x44b030).
+static void host_draw_things(){
+    if(active&&hosting){
+        const float cx=*(float*)0xa10340,cy=*(float*)0xa10344;const int view=*(int*)0x9d6294;
+        for(int seat=0;seat<4;seat++){
+            auto t=survivor[seat];
+            if(!t||(seat&&!seats[seat].id)||t[4]!=view||field(t,0x54)||!seat_alive(t))continue;
+            uint8_t keep[96];memcpy(keep,(void*)0x4d10c0,sizeof(keep));
+            FN(0x409f10,void,double,double)(double(*(float*)(t+0x2c)-cx),-double(*(float*)(t+0x30)-cy));
+            draw_player_ring(seat);
+            memcpy((void*)0x4d10c0,keep,sizeof(keep));
+        }
+    }
+    FN(0x44b030,void,void)();
+}
 static bool hook_sites(){
     struct Call {uintptr_t address,original,replacement;uint8_t opcode=0xe8;};
     Call calls[]={
@@ -580,7 +632,10 @@ static bool hook_sites(){
         {0x45da15,0x4c30e0,(uintptr_t)host_blood_spray},{0x4be004,0x4c30e0,(uintptr_t)host_blood_spray},
         {0x4c39ad,0x4c30e0,(uintptr_t)host_blood_spray},{0x4c4160,0x4c30e0,(uintptr_t)host_blood_spray},
         {0x45ace7,0x4c3260,(uintptr_t)host_blood_drop},{0x466d69,0x4c3260,(uintptr_t)host_sweat_drop},
-        {0x467017,0x4c3260,(uintptr_t)host_blood_drop},{0x4c4800,0x4c3260,(uintptr_t)host_blood_drop}
+        {0x467017,0x4c3260,(uintptr_t)host_blood_drop},{0x4c4800,0x4c3260,(uintptr_t)host_blood_drop},
+        // The leader's crown (_human_update, _cycle_set_buddy, _human_buddy_join_logic) and the players' rings.
+        {0x465d87,0x45d170,(uintptr_t)quiet_leader_report},{0x45d340,0x45d170,(uintptr_t)quiet_leader_report},
+        {0x45d7b4,0x45d170,(uintptr_t)quiet_leader_report},{0x44be9b,0x44b030,(uintptr_t)host_draw_things}
     };
     DWORD protections[sizeof(calls)/sizeof(*calls)]{};
     for(auto c:calls){
@@ -2752,6 +2807,13 @@ static void render(){
         // The game draws its things back to front by y, so the nearer one covers the farther (Death Road
         // Together): without this, a zombie standing behind the car is drawn on its roof.
         std::stable_sort(items,items+item_count,[](const DrawItem &l,const DrawItem &r){return l.xy.y<r.xy.y;});
+        // The players' rings (draw_player_ring) at their feet, under every thing, as on the host.
+        for(unsigned k=0;k<item_count;k++){
+            const auto &a=items[k].a;
+            if(a.kind!=1||a.seat>3||in_vehicle(a)||(remote_living>=0&&!(remote_living&(1<<a.seat))))continue;
+            set_position(ox+items[k].xy.x*scale,oy+items[k].xy.y*scale,scale);
+            draw_player_ring(a.seat);
+        }
         for(unsigned k=0;k<item_count;k++){
             const auto &raw=*items[k].raw;const auto &a=items[k].a;
             const DrawPosition xy=items[k].xy;const float height=items[k].height;

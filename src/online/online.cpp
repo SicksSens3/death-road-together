@@ -132,7 +132,6 @@ static bool receive_road_hud(const drnet::Packet &p);
 static void update_online_ui();
 static void update_tick();
 static void version_label();
-static void lobby_tag(uint8_t *card,int seat);
 static void setup_waiting_label();
 namespace text_size {static void menu_button_gaps();}
 namespace mission { static void clear_followers(); static uint64_t monotonic_us(); }
@@ -759,8 +758,12 @@ static void bench_host(){
         stage=2;
     }
 }
-static void enter_run();static bool at_title();
+static void enter_run();static void enter_town();static bool at_title();
 static void bench_eval(){
+    if(static const char *ht=getenv("DRTC_TEST_HOST_TOWN");ht&&game_mode&&hosting&&lobby_id){ // tests only: UNLOCKS after <ms>
+        static uint64_t at;static bool pressed;if(!at)at=GetTickCount64();
+        if(!pressed&&GetTickCount64()-at>=strtoull(ht,nullptr,10)&&at_title()){pressed=true;log_line("test: host UNLOCKS");enter_town();}
+    }
     if(static const char *hs=getenv("DRTC_TEST_HOST_START");hs&&game_mode&&hosting&&lobby_id){ // tests only: START GAME after <ms>
         static uint64_t at;static bool pressed;if(!at)at=GetTickCount64();
         if(!pressed&&GetTickCount64()-at>=strtoull(hs,nullptr,10)&&at_title()){pressed=true;log_line("test: host START GAME");enter_run();}
@@ -1016,16 +1019,6 @@ static bool restore_guest(Peer &peer){
     return true;
 }
 #include "run_ui.h"
-// Death Road Together: a seat's vote tag on its lobby card, halfway between the middle and the right edge, the same shape every time.
-static void lobby_tag(uint8_t *card,int seat){
-    if(seat<0||seat>3)return;
-    eventvote::load_paint();if(!eventvote::particles)return;
-    float x=*(float*)(card+0x10),y=*(float*)(card+0x14),w=*(float*)(card+0x20),h=*(float*)(card+0x24);
-    float pixel=std::max(1.f,std::floor(h/26.f));
-    uint8_t keep[96];memcpy(keep,(void*)0x4d10c0,sizeof(keep));
-    eventvote::paint::tag(eventvote::particles+63,seat,x+w*.25f,y-2*pixel,pixel,uint64_t(seat+1)*1000003u+4242u); // centred on the card's 3/4 line
-    memcpy((void*)0x4d10c0,keep,sizeof(keep));
-}
 // Death Road Together: the mod's version and protocol, tiny in the title screen's top-left corner ("v2.0.0  p27"),
 // so everyone can see they're on the same build (the version is the installed package's, overlay-manifest.json).
 // Drawn from the first lobby card's draw: the title paints over anything drawn earlier.
