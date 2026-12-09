@@ -173,11 +173,25 @@ Still open:
     - Rings: each player's survivor stands on a 19 x 9 pixel ellipse in that player's colour (`_cursor_colour`
       0x4319c0, the game's colour for player N: P1 yellow, P2 magenta). The host draws them just before the things
       (`_base_render` 0x44be9b -> `_game_draw_things`); the guest before its sorted actors. Not in a car, not dead.
-    - Lobby: the paint splats on the cards are gone. While a lobby is open, an occupied name plate is outlined in
-      its player's colour over its grey border (`_game_draw_box_ex` 0x447d10 at button event 7); empty plates, and
-      every plate out of a lobby, stay grey.
+    - Lobby: the paint splats on the cards are gone. While a lobby is open, an occupied seat's frame is in its player's
+      colour (see the next entry).
     - Bench: `town_bench.ps1` (git-ignored; `DRTC_TEST_HOST_TOWN=<ms>` makes the host press UNLOCKS) puts both in
       the unlock area: both screens show the same two rings under the survivors' feet and the same plates.
+  - **Rings, seat frames, ping labels (owner, 2026-12-08):** on `moki/rings-plates` (no protocol change).
+    - Rings: a survivor's position is ~6 pixels above its soles, so the ring's centre moves down that much
+      (`RingDrop`); the survivor stands in the middle of it on both screens.
+    - Seat frames replace the plate outline (owner: "not a lazy overlay"). `_main_btn_frame_draw_ex` (0x47a950)
+      plots the fill, sets the frame grey (0.5, white under the cursor) and plots 8 frame pieces; those 8 calls go
+      to `seat_frame_plot`, which turns the grey into the seat's colour (halfway to white under the cursor) while
+      `card()` draws an occupied seat's card or plate in a lobby. Out of a lobby and for empty seats: grey.
+    - Ping: "YOU P1" then "P2 40 ms" (by the guest's seat, from its id) on the host; "YOU P2" then "40 ms" on a guest.
+      The old "P2 · HOST 1 ms" on the guest read as the wrong name next to the number.
+    - Open: guests' event text has no portrait. The host's comes from `_cyoa_set_character_icon` (0x434380:
+      `_draw_character` with a character pointer at 0xa61844) or `_cyoa_set_image_icon` (0x434320:
+      `_draw_event_card`); a guest needs that on the wire (VoteOpen), so a protocol bump.
+    - Open: SicksSens3's 2026-11-30 lobby work removed by #14 (2.0.0 baseline) is still missing: GAME MODE picker,
+      bots in buddy seats (REMOVE BOT), READY UP / EVERYONE'S READY, RESTART RUN when everyone's down, INVITE /
+      COPY / REFRESH / JOIN WITH FRIEND CODE, LEAVE THE PARTY, Steam's join-refusal reasons, the MODS menu texts.
   - **Pickup prompt (owner's bench, 2026-12-08):** the host shows the name of the item at the survivor's feet
     (e.g. "Spatula"); a guest standing on one shows nothing.
   - **Exit arrow, real check:** the owner saw a top-exit arrow pointing down. That matches the bug before #43 and the
