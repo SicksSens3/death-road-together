@@ -96,6 +96,16 @@ constexpr uint8_t ZombiePoseMax=63;
 // Such a car also sends (Protocol 33) what its draw (0x4bc180) shakes it by: seat = its angle 0x44 in whole
 // degrees (int8, like a zombie's tilt), aim_angle = its speed |0x38, 0x3c| in hundredths of a pixel per tick, and
 // flash. Other props send 0 in all three.
+// A prop's pose and upper: a weapon lying on the floor (native sub 2) sets LyingWeapon and sends the angle its draw
+// (_item_draw 0x46ebd0) turns it to, 0x44 - 90 * _flipx, in 256ths of a turn in upper; WeaponCentred when that draw
+// plots it centred (its weapon info's byte 0x82). Other props send 0 in both. Added within Protocol 33: an earlier
+// Protocol 33 host sends 0 (the guest draws the weapon upright, as before), an earlier guest ignores both.
+constexpr uint8_t LyingWeapon=1,WeaponCentred=2;
+inline uint8_t encode_lying_angle(float degrees){
+    if(!(degrees==degrees)||std::fabs(degrees)>1e6f)return 0;
+    return uint8_t(int(std::lround(degrees*256.f/360.f))&255);
+}
+inline float lying_angle(const Actor &a){return a.upper*360.f/256.f;}
 inline uint16_t encode_car_speed(float vx,float vy){
     const float v=std::sqrt(vx*vx+vy*vy)*100.f;
     if(!(v==v))return 0;
@@ -537,7 +547,8 @@ struct Receiver {
                 // aim_angle and swing_ticks: checked above
                 if(v.step>1||v.pose>ZombiePoseMax||v.weapon>1023||v.flash||v.fatigue)return false;
             }else if(v.kind==3&&(!v.visual||v.visual>=sprites||v.weapon||v.swing_ticks||v.step>2||v.fatigue||
-                                 (!v.step&&(v.seat||v.aim_angle||v.flash))))return false;
+                                 (!v.step&&(v.seat||v.aim_angle||v.flash))||v.pose>(LyingWeapon|WeaponCentred)||
+                                 ((v.step||!(v.pose&LyingWeapon))&&(v.pose||v.upper))))return false;
             if((v.kind==1||v.kind==4)&&(v.upper>2||v.step>2||!survivor_pose_ok(v.pose)||v.flash<0||v.fatigue>FatigueLimit))return false;
             if(prefix){
                 if(!near_position(staging.header,v))return false;

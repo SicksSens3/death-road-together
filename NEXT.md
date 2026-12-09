@@ -103,7 +103,20 @@ Still open:
     - Wheels: the guest drew sprites centred (`_main_sprite_batch_plot_centered` 0x47c460); the game draws things
       at the sprite's own offset (+0x14, +0x16; `_main_sprite_batch_plot` 0x47a720). The wheel sprite's offset is
       (1, 19), so centred it sat hidden under the body. The car's wheels and body now use the game's way. Other
-      props still draw centred: most offsets are a few pixels (e.g. 8,12 for some), worth a look next to the host.
+      props: fixed on `moki/guest-props-placed` (below).
+  - **Props and floor weapons where the host draws them (`moki/guest-props-placed`, no protocol change):**
+    - `_item_draw` (0x46eae0) moves an item by its sprite's offset (+0x14 times `_flipx`, +0x16) and by
+      +0x24c/+0x250, then plots it placed (offset again). The guest drew items centred. Wrecked cars carry +0x250
+      of 3.5-6.5 px, so on guests they sat that far low. The guest now makes the same moves; the host adds
+      +0x24c/+0x250 to the prop's x and z.
+    - A weapon lying on the floor (sub 2, 0x46ebd0) is turned to 0x44 - 90 * `_flipx` and moved by +0x16; the
+      guest drew it upright. The host now sends that angle in `upper` (256ths of a turn) and `pose` bits
+      (LyingWeapon, WeaponCentred), both unused for props before (see mission_wire.h).
+    - Bench: the parking lot's wrecks, the furniture of a house and weapons dropped next to the player
+      (`weapon_drop_bench.ps1`, git-ignored: `N weapon player lt-to-thing`) line up with the host's screen within a
+      pixel after matching the two cameras.
+    - Still different, seen in those benches: a burning survivor's flames show only on the host; the guest lights
+      props by its own ambient tint, so edges of wrecks are a little darker than the host's.
     - Disc: an invisible item (sprite 11231, alpha 0 at float 0xcc) rides 30 px above the car and moves with it.
       `_game_draw_things` multiplies the colour by that alpha, so the host never shows it, but it was sent and the
       guest drew it plainly. Props with no alpha, or inside another thing (word 0x54, which `_game_sort_things`
