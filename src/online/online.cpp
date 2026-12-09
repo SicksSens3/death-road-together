@@ -16,6 +16,7 @@
 #include <algorithm>
 #include "protocol.h"
 #include "light_governor.h"
+#include "line_vary.h"
 #include "local_presentation.h"
 #include "content.h"
 #include "hiccup.h"
@@ -956,6 +957,17 @@ static void ui_command(void *vm){int n=FN(0x425560,int,void*)(vm);
 }
 static void ui_status(void *vm){FN(0x424b80,void,void*,const char*)(vm,console_captures()?"Local console":status_text);}
 static void ui_lobby(void *vm){FN(0x424b80,void,void*,const char*)(vm,lobby_id?"Lobby connected":"Outside lobby");}
+// dr-line-fresh? ( line -- flag ) for dr-varied (line_vary.h): only the host of an online party remembers lines.
+static drlines::Memory said_lines;
+static void line_fresh(void *vm){
+    const char *line=FN(0x425670,const char*,void*)(vm);
+    const bool fresh=!(lobby_id&&hosting)||said_lines.fresh(line,GetTickCount64());
+    if(getenv("DRTC_TEST_LINE_LOG")){ // tests only
+        char text[128];snprintf(text,sizeof(text),"test: line %s: %.60s",fresh?"fresh":"said lately, picking again",line?line:"");
+        log_line(text);
+    }
+    FN(0x424b00,void,void*,int)(vm,fresh?1:0);
+}
 static void ui_pack(void *vm){char text[96];snprintf(text,sizeof(text),"Mod pack ID: %s",dr_content_fingerprint_hex[0]?dr_content_fingerprint_hex:"UNVERIFIED");FN(0x424b80,void,void*,const char*)(vm,text);}
 extern "C" {
 int dr_install_mouse(const char*,const char*);
@@ -1076,6 +1088,10 @@ static void bind_online_vm(){
     FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-online-lobby-native",(void*)ui_lobby,0);
     FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-online-pack-native",(void*)ui_pack,0);
     FN(0x48fb60,void,const char*)("' dr-online-command-native to dr-online-command ' dr-online-status-native to dr-online-status ' dr-online-lobby-native to dr-online-lobby ' dr-online-pack-native to dr-online-pack");
+    if(FN(0x4252c0,void*,void*,const char*)(vm,"dr-line-fresh?")){ // varied lines (line_vary.h)
+        FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-line-fresh-native",(void*)line_fresh,0);
+        eval_local("' dr-line-fresh-native to dr-line-fresh?");
+    }
     online_marker_pending=FN(0x4252c0,void*,void*,const char*)(vm,"dr-mark-online-vm")!=nullptr;
 }
 static int __cdecl load_online_boot(const char *path){
