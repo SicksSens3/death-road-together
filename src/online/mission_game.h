@@ -73,6 +73,7 @@ static PlayerMotion door_motion;
 static OwnPrediction own_prediction;
 static uint64_t own_clock3; // guest: next prediction step, in thirds of a microsecond (1/60 s = 50000)
 static bool own_predicting();
+static bool own_body_dead();
 static RemoteInterpolation remote_interpolation;
 static RemotePlayerInterp remote_player_interp;
 static bool prediction_enabled=true,remote_interp_enabled=true;
@@ -679,6 +680,16 @@ static void reconcile_team(bool entering){
         character[0]=id;survivor[0]=local;
     }
 }
+// The body each guest's view last followed (view_hero): once the whole team is dead, the game's death fade
+// (0x9d62a4 counting down to the game-over screen) keeps its camera on the dead, and the view stays there too.
+static struct LastView {uint8_t *t;int id;uint32_t epoch;int watch;} last_view[4];
+static bool dead_view(const LastView &l){
+    return *(const int*)0x9d62a4>0&&l.t&&l.epoch==epoch&&int(field(l.t,0))==l.id&&l.t[2]==1&&l.t[4]<200;
+}
+static int dead_seat(const uint8_t *t){
+    for(auto &l:last_view)if(l.t==t&&dead_view(l))return l.watch;
+    return -1;
+}
 static int collect(){
     int n=0,limit=sprites();
     for(int id=1;id<=Capacity;id++){
@@ -689,6 +700,7 @@ static int collect(){
         a.facing=t[8]!=0;
         if(t[2]==1){
             int seat=seat_of(t);int ch=*(int*)(t+0x148);if(ch<1||ch>255)continue;
+            if(seat<0)seat=dead_seat(t); // a dead player a view still follows (the death fade)
             auto c=FN(0x428ae0,uint8_t*,int)(ch);
             a.kind=seat>=0?1:4;a.seat=seat>=0?seat:0;a.step=std::min<unsigned>(2,t[0x152]);
             a.weapon=actor_equipped_weapon(t);
@@ -1078,6 +1090,16 @@ static int watched_survivor(int seat){
     int watch=0;
     while(watch<4&&!survivor[watch])++watch;
     return watch;
+}
+// What a guest's view follows: watched_survivor's survivor. Once the whole team is dead the game counts down its
+// death fade (0x9d62a4, _game_update_things) to the game-over screen, its camera still on the dead; the view then
+// stays on the body it last followed, sent as that seat's player (dead_seat) so the guest's camera finds it.
+static uint8_t *view_hero(int seat,int &watch){
+    watch=watched_survivor(seat);
+    if(watch<4){auto t=survivor[watch];last_view[seat]={t,int(field(t,0)),epoch,watch};return t;}
+    auto &l=last_view[seat];
+    if(dead_view(l)){watch=l.watch;return l.t;}
+    return nullptr;
 }
 // _map_exists/_map_tile read this descriptor without generating or selecting a map.
 static drstudy::ResidentTiles resident_grid(unsigned room){
@@ -1478,9 +1500,8 @@ static unsigned collect_art_changes(ArtHistory& history,const Frame& f,int limit
 }
 static bool keyframe_due[4];
 static bool publish(Peer &p,int seat,int n){
-    const int watch=watched_survivor(seat);
-    if(watch==4||!n){p.pending_patch={};p.patch_slot.patch={};p.proof_until=0;return end_view(p);}
-    auto hero=survivor[watch];
+    int watch;auto hero=view_hero(seat,watch);
+    if(!hero||!n){p.pending_patch={};p.patch_slot.patch={};p.proof_until=0;return end_view(p);}
     const int old=FN(0x47d2e0,int,int)(hero[4]);
     const int width=FN(0x47d580,int,void)(),height=FN(0x47d590,int,void)();
     // Keep the window inside the map wherever possible. A room smaller than
@@ -2083,7 +2104,7 @@ static void test_door_walk(const Scene &s,Input &v){
 static bool car_menu_input(const Scene &s,Input &v,bool blocked){
     const Actor *self=nullptr;
     for(unsigned i=0;i<Capacity;i++){const auto &a=s.actors[i];if(a.id&&a.kind==1&&a.seat==s.header.seat){self=&a;break;}}
-    const int n=(!blocked&&self&&!s.header.spectator)?car_menu_items(self->pose,car_menu.word,car_menu.label):0;
+    const int n=(!blocked&&self&&!s.header.spectator&&!own_body_dead())?car_menu_items(self->pose,car_menu.word,car_menu.label):0;
     if(!n){car_menu.shown=0;car_menu.y=0;car_menu.buttons=0xff;car_menu.since=0;return false;} // a button held while getting in doesn't pick
     const uint64_t now=GetTickCount64();
     if(!car_menu.shown){car_menu.sel=0;car_menu.since=now;}
@@ -2853,9 +2874,24 @@ static void render(){
         glDisable(GL_SCISSOR_TEST);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
         glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT);glPopAttrib();
     }
-    draw_clock(s.header);
-    draw_car_menu();
-    if(s.header.spectator)spectator_hud(panel::freeze()||vote_showing());
+    if(const int fade=*(const int*)0x9d62a4;!hosting&&state()==0x4d13f0&&fade>0){
+        // Under the game-over screen (its render sets the death fade 0x9d62a4 to 1): _base_render's tint, the
+        // world's colour times (0.5 + 0.5 f/300, f/300, f/300), here as a multiply pass over the drawn view.
+        FN(0x47c7d0,void,void)();
+        const float t=std::min(fade,300)/300.f;
+        glPushAttrib(GL_ENABLE_BIT|GL_COLOR_BUFFER_BIT|GL_CURRENT_BIT);
+        glDisable(GL_TEXTURE_2D);glDisable(GL_SCISSOR_TEST);glEnable(GL_BLEND);glBlendFunc(GL_ZERO,GL_SRC_COLOR);
+        glMatrixMode(GL_PROJECTION);glPushMatrix();glLoadIdentity();
+        glMatrixMode(GL_MODELVIEW);glPushMatrix();glLoadIdentity();
+        glColor4f(.5f+.5f*t,t,t,1.f);
+        glBegin(GL_QUADS);glVertex2f(-1,-1);glVertex2f(1,-1);glVertex2f(1,1);glVertex2f(-1,1);glEnd();
+        glPopMatrix();glMatrixMode(GL_PROJECTION);glPopMatrix();glMatrixMode(GL_MODELVIEW);
+        glPopAttrib();
+    }else{
+        draw_clock(s.header);
+        draw_car_menu();
+        if(s.header.spectator)spectator_hud(panel::freeze()||vote_showing());
+    }
     if(net_debug_overlay)draw_net_debug_overlay();
     draw_ping_indicator(true);
     memcpy((void*)0x4d10c0,turtle,96);
@@ -2878,8 +2914,23 @@ static void guest_update(){
     FN(0x4affe0,void,void)();
 }
 static void (*guest_state[])()={nullptr,guest_update,render,nullptr};
+// The run lost (Activity 4) while this guest shows a location: it gets the game's own game-over screen
+// (_game_over_state 0x4d13f0, as the host's game shows it), which draws the state it came from, this view.
+// hold keeps the view until that screen is left (a MissionEnd then waits in pending); shown once it has shown.
+static struct {bool hold,pending,shown;} ending;
+static bool ending_view_live(){return !hosting&&state()==(int)(uintptr_t)guest_state&&replica.shown.header.number;}
+static void clear_view();
+static void release_ending(){
+    const bool clear=ending.pending;ending={};
+    if(clear)clear_view();
+}
+// The view follows this guest's own survivor, which the host's LivingSeats says is dead: the whole team died and
+// the view stays on the body for the game's death fade (view_hero). Nothing to control or predict.
+static bool own_body_dead(){
+    return !hosting&&remote_living>=0&&replica.shown.header.seat<4&&!(remote_living&(1<<replica.shown.header.seat));
+}
 static bool replica_control(){
-    return !hosting&&party_active&&replica.shown.header.number&&!replica.shown.header.spectator&&
+    return !hosting&&party_active&&replica.shown.header.number&&!replica.shown.header.spectator&&!own_body_dead()&&
            !panel::opened&&!vote_showing()&&state()==(int)(uintptr_t)guest_state;
 }
 // The guest predicts its own survivor only while it controls it and the host world is running.
@@ -3214,6 +3265,7 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
     }
     if(packet.type==Type::MissionEnd){
         if(mission_value<uint32_t>(packet)!=p.mission_epoch)return false;
+        if(ending.hold){ending.pending=true;return true;} // the game-over screen draws this view until it's left
         clear_view();return true;
     }
     if(packet.type==Type::PlayerMotion){
@@ -3513,8 +3565,8 @@ static void mission_tick(){
                 if(sockets->GetConnectionRealTimeStatus(p.connection,nullptr,2,lanes)==k_EResultOK)
                     queue_us=uint64_t(std::max<int64_t>(0,lanes[1].m_usecQueueTime));
             }
-            const int watch=watched_survivor(i);
-            const uint8_t room=watch<4?survivor[watch][4]:255;
+            int watch;const auto *followed=view_hero(i,watch);
+            const uint8_t room=followed?followed[4]:255;
             due[i]=p.scene_clock.due(now_us,scene_hz,queue_us,epoch,room);
             any_due|=due[i];
         }

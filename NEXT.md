@@ -121,9 +121,24 @@ Still open:
     change): `_cyoa_btn_choice` (0x4329e0) draws a choice only once the text has finished typing and while two other
     screen states are clear; the tags now follow the same test (addresses read from those instructions). Bench, 1 s
     screenshots of the opening event: no tag while it types, the host's tag with the choices once they show.
-  - **Last survivor alive (owner, 2026-12-08), to do:** when the run ends, spectators get the game's YOU HAVE DIED
-    screen (the dead body and the Death Road to Canada logo), which the owner likes; the last player alive goes back
-    to the car instead. Give the last one the same screen.
+  - **Last survivor alive (owner, 2026-12-08):** when the run was lost, the host got the game's YOU HAVE DIED screen
+    (the dead body in red and the Death Road to Canada logo), but a guest got the "YOU HAVE DIED / Nothing going on
+    here." panel over the road. Fixed on `moki/guest-game-over` (no protocol change):
+    - The host keeps each guest's view on the body it last followed while the game's death fade runs (`0x9d62a4` > 0,
+      the countdown `_game_update_things` starts once the whole team is dead), sent as that seat's player; it used to
+      end the view as soon as nobody was alive. A guest whose own body that is (LivingSeats says its seat is dead)
+      doesn't predict or control it.
+    - The host sends the result (Activity 4) before ending the views (same ordered stream). A guest showing a location
+      then keeps the view (a MissionEnd waits until it leaves the screen) and switches to `_game_over_state`
+      (0x4d13f0), whose render draws the state it came from, the view. The guest's render then adds `_base_render`'s
+      red tint as a multiply pass (r × (0.5 + 0.5t), g and b × t, t = `0x9d62a4`/300; the screen sets it to 1).
+    - Its button is relabelled QUIT TO MAIN MENU as on the host; on a guest it also sends ReturnLobby (as the defeat
+      panel's `dr-return-party` does). `DRTC_TEST_GUEST_QUIT=<ms>` (tests only) presses it.
+    - Bench (`endgame_bench.ps1`, host or guest last alive): both screens show the same screen over the same room;
+      the test quit takes the guest to the title, still in the party, and the host returns the party to the lobby.
+    - Not the same yet: the guest's view doesn't darken during the ~5 s fade before the screen (the host's does).
+  - **Pickup prompt (owner's bench, 2026-12-08):** the host shows the name of the item at the survivor's feet
+    (e.g. "Spatula"); a guest standing on one shows nothing.
   - **Exit arrow, real check:** the owner saw a top-exit arrow pointing down. That matches the bug before #43 and the
     forced bottom-edge test (`DRTC_TEST_EXIT_EDGE=2` while standing at the top). Since #43 the guest turns the arrow
     with the same arguments as `_exit_draw`. Check a real top exit in the two-PC test (an open map, e.g. the unlock
