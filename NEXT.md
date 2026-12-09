@@ -265,8 +265,9 @@ Still open:
       instant or typed, its ticks, its colour, and its lift (20, or a survivor's head sprite's +0xe). The same line on
       the same thing within 10 ticks isn't sent again. The guest keeps one per thing, draws it over its replica with
       the game's float text draw, typed a letter every other tick and rising as 0x446e50 does. Bench (`.report` on
-      every team member from a host eval): both lines on both screens, typed in, over each survivor's head. Known
-      gap: the guest's EXIT arrow draws over the line (the host draws the line on top).
+      every team member from a host eval): both lines on both screens, typed in, over each survivor's head. The
+      guest's EXIT marker drew over a line (the host's marker is a particle made with the room, so lines draw on
+      top); it now draws before the pickup prompt and the lines (not yet re-benched next to an exit).
     - Still not sent: `_human_say` and `_human_float_angst` (through `_float_text` 0x44f7d0, not `_thing_report_ex`),
       `_thing_message`, and the `_game_float_text` lines (`_chara_set_weapon`, loot, buddy joins, the `msg`/`xymsg`
       script words). Find which of those show in a run before adding them.
