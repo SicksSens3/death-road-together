@@ -2001,6 +2001,22 @@ static void draw_ping_indicator(bool field){
     const int seat_count=hosting?int(std::count_if(peers,peers+3,[](const Peer &p){return p.connection && p.session.phase==drnet::Phase::Ready;})):1;
     int column=0;
     drlocal::ScopedDrawFlag native_font(text_size::drawing_scaled);
+    // Which player this screen is, first (white): the host is P1, a guest its own seat; then the others' pings.
+    {
+        char own[16];const int me=local_slot();
+        if(hosting)snprintf(own,sizeof(own),"P1 HOST");
+        else if(me>0&&me<4)snprintf(own,sizeof(own),"P%d",me+1);
+        else own[0]=0;
+        const float x=width-drlocal::ping_right_units(seat_count+1,column++)*scale,y=14.f*scale;
+        if(own[0]){
+            set_position(x+scale,y+scale,scale);
+            FN(0x409d20,void,float,float,float,float)(0.f,0.f,0.f,1.f);
+            FN(0x474b80,void,const char*,int)(own,0);
+            set_position(x,y,scale);
+            FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
+            FN(0x474b80,void,const char*,int)(own,0);
+        }
+    }
     for(int i=0;i<(hosting?3:1);++i){
         auto &peer=peers[i];
         if(!peer.connection || peer.session.phase!=drnet::Phase::Ready)continue;
@@ -2014,11 +2030,13 @@ static void draw_ping_indicator(bool field){
             peer.ping_color=drlocal::classify_ping(sample,peer.ping_color);
             peer.ping_sample_at=now;
         }
-        char label[32];const int seat=hosting?i+2:1;
-        if(peer.ping_color==drlocal::PingColor::Unknown)snprintf(label,sizeof(label),"P%d --",seat);
-        else if(peer.ping_ms>9999)snprintf(label,sizeof(label),"P%d >9999 ms",seat);
-        else snprintf(label,sizeof(label),"P%d %d ms",seat,peer.ping_ms);
-        const float x=width-drlocal::ping_right_units(seat_count,column++)*scale,y=14.f*scale;
+        // A guest's one connection is to the host.
+        char who[8];if(hosting)snprintf(who,sizeof(who),"P%d",i+2);else snprintf(who,sizeof(who),"HOST");
+        char label[32];
+        if(peer.ping_color==drlocal::PingColor::Unknown)snprintf(label,sizeof(label),"%s --",who);
+        else if(peer.ping_ms>9999)snprintf(label,sizeof(label),"%s >9999 ms",who);
+        else snprintf(label,sizeof(label),"%s %d ms",who,peer.ping_ms);
+        const float x=width-drlocal::ping_right_units(seat_count+1,column++)*scale,y=14.f*scale;
         set_position(x+scale,y+scale,scale);
         FN(0x409d20,void,float,float,float,float)(0.f,0.f,0.f,1.f);
         FN(0x474b80,void,const char*,int)(label,0);

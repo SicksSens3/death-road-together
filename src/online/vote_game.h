@@ -221,7 +221,10 @@ static void close_host(){
 static void clean(char *dst,size_t capacity,const char *s,size_t limit){
     size_t n=0;
     for(size_t i=0;i<limit&&s[i]&&n+1<capacity;i++){
-        if(drvote::text_byte(s[i]))dst[n++]=s[i]; // keeps the font's picture glyphs (portraits, items)
+        // _wrap_text_ex (0x4762c0) ends a line at \r as at \n, so the scripts' \r\n (their files' line ends) is two
+        // breaks: the gap between the host's paragraphs. Sent as \n, the guest's text breaks the same way.
+        if(s[i]=='\r')dst[n++]='\n';
+        else if(drvote::text_byte(s[i]))dst[n++]=s[i]; // keeps the font's picture glyphs (portraits, items)
     }
     dst[n]=0;
 }
@@ -234,6 +237,30 @@ static unsigned members(){
 // Modes and feature mods can add recruitment, resets or missions to that menu.
 static bool hint_navigation(int count,const char *first,const char *second){
     return count==2&&!strcmp(first,"HIT THE ROAD")&&!strcmp(second,"Read another Hint");
+}
+// The line under the event text that says how this event is decided, the same on every screen ("" for none).
+static void vote_footer(char (&out)[48],const Open &o,const char *first,const char *second){
+    out[0]=0;
+    if(!local_voter(o.members)){
+        if(!drlocal::departure_title(o.title)&&!run_ending)snprintf(out,sizeof(out),"\n\nSPECTATING");
+    }
+    else if(o.mode==First&&(o.count==1||hint_navigation(o.count,first,second)))return;
+    else if(o.mode==Timed)snprintf(out,sizeof(out),"\n\nVote within %u seconds.",o.seconds);
+    else snprintf(out,sizeof(out),"\n\n%s",o.mode==Host?"The host chooses.":"First choice wins.");
+}
+// The host's own panel is the game's: its footer goes on the end of the native text (0x433d30 appends to it), and
+// the panel is laid out again (the countdown at +0x17ac, 0xa6182c: the native's own path to _layout_more, which takes
+// the typing length from the text) so the line types out after the event's text as it does on a guest.
+static char host_footer[48];
+static bool native_text_ends(const char *tail){
+    const char *text=(const char*)data()+0x5c;
+    const size_t n=strnlen(text,0x1387),m=strlen(tail);
+    return m&&n>=m&&!memcmp(text+n-m,tail,m);
+}
+static void add_host_footer(){
+    if(!host_footer[0]||native_text_ends(host_footer))return;
+    FN(0x433d30,void,const char*)(host_footer);
+    if(num(0x17ac)<=0)num(0x17ac)=1;
 }
 static void open_host(){
     int scripted=num(0x13fc);if(scripted<0||scripted>8)return;
@@ -252,7 +279,10 @@ static void open_host(){
         o.mode=First;
     }
     clean(o.title,sizeof(o.title),(char*)data(),40);
+    vote_footer(host_footer,o,first,first+0x70);
     char text[5000];clean(text,sizeof(text),(char*)data()+0x5c,4999);
+    // The same event's text opened again (the ballot was closed and reopened) already carries the host's footer.
+    if(const size_t n=strlen(text),m=strlen(host_footer);m&&n>=m&&!memcmp(text+n-m,host_footer,m))text[n-m]=0;
     const auto bytes=strlen(text);o.lines=uint8_t((bytes+198)/199);
     ballot={};ballot.id=o.id;ballot.count=count;ballot.members=mask;ballot.mode=o.mode;
     ballot.deadline=GetTickCount64()+1000*seconds;
@@ -266,20 +296,16 @@ static void open_host(){
         host_parts[i]=t;
         broadcast(Type::VoteText,(uint8_t*)&t,sizeof(t));
     }
+    add_host_footer();
 }
 static void display(){
     load_paint();
     if(!strcmp(settings_page(),"ROAD ROSTER"))FN(0x4749f0,void,void)();
     FN(0x433ae0,void,int)(0);
     FN(0x433c70,void,const char*)(prompt.title);
-    char text[5500];
-    if(!local_voter(prompt.members)){
-        if(drlocal::departure_title(prompt.title) || run_ending)snprintf(text,sizeof(text),"%s",body);
-        else snprintf(text,sizeof(text),"%s\n\nSPECTATING",body);
-    }
-    else if(prompt.mode==First&&(prompt.count==1||hint_navigation(prompt.count,labels[0],labels[1])))snprintf(text,sizeof(text),"%s",body);
-    else if(prompt.mode==Timed)snprintf(text,sizeof(text),"%s\n\nVote within %u seconds.",body,prompt.seconds);
-    else snprintf(text,sizeof(text),"%s\n\n%s",body,prompt.mode==Host?"The host chooses.":"First choice wins.");
+    char text[5500],footer[48];
+    vote_footer(footer,prompt,labels[0],labels[1]);
+    snprintf(text,sizeof(text),"%s%s",body,footer);
     FN(0x433d00,void,const char*)(text);
     for(int i=0;i<prompt.count;i++){
         FN(0x433e00,void*,void)();FN(0x433d90,void,const char*)(labels[i]);

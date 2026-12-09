@@ -21,6 +21,15 @@ static void tick(){
     auto &ballot=eventvote::ballot;
     if(eventvote::modal() && ballot.id && !eventvote::resolving && eventvote::pending_choice<0 &&
        (ballot.members&1) && eventvote::num(0x13e8)>=eventvote::num(0x13ec)){
+        // Vote like a player, not the instant the choices show: DRTC_QA_ROAD_PICK_MS after they show (default 4 s),
+        // or as soon as every guest has voted.
+        static uint32_t seen;static uint64_t shown;
+        const uint64_t now=GetTickCount64();
+        if(seen!=ballot.id){seen=ballot.id;shown=now;}
+        static const uint64_t wait=[]{const char *v=getenv("DRTC_QA_ROAD_PICK_MS");return v?strtoull(v,nullptr,10):4000ull;}();
+        bool guests_voted=true;
+        for(int i=1;i<4;i++)if((ballot.members&(1u<<i))&&ballot.picks[i]<0)guests_voted=false;
+        if(now-shown<wait&&!guests_voted)return;
         if(ballot.picks[0]<0)ballot.pick(0,0);
         if(ballot.picks[0]==0)route.picked=true;
         return;
