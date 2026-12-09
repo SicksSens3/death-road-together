@@ -339,7 +339,8 @@ Still needed:
    guest view 1->0 "host scene" at +300, back to 1 at +420) -- looks like the speculative lease ends before
    `replica.shown` reaches the destination. In that window the destination also shows terrain only: no zombies, no car.
 2. **Not yet tested** from your list: signs at a parking lot/store vs the host, and a siege.
-3. **Guest road view, car and scenery:** the guest still shows the title screen's own car and scenery. Findings:
+3. **Guest road view, car and scenery:** the car is the host's now (Protocol 37, below); the scenery is still the
+   title road's own. Findings:
    the road scene is one 0xfb8-byte block (*0x79db80 == *0x79db84, mostly zeros, no pointers), plus globals
    (0x79db64-0x79db7c, 0x86c93c/40, 0xa102f8-0xa10344 car block: variant = 0xa102fc&3, 0x9d6280.. tint/fog).
    Scenery layers: 0x434430 (register args: eax = layer, edx = y; order 3,4,5,0,6,1,7) and ground 0x4343f0.
@@ -351,6 +352,17 @@ Still needed:
      unraised, so the road dropped under every event panel and vote and jumped back after. Now the raise wraps the
      scenery's own call (`_game_title_render` from 0x47c85a) and draws its batched sprites (0x47c7d0) inside it, and
      under a panel or vote the guest draws no scenery: black, as the host's screen is.
+   - The host's car (2026-12-09, `moki/road-car`, Protocol 37): the road on the title is the online runtime's
+     title road (0x4512c0 jumps to its code in `.drmod`, 0xab2d00), which copies its own picks into the road
+     globals and runs a copy of the road renderer: car type 0xab0c80 -> 0xa102f8 (1-30, rnd 30 + 1), variant
+     0xab0c84 -> 0xa102fc (0-3), theme 0xab0c88 -> 0x9d62ac (0-4), light row *0xab0c8c of a nine-scale table at
+     0xab1ca0 -> 0x9d62d0, lit flag 0x9d62b4 = 1. RoadHud now carries the host's car type, variant & 3 and its
+     nine scales (all 1.0 while the host's 0x9d62b4 is clear: the road screen skips them then, and copying the
+     zeros made the guest's car a black shape). The guest puts them in the title road's picks for the moment it
+     draws (code bytes checked first), then puts its own back. Bench: same car model and frame on both drives.
+   - Scenery next: the title road builds its own layer block (0xab0ca0, 0xfb8 bytes, via [0xab0b80](0xab0c80,
+     mode)) from its theme; the host's block (*0x79db80) changes as it drives (250-300 non-zero bytes), so
+     matching it means sending it (chunked) or setting the theme and regenerating (mode 4 after a pick?).
    - Still wrong: the raise is a fixed 0.47 of the height, tuned at 1024x576. At 640x427 (scale 2) the guest's road
      sits about 130 px above the host's (needs ~70, gets 200). The host's road is at clamp(scaled_h/2 - 80, 0, 32) - 38
      scaled px (0x434800); the title road (a patched copy at 0xab1d10 in GameCache's prog.exe, scale x1.05) at

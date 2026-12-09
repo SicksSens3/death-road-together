@@ -31,9 +31,15 @@ struct Hud {
     // and whether it has been revealed. CrewEntry carries only the base stats.
     int8_t morale[8]{};
     uint8_t morale_known[8]{};
+    // Protocol 37: the host's car as the road screen draws it (type 0xa102f8, 1-30 as the title road picks them, 0
+    // unknown; frame set = variant 0xa102fc & 3) and its light (the nine colour scales at 0x9d62d0, thousandths; all
+    // 1000 while the road isn't lit, 0x9d62b4 clear).
+    uint8_t car=0,car_variant=0;
+    uint16_t tint[9]{};
 };
 #pragma pack(pop)
-static_assert(sizeof(Line)==87&&sizeof(Hud)==4*4+2+2+1+SupplyBytes+MaxLines*87+16);
+constexpr uint8_t MaxCar=30;constexpr uint16_t MaxTint=4000;
+static_assert(sizeof(Line)==87&&sizeof(Hud)==4*4+2+2+1+SupplyBytes+MaxLines*87+16+2+18);
 inline bool text_ok(const char *s,size_t n){
     size_t i=0;
     for(;i<n&&s[i];++i){const auto u=uint8_t(s[i]);if(!(u>=32&&u!=127))return false;}
@@ -44,6 +50,8 @@ inline bool text_ok(const char *s,size_t n){
 inline bool valid(const Hud &h){
     if(!h.seq||h.count>MaxLines||h.supplies_y<0||h.supplies_y>1000||h.line_h<0||h.line_h>300||!text_ok(h.supplies,SupplyBytes))return false;
     for(auto k:h.morale_known)if(k>1)return false;
+    if(h.car>MaxCar||h.car_variant>3)return false;
+    for(auto t:h.tint)if(t>MaxTint)return false;
     for(unsigned i=0;i<MaxLines;i++){
         const auto &l=h.lines[i];
         if(i>=h.count){Line empty{};if(memcmp(&l,&empty,sizeof(l)))return false;continue;}
