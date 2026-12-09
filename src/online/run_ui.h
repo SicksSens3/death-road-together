@@ -111,6 +111,11 @@ static void host_road_hud(){
             hud.supplies_y=int16_t(std::clamp(int(y/h*1000.f),0,1000));copy_text(hud.supplies,sizeof(hud.supplies),label);
         }
     }
+    const uint32_t car=*(uint32_t*)0xa102f8;
+    if(car>=1&&car<=drroad::MaxCar){hud.car=uint8_t(car);hud.car_variant=uint8_t(*(uint32_t*)0xa102fc&3);}
+    // The road screen applies the scales only while 0x9d62b4 is set (0x434893); otherwise its colours are plain.
+    const bool lit=*(uint32_t*)0x9d62b4!=0;
+    for(int i=0;i<9;i++){const float t=((float*)0x9d62d0)[i];hud.tint[i]=!lit?1000:t>0.f&&t<4.f?uint16_t(t*1000.f+.5f):t>=4.f?drroad::MaxTint:0;}
     hud.seq=road_hud_sent.seq;
     if(!memcmp(&hud,&road_hud_sent,sizeof(hud)))return;
     hud.seq=road_hud_sent.seq+1;if(!hud.seq)hud.seq=1;
@@ -291,13 +296,39 @@ static bool guest_road_view(){return !hosting&&party_active&&guest_on_road&&!run
 // which draws the same scenery) the host's road is gone (black behind the panel), so the guest draws none either.
 // The shift used to wrap the whole title render, only on the title screens and not under panels (their buttons draw
 // in that layer), so the road dropped and jumped back at every panel.
+// The road on the title is the online runtime's title road (0x4512c0 -> its own code at 0xab2d00): it draws with
+// its own car (0xab0c80 type, 0xab0c84 variant) and light (row *0xab0c8c of the nine-scale table at 0xab1ca0).
+// For a guest on the road it takes the host's for the moment it draws. Its code is checked first: other runtimes
+// keep their own title car.
+static bool title_road_known(){
+    static const int known=[]{
+        const uint8_t car[]={0xa1,0x80,0x0c,0xab,0x00,0xa3,0xf8,0x02,0xa1,0x00,0xa1,0x84,0x0c,0xab,0x00,0xa3,0xfc,0x02,0xa1,0x00};
+        const uint8_t light[]={0xa1,0x8c,0x0c,0xab,0x00,0x6b,0xc0,0x24,0x8d,0xb0,0xa0,0x1c,0xab,0x00};
+        MEMORY_BASIC_INFORMATION m{};
+        if(!VirtualQuery((void*)0xab2def,&m,sizeof(m))||m.State!=MEM_COMMIT)return 0;
+        return !memcmp((void*)0xab2def,car,sizeof(car))&&!memcmp((void*)0xab2e2b,light,sizeof(light))?1:0;
+    }();
+    return known==1;
+}
+static void title_road_draw(){
+    const auto &hud=road_hud;
+    if(!hud.car||!title_road_known()){FN(0x4512c0,void,void)();return;}
+    auto *pick=(uint32_t*)0xab0c80;const uint32_t row=pick[3];
+    if(row>=64){FN(0x4512c0,void,void)();return;}
+    float *light=(float*)(0xab1ca0+row*0x24);
+    uint32_t saved[2]={pick[0],pick[1]};float saved_light[9];memcpy(saved_light,light,sizeof(saved_light));
+    pick[0]=hud.car;pick[1]=hud.car_variant;
+    for(int i=0;i<9;i++)light[i]=hud.tint[i]*.001f;
+    FN(0x4512c0,void,void)();
+    pick[0]=saved[0];pick[1]=saved[1];memcpy(light,saved_light,sizeof(saved_light));
+}
 static void __cdecl title_scenery(){
     static const float road_shift=[]{const char *v=getenv("DRTC_TEST_ROAD_SHIFT");return v?float(atof(v)):.47f;}();
     if(!guest_road_view()){FN(0x4512c0,void,void)();return;}
     if(vote_showing())return;
     glMatrixMode(GL_MODELVIEW);glPushMatrix();
     glTranslatef(0.f,-road_shift*FN(0x404e20,float,void)(),0.f);
-    FN(0x4512c0,void,void)();
+    title_road_draw();
     FN(0x47c7d0,void,void)(); // the scenery's sprites are batched: draw them while the shift applies
     glMatrixMode(GL_MODELVIEW);glPopMatrix();
 }
