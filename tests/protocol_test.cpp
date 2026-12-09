@@ -1863,6 +1863,11 @@ int main(int argc,char **argv){
         uint8_t ready_state[2]={3,5};CHECK(deliver(host,guest,Type::ReadyState,ready_state,2));
         CHECK(p.type==Type::ReadyState&&p.size==2&&p.body[0]==3&&p.body[1]==5);
         CHECK(!deliver(guest,host,Type::ReadyState,ready_state,2));guest.tx--;
+        // The event's picture (Protocol 35) goes from the host only.
+        drvote::Icon event_icon{9,drvote::CardIcon,0,0,{255,128,0},0,12,{}};
+        CHECK(deliver(host,guest,Type::VoteIcon,&event_icon,sizeof(event_icon)));
+        CHECK(p.type==Type::VoteIcon&&p.size==sizeof(drvote::Icon));
+        CHECK(!deliver(guest,host,Type::VoteIcon,&event_icon,sizeof(event_icon)));guest.tx--;
         CHECK(deliver(guest,host,Type::ReturnLobby,&town,1));
         CHECK(!deliver(host,guest,Type::ReturnLobby,&town,1));
         wire[0]=4;CHECK(!read_seat(wire,copy));
@@ -2701,6 +2706,18 @@ int main(int argc,char **argv){
         }
         Open o{5,3,Timed,15,1,7,"Vote"};Marks marks{5,{1,2,-1,-1}};
         Roll r{5,{0,15,17},2,0};CHECK(valid_roll(r,o,marks));
+        {   // The event's picture: a card in the installed sprites, a pet body bank 1-2, or a valid character.
+            Icon i{5,NoIcon,0,0,{0,0,0},0,0,{}};CHECK(valid_icon(i,100));
+            i.id=0;CHECK(!valid_icon(i,100));i.id=5;i.image=3;CHECK(!valid_icon(i,100));
+            i.kind=CardIcon;CHECK(valid_icon(i,100));i.image=100;CHECK(!valid_icon(i,100));i.image=0;CHECK(!valid_icon(i,100));
+            i.image=3;i.upper=1;CHECK(!valid_icon(i,100));i.upper=0;
+            i.kind=4;CHECK(!valid_icon(i,100));
+            i={5,PetIcon,1,2,{0,0,0},3,0,{}};CHECK(valid_icon(i,100));i.upper=3;CHECK(!valid_icon(i,100));
+            i.upper=0;CHECK(!valid_icon(i,100));i.upper=1;i.image=2;CHECK(!valid_icon(i,100));
+            i={5,CharacterIcon,0,0,{0,0,0},0,0,{}};CHECK(!valid_icon(i,100));
+            strcpy(i.look.name,"Buddy");CHECK(valid_icon(i,100));i.upper=1;CHECK(!valid_icon(i,100));i.upper=0;
+            i.look.name[0]=34;CHECK(!valid_icon(i,100));
+        }
         r.id=4;CHECK(!valid_roll(r,o,marks));r.id=5;
         r.rolls[1]=21;CHECK(!valid_roll(r,o,marks));r.rolls[1]=15;
         r.elapsed_ms=RollDuration;CHECK(valid_roll(r,o,marks));

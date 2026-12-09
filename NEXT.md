@@ -161,9 +161,7 @@ Still open:
     - Bench host's vote: the road bench driver (`DRTC_QA_ROAD_AUTOPICK`, bench build only) voted the moment the
       choices showed. It now waits `DRTC_QA_ROAD_PICK_MS` (default 4000) or until every guest has voted.
     - Checked in bench screenshots of the opening events: same lines and footer on both.
-    - Still different: the event portrait (e.g. the survivor's face beside "... hears rumors that Canada is a safe
-      place") shows on the host only, and its text is indented beside it. It's the panel's image (CYOA +0x17b4 into
-      the text button's +0xe8), not in the text, so a guest needs it sent: the next protocol bump.
+    - The event portrait: guests see it too since Protocol 35 (see "Event picture for guests" below).
     - Still different: the guest's text types a little faster than the host's.
   - **Player rings, no crown, lobby plates (owner, 2026-12-08):** on `moki/player-rings` (no protocol change).
     - Crown: `_human_update` (0x465d23) makes the team leader the leader again when the leader it sees isn't the
@@ -186,10 +184,25 @@ Still open:
       `card()` draws an occupied seat's card or plate in a lobby. Out of a lobby and for empty seats: grey.
     - Ping: "YOU P1" then "P2 40 ms" (by the guest's seat, from its id) on the host; "YOU P2" then "40 ms" on a guest.
       The old "P2 · HOST 1 ms" on the guest read as the wrong name next to the number.
-    - Open: guests' event text has no portrait. The host's comes from `_cyoa_set_character_icon` (0x434380:
-      `_draw_character` with a character pointer at 0xa61844) or `_cyoa_set_image_icon` (0x434320:
-      `_draw_event_card`); a guest needs that on the wire (VoteOpen), so a protocol bump.
+    - Guests' event portrait: done in Protocol 35 (next entries).
     - SicksSens3's 2026-11-30 lobby work removed by #14 (2.0.0 baseline): see the next entry.
+  - **Event picture for guests (2026-12-09):** on `moki/event-portrait` (Protocol 35, VoteIcon).
+    - The game's event scripts set the picture beside an event's text (cyoa-set-char-icon / cyoa-set-image-icon);
+      the event's layout (`_layout_more`, 0x43351c) puts it on the text button: draw handler at +0xe8
+      (`_draw_character` 0x433360 or `_draw_event_card` 0x433140), the character's slot or card sprite at +0x114.
+      The globals the setters write (0xa61834 / 0xa61844) no longer hold it by the time the ballot opens, so the
+      host reads the button. The layout comes a frame or so after the ballot opens: the host sends VoteIcon once the
+      event's title button (action 0x432e90, made in the same layout) is there, or "no picture" after a second.
+    - VoteIcon (`drvote::Icon`): a character's look (checked like a seat's), a pet body (bank 1-2), or a card
+      (a sprite of the installed content, with its colour), plus the icon hint. Host to guests only; resent on
+      reconnect. The guest shows an event once it has the text and the picture, and draws it with the game's own
+      setters (a character in spare slot 236, kept and put back when the event closes).
+    - Bench (`endgame_bench.ps1 -KillAt 99000 -AllAt 99500`): the run's opening event shows the same survivor
+      beside the same indented text on both screens; the next event (no picture) shows and votes as before.
+      A location event (Hotel in Quiet Town) shows the same survivor on both too. Not seen in a bench yet: a card
+      picture or a pet's. Each ballot opened with no buttons on screen and was laid out ~160 ms later.
+    - Seen, not from this: after the host's OK on a location event, the game adds the zombie forecast to the same
+      event and opens no new ballot, so a guest goes on to the location without that text.
   - **READY UP, MODS restored (owner, 2026-12-08):** #51 (Protocol 34); GAME MODE removed again in #52 (owner,
     2026-12-09: "I do not like game mode change"). START GAME is the game's own button again; Sick's GAME MODE panel
     (the game's modes from `gamedef{ modedefs }`: count 0x7d1980, 0x138-byte entries from 0x7ceda0, +0x130 locked,
