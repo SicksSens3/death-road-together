@@ -267,10 +267,31 @@ Still open:
       the game's float text draw, typed a letter every other tick and rising as 0x446e50 does. Bench (`.report` on
       every team member from a host eval): both lines on both screens, typed in, over each survivor's head. The
       guest's EXIT marker drew over a line (the host's marker is a particle made with the room, so lines draw on
-      top); it now draws before the pickup prompt and the lines (not yet re-benched next to an exit).
-    - Still not sent: `_human_say` and `_human_float_angst` (through `_float_text` 0x44f7d0, not `_thing_report_ex`),
-      `_thing_message`, and the `_game_float_text` lines (`_chara_set_weapon`, loot, buddy joins, the `msg`/`xymsg`
-      script words). Find which of those show in a run before adding them.
+      top); it now draws before the pickup prompt and the lines. Bench with `DRTC_TEST_EXIT_EDGE=0` on the guest: the
+      line sits over the EXIT arrow, as on the host.
+    - The other float texts (looked up 2026-12-09, by scanning every `call` in .text):
+      - `_game_float_text` (0x44f7d0) has two callers only: `_human_say` (0x45b3a0) and `_human_float_angst`.
+      - `_human_say` and `_thing_message` (0x44f820) have no direct callers: nothing to send unless a pointer to
+        them turns up.
+      - `_human_float_angst` (0x45be10; from `_game_update_things` 0x457481, `_human_grapple` 0x45d869 and
+        `_human_do_grappled` 0x45f915, each after `_chara_ugh`) throws a single font glyph (0x92, or 0x93 in a grapple)
+        off the survivor: 30 ticks, 8 px up, a random push across (`_frnd` ±0.5) and 0.5 up, in red (1, 0.25, 0.25 at
+        +0x84..+0x8c). It isn't over a thing and its letter isn't printable ASCII, so FloatText doesn't carry it. It
+        needs its own small record (survivor id, glyph, push), or the guest could throw it itself when it sees that
+        survivor's 0x190 go to -10 (`_game_update_things` and `_human_do_grappled` set it just before). Not done.
+      - The other `_float_text_ex` (0x44f720) callers are the editor's preview and buttons: not in a run.
+  - **Burning things (scoped 2026-12-09, not started):** the guest shows no flames. The host's `_game_update_things`
+    calls `_thing_burn_effect` (0x450730) at 0x456dff and 0x456e2d while a thing burns: the int8 fire level at +0x6d
+    (scaled by a constant at 0x4d58ac), and the floats +0xac/+0xb0. Each tick it plays `_burn_sound` one time in 30,
+    then makes flame particles with `_flame_base` (0x44e1f0: `_game_particle_ex` at the thing, 0x250 up, sized by
+    its sprite +0xd8) through `_thing_flame_effect`, `_thing_ember_effect` and `_thing_lick_effect`. Their update is
+    `_flame_update` (0x445620: the generic particle update 0x41ed20, then a 50/50 flip on odd ticks).
+    - Guests run no native particles (blood.h: a landing bit writes into the guest's own map), so the guest would
+      need its own flame bits like `drblood::Sim`, driven by a fire level per actor. Actor has no free field for it,
+      so that is a protocol bump (a byte in Actor, or a small per-room list of burning ids with their level).
+    - The flames don't need the host's random numbers: the guest's own are fine for a fire.
+    - Bench: the `fire`, `flames` and `try2burn` script words (`_word_fire` 0x4a4470, `_word_flames` 0x4a4440,
+      `_word_try2burn` 0x4a43b0) can set a survivor alight from a host eval.
   - **Exit arrow, real check:** the owner saw a top-exit arrow pointing down. That matches the bug before #43 and the
     forced bottom-edge test (`DRTC_TEST_EXIT_EDGE=2` while standing at the top). Since #43 the guest turns the arrow
     with the same arguments as `_exit_draw`. Check a real top exit in the two-PC test (an open map, e.g. the unlock
