@@ -607,6 +607,23 @@ static void host_draw_things(){
     }
     FN(0x44b030,void,void)();
 }
+// Protocol 42 (float_text.h): every caller of _thing_report_ex (0x44f8c0) but _check_for_weapon's pickup prompt goes
+// through here. The line is noted with its thing; send_floats reads it once the caller has coloured it.
+namespace float_host {
+struct Pending {uint8_t *particle;uint16_t id;};
+static Pending pending[32];static unsigned pending_count;
+struct Sent {uint32_t epoch=0,tick=0;uint8_t length=0;char text[drfloat::MaxText]{};};
+static Sent sent[drfloat::Capacity+1];
+}
+static uint8_t *__cdecl host_report(uint8_t *thing,const char *text,int duration,int instant){
+    auto *const p=FN(0x44f8c0,uint8_t*,uint8_t*,const char*,int,int)(thing,text,duration,instant);
+    if(hosting&&active&&thing&&p&&float_host::pending_count<32){
+        const ptrdiff_t off=thing-(uint8_t*)0x9632e0;
+        const ptrdiff_t id=off>=0&&off%0x304==0?off/0x304:0;
+        if(id>0&&id<=ptrdiff_t(drfloat::Capacity))float_host::pending[float_host::pending_count++]={p,uint16_t(id)};
+    }
+    return p;
+}
 static bool hook_sites(){
     struct Call {uintptr_t address,original,replacement;uint8_t opcode=0xe8;};
     Call calls[]={
@@ -639,6 +656,16 @@ static bool hook_sites(){
         // The leader's crown (_human_update, _cycle_set_buddy, _human_buddy_join_logic) and the players' rings.
         {0x465d87,0x45d170,(uintptr_t)quiet_leader_report},{0x45d340,0x45d170,(uintptr_t)quiet_leader_report},
         {0x45d7b4,0x45d170,(uintptr_t)quiet_leader_report},{0x44be9b,0x44b030,(uintptr_t)host_draw_things},
+        // Protocol 42: _thing_report_ex's callers (_thing_report, _thing_say, health x2, fuel, ammo, weapon switch x2,
+        // _human_do_anim x4, the four thing-report script words); not _check_for_weapon (0x45ea6c).
+        {0x44f9c2,0x44f8c0,(uintptr_t)host_report},{0x44fa41,0x44f8c0,(uintptr_t)host_report},
+        {0x45d955,0x44f8c0,(uintptr_t)host_report},{0x45d9a4,0x44f8c0,(uintptr_t)host_report},
+        {0x4600f9,0x44f8c0,(uintptr_t)host_report},{0x461c72,0x44f8c0,(uintptr_t)host_report},
+        {0x4633ab,0x44f8c0,(uintptr_t)host_report},{0x463412,0x44f8c0,(uintptr_t)host_report},
+        {0x465922,0x44f8c0,(uintptr_t)host_report},{0x465a9d,0x44f8c0,(uintptr_t)host_report},
+        {0x465ad3,0x44f8c0,(uintptr_t)host_report},{0x465bdc,0x44f8c0,(uintptr_t)host_report},
+        {0x4a4c7f,0x44f8c0,(uintptr_t)host_report},{0x4a4cff,0x44f8c0,(uintptr_t)host_report},
+        {0x4a4d6f,0x44f8c0,(uintptr_t)host_report},{0x4a4db2,0x44f8c0,(uintptr_t)host_report},
         // A lobby seat's button frame in its player's colour (party_game.h, seat_frame_plot): the 8 frame pieces of
         // _main_btn_frame_draw_ex, not its fill (0x47a9dd).
         {0x47aac6,0x47a720,(uintptr_t)seat_frame_plot},{0x47aaf9,0x47a720,(uintptr_t)seat_frame_plot},
@@ -1091,6 +1118,41 @@ static void send_blood(){
         if(!drblood::valid(e,bytes))continue;
         if(send_unreliable(p,Type::BloodEvents,&e,bytes)){
             st={epoch,e.events[n-1].seq,pa.room};
+        }
+    }
+}
+// Protocol 42: the lines host_report noted, each to the guests whose published room has its thing, read now that
+// the caller has coloured it. The same line on the same thing again within 10 ticks (one renewed every tick) isn't
+// sent again: the guest's copy is still up.
+static void send_floats(){
+    using namespace float_host;
+    const unsigned n=std::min(pending_count,32u);pending_count=0;
+    const uint32_t tick=*(const uint32_t*)0x530320;
+    for(unsigned i=0;i<n;i++){
+        const auto pe=pending[i];auto *t=thing(pe.id);auto *p=pe.particle;
+        if(*(uint8_t**)(t+0x88)!=p||*(uintptr_t*)(p+0xd4)!=0x446e50u)continue; // gone or replaced since
+        const int timer=*(const int*)(p+0xbc);
+        if(timer<=0||t[4]>=200)continue;
+        drfloat::Text m{};m.epoch=epoch;m.id=pe.id;m.generation=life[pe.id]?life[pe.id]:1;m.room=t[4];
+        const char *s=*(const char**)(p+0xdc);
+        if(!s||!drfloat::copy_text(m,s,unsigned(std::clamp(*(const int*)(p+0x70),0,200))))continue;
+        m.instant=*(const int*)(p+0x68)?1:0;
+        m.duration=uint16_t(std::min(timer,int(drfloat::MaxDuration)));
+        int lift=20;
+        if(t[2]==1){ // a survivor's line sits on its head (0x446e50: its head sprite's +0xe)
+            auto *head=FN(0x45b580,const uint8_t*,uint8_t*,void*)(t,FN(0x45c500,void*,uint8_t*)(t));
+            if(head)lift=*(const int16_t*)(head+0xe);
+        }
+        m.lift=uint8_t(std::clamp(lift,1,64));
+        for(int c=0;c<3;c++){const float v=*(const float*)(p+0x84+4*c);m.rgb[c]=uint8_t(std::isfinite(v)?std::clamp(v,0.f,1.f)*255.f+.5f:255.f);}
+        if(!drfloat::valid(m))continue;
+        auto &last=sent[pe.id];
+        if(last.epoch==epoch&&last.length==m.length&&!memcmp(last.text,m.text,m.length)&&tick-last.tick<10)continue;
+        last.epoch=epoch;last.tick=tick;last.length=m.length;memcpy(last.text,m.text,sizeof(m.text));
+        for(int seat=1;seat<4;seat++){
+            auto &peer=peers[seat-1];const auto &pa=published_actors[seat];
+            if(peer.session.phase!=drnet::Phase::Ready||!peer.has_view||peer.mission_epoch!=epoch||pa.epoch!=epoch||pa.room!=m.room)continue;
+            send_packet(peer,Type::FloatText,&m,sizeof(m));
         }
     }
 }
@@ -2669,6 +2731,20 @@ static void flash_shake(int flash){
     if(flash>0)FN(0x409f10,void,double,double)(d,0.);
     else FN(0x409f60,void,double)(d);
 }
+// The game's float text draw (0x44a520) on a local particle: its shadow, outline and 6x8 font, centred over (x, y)
+// in world px, the first `shown` letters of `text` (a typed line grows).
+static void draw_float_text(char *text,unsigned shown,float x,float y,const float rgb[3],float ox,float oy,float scale){
+    const unsigned length=unsigned(strlen(text));
+    if(!length)return;
+    alignas(4) uint8_t particle[0x100]{};
+    *(float*)(particle+0x14)=x;*(float*)(particle+0x18)=y;
+    *(float*)(particle+0x40)=*(float*)(particle+0x44)=*(float*)(particle+0x48)=1.f;
+    *(int*)(particle+0x70)=int(length);*(int*)(particle+0x74)=int(std::min(shown,length));*(int*)(particle+0x68)=1;
+    *(int*)(particle+0xbc)=1;*(int*)(particle+0xe0)=1;*(char**)(particle+0xdc)=text;
+    set_position(ox+x*scale,oy+y*scale,scale);
+    FN(0x409d20,void,float,float,float,float)(rgb[0],rgb[1],rgb[2],1.f);
+    FN(0x44a520,void,void*)(particle);
+}
 namespace pickup {
 struct Survivor {uint8_t seat;float x,y;};
 struct Weapon {uint16_t id,weapon;float x,y,z;};
@@ -2725,16 +2801,41 @@ static void draw(float ox,float oy,float scale){
         const size_t length=strnlen(info,63);
         if(!length)continue;
         char text[64];memcpy(text,info,length);text[length]=0;
-        const float t=float(15-age),k=10.f/(10.f+t),rise=16.f*k*k*k;
         float rgb[4];colour(l.seat,rgb);
-        alignas(4) uint8_t particle[0x100]{};
-        *(float*)(particle+0x14)=l.x;*(float*)(particle+0x18)=l.y-20.f-rise;*(float*)(particle+0x1c)=l.z;
-        *(float*)(particle+0x40)=*(float*)(particle+0x44)=*(float*)(particle+0x48)=1.f;
-        *(int*)(particle+0x70)=*(int*)(particle+0x74)=int(length);*(int*)(particle+0x68)=1;
-        *(int*)(particle+0xbc)=15-int(age);*(int*)(particle+0xe0)=1;*(char**)(particle+0xdc)=text;
-        set_position(ox+l.x*scale,oy+(l.y-20.f-rise+l.z)*scale,scale);
-        FN(0x409d20,void,float,float,float,float)(rgb[0],rgb[1],rgb[2],1.f);
-        FN(0x44a520,void,void*)(particle);
+        draw_float_text(text,unsigned(length),l.x,l.y+l.z-20.f-drfloat::rise(15-int(age)),rgb,ox,oy,scale);
+    }
+}
+}
+// Lines the host's game hangs over things (Protocol 42, float_text.h): one per thing, a new one replaces it, each
+// drawn over the guest's replica of the thing where _game_update_float_text (0x446e50) puts it, for its ticks.
+namespace floats {
+struct Label {drfloat::Text t{};uint32_t start=0;bool live=false;};
+static Label labels[16];
+struct Where {uint32_t epoch=0,generation=0,stamp=0;uint8_t room=0;float x=0,y=0;};
+static Where where[drfloat::Capacity+1];
+static uint32_t now_tick(){return *(const uint32_t*)0x530320;}
+static void receive(const drfloat::Text &t){
+    Label *slot=nullptr;
+    for(auto &l:labels)if(l.live&&l.t.id==t.id){slot=&l;break;}
+    if(!slot)for(auto &l:labels)if(!l.live){slot=&l;break;}
+    if(!slot){slot=&labels[0];for(auto &l:labels)if(l.start<slot->start)slot=&l;}
+    *slot={t,now_tick(),true};
+}
+// Where each thing is drawn this frame (its feet less its height), from the render's actor list.
+static void place(uint32_t epoch,const Actor &a,float x,float y){
+    if(a.id&&a.id<=drfloat::Capacity)where[a.id]={epoch,a.generation,now_tick(),a.room,x,y};
+}
+static void draw(uint32_t epoch,uint8_t room,float ox,float oy,float scale){
+    const uint32_t now=now_tick();
+    for(auto &l:labels){
+        if(!l.live)continue;
+        const uint32_t age=now-l.start;
+        if(age>=l.t.duration||l.t.epoch!=epoch){l.live=false;continue;}
+        const auto &w=where[l.t.id];
+        if(l.t.room!=room||w.epoch!=epoch||w.generation!=l.t.generation||w.room!=room||now-w.stamp>1)continue;
+        const float rgb[3]={l.t.rgb[0]/255.f,l.t.rgb[1]/255.f,l.t.rgb[2]/255.f};
+        char text[drfloat::MaxText+1];memcpy(text,l.t.text,l.t.length);text[l.t.length]=0;
+        draw_float_text(text,drfloat::shown(l.t,age),w.x,w.y-float(l.t.lift)-drfloat::rise(int(l.t.duration-age)),rgb,ox,oy,scale);
     }
 }
 }
@@ -2923,6 +3024,7 @@ static void render(){
         for(unsigned k=0;k<item_count;k++){
             const auto &a=items[k].a;
             if(a.kind==3)pickup::add_weapon(a,items[k].xy.x,items[k].xy.y,a.z*.25f);
+            if(!preview)floats::place(s.header.epoch,a,items[k].xy.x,items[k].xy.y-items[k].height);
             if(a.kind!=1||a.seat>3||in_vehicle(a)||(remote_living>=0&&!(remote_living&(1<<a.seat))))continue;
             pickup::add_survivor(a.seat,items[k].xy.x,items[k].xy.y);
             set_position(ox+items[k].xy.x*scale,oy+(items[k].xy.y+RingDrop)*scale,scale);
@@ -3111,6 +3213,7 @@ static void render(){
     }
     if(blood)draw_blood(false,ox,oy,scale); // bits in the air: native particle layer 0 after map layer 4
     if(blood)pickup::draw(ox,oy,scale);     // the pickup prompt: particles too
+    if(blood)floats::draw(s.header.epoch,hero->room,ox,oy,scale); // the host's lines over things (Protocol 42)
     if(!cover)draw_room_exit(s.header,center,ox,oy,scale);
     if(cover){
         // Flush native world sprites before clearing. The clock and network overlay draw above the cover.
@@ -3379,6 +3482,13 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
     if(packet.type==Type::LivingSeats){
         if(hosting||packet.body[0]>15||!party_active)return false;
         remote_living=packet.body[0];return true;
+    }
+    if(packet.type==Type::FloatText){
+        // Protocol 42: a line over a thing. Checked whole; one from an earlier mission is ignored, not an error.
+        if(hosting)return false;
+        drfloat::Text t{};memcpy(&t,packet.body,sizeof(t));
+        if(!drfloat::valid(t))return false;
+        floats::receive(t);return true;
     }
     if(packet.type==Type::MenuCommand||packet.type==Type::MenuState)return panel::receive(p,packet);
     if(packet.type==Type::MissionInput){
@@ -3821,7 +3931,7 @@ static void mission_tick(){
         const uint64_t min_gap_us=hz>=60?14500ull:(1000000ull/hz-1500ull);
         const bool motion_due=!last_motion_us||now_us>=last_motion_us+min_gap_us;
         if(!any_due&&!idle_slot){
-            if(motion_due&&!frozen){last_motion_us=now_us;send_positions();send_actor_motion(now_us);send_blood();send_patches();send_location_terrain();}
+            if(motion_due&&!frozen){last_motion_us=now_us;send_positions();send_actor_motion(now_us);send_blood();send_floats();send_patches();send_location_terrain();}
             return;
         }
         if(idle_slot)sent_at_us=idle_slot;
@@ -3853,7 +3963,7 @@ static void mission_tick(){
             if(act==HiccupGate::Keyframe)keyframe_due[i]=true;
             if(!publish(p,i,count))close_connection(p,"Mission send failed");
         }
-        if(motion_due&&!frozen){last_motion_us=now_us;send_positions();send_actor_motion(now_us);send_blood();send_patches();send_location_terrain();}
+        if(motion_due&&!frozen){last_motion_us=now_us;send_positions();send_actor_motion(now_us);send_blood();send_floats();send_patches();send_location_terrain();}
     }else if(replica.shown.header.number&&party_active&&(guest_on_road||town_session)){
         panel::refresh_menu();
         if(!console_captures()&&!panel::native_menu()&&state()!=(int)(uintptr_t)guest_state)FN(0x474780,void,void*)(guest_state);

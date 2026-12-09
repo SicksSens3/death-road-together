@@ -1868,6 +1868,31 @@ int main(int argc,char **argv){
         CHECK(deliver(host,guest,Type::VoteIcon,&event_icon,sizeof(event_icon)));
         CHECK(p.type==Type::VoteIcon&&p.size==sizeof(drvote::Icon));
         CHECK(!deliver(guest,host,Type::VoteIcon,&event_icon,sizeof(event_icon)));guest.tx--;
+        // A line over a thing (Protocol 42) goes from the host only, checked whole.
+        {
+            drfloat::Text line{};line.epoch=3;line.id=12;line.generation=2;line.room=1;line.lift=20;line.duration=90;
+            line.rgb[0]=255;CHECK(drfloat::copy_text(line,"BUAF!\x01",10)==5&&!memcmp(line.text,"BUAF!",5));
+            CHECK(drfloat::valid(line));
+            CHECK(deliver(host,guest,Type::FloatText,&line,sizeof(line)));
+            CHECK(p.type==Type::FloatText&&p.size==sizeof(drfloat::Text));
+            CHECK(!deliver(guest,host,Type::FloatText,&line,sizeof(line)));guest.tx--;
+            {auto b=line;b.id=0;CHECK(!drfloat::valid(b));b.id=600;CHECK(!drfloat::valid(b));}
+            {auto b=line;b.generation=0;CHECK(!drfloat::valid(b));}
+            {auto b=line;b.room=200;CHECK(!drfloat::valid(b));}
+            {auto b=line;b.instant=2;CHECK(!drfloat::valid(b));b.instant=1;CHECK(drfloat::valid(b));}
+            {auto b=line;b.lift=0;CHECK(!drfloat::valid(b));b.lift=65;CHECK(!drfloat::valid(b));}
+            {auto b=line;b.duration=0;CHECK(!drfloat::valid(b));b.duration=601;CHECK(!drfloat::valid(b));}
+            {auto b=line;b.length=0;CHECK(!drfloat::valid(b));b.length=48;CHECK(!drfloat::valid(b));}
+            {auto b=line;b.text[1]='\n';CHECK(!drfloat::valid(b));}
+            {auto b=line;b.text[20]='x';CHECK(!drfloat::valid(b));} // past its length: zeros only
+            {auto b=line;b.epoch=0;CHECK(!drfloat::valid(b));}
+            {drfloat::Text b=line;char longer[80];memset(longer,'a',79);longer[79]=0;
+             CHECK(drfloat::copy_text(b,longer,200)==drfloat::MaxText&&drfloat::valid(b));
+             CHECK(!drfloat::copy_text(b,"\x02\x03",5)&&!drfloat::valid(b));}
+            CHECK(drfloat::shown(line,0)==1&&drfloat::shown(line,4)==3&&drfloat::shown(line,100)==5);
+            {auto b=line;b.instant=1;CHECK(drfloat::shown(b,0)==5);}
+            CHECK(drfloat::rise(0)==16.f&&drfloat::rise(30)<.26f);
+        }
         CHECK(deliver(guest,host,Type::ReturnLobby,&town,1));
         CHECK(!deliver(host,guest,Type::ReturnLobby,&town,1));
         wire[0]=4;CHECK(!read_seat(wire,copy));

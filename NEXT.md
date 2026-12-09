@@ -257,9 +257,18 @@ Still open:
       .thing@ lt-to-thing ; ' qa-drop foreach-team-char`): "Bonesword" and the arrow over it on both screens.
     - Still different: the game skips the name while that survivor has its own float text (human +0x88, e.g. a
       "BUAF!" in a fight) and reads its movement (0x16c/0x170) rather than its feet; the guest shows the name then.
-    - Still missing: the other float texts (`_human_report_*`, `_human_say`, `_thing_say`). Those need a typed
-      message (room, thing id and generation, bounded printable text, colour, duration); the guest can draw them
-      the same way.
+    - The other lines over things (2026-12-09, `moki/float-texts`, Protocol 42, `float_text.h`): the host hooks the
+      16 callers of `_thing_report_ex` but the pickup prompt (`_thing_report`, `_thing_say`, health x2, fuel, ammo,
+      the weapon switched to x2, `_human_do_anim` x4, the four thing-report script words) and, at its next send tick
+      (`send_floats`, once the caller has coloured it), sends FloatText to each guest whose published room has the
+      thing: actor id and generation, room, the line (printable ASCII, at most 47; the game's colour codes dropped),
+      instant or typed, its ticks, its colour, and its lift (20, or a survivor's head sprite's +0xe). The same line on
+      the same thing within 10 ticks isn't sent again. The guest keeps one per thing, draws it over its replica with
+      the game's float text draw, typed a letter every other tick and rising as 0x446e50 does. Bench (`.report` on
+      every team member from a host eval): both lines on both screens, typed in, over each survivor's head.
+    - Still not sent: `_human_say` and `_human_float_angst` (through `_float_text` 0x44f7d0, not `_thing_report_ex`),
+      `_thing_message`, and the `_game_float_text` lines (`_chara_set_weapon`, loot, buddy joins, the `msg`/`xymsg`
+      script words). Find which of those show in a run before adding them.
   - **Exit arrow, real check:** the owner saw a top-exit arrow pointing down. That matches the bug before #43 and the
     forced bottom-edge test (`DRTC_TEST_EXIT_EDGE=2` while standing at the top). Since #43 the guest turns the arrow
     with the same arguments as `_exit_draw`. Check a real top exit in the two-PC test (an open map, e.g. the unlock
