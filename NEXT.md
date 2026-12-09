@@ -150,6 +150,21 @@ Still open:
     - Bench (`endgame_bench.ps1`, host or guest last alive): both screens show the same screen over the same room;
       the test quit takes the guest to the title, still in the party, and the host returns the party to the lobby.
     - Not the same yet: the guest's view doesn't darken during the ~5 s fade before the screen (the host's does).
+  - **Vote panels differed (owner, 2026-12-08):** fixed on `moki/vote-panel-match` (no protocol change).
+    - Text: `_wrap_text_ex` (0x4762c0) ends a line at `\r` as at `\n`, and the event scripts have Windows line ends,
+      so the host's `\r\n` is two breaks (its paragraph gap). The guest's copy dropped the `\r`; the host now sends
+      it as `\n` and both screens break the same. (Tabs after it don't matter: the wrap skips a line's leading spaces.)
+    - The host's panel had no "Vote within N seconds." (only guests got that line). Both now add the same footer
+      (`vote_footer`); the host's goes on the end of the native text and the panel is laid out again.
+    - Ping row: the host showed "P2 1 ms" and the guest "P1 1 ms", which read as the wrong player. Each screen now
+      starts with who it is ("P1 HOST", or the guest's "P2") and labels the guest's ping "HOST".
+    - Bench host's vote: the road bench driver (`DRTC_QA_ROAD_AUTOPICK`, bench build only) voted the moment the
+      choices showed. It now waits `DRTC_QA_ROAD_PICK_MS` (default 4000) or until every guest has voted.
+    - Checked in bench screenshots of the opening events: same lines and footer on both.
+    - Still different: the event portrait (e.g. the survivor's face beside "... hears rumors that Canada is a safe
+      place") shows on the host only, and its text is indented beside it. It's the panel's image (CYOA +0x17b4 into
+      the text button's +0xe8), not in the text, so a guest needs it sent: the next protocol bump.
+    - Still different: the guest's text types a little faster than the host's.
   - **Pickup prompt (owner's bench, 2026-12-08):** the host shows the name of the item at the survivor's feet
     (e.g. "Spatula"); a guest standing on one shows nothing.
   - **Exit arrow, real check:** the owner saw a top-exit arrow pointing down. That matches the bug before #43 and the
