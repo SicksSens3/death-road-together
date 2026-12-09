@@ -1,5 +1,32 @@
 # Where we left off
 
+## Flames on burning things (Moki, 2026-12-09, `moki/guest-flames`, Protocol 43)
+
+Guests showed no fire. Everyone needs the new build (Protocol 43).
+- **What the host's game does.** While a thing's burn timer (int `0x68`) is above 0, `_game_update_things` (0x456de1)
+  calls `_thing_burn_effect` (0x450730) every tick, and once more when its size `0xac` or `0xb0` is over 16. It makes
+  one particle a tick: an ember while bit 1 of (id x 0x1e240 + its tick count `0x74`) is set, else a flame or a lick
+  (50/50), each from `_flame_base` (0x44e1f0). Each one is additive, lives 15 ticks (an ember 0-15 more), moves at
+  half the thing's speed and 0.5-1.5 px a tick up, spreads +-rnd^2 w across and +-rnd h up from the thing's feet
+  (w, h = `0xac`, `0xb0`, at least half its sprite), is coloured (1, 0.1-0.3, 0.01) with green and blue times the
+  flammability (int8 `0x6d` / 100), fades in over 4 ticks and out over 10. A flame narrows 0.98 and grows 1.02 a
+  tick. The sound and the two dynamic lights it adds are not played on guests (their light is the host's tint).
+- **Wire.** `Actor` grew from 28 to 31 bytes (`Actors` 253): `fire` (0, or 1 + the flammability 0..126 and bit 7
+  for two a tick), `fire_w`, `fire_h` (the spread in whole pixels, worked out by the host). A burning thing the game
+  draws invisible (a fire patch, things.df `burnpatch`, alpha 0) was never sent; it is now, as a prop with pose
+  `FireOnly` and visual 0, and the guest draws only its flames.
+- **Guest** (`fire.h`, `fire_source`/`fire_advance`/`draw_fire` in mission_game.h): each native tick (`0x530320`)
+  it makes the particles where it draws each burning body, with that body's drawn speed, on its own random numbers,
+  steps them as `_flame_update` does, and draws them after the blood in the air (particle layer 0). Test switch
+  `DRTC_TEST_FIRE_LOG` logs the host's burning things and the guest's sources and particles once a second.
+
+Bench (L2, 2 copies, `endgame_bench.ps1 -ExtraEval '56000:400 player .burning!|62000:600 24 burnpatch player
+lt-to-thing'`, screenshots every 250 ms): the host's survivor burned (flammability 25: fire 26, spread 5,5), the
+fire spread to the other survivor and a zombie, and the patch came as `FireOnly` (fire 229, 24,24). The guest drew
+1-4 sources with 20-60 particles, and the flames in its pictures match the host's in shape, colour and size. No
+packets refused. Not checked yet: a burning thing running (the flames trail at half its speed), and a fire seen
+at 150 ms lag; check both in the two-PC test.
+
 ## Hurt flashes, sweat, the car's shake and the exit arrows (Moki, 2026-12-08, `moki/p33-anim`, Protocol 33)
 
 What the owner saw missing on P2. Everyone needs the new build (Protocol 33).
@@ -115,7 +142,7 @@ Still open:
     - Bench: the parking lot's wrecks, the furniture of a house and weapons dropped next to the player
       (`weapon_drop_bench.ps1`, git-ignored: `N weapon player lt-to-thing`) line up with the host's screen within a
       pixel after matching the two cameras.
-    - Still different, seen in those benches: a burning survivor's flames show only on the host; the guest lights
+    - Still different, seen in those benches: a burning survivor's flames showed only on the host (Protocol 43 plays them); the guest lights
       props by its own ambient tint, so edges of wrecks are a little darker than the host's.
     - Disc: an invisible item (sprite 11231, alpha 0 at float 0xcc) rides 30 px above the car and moves with it.
       `_game_draw_things` multiplies the colour by that alpha, so the host never shows it, but it was sent and the
@@ -292,16 +319,7 @@ Still open:
         needs its own small record (survivor id, glyph, push), or the guest could throw it itself when it sees that
         survivor's 0x190 go to -10 (`_game_update_things` and `_human_do_grappled` set it just before). Not done.
       - The other `_float_text_ex` (0x44f720) callers are the editor's preview and buttons: not in a run.
-  - **Burning things (scoped 2026-12-09, not started):** the guest shows no flames. The host's `_game_update_things`
-    calls `_thing_burn_effect` (0x450730) at 0x456dff and 0x456e2d while a thing burns: the int8 fire level at +0x6d
-    (scaled by a constant at 0x4d58ac), and the floats +0xac/+0xb0. Each tick it plays `_burn_sound` one time in 30,
-    then makes flame particles with `_flame_base` (0x44e1f0: `_game_particle_ex` at the thing, 0x250 up, sized by
-    its sprite +0xd8) through `_thing_flame_effect`, `_thing_ember_effect` and `_thing_lick_effect`. Their update is
-    `_flame_update` (0x445620: the generic particle update 0x41ed20, then a 50/50 flip on odd ticks).
-    - Guests run no native particles (blood.h: a landing bit writes into the guest's own map), so the guest would
-      need its own flame bits like `drblood::Sim`, driven by a fire level per actor. Actor has no free field for it,
-      so that is a protocol bump (a byte in Actor, or a small per-room list of burning ids with their level).
-    - The flames don't need the host's random numbers: the guest's own are fine for a fire.
+  - **Burning things:** done in Protocol 43 (`moki/guest-flames`, the section at the top).
     - Bench: the `fire`, `flames` and `try2burn` script words (`_word_fire` 0x4a4470, `_word_flames` 0x4a4440,
       `_word_try2burn` 0x4a43b0) can set a survivor alight from a host eval.
   - **Exit arrow, real check:** the owner saw a top-exit arrow pointing down. That matches the bug before #43 and the

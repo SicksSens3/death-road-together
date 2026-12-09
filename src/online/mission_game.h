@@ -781,6 +781,27 @@ static int dead_seat(const uint8_t *t){
     for(auto &l:last_view)if(l.t==t&&dead_view(l))return l.watch;
     return -1;
 }
+// Protocol 43 (fire.h): a thing's fire as its _thing_burn_effect would make flames this tick: burning while its
+// timer (int 0x68) is above 0, how hot from its flammability (int8 0x6d), how far the flames spread from its size
+// (0xac, 0xb0) and its sprite (word 0xd8, _sprite_get 0x406930: width +4, height +6).
+static void fill_fire(uint8_t *t,Actor &a){
+    const int timer=*(const int*)(t+0x68);
+    if(timer<=0)return;
+    const float rw=*(const float*)(t+0xac),rh=*(const float*)(t+0xb0);
+    a.fire=drfire::encode_fire(timer,int(int8_t(t[0x6d])),rw,rh);
+    float sw=0.f,sh=0.f;
+    if(const auto *sprite=FN(0x406930,const uint8_t*,int)(field(t,0xd8))){sw=*(const int16_t*)(sprite+4)*.5f;sh=*(const int16_t*)(sprite+6)*.5f;}
+    a.fire_w=drfire::encode_spread(drfire::spread(rw,sw));
+    a.fire_h=drfire::encode_spread(drfire::spread(rh!=0.f?rh:rw,sh));
+    if(static const bool fl=getenv("DRTC_TEST_FIRE_LOG")!=nullptr;fl){ // tests only: each burning thing, once a second
+        static uint64_t at;static int logged;const uint64_t now=GetTickCount64();
+        if(now-at>=1000){at=now;logged=0;}
+        if(logged<4){++logged;char l[200];snprintf(l,sizeof(l),
+            "test: host fire %u type %d timer %d level %d size %.1f,%.1f sprite %.1f,%.1f sent %u %u,%u pose %u at %.0f,%.0f",
+            a.id,t[2],timer,int(int8_t(t[0x6d])),rw,rh,sw,sh,a.fire,a.fire_w,a.fire_h,a.pose,*(const float*)(t+0x2c),*(const float*)(t+0x30));
+            log_line(l);}
+    }
+}
 static int collect(){
     int n=0,limit=sprites();
     for(int id=1;id<=Capacity;id++){
@@ -838,8 +859,14 @@ static int collect(){
             // _game_sort_things 0x44af10 leaves it out), and one with no alpha (float 0xcc multiplies the colour in
             // _game_draw_things). An invisible item rides 30 px above the car (sprite 11231, alpha 0): sent, the
             // guest drew it as a white disc on the car's roof.
-            if(field(t,0x54)||!(*(const float*)(t+0xcc)>0.f))continue;
-            a.kind=3;a.visual=field(t,0xd8)&0x3fff;
+            // Protocol 43: an invisible thing that burns (a fire patch, things.df burnpatch) is sent for its
+            // flames only (FireOnly).
+            if(field(t,0x54))continue;
+            const bool unseen=!(*(const float*)(t+0xcc)>0.f);
+            if(unseen&&!(*(const int*)(t+0x68)>0))continue;
+            a.kind=3;
+            if(unseen){a.pose=FireOnly;a.facing=0;}else{
+            a.visual=field(t,0xd8)&0x3fff;
             if(t[3]==2){
                 // A weapon lying on the floor (_item_draw 0x46ebd0): turned to its angle 0x44 - 90 * _flipx, and
                 // plotted centred when its weapon info's byte 0x82 is set (see mission_wire.h, LyingWeapon).
@@ -884,7 +911,9 @@ static int collect(){
                              c[0],c[1],c[2],c[3],c[4],c[5],*(float*)(t+0x2c),*(float*)(t+0x30),*(float*)(t+0x34),*(float*)(t+0x24c),*(float*)(t+0x250),t[8]);log_line(l);}
             }
             if(!a.visual||a.visual>=limit)continue;
+            }
         }
+        fill_fire(t,a);
         outbound.actors[n++]=a;
     }
     return n;
@@ -2710,6 +2739,70 @@ static void draw_blood(bool landed,float ox,float oy,float scale){
         FN(0x406460,void,void*,int,int)(sprite,b.flip,0);
     }
 }
+// Protocol 43 guest flames (fire.h): the game's flame particles for each burning thing in the shown room, made each
+// native tick (0x530320) where the guest draws its body, on the guest's own random numbers (a fire needs none of
+// the host's). Its speed is how far the drawn body moved since an earlier tick.
+static drfire::Sim fire_sim;
+static drfire::Source fire_sources[drfire::SourceCap];
+static unsigned fire_source_count;
+static drblood::Mrand fire_rng{0x2468ace1u};
+static uint32_t fire_tick;
+static struct FireTrack {uint32_t epoch,generation,tick;float x,y,vx,vy;} fire_track[Capacity+1];
+static void fire_source(uint32_t epoch,const Actor &a,float x,float y){
+    if(!drfire::burning(a.fire)||!a.id||a.id>Capacity||fire_source_count>=drfire::SourceCap)return;
+    auto &t=fire_track[a.id];const uint32_t now=guest_tick();
+    if(t.epoch!=epoch||t.generation!=a.generation||now-t.tick>10)t={epoch,a.generation,now,x,y,0.f,0.f};
+    else if(now!=t.tick){
+        const float n=float(now-t.tick);
+        t.vx=std::clamp((x-t.x)/n,-8.f,8.f);t.vy=std::clamp((y-t.y)/n,-8.f,8.f);t.x=x;t.y=y;t.tick=now;
+    }
+    fire_sources[fire_source_count++]={a.id,a.fire,a.fire_w,a.fire_h,x,y,t.vx,t.vy};
+}
+static void fire_advance(const Frame &h){
+    fire_sim.place(h.epoch,h.room);
+    const uint32_t now=guest_tick();
+    const uint32_t ticks=fire_tick?std::min<uint32_t>(now-fire_tick,10):0;
+    fire_tick=now;
+    auto coin=[]{return fire_rng.coin();};
+    for(uint32_t k=0;k<ticks;k++){
+        const uint32_t tick=now-ticks+1+k;
+        for(unsigned i=0;i<fire_source_count;i++)for(int n=drfire::spawns(fire_sources[i].fire);n>0;n--)
+            fire_sim.burn(fire_sources[i],tick,fire_sim.count,[](int lo,int hi){return fire_rng.rnd(lo,hi);},
+                [](float lo,float hi){return fire_rng.frnd(lo,hi);},coin,
+                [](float dx,float dy){return FN(0x41d4e0,float,float,float)(dx,dy);});
+        fire_sim.step(coin);
+    }
+    if(static const bool fl=getenv("DRTC_TEST_FIRE_LOG")!=nullptr;fl){ // tests only: what the guest burns
+        static uint64_t at;const uint64_t ms=GetTickCount64();
+        if(ms-at>=1000){at=ms;char l[200];
+            snprintf(l,sizeof(l),"test: guest fire sources %u particles %u",fire_source_count,fire_sim.count);
+            if(fire_source_count){const auto &s=fire_sources[0];
+                snprintf(l+strlen(l),sizeof(l)-strlen(l)," first %u fire %u w %u h %u at %.0f,%.0f speed %.2f,%.2f",
+                    s.id,s.fire,s.w,s.h,s.x,s.y,s.vx,s.vy);}
+            log_line(l);}
+    }
+}
+static void draw_fire(float ox,float oy,float scale){
+    auto *const atlas=*(uint8_t**)0x6e3dc4;
+    const int base=*(const int*)0x86c88c;
+    if(!fire_sim.count||!atlas)return;
+    for(unsigned i=0;i<fire_sim.count;i++){
+        const auto &p=fire_sim.parts[i];
+        const int id=base+p.sprite;
+        if(id<=0||id>=sprites())continue;
+        auto *sprite=atlas+32*id;
+        const float a=drfire::Sim::alpha(p);
+        if(!*(void**)(sprite+0x1c)||!(a>0.f))continue;
+        // _particles_draw_ex, then _particle_default_additive_draw: placed, turned, scaled in x and y apart, the
+        // colour times its alpha, plotted additive.
+        set_position(ox+p.x*scale,oy+p.y*scale,scale);
+        FN(0x409c60,void,double)(p.angle);
+        FN(0x409d00,void,double)(scale*p.sx);FN(0x409d10,void,double)(scale*p.sy);
+        FN(0x409d20,void,float,float,float,float)(p.r*a,p.g*a,p.b*a,1.f);
+        FN(0x406460,void,void*,int,int)(sprite,p.flip,1);
+    }
+    set_position(ox,oy,scale);
+}
 // The game's pickup prompt (Protocol 41), worked out by the guest as _check_for_weapon (0x45e830) does each tick for
 // every player's survivor, from the weapon type the host now sends with a lying weapon:
 // - a weapon lying 10 px or less across from the survivor's feet, 10 above to 15 below, gets the hand icon
@@ -2944,6 +3037,7 @@ static void render(){
     // Blood belongs to the shown room: a preview of another room hides it.
     const bool blood=!cover && !preview;
     if(blood)blood_advance(s.header,lightroom);
+    fire_source_count=0;
     for(int layer:{0,1,-1,2,-2,-3,3,4}){
         if(layer==1 && blood)draw_blood(true,ox,oy,scale); // landed splats: native particle layer 3 after map layer 0
         if(layer<0 && (!lightroom||!lightroom->has_debris) && changed_tile_art.empty())continue;
@@ -3025,6 +3119,10 @@ static void render(){
             const auto &a=items[k].a;
             if(a.kind==3)pickup::add_weapon(a,items[k].xy.x,items[k].xy.y,a.z*.25f);
             if(!preview)floats::place(s.header.epoch,a,items[k].xy.x,items[k].xy.y-items[k].height);
+            if(blood&&!in_vehicle(*items[k].raw)){ // Protocol 43: its flames start where its body is drawn
+                Actor burning=*items[k].raw;burning.id=a.id;burning.generation=a.generation;
+                fire_source(s.header.epoch,burning,items[k].xy.x,items[k].xy.y-items[k].height);
+            }
             if(a.kind!=1||a.seat>3||in_vehicle(a)||(remote_living>=0&&!(remote_living&(1<<a.seat))))continue;
             pickup::add_survivor(a.seat,items[k].xy.x,items[k].xy.y);
             set_position(ox+items[k].xy.x*scale,oy+(items[k].xy.y+RingDrop)*scale,scale);
@@ -3039,6 +3137,7 @@ static void render(){
                 FN(0x409d20,void,float,float,float,float)(rgb[0],rgb[1],rgb[2],1.f);
             }
             if(a.kind==3){
+                if(fire_only(a))continue; // invisible on the host too: only its flames are drawn
                 if(static const bool zl=getenv("DRTC_TEST_ZOMBIE_LOG")!=nullptr;zl){ // tests only: each prop sprite the guest draws, once
                     static uint32_t seen[64];static int nseen;const uint32_t key=a.visual|(a.step?0x80000000u:0);
                     if(nseen<64&&std::find(seen,seen+nseen,key)==seen+nseen){seen[nseen++]=key;
@@ -3212,6 +3311,7 @@ static void render(){
         }
     }
     if(blood)draw_blood(false,ox,oy,scale); // bits in the air: native particle layer 0 after map layer 4
+    if(blood){fire_advance(s.header);draw_fire(ox,oy,scale);} // flames: particle layer 0 too (Protocol 43)
     if(blood)pickup::draw(ox,oy,scale);     // the pickup prompt: particles too
     if(blood)floats::draw(s.header.epoch,hero->room,ox,oy,scale); // the host's lines over things (Protocol 42)
     if(!cover)draw_room_exit(s.header,center,ox,oy,scale); // over the lines, as the host draws it
@@ -3322,6 +3422,7 @@ static void clear_view(){
     // The terrain stream runs on its own lane: the next location's rooms can arrive before this view ends.
     live_grid.reset();live_emitters={};live_activity={};
     blood_sim.reset();blood_seen={};blood_tick=0;
+    fire_sim.reset();fire_tick=0;fire_source_count=0;
     changed_tile_art.clear();art_epoch=0;pending_art_count=0;
     if(terrain_cache.epoch<=replica.shown.header.epoch)terrain_cache.reset(0);
     for(auto &peer:peers){peer.patch_slot.patch={};peer.pending_patch={};peer.proof_until=0;peer.door_proof_until=0;peer.terrain_out={};}

@@ -22,6 +22,50 @@ using namespace drnet;
 static int checks;
 #define CHECK(x) do{checks++;if(!(x)){printf("FAIL line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 int main(int argc,char **argv){
+    { // Burning things (fire.h): the fire byte, the spread, and the flames _thing_burn_effect makes.
+        CHECK(drfire::encode_fire(0,50,0,0)==0&&drfire::encode_fire(-3,50,0,0)==0);
+        CHECK(drfire::encode_fire(1,0,0,0)==1&&drfire::encode_fire(1,-20,0,0)==1&&drfire::encode_fire(1,127,0,0)==127);
+        CHECK(drfire::encode_fire(1,50,16.f,16.f)==51&&drfire::encode_fire(1,50,16.5f,0)==(51|drfire::FireTwice));
+        CHECK(drfire::encode_fire(1,50,0,17.f)==(51|drfire::FireTwice)&&drfire::encode_fire(1,50,NAN,NAN)==51);
+        CHECK(drfire::spawns(0)==0&&drfire::spawns(51)==1&&drfire::spawns(51|drfire::FireTwice)==2&&drfire::level(51)==.5f);
+        CHECK(drfire::valid_fire(0,0,0)&&!drfire::valid_fire(0,1,0)&&!drfire::valid_fire(0x80,0,0)&&drfire::valid_fire(1,0,0));
+        CHECK(drfire::spread(2.f,6.5f)==6.5f&&drfire::spread(16.f,6.5f)==16.f&&drfire::spread(NAN,3.f)==3.f);
+        CHECK(drfire::encode_spread(300.f)==255&&drfire::encode_spread(-1.f)==0&&drfire::encode_spread(7.6f)==8);
+        // Stub random numbers: rnd gives its top, frnd its bottom, the coin alternates heads and tails.
+        int flips=0;auto rnd=[](int,int hi){return hi;};auto frnd=[](float lo,float){return lo;};
+        auto coin=[&flips]{return (flips++)&1;};auto angle=[](float dx,float dy){return dx*100.f+dy;};
+        drfire::Sim sim;sim.place(1,2);
+        const drfire::Source s{5,uint8_t(drfire::encode_fire(10,50,8.f,0)),8,0,100.f,200.f,2.f,0.f};
+        // id 5: 5 * 0x1e240 = 0x96b40, bit 1 clear, so tick 0 is a flame or lick and tick 2 an ember.
+        sim.burn(s,0,0,rnd,frnd,coin,angle); // coin 0: a lick
+        CHECK(sim.count==1);
+        {const auto &p=sim.parts[0];
+         CHECK(p.sprite==0x2e&&p.life==15&&p.vx==1.f&&p.vy==-.5f&&p.g==.05f&&p.b==.005f&&p.r==1.f);
+         CHECK(p.x==100.f&&p.y==200.f&&p.sx==.75f&&p.sy==.75f&&p.gx==1.f&&p.gy==1.f&&p.angle==50.f-.5f);}
+        coin();sim.burn(s,0,0,rnd,frnd,coin,angle); // coin 1: a flame
+        CHECK(sim.count==2&&sim.parts[1].sprite==0x2f&&sim.parts[1].gx==.98f&&sim.parts[1].gy==1.02f);
+        sim.burn(s,2,0,rnd,frnd,coin,angle); // an ember: 15 more ticks, its sprite, a quarter of -1 across
+        CHECK(sim.count==3&&sim.parts[2].sprite==0xf&&sim.parts[2].life==30&&sim.parts[2].vx==.75f);
+        sim.burn(s,1,64,rnd,frnd,coin,angle); // 64 alive: (key & 1) skips this one
+        CHECK(sim.count==3);
+        // Fading: in over 4 ticks, out over the last 10.
+        sim.step(coin);
+        {const auto &p=sim.parts[0];CHECK(p.start==15&&p.life==14&&p.x==101.f&&p.y==199.5f);
+         CHECK(std::fabs(drfire::Sim::alpha(p)-.25f)<1e-6f);}
+        for(int i=0;i<4;i++)sim.step(coin);
+        CHECK(sim.parts[0].life==10&&drfire::Sim::alpha(sim.parts[0])==1.f);
+        CHECK(std::fabs(sim.parts[1].sx-.75f*std::pow(.98f,5.f))<1e-5f);
+        for(int i=0;i<5;i++)sim.step(coin);
+        CHECK(sim.parts[0].life==5&&std::fabs(drfire::Sim::alpha(sim.parts[0])-.6f)<1e-6f);
+        for(int i=0;i<5;i++)sim.step(coin);
+        CHECK(sim.count==3&&sim.parts[0].life==0); // drawn once more at 0, as _particles_update keeps it
+        sim.step(coin);
+        CHECK(sim.count==1&&sim.parts[0].sprite==0xf); // the lick and the flame are gone; the ember lasts longer
+        drfire::Source cold=s;cold.fire=0;sim.burn(cold,0,0,rnd,frnd,coin,angle);CHECK(sim.count==1);
+        sim.place(1,3);CHECK(sim.count==0); // another room starts empty
+        for(unsigned i=0;i<drfire::FlameCap+5;i++)sim.burn(s,0,0,rnd,frnd,coin,angle);
+        CHECK(sim.count==drfire::FlameCap);
+    }
     { // Varied lines (line_vary.h): a line said lately is not fresh; another, an old one, or an empty one is.
         drlines::Memory m;
         CHECK(m.fresh("Ow my spleen",1000)&&!m.fresh("Ow my spleen",2000)&&m.fresh("ZOINKS!",2000));
@@ -2091,7 +2135,6 @@ int main(int argc,char **argv){
             bz.values[2]={3,1,50,60,0,1,3,0,0,1,0,2,0,0,0,0};{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(tmp2.actors(bz,33));}
             bz.values[2].step=3;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
             // Protocol 33: the car's shake (angle in seat, speed in aim_angle, flash), only on a car with wheels.
-            CHECK(sizeof(Actor)==28&&sizeof(Actors)==229);
             bz.values[2]={3,1,50,60,0,1,3,0,0,1,0,2,0,0,0,0};
             bz.values[2].seat=encode_zombie_tilt(-12.f);bz.values[2].aim_angle=encode_car_speed(3.f,4.f);bz.values[2].flash=-30;
             {Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(tmp2.actors(bz,33));
@@ -2134,7 +2177,26 @@ int main(int argc,char **argv){
              bs.values[1].flash=-8;{Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}
              bs.values[1].flash=65;{Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}
              bs.values[1].flash=64;bs.values[1].fatigue=101;{Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}
-             bs.values[1].fatigue=100;{Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(tmp2.actors(bs,33));}}
+             bs.values[1].fatigue=100;{Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(tmp2.actors(bs,33));}
+             // Protocol 43: a burning survivor's fire and spread; spread without a fire is refused.
+             bs.values[1].fire=drfire::encode_fire(120,90,8.f,0.f);bs.values[1].fire_w=8;bs.values[1].fire_h=12;
+             {Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(tmp2.actors(bs,33));
+              const auto &v=tmp2.shown.actors[1];CHECK(v.fire==91&&v.fire_w==8&&v.fire_h==12&&drfire::level(v.fire)==.9f);}
+             bs.values[1].fire=0;{Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}
+             bs.values[1].fire=drfire::FireTwice;bs.values[1].fire_w=bs.values[1].fire_h=0; // bit 7 alone isn't a fire
+             {Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}}
+            CHECK(sizeof(Actor)==31&&sizeof(Actors)==253);
+            // A fire patch the game draws invisible: flames only, nothing else of a prop.
+            bz.values[2]={3,1,50,60,0,1,3,0,0,1,0,0,0,0,0,0};bz.values[2].pose=FireOnly;bz.values[2].visual=0;
+            bz.values[2].fire=drfire::encode_fire(1,100,16.f,0.f);bz.values[2].fire_w=16;bz.values[2].fire_h=16;
+            {Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(tmp2.actors(bz,33));CHECK(fire_only(tmp2.shown.actors[2]));}
+            bz.values[2].fire=0;bz.values[2].fire_w=bz.values[2].fire_h=0;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
+            bz.values[2].fire=101;bz.values[2].visual=1;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
+            bz.values[2].visual=0;bz.values[2].upper=3;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
+            bz.values[2].upper=0;bz.values[2].pose=FireOnly|LyingWeapon;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
+            bz.values[2].pose=0;bz.values[2].visual=1; // a visible prop may burn too
+            {Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(tmp2.actors(bz,33));CHECK(!fire_only(tmp2.shown.actors[2]));}
+            bz.values[2].fire=0;bz.values[2].fire_w=bz.values[2].fire_h=0;
             CHECK(car_wheel_frame(0.f,0)==1&&car_wheel_frame(0.f,1)==1&&car_wheel_frame(.1f,0)==0&&car_wheel_frame(NAN,3)==0);
             CHECK(encode_zombie_tilt(500.f)==127&&int8_t(encode_zombie_tilt(-500.f))==-127&&encode_zombie_tilt(NAN)==0);
             CHECK(encode_zombie_arm(0.f)==1&&encode_zombie_arm(-90.f)==2701&&encode_zombie_arm(359.99f)==1&&encode_zombie_arm(NAN)==0);
