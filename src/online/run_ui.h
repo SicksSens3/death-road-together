@@ -65,6 +65,7 @@ static bool receive_activity(unsigned activity){
 // Death Road Together (Protocol 32): the host's driving HUD for guests. The host reads its own HUD widgets (road
 // messages 0x4b6c00, the supplies row) and the gauges' native words; guests draw them.
 static drroad::Hud road_hud{},road_hud_sent{};
+static constexpr float PictureMargin=8.5f,PictureGap=5.f,PictureShift=1.6f; // left padding, gap after the picture, picture nudge (game pixels; matched to host screenshots)
 static uint64_t road_hud_at;
 static void copy_text(char *dst,size_t n,const char *src){
     size_t i=0;
@@ -90,8 +91,22 @@ static void host_road_hud(){
             auto &l=hud.lines[hud.count++];
             l.y=int16_t(std::clamp(int(y/h*1000.f),-200,1200));
             l.x=int16_t(std::clamp(int((*(float*)(b+0x10)-wide*.5f)/sw*1000.f),-1000,2000));
-            const uint32_t kind=*(uint32_t*)(b+0xe8);l.kind=kind==0x4b6a50?drroad::Reveal:kind==0x4b5150?drroad::Loot:drroad::Plain;
-            copy_text(l.text,sizeof(l.text),label);
+            const uint32_t kind=*(uint32_t*)(b+0xe8);
+            l.kind=kind==0x4b6a50?drroad::Reveal:kind==0x4b5150?drroad::Loot:kind==0x4b6a10?drroad::Face:drroad::Plain;
+            // The line's blurb (_charblurbs, 0x110 bytes from 0x8ce8f8 by the line's index at +4): the character's
+            // id at +0 and the icon at +0x108.
+            // +0x7c holds the whole message (the label is its typed part), +0xf8 whether it types in. The slide
+            // (+0x18, from the blurb's counter at +0xfc) and the rows' scroll (+0x1c) are left out: the guest plays them.
+            const int blurb=*(int*)(b+4);
+            if(blurb>=0&&blurb<5){
+                const auto record=(const uint8_t*)(0x8ce8f8+blurb*0x110);
+                const int chara=*(const int*)record,icon=*(const int*)(record+0x108);
+                l.chara=uint8_t(chara>0&&chara<256?chara:0);l.icon=uint8_t(icon>0&&icon<256?icon:0);
+                l.flags=record[0xf8]?drroad::TypesIn:0;
+                char whole[drroad::TextBytes];memcpy(whole,record+0x7c,sizeof(whole)-1);whole[sizeof(whole)-1]=0;
+                copy_text(l.text,sizeof(l.text),whole[0]?whole:label);
+            }else copy_text(l.text,sizeof(l.text),label);
+            hud.line_h=int16_t(std::clamp(int(*(float*)(b+0x24)/h*1000.f),0,300));
         }else if(handler==0x47acf0&&label&&label[0]&&wide>h&&y>h*.7f&&strcmp(label,"fuel")&&strcmp(label,"speed")){
             hud.supplies_y=int16_t(std::clamp(int(y/h*1000.f),0,1000));copy_text(hud.supplies,sizeof(hud.supplies),label);
         }
@@ -101,12 +116,72 @@ static void host_road_hud(){
     hud.seq=road_hud_sent.seq+1;if(!hud.seq)hud.seq=1;
     road_hud_sent=hud;broadcast(Type::RoadHud,(const uint8_t*)&hud,sizeof(hud));
 }
+// The guest's own clock for the message lines (the game's frame count): when each line first showed, and when the
+// rows last scrolled (a new line), as the host's game starts its counters (_team_update_blurbs: both 15 frames).
+struct LineTrack{uint8_t kind=0,icon=0,chara=0;char text[drroad::TextBytes]{};uint32_t start=0;};
+static LineTrack line_tracks[drroad::MaxLines];
+static uint32_t scroll_start;static bool scroll_seen;
+static uint32_t game_ticks(){return *(uint32_t*)0x530320;}
+static void track_lines(const drroad::Hud &hud){
+    LineTrack next[drroad::MaxLines]{};bool fresh=false;
+    for(unsigned i=0;i<hud.count;i++){
+        const auto &l=hud.lines[i];bool kept=false;
+        for(const auto &t:line_tracks)if(t.kind==l.kind&&t.icon==l.icon&&t.chara==l.chara&&!strcmp(t.text,l.text)&&t.text[0]){next[i]=t;kept=true;break;}
+        if(!kept){next[i].kind=l.kind;next[i].icon=l.icon;next[i].chara=l.chara;memcpy(next[i].text,l.text,sizeof(l.text));next[i].start=game_ticks();fresh=true;}
+    }
+    memcpy(line_tracks,next,sizeof(next));
+    if(fresh){scroll_start=game_ticks();scroll_seen=true;}
+}
 static bool receive_road_hud(const drnet::Packet &p){
     if(hosting||p.size!=sizeof(drroad::Hud))return false;
     drroad::Hud hud;memcpy(&hud,p.body,sizeof(hud));
     if(!drroad::valid(hud))return false;
-    if(party_active&&guest_on_road)road_hud=hud;
+    if(party_active&&guest_on_road){road_hud=hud;track_lines(hud);}
     return true;
+}
+// Protocol 36: a guest draws a road message's picture and colours its text as the host's game does. The line's
+// character (from the road team's CrewEntry) goes in the same character slot as on the host, because the game's
+// text colour for a character follows its slot; the line's blurb record (the game's, unused on a guest's title)
+// holds the character and icon. Both are put back after. A character not on the road team: the icon only.
+static float hud_line(const drroad::Line &l,unsigned index,float left,float y,float native,float rgb[3]){
+    rgb[0]=rgb[1]=rgb[2]=1.f;
+    if(index>=5||(l.kind==drroad::Plain))return 0.f;
+    const mission::CrewEntry *member=nullptr;
+    for(const auto &e:mission::crew)if(e.id&&e.id==l.chara){member=&e;break;}
+    const bool icon_ok=l.icon&&*(int*)0x86c884+l.icon<mission::sprites();
+    uintptr_t handler=l.kind==drroad::Reveal?0x4b6a50:l.kind==drroad::Loot?0x4b5150:0x4b6a10;
+    if(!member&&handler!=0x4b5150)handler=icon_ok?0x4b5150:0; // no face to draw
+    if(handler==0x4b5150&&!icon_ok)handler=0;
+    if(handler==0x4b6a50&&!icon_ok)handler=0x4b6a10;
+    auto record=(uint8_t*)(0x8ce8f8+index*0x110);uint8_t keep_record[0x110];memcpy(keep_record,record,sizeof(keep_record));
+    uint8_t *slot=member?FN(0x428ae0,uint8_t*,int)(member->id):nullptr;
+    static uint8_t keep_slot[0x2e0];if(slot)memcpy(keep_slot,slot,sizeof(keep_slot));
+    if(slot){
+        const auto look=mission::crew_look(*member);
+        memset(slot,0,0x2e0);
+        if(member->pet){field(slot,0x96)=member->pet;field(slot,0xbc)=member->pet_body;}
+        else if(engine_valid(look))apply_character(slot,look,false);
+        slot[15]=2;*(int*)(slot+320)=member->health;
+    }
+    memset(record,0,sizeof(keep_record));
+    *(int*)record=member?member->id:0;*(int*)(record+0x108)=icon_ok?l.icon:0;
+    // The text's colour, as _btn_blurb sets it: the icon's (_game_icon_clr_turtle), else the character's.
+    FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
+    if(icon_ok){FN(0x456020,void,int)(l.icon);memcpy(rgb,(void*)0x4d1110,12);}
+    else if(slot)FN(0x4b6b10,void,float*,uint8_t*)(rgb,slot);
+    float width=0.f;
+    if(handler){
+        alignas(4) uint8_t button[0x150]{};
+        *(int*)(button+4)=int(index);*(float*)(button+0x10)=left;*(float*)(button+0x14)=y;
+        FN(handler,int,void*,int)(button,0); // the picture's size (+0x118, +0x11c), in the game's pixels
+        width=*(float*)(button+0x118);
+        mission::set_position(left+(PictureMargin+width*.5f-PictureShift)*native,y,native);
+        FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
+        FN(handler,int,void*,int)(button,7);
+    }
+    memcpy(record,keep_record,sizeof(keep_record));
+    if(slot)memcpy(slot,keep_slot,sizeof(keep_slot));
+    return width;
 }
 // A guest's left-aligned HUD text at (left, y), the font's icons included.
 static void hud_text(const char *text,float left,float y,float scale,float r,float g,float b){
@@ -144,10 +219,25 @@ static void guest_road_hud(){
                 mission::set_position(w*.5f,h*road_hud.supplies_y*.001f,native);FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
                 FN(0x474b80,void,const char*,int)(road_hud.supplies,1);
             }
+            // The rows' scroll after a new line (_btn_blurb: +0x1c = line height * (G/15)^5) and each line's slide
+            // in from the right (+0x18 = screen width * t^4 - 32 * scale * t * sin(30 T degrees), t = T/15),
+            // then its typing, a character a frame behind a blinking cursor (glyph 0xe7/0xe8), as the host's game.
+            const uint32_t now=game_ticks();
+            const float scroll=scroll_seen&&now-scroll_start<15?float(15-(now-scroll_start))/15.f:0.f;
+            const float rise=h*road_hud.line_h*.001f*scroll*scroll*scroll*scroll*scroll;
             for(unsigned i=0;i<road_hud.count;i++){
                 const auto &l=road_hud.lines[i];
-                const float r=l.kind==drroad::Loot?.55f:l.kind==drroad::Reveal?.45f:1.f,g=l.kind==drroad::Reveal?.85f:1.f,b=l.kind==drroad::Loot?.45f:1.f;
-                hud_text(l.text,w*(l.x*.001f+76.f/1280.f),h*l.y*.001f,native,r,g,b); // after the host's icons
+                const uint32_t age=now-line_tracks[i].start;
+                const int T=age<15?int(15-age):0;const float t=T/15.f;
+                const float sine=((const float*)0x952720)[int(T*30*22.755556f)&0x1fff];
+                const float slide=w*t*t*t*t-native*32.f*t*sine;
+                float rgb[3];const float left=w*l.x*.001f+slide,y=h*l.y*.001f+rise;
+                const float picture=hud_line(l,i,left,y,native,rgb);
+                char shown[drroad::TextBytes+1];
+                const size_t len=strlen(l.text),typed=(l.flags&drroad::TypesIn)?(age>15?age-15:0):len;
+                if(typed<len){memcpy(shown,l.text,typed);shown[typed]=char(uint8_t(((now>>1)&1)+0xe7));shown[typed+1]=0;}
+                else memcpy(shown,l.text,len+1);
+                hud_text(shown,left+(picture?PictureMargin+picture+PictureGap:PictureMargin)*native,y,native,rgb[0],rgb[1],rgb[2]);
             }
         }
         memcpy((void*)0x4d10c0,keep,sizeof(keep));
