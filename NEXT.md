@@ -190,15 +190,13 @@ Still open:
       `_draw_character` with a character pointer at 0xa61844) or `_cyoa_set_image_icon` (0x434320:
       `_draw_event_card`); a guest needs that on the wire (VoteOpen), so a protocol bump.
     - SicksSens3's 2026-11-30 lobby work removed by #14 (2.0.0 baseline): see the next entry.
-  - **GAME MODE, READY UP, MODS restored (owner, 2026-12-08):** on `moki/lobby-restore` (Protocol 34).
-    - GAME MODE (was START GAME): the game's own modes (`gamedef{ modedefs }`: count 0x7d1980, 0x138-byte entries
-      from 0x7ceda0, +0x130 locked, marked " (LOCKED)"), the pick in 0xa3f6b8 (the setup screen starts with it).
-      Alone, picking starts the run; in a lobby the host's pick only sets it ("Game mode: X. Ready up to start.");
-      a guest's click says the host picks. party.df `dr-mode-screen`; script ops 60 (pick n), 61 (count), 62 (ready
-      toggle), labels 9 (mode n), 10 (the picked one).
+  - **READY UP, MODS restored (owner, 2026-12-08):** #51 (Protocol 34); GAME MODE removed again in #52 (owner,
+    2026-12-09: "I do not like game mode change"). START GAME is the game's own button again; Sick's GAME MODE panel
+    (the game's modes from `gamedef{ modedefs }`: count 0x7d1980, 0x138-byte entries from 0x7ceda0, +0x130 locked,
+    the pick in 0xa3f6b8) is in #51's diff if it's ever wanted. Script op 62 toggles ready.
     - READY UP (`ready_up.h`): a fourth button in the lobby row (READY UP / READY!), READY on a ready player's
       card; everyone ready -> 5 s countdown with EVERYONE'S READY on every screen -> the host's START GAME path
-      (the game's setup screens; guests get "host is setting up"). Guests send ReadyUp (1 byte), the host
+      (the game's setup screens; guests get "host is setting up"). The host can still press START GAME itself. Guests send ReadyUp (1 byte), the host
       ReadyState (mask <= 15, seconds <= 5), both checked; Protocol 34 (33 was never released).
     - MODS: EXTRA says "Mod menus, community links, and game credits." and has MODS: "Installed mod menus." with
       CHEATS, or "No mod menus are enabled." (CHEATS moved there from EXTRA).

@@ -1,8 +1,7 @@
 // Ready up (Death Road Together; SicksSens3's 2026-11-30 design, restored on the 2.x base). READY UP in the lobby's
 // action row toggles your ready (the button then says READY!), and a ready player's card says READY. When everyone
 // in the lobby is ready, a 5 second countdown shows in the middle of every screen ("EVERYONE'S READY"), and then
-// the host's game starts the run in the mode picked with GAME MODE: the game's own start screens, as START GAME
-// did. Anyone un-readying or leaving stops the countdown.
+// the host's game starts the run as its START GAME does (the game's own setup screens). Anyone un-readying or leaving stops the countdown.
 // Guests send ReadyUp (their ready, 0/1); the host keeps everyone's and sends ReadyState (the mask of ready seats
 // and the seconds left, 0 = no countdown). Both are fixed-size and checked (protocol.h, receive below).
 namespace ready {
