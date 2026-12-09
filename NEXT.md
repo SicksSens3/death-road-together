@@ -186,6 +186,22 @@ Still open:
       The old "P2 · HOST 1 ms" on the guest read as the wrong name next to the number.
     - Guests' event portrait: done in Protocol 35 (next entries).
     - SicksSens3's 2026-11-30 lobby work removed by #14 (2.0.0 baseline): see the next entry.
+  - **Road messages like the host's (2026-12-09):** on `moki/road-message-icons` (Protocol 36, RoadHud lines).
+    - The host's message lines are `_btn_blurb` buttons over `_charblurbs` records (0x110 bytes from 0x8ce8f8 by the
+      button's +4): character id +0, typed label +4, whole text +0x7c, types-in flag +0xf8, slide counter +0xfc,
+      head bob +0x100, icon +0x108. The line's picture is its +0xe8: `_draw_double` 0x4b6a50 (icon and face),
+      `_draw_event_icon` 0x4b5150 (icon), `_draw_character_head` 0x4b6a10 (face). The text's colour is the icon's
+      (`_game_icon_clr_turtle` 0x456020) or, with no icon, the character's (`_char_text_clr` 0x4b6b10, by slot id).
+    - Each Line now carries the icon, the character id, the whole text and the types-in flag; the HUD the line
+      height. The guest fills that character's slot (same id, so the same colour) and a blurb record for the
+      moment it draws, calls the game's picture handler and colour routines, then puts both back.
+    - Animation, on the guest's own frame count (`_mad_ticks`): a new line slides in from the right over 15 frames
+      (+0x18 = screen width * t^4 - 32 * scale * t * sin(30 T deg), t = T/15), the rows rise from a line height
+      below ((G/15)^5), and a typing line shows a blinking cursor (0xe7/0xe8), then a character a frame. Values
+      read from `_btn_blurb` / `_team_update_blurbs`.
+    - The records are packed now: a padding byte the host left unset made guests reject the HUD.
+    - Bench: same faces, icons, colours and text positions (the best-matched host/guest pair lines up to the
+      pixel); the guest's per-frame log shows the slide (960 px to 0, an 11 px overshoot) and the rise.
   - **Event picture for guests (2026-12-09):** on `moki/event-portrait` (Protocol 35, VoteIcon).
     - The game's event scripts set the picture beside an event's text (cyoa-set-char-icon / cyoa-set-image-icon);
       the event's layout (`_layout_more`, 0x43351c) puts it on the text button: draw handler at +0xe8
@@ -330,7 +346,7 @@ Still needed:
    Copying the block + globals and calling the whole road renderer 0x434800 on a guest showed the host's
    scenery once, then crashed the guest -- don't call 0x434800 on a guest. Plan: draw only the layers + the car
    sprites from host-sent data.
-4. Road message lines on the guest lack the leading face and "?"/thumbs icons, and the slide-in.
+4. Road message lines: done in Protocol 36 (faces, icons, colours, slide-in, scroll, typing; see "Road messages" above).
 5. Animations stage 2 is yours; the zombie fields above are already in (p31), so build on them.
 
 **2.4.0 RELEASED 2026-12-06** (Protocol 32; zip sha256 9d05eb6a...): guests see the host's road HUD (RoadHud:

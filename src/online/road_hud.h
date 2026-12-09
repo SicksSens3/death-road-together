@@ -6,15 +6,24 @@
 #include <string.h>
 namespace drroad {
 constexpr unsigned MaxLines=5,TextBytes=79,SupplyBytes=80;
-enum LineKind:uint8_t {Plain=0,Reveal=1,Loot=2};
+// How the host's line draws its picture (the line's +0xe8): an icon and the character's face (_draw_double
+// 0x4b6a50), the icon only (_draw_event_icon 0x4b5150), or the face only (_draw_character_head 0x4b6a10).
+enum LineKind:uint8_t {Plain=0,Reveal=1,Loot=2,Face=3};
 // One road message line as the host's widget shows it: its text (the font's icon glyphs included) and its height,
 // in thousandths of the screen height.
 // x: the widget's left edge in thousandths of the screen width (messages slide in from the side).
-struct Line { int16_t y=0,x=0; uint8_t kind=Plain; char text[TextBytes]{}; };
+// Protocol 36: icon, the game's road icon (an index into its 16-pixel icon sheet; it also sets the text's colour),
+// and chara, the character it's about (the host's character id; the guest knows the road team's by CrewEntry).
+// text is the whole message; flags bit 0: it types in (the guest plays the slide-in and typing on its own clock).
+// Packed: the guest compares unused lines byte for byte, so the records have no padding bytes.
+#pragma pack(push,1)
+struct Line { int16_t y=0,x=0; uint8_t kind=Plain,icon=0,chara=0,flags=0; char text[TextBytes]{}; };
+constexpr uint8_t TypesIn=1;
 struct Hud {
     uint32_t seq=0;
     uint32_t gas=0,gas_max=0,speed=0; // raw native words: trunk gas 0x9e2268, its full tank 0xa10310, car speed 0xa10308
     int16_t supplies_y=0;             // the supplies row's height (thousandths), and its text with icons
+    int16_t line_h=0;                 // Protocol 36: a message line's height (thousandths), for the rows' scroll
     uint8_t count=0;
     char supplies[SupplyBytes]{};
     Line lines[MaxLines]{};
@@ -23,6 +32,8 @@ struct Hud {
     int8_t morale[8]{};
     uint8_t morale_known[8]{};
 };
+#pragma pack(pop)
+static_assert(sizeof(Line)==87&&sizeof(Hud)==4*4+2+2+1+SupplyBytes+MaxLines*87+16);
 inline bool text_ok(const char *s,size_t n){
     size_t i=0;
     for(;i<n&&s[i];++i){const auto u=uint8_t(s[i]);if(!(u>=32&&u!=127))return false;}
@@ -31,12 +42,12 @@ inline bool text_ok(const char *s,size_t n){
     return true;
 }
 inline bool valid(const Hud &h){
-    if(!h.seq||h.count>MaxLines||h.supplies_y<0||h.supplies_y>1000||!text_ok(h.supplies,SupplyBytes))return false;
+    if(!h.seq||h.count>MaxLines||h.supplies_y<0||h.supplies_y>1000||h.line_h<0||h.line_h>300||!text_ok(h.supplies,SupplyBytes))return false;
     for(auto k:h.morale_known)if(k>1)return false;
     for(unsigned i=0;i<MaxLines;i++){
         const auto &l=h.lines[i];
         if(i>=h.count){Line empty{};if(memcmp(&l,&empty,sizeof(l)))return false;continue;}
-        if(l.kind>Loot||l.y<-200||l.y>1200||l.x<-1000||l.x>2000||!text_ok(l.text,TextBytes))return false;
+        if(l.kind>Face||l.flags>TypesIn||l.y<-200||l.y>1200||l.x<-1000||l.x>2000||!text_ok(l.text,TextBytes))return false;
     }
     return true;
 }
