@@ -780,6 +780,8 @@ static void host_anim_log(){
         else if(id==mission_car)kind=3;
         else continue;
         animlog::row(f,'H',now,tick,id,kind,seat,0,*(float*)(t+0x2c),*(float*)(t+0x30),t);
+        // The idle breathing the draw will use (_human_breath only reads), in thousandths.
+        if(t[2]==1)animlog::event(f,now,"breath",id,int(FN(0x45c600,float,void*)(t)*1000.f),int(tick));
     }
     animlog::flush(f,now);
 }
@@ -2514,6 +2516,20 @@ static void draw_blood(bool landed,float ox,float oy,float scale){
     }
 }
 // Tests only (DRTC_TEST_ANIM_LOG, anim_log.h): the draw model as the guest hands it to the game's draw function.
+// The survivor draw reads the game's update counter 0x7cba40 for the idle breathing (_human_breath 0x45c600: a sine of
+// ticks * (1 + character +0x13c) * 5, twice as fast when tired, plus 123 * the thing's own word +0x7c) and the skin
+// colour (_human_skin_colour 0x45c898). A guest never runs the update, so the counter stands still and every
+// survivor's breathing froze: the guest draws them on its own 60 Hz clock instead, and puts the counter back.
+static void draw_human_model(uint8_t *model,int id){
+    auto &ticks=*(uint32_t*)0x7cba40;const uint32_t saved=ticks;
+    ticks=guest_tick();
+    if(animlog::enabled()) // tests only: the breathing this draw uses, and the counter it would have read
+        animlog::event(animlog::open(save_dir),monotonic_us(),"breath",id,int(FN(0x45c600,float,void*)(model)*1000.f),int(saved));
+    FN(0x461a10,void,void*,int)(model,0);ticks=saved;
+}
+// +0x7c is a random word the host gives each thing; it only staggers the breathing. It isn't sent, so the guest
+// makes a fixed one per body: survivors don't all breathe in step.
+static uint16_t breath_phase(const Actor &a){return uint16_t((a.id*0x9e37u)^(a.generation*0x85ebu)^0x5bd1u);}
 static void guest_anim_row(const Actor &a,DrawPosition xy,const uint8_t *model,bool own,bool preview){
     if(!animlog::enabled())return;
     animlog::row(animlog::open(save_dir),'G',monotonic_us(),guest_tick(),a.id,a.kind,a.kind==1?int(a.seat):-1,
@@ -2804,6 +2820,7 @@ static void render(){
                     if(hurt>0)model[0x190]=uint8_t(hurt);
                     model[0x278]=raw.fatigue;
                 }
+                field(model,0x7c)=breath_phase(a);
                 guest_anim_row(a,xy,model,raw.id==hero->id&&!preview,preview);
                 if(char_cache_enabled){
                     HumanCacheKey key{};
@@ -2812,7 +2829,7 @@ static void render(){
                     key.room=a.room;key.kind=a.kind;key.seat=a.seat;key.upper=a.upper;
                     if(!a.upper)key.look=a.kind==4?look.look:(appearance[a.seat].name[0]?appearance[a.seat]:seats[a.seat].character);
                     *(int*)(model+0x148)=acquire_human_cache_slot(key);
-                    FN(0x461a10,void,void*,int)(model,0);
+                    draw_human_model(model,a.id);
                 }else{
                     auto ch=FN(0x428ae0,uint8_t*,int)(255);
                     uint8_t original[0x2e0];memcpy(original,ch,sizeof(original));memset(ch,0,sizeof(original));
@@ -2822,7 +2839,7 @@ static void render(){
                     for(int off=268;off<=280;off+=4)*(float*)(ch+off)=1;
                     *(int*)(ch+320)=6;ch[684]=1;*(int*)(ch+692)=eff_weapon;
                     *(int*)(model+0x148)=255;
-                    FN(0x461a10,void,void*,int)(model,0);memcpy(ch,original,sizeof(original));
+                    draw_human_model(model,a.id);memcpy(ch,original,sizeof(original));
                 }
             }
         }
