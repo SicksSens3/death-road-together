@@ -1552,6 +1552,18 @@ int main(int argc,char **argv){
         using namespace drmission;
         PlayerMotion m{1,2,0,2,{},{}};
         CHECK(valid_motion_wire(m)&&own_motion_matches(m,1)&&own_motion_matches(m,0));
+        {
+            PlayerMotion arrival=m;
+            arrival.arrival_car={1,4,-640,1280,0,5};
+            uint8_t bytes[MaxPacketBytes]{},nonce[16]{1};Packet packet{};
+            const auto size=encode_unreliable(bytes,Type::PlayerMotion,1,nonce,&arrival,sizeof(arrival));
+            CHECK(size&&decode(bytes,size,packet));
+            PlayerMotion decoded{};
+            if(packet.body)memcpy(&decoded,packet.body,sizeof(decoded));
+            CHECK(valid_motion_wire(decoded)&&decoded.arrival_car.x==-640&&decoded.arrival_car.anim==5);
+            decoded.arrival_car.anim=1;CHECK(!valid_motion_wire(decoded));
+            decoded=arrival;decoded.arrival_car.id=0;CHECK(!valid_motion_wire(decoded));
+        }
         auto bad=m;bad.own.vx=1.f;CHECK(!valid_motion_wire(bad));        // absent block must be all zero
         bad=m;bad.own.flags=OwnFrozen;CHECK(!valid_motion_wire(bad));
         PlayerMotion ok=m;ok.own={100.5f,40.25f,1.5f,-2.f,1.3f,0.82f,uint8_t(OwnPresent|OwnFrozen)};
@@ -1576,7 +1588,7 @@ int main(int argc,char **argv){
         for(float v:{nan,inf,-0.01f,1.01f}){bad=ok;bad.own.damp=v;CHECK(!valid_motion_wire(bad));}
         bad=ok;bad.own.x=8191.99f;bad.own.vx=64.f;bad.own.vy=-64.f;bad.own.gain=4.f;bad.own.damp=1.f;CHECK(valid_motion_wire(bad));
         bad.own.gain=0.1f;bad.own.damp=0.f;bad.own.x=0.f;CHECK(valid_motion_wire(bad));
-        CHECK(UnreliableHeaderBytes+sizeof(PlayerMotion)==124&&sizeof(OwnMotion)==30);
+        CHECK(UnreliableHeaderBytes+sizeof(PlayerMotion)==135&&sizeof(OwnMotion)==30);
     }
     {
         using namespace drmission;
@@ -1616,7 +1628,7 @@ int main(int argc,char **argv){
         m.attack_state[1]=1;CHECK(valid_motion(m,r));
         m.attack_state[0]=1;CHECK(!valid_motion(m,r));m.attack_state[0]=0;
         m.attack_ack[0]=1;CHECK(!valid_motion(m,r));m.attack_ack[0]=0;
-        CHECK(UnreliableHeaderBytes+sizeof(m)==124&&UnreliableHeaderBytes+sizeof(m)<1100);
+        CHECK(UnreliableHeaderBytes+sizeof(m)==135&&UnreliableHeaderBytes+sizeof(m)<1100);
     }
     // Step 4: Unreliable PlayerMotion 64-bit counter, replay/out-of-order rejection, domain-separated nonce, and malformed flood kick.
     {
@@ -1701,17 +1713,24 @@ int main(int argc,char **argv){
     {
         using namespace drmission;
         RemoteInterpolation interp{};
-        Scene s{};s.header.epoch=1;s.header.number=10;s.header.room=2;s.header.seat=1;s.header.count=2;
+        Scene s{};s.header.epoch=1;s.header.number=10;s.header.room=2;s.header.seat=1;s.header.count=3;
         s.actors[0]={1,1,100,100,0,2,1,1,0,0,0,0,0}; // player
         s.actors[1]={9,5,200,300,0,2,2,0,1,12,1,1,2}; // zombie
+        auto &car=s.actors[2];car.id=10;car.generation=1;car.room=2;car.kind=3;car.step=1;car.x=-640;
         CHECK(interp.draw(s.actors[1],s,true,1000).x==200);
         CHECK(interp.current_delay_ms()==75); // 1.5x 50ms + 0 jitter
+        const ActorPose car_motion{10,1,-620,0,0,4};
+        CHECK(!interp.push_motion(1,2,10,car_motion,1016));
+        CHECK(interp.push_motion(1,2,10,car_motion,1016,true));
+        CHECK(interp.sample(car,1091,75).step==2&&interp.sample(car,1091,75).x==-620);
         // Scene 11 at +50 ms (1050): zombie moved +20 qpx in x, +8 qpx in z.
         s.header.number=11;s.actors[1].x=220;s.actors[1].z=8;s.actors[1].facing=0;s.actors[1].step=0;
+        s.header.arrival_camera={480,1024};
         auto mid0=interp.draw(s.actors[1],s,true,1050); // render_at=975 <= 1000 -> 200
         auto mid1=interp.draw(s.actors[1],s,true,1090); // render_at=1015 -> 206
         // Scene 12 at +50 ms (1100): zombie moved to 240, z=16.
         s.header.number=12;s.actors[1].x=240;s.actors[1].z=16;
+        s.header.arrival_camera={512,1008};
         interp.commit(s,1100);
         auto mid2=interp.draw(s.actors[1],s,true,1110); // render_at=1035 -> 214
         // Even if scene 13 is 25 ms late (doesn't arrive by 1165), the 3-pose buffer smoothly bridges!
@@ -1722,6 +1741,10 @@ int main(int argc,char **argv){
         CHECK(mid0.x==200&&mid1.x>200&&mid1.x<mid2.x&&mid2.x<220);
         CHECK(bridge1.x>220&&bridge1.x<bridge2.x&&bridge2.x<240&&end.x==240&&held.x==240);
         CHECK(mid1.z>0&&mid1.z<8&&bridge1.z>8&&bridge1.z<16&&end.z==16&&mid1.facing==0&&mid1.step==0&&mid1.pose==2);
+        float cx=0,cy=0;
+        interp.sample_arrival_camera(1150,cx,cy); // render_at=1075, halfway between the car camera samples
+        CHECK(cx==124.f&&cy==254.f);
+        s.header.arrival_camera={};
         // Adaptive delay increases cleanly under 10 Hz / jittery arrivals and clamps to [40, 150] ms.
         uint64_t t=1220;
         for(int k=0;k<8;k++){
@@ -1730,6 +1753,8 @@ int main(int argc,char **argv){
             interp.commit(s,t);
         }
         CHECK(interp.current_delay_ms()>=110&&interp.current_delay_ms()<=150);
+        cx=cy=0;
+        interp.sample_arrival_camera(t,cx,cy);CHECK(cx==0.f&&cy==0.f);
         // Very slow 200 ms intervals never push delay above 150 ms.
         for(int k=0;k<10;k++){t+=200;s.header.number++;s.actors[1].x+=4;interp.commit(s,t);}
         CHECK(interp.current_delay_ms()==150);
@@ -2198,13 +2223,18 @@ int main(int argc,char **argv){
         Receiver r;Frame f{1,1,0,0,2,1,1,0,24,32};TileRow row{};row.number=1;
         Frame invalid_exit=f;invalid_exit.exit_marker_eligible=2;CHECK(!r.begin(invalid_exit,1));
         Frame invalid_siege=f;invalid_siege.siege_label=2;CHECK(!r.begin(invalid_siege,1));
+        Frame invalid_camera=f;invalid_camera.arrival_camera={4000,100};
+        CHECK(!r.begin(invalid_camera,1));
+        invalid_camera.arrival_camera={INT16_MIN,1};
+        CHECK(!r.begin(invalid_camera,1));
         {
-            Frame siege=f;siege.siege_label=1;
+            Frame siege=f;siege.siege_label=1;siege.arrival_camera={480,1024};
             uint8_t bytes[MaxPacketBytes]{},nonce[16]{1};Packet packet{};
             const auto size=encode(bytes,Type::MissionFrame,1,nonce,&siege,sizeof(siege));
             CHECK(size&&decode(bytes,size,packet));
             Frame received{};if(packet.body)memcpy(&received,packet.body,sizeof(received));
             Receiver staged{};CHECK(staged.begin(received,1)&&staged.staging.header.siege_label==1);
+            CHECK(staged.staging.header.arrival_camera.x==480&&staged.staging.header.arrival_camera.y==1024);
         }
         Frame clock=f;
         set_clock(clock,86460,7,false);CHECK(clock.clock_minute==1&&clock.clock_day==7);

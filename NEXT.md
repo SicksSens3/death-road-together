@@ -7,12 +7,28 @@ camera-relative lighting. The real two-PC Steam check is deferred for this relea
 
 **Released 2.5.0 (Protocol 43, `p43`), 2026-12-09:** tag `v2.5.0` at 3d204d9 (main through #74), Online-Mod.zip sha256 32e1a960...8859030136 (GitHub lists the digest). Checked before release: build and protocol tests, a 2.4.1 install updated to 2.5.0 with `Update Online.ps1` (update.log ends in "setup done", `--verify-helpers` exits 0), and the release DLL in a two-copy lobby. Not yet checked: a real two-PC session on 2.5.0 (see the "Not checked" lines below). Everyone needs 2.5.0 to play together.
 
+## Guest location car arrival (Protocol 60)
+
+- Issue #99 reproduced at Rest Stop. The native camera framed the parking lot
+  while the car started about 280 game pixels left of center. The old guest
+  camera followed the rider, so the car was centered immediately.
+- The guest now draws from the native camera while riding in the arriving car.
+  The scene window is centered there and the camera plays on the same timeline
+  as the car. The existing per-tick player motion also carries the moving car's
+  wheel frame. The ground camera returns to the survivor after they get out.
+- At 150 ms simulated delay each way, the car began 280 pixels left of center
+  on both copies. The first 2.5 seconds showed 42 host and 30 guest wheel
+  changes. The original guest showed 16. Compare `car-view` rows in
+  `DRTC_TEST_ANIM_LOG` for screen-relative offsets and wheel frames.
+
 ## Guest siege HUD (Protocol 59)
 
 - The guest now draws the game's flashing `SIEGE!` label from the host's active
   siege message. The Gas Station Siege bench showed the label on both copies
   with 150 ms of simulated delay each way. Both copies showed `PHEW!` after the
-  scripted end. An escape after surviving a full siege remains unchecked.
+  scripted end. A follow-up run with the stock siege timer reached defeat on
+  both copies. The guest may still omit the label on the frozen defeat screen.
+  An escape after surviving a full siege remains unchecked.
 
 ## Protocol 58 playtest follow-up
 
@@ -29,10 +45,9 @@ camera-relative lighting. The real two-PC Steam check is deferred for this relea
   team-filter script also knocked P2 down. The original equality-filter script
   did not produce a knockdown in that fixture. These scripted results establish
   that P2 can be knocked down. A naturally triggered gameplay case remains unchecked.
-- Issue #99 remains open. The location car rolled in on both copies in the
-  Rest Stop fixture. A 2.4-second sample contained 129 distinct positions on the
-  host and 128 on the guest. The owner's original visual discrepancy needs a
-  matching repro.
+- The older Rest Stop fixture had 129 distinct car positions on the host and
+  128 on the guest across 2.4 seconds. Protocol 60 fixes the camera mismatch
+  found with screen-relative measurements.
 - A real two-PC Steam session remains pending. Both copies need matching builds
   from the candidate under test.
 
