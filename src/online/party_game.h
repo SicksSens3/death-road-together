@@ -690,6 +690,9 @@ static void title_layout(){
     const bool show_ready=lobby_id&&ready_button&&!party_active&&(hosting||!host_setting_up);
     uint8_t *actions[]={title_control((void*)invite),title_control((void*)toggle),title_control((void*)leave_lobby),ready_button};
     for(auto b:actions)if(b)hide(b);
+    // With READY UP showing, the row is READY UP, OPEN LOBBY, INVITE FRIENDS, LEAVE LOBBY (the owner, 2026-12-09: ready up
+    // where invite friends was, invite friends where leave lobby was, leave lobby where ready up was).
+    if(show_ready){auto ready=actions[3];actions[3]=actions[2];actions[2]=actions[0];actions[0]=ready;}
     float offset=0;
     while(offset<.72f&&!free_area(.5f,.18475f+offset,3*lobby_column_pitch+lobby_column_width,.21f))offset+=.035f;
     bool full=offset<.72f;
