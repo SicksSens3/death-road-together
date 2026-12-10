@@ -2,6 +2,31 @@
 
 **Released 2.5.0 (Protocol 43, `p43`), 2026-12-09:** tag `v2.5.0` at 3d204d9 (main through #74), Online-Mod.zip sha256 32e1a960...8859030136 (GitHub lists the digest). Checked before release: build and protocol tests, a 2.4.1 install updated to 2.5.0 with `Update Online.ps1` (update.log ends in "setup done", `--verify-helpers` exits 0), and the release DLL in a two-copy lobby. Not yet checked: a real two-PC session on 2.5.0 (see the "Not checked" lines below). Everyone needs 2.5.0 to play together.
 
+## Fire damage smoke on guests (Protocol 46, PR #83)
+
+When a thing is burning and its timer reaches 120, 90, 60, 30 or 0, the host's game rolls against its
+flammability. A successful roll creates three grey puffs, then damages the thing. The pain glyph 0x92
+also comes from grapples. Using it to trigger smoke produced five guest bursts for one host burst
+in the smoke3 bench.
+
+The host records the first puff at the native particle call 0x456ee2. It sends a validated, 21-byte
+FireSmoke event to the guests viewing that room with the mission epoch, actor ID and generation,
+spread and world position. The guest starts three staggered puffs from the matching actor's drawn
+position, with the event's world position as a fallback. In the native view the puffs use sprite
+11271 at this build's atlas base. They are grey (RGB 0.2), rise for 90 ticks, and fade in and out.
+
+Bench: smoke4 paired one host burst with one guest burst, 15 ms apart and within 0.3 px. After
+the queue lifecycle changes, smoke5 paired all 52 bursts across nine actors, with no
+packet refusals. The guest used the matching drawn actor for all 52. Host-to-guest log gaps were
+0–16 ms on loopback, and the largest difference from the host origin was about 4.3 px.
+The native particle dump confirmed sprite 11271 with the plain draw routine 0x41f810. Screenshots
+show grey puffs rising near the exit on both screens. Use endgame_bench.ps1 with -KillAt 900000,
+-AllAt 900000, and -ExtraEval '53000:100 player .flammability! 400 player .burning!' on disposable
+copies. Enable DRTC_TEST_FIRE_LOG on both copies and DRTC_TEST_PARTICLE_DUMP on the host.
+
+The extinguished ember drop at 0x452890 for some zombies and props, and the native motion term at
+0x38 in puff velocity, remain outside this smoke change. Real two-PC Steam verification is pending.
+
 ## The purple strip under the guest's road (owner, 2026-12-09, `moki/guest-road-bushes`, no protocol change)
 
 The owner: "On the road, the guests screens road has a patch where the bushes should be missing." The guest's road
@@ -418,9 +443,23 @@ Still open:
         `DRTC_TEST_GLYPH_LOG=1`): 30-odd glyphs (0x92 burning, 0x93 grappled), each started within 0.3 px of the
         host's point. Checked again with `DRTC_TEST_GLYPH_HOLD=1` on both sides (tests only: each glyph stays 5 s,
         still, where its path ends): the guest draws the same red `!` above the survivor's head as the host. In
-        play each glyph lasts half a second and starts mid-body. Still seen only on the host in that run: a white
-        figure over a grabbed survivor (the owner's screenshot, 2026-12-09), and the survivor's ring red on the host,
-        yellow on the guest. Not drawn on the guest: the host's light at the
+        play each glyph lasts half a second and starts mid-body. The owner's screenshot of that run (2026-12-09)
+        also showed a white figure over the survivor and a red ring on the host, yellow on the guest. Found with
+        `DRTC_TEST_PARTICLE_DUMP=1` (host, tests only: the live particles within 48 px of each player's survivor, twice
+        a second; pool 1024 x 0xe8 at 0x6e3de0, live while +0xd4 is set, sprite +0x78, draw +0xd8, timer +0xbc, rgb
+        +0x84):
+        - the white figure is the game's **exit hint**: in `_human_update` (0x4674xx-0x467718) a survivor within 24 px
+          of a room edge that can be left (the room's edge flags, bytes +0x44..+0x4b) gets a particle each tick
+          (0x45a8d0, draw 0x45a5f0), sprite base + 0x72 + (tick >> 4 & 1) (11341/11342, so it blinks), 16 px from the
+          survivor toward that edge, bobbing 4 px. The guest already draws the hint for its own survivor in
+          `draw_room_exit`, using the shown room's exit edges and its survivor's position. Each player sees their
+          own hint.
+        - the dark smoke puffs are a fire damage effect, including the last burn tick when the fire goes out.
+          Protocol 46 sends the burst (see above).
+        - the ring's yellow/orange blink stays in phase on host and guest (zoomed glyph7 frames).
+        - a white dog near the car (a team follower, glyph7 only) wasn't drawn on the guest; NPC dogs
+          (`new-veryferaldog`, bench dog1) are drawn on both. Unexplained; needs a forced team pet to bench.
+        Not drawn on the guest: the host's light at the
         point (+0x58/+0x64 ask the draw to multiply by it; it is 1 in a lit room).
       - The other `_float_text_ex` (0x44f720) callers are the editor's preview and buttons: not in a run.
   - **Burning things:** done in Protocol 43 (`moki/guest-flames`, the section at the top).
