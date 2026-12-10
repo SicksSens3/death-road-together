@@ -13,8 +13,8 @@ namespace drmission {
 //   _human_update     vel = (vel + (input * 0.1) * gain) * damp; input ignored while word 0x25e is set
 //   _thing_move       position += vel with tile collision (_is_pos_solid_for / _resolve_pos_dir)
 // gain, damp, velocity, position and the movement flags are this survivor's native values, sent by the
-// host in PlayerMotion.own. Thing-vs-thing pushes (_thing_update_map_position) are not predicted; the
-// host corrects them.
+// host in PlayerMotion.own. The guest constrains walking to the received collision boxes of furniture.
+// The host corrects moving contacts such as hits, zombies and pushes.
 //
 // Tick slip: the host runs one native tick per frame with the newest input packet it has, so network
 // jitter makes it use one packet for two ticks and then skip the next (or the reverse). PlayerMotion
@@ -48,12 +48,35 @@ struct EntryTile {
         return {tx,ty};
     }
 };
-struct MoveParams { float gain=0,damp=0; uint8_t flags=OwnUnsupported; EntryTile entry{}; };
+struct MoveParams { float gain=0,damp=0; uint8_t flags=OwnUnsupported; EntryTile entry{}; float radius=0.f; };
 
 inline float native_sign(float v){return v<0.f?-1.f:1.f;} // prog.exe 0x41d0a0
 // The shared grid records the generic tile action 6. The native query can also depend on
 // the pixel position and survivor. The entry-cell exception below uses the last native anchor.
 // Treat the room and published window boundaries as solid.
+
+// A survivor has a circular footprint. The native overlap test measures the
+// distance to the nearest point on a rectangular prop (0x453c04).
+inline void clip_prop_overlap(const Scene &scene,float radius,float &x,float &y){
+    if(radius<=0.f)return;
+    for(unsigned i=0;i<scene.header.count;++i){
+        const auto &a=scene.actors[i];
+        if(a.room!=scene.header.room||!prop_blocks(a))continue;
+        const float cx=(a.x+int8_t(a.upper))*.25f,cy=a.y*.25f;
+        const float w=a.seat*.5f,h=a.aim_angle*.1f;
+        const float dx=x-cx,dy=y-cy;
+        if(std::abs(dx)>=w+radius||std::abs(dy)>=h+radius)continue;
+        const float edge_x=std::clamp(dx,-w,w),edge_y=std::clamp(dy,-h,h);
+        const float gap_x=dx-edge_x,gap_y=dy-edge_y;
+        const float squared=gap_x*gap_x+gap_y*gap_y;
+        if(squared>=radius*radius)continue;
+        if(squared>0.f){
+            const float push=radius/std::sqrt(squared);
+            x=cx+edge_x+gap_x*push;y=cy+edge_y+gap_y*push;
+        }else if(w-std::abs(dx)<h-std::abs(dy))x=cx+native_sign(dx)*(w+radius);
+        else y=cy+native_sign(dy)*(h+radius);
+    }
+}
 inline bool move_solid(const Scene &scene,float x,float y){
     if(!(x>=0.f)||!(y>=0.f)||x>=8192.f||y>=8192.f)return true;
     return tile_solid(scene,int(x*4.f),int(y*4.f));
@@ -102,6 +125,13 @@ inline void native_thing_move(const Scene &scene,MoveState &m,const MoveParams &
             if(ry!=0.f)m.vy*=-0.25f;
             if(rx!=0.f)m.vx*=-0.25f;
         }
+    }
+    if(!(flags&OwnNoCollide)&&p.radius>0.f){
+        const float intended_x=nx,intended_y=ny;
+        clip_prop_overlap(scene,p.radius,nx,ny);
+        if((nx!=intended_x||ny!=intended_y)&&move_solid(scene,nx,ny)&&!p.entry.contains(nx,ny)&&!move_solid(scene,m.x,m.y)){nx=m.x;ny=m.y;}
+        if((nx-intended_x)*m.vx<0.f)m.vx=0.f;
+        if((ny-intended_y)*m.vy<0.f)m.vy=0.f;
     }
     m.x=nx;m.y=ny;
 }
@@ -316,15 +346,16 @@ struct OwnPrediction {
     float blend_x(uint64_t now_us)const{return err_x*fade(now_us);}
     float blend_y(uint64_t now_us)const{return err_y*fade(now_us);}
     // Drawn position in quarter pixels (clamped to the wire range). Anything else is drawn as the host sent it.
-    DrawPosition draw_position(const Actor &raw,uint64_t now_us)const{
+    DrawPosition draw_position(const Actor &raw,uint64_t now_us,const Scene *scene=nullptr)const{
         const DrawPosition fallback{raw.x*.25f,raw.y*.25f};
         if(!active()||raw.id!=id||raw.generation!=generation||raw.room!=room)return fallback;
         const uint64_t now3=now_us*3;
         const float alpha=boundary3?float(std::min<uint64_t>(now3>boundary3?now3-boundary3:0,50000))/50000.f:1.f;
         const float lag=1.f-alpha;
-        const float x=(boundary3?state.x+(previous.x-state.x)*lag:state.x)+blend_x(now_us);
-        const float y=(boundary3?state.y+(previous.y-state.y)*lag:state.y)+blend_y(now_us);
+        float x=(boundary3?state.x+(previous.x-state.x)*lag:state.x)+blend_x(now_us);
+        float y=(boundary3?state.y+(previous.y-state.y)*lag:state.y)+blend_y(now_us);
         if(!std::isfinite(x)||!std::isfinite(y))return fallback;
+        if(scene&&!(params.flags&OwnNoCollide))clip_prop_overlap(*scene,params.radius,x,y);
         return {std::clamp(x,0.f,8191.75f),std::clamp(y,0.f,8191.75f)};
     }
     Actor draw(const Actor &raw,uint64_t now_us)const{

@@ -7,6 +7,19 @@ camera-relative lighting. The real two-PC Steam check is deferred for this relea
 
 **Released 2.5.0 (Protocol 43, `p43`), 2026-12-09:** tag `v2.5.0` at 3d204d9 (main through #74), Online-Mod.zip sha256 32e1a960...8859030136 (GitHub lists the digest). Checked before release: build and protocol tests, a 2.4.1 install updated to 2.5.0 with `Update Online.ps1` (update.log ends in "setup done", `--verify-helpers` exits 0), and the release DLL in a two-copy lobby. Not yet checked: a real two-PC session on 2.5.0 (see the "Not checked" lines below). Everyone needs 2.5.0 to play together.
 
+## Guest collision with furniture (Protocol 56)
+
+Own movement prediction now uses the physical boxes of grounded rectangular props that
+block people, together with the survivor's native collision radius. It checks those boxes
+during step replay and when drawing the correction blend. The host still resolves pushes
+and sends new positions for moving objects. Circular obstacles and the mission car use the
+existing authority corrections.
+
+Muted Rest Stop bench at 150 ms each way. Without the change, the guest came within 6.8
+game pixels of a stationary hospital machine's center while the host stayed about 14.5
+pixels away. With the fix, the closest approach was about 15.8 pixels on the guest and
+14.2 on the host. Both players need Protocol 56.
+
 ## Guest melee camera shake
 
 When the host reports the local guest's melee contact pause, the guest shakes its scene

@@ -1000,11 +1000,17 @@ static int collect(){
                 // wrecked cars sit 3.5-6.5 px up that way. Sent in x and z (a guest draws z as that lift), or the
                 // guest drew them that far low.
                 auto add=[](int16_t v,float d){return std::isfinite(d)?int16_t(std::clamp(v+d*4.f,-32768.f,32767.f)):v;};
+                const int16_t physical_x=a.x;
                 a.x=add(a.x,(t[8]?1.f:-1.f)**(const float*)(t+0x24c));a.z=add(a.z,*(const float*)(t+0x250));
                 // Protocol 50: its hit box when a melee swing's sweep would take it (the sweep's callback 0x459d90:
                 // layer byte 0xb, words 0xa and 0x202, bytes 0x279 and 0x27a all clear; word 0x54 is above).
-                if(!t[0xb]&&!field(t,0xa)&&!field(t,0x202)&&!t[0x279]&&!t[0x27a])
-                    encode_hit_box(a,*(const float*)(t+0xac),*(const float*)(t+0xb0));
+                const bool melee=!t[0xb]&&!field(t,0xa)&&!field(t,0x202)&&!t[0x279]&&!t[0x27a];
+                const float hw=*(const float*)(t+0xac),hh=*(const float*)(t+0xb0),z=*(const float*)(t+0x34);
+                const int origin_delta=int(physical_x)-a.x;
+                const bool blocks=t[3]!=3&&t[3]!=4&&!t[9]&&!t[0xd]&&!(t[0xc]&1)&&!t[0x10]&&!t[0x1a5]&&
+                    !field(t,0x202)&&std::abs(z)<=.25f&&origin_delta>=-128&&origin_delta<=127&&hw>0.f&&hw<=127.5f&&hh>=.05f&&hh<=360.f;
+                if(melee||blocks)encode_hit_box(a,hw,hh);
+                if(blocks){a.pose=PropBlocker|(melee?0:PropNotMelee);a.upper=uint8_t(origin_delta);}
             }
             if(id==mission_car&&mission_car_epoch==epoch){
                 a.step=uint8_t(1+car_wheel_frame(*(float*)(t+0x38),*(int*)(t+0x228)));
@@ -1111,6 +1117,8 @@ static OwnMotion own_motion(uint8_t *t){
     if(!(std::fabs(vx)<=MaxOwnSpeed&&std::fabs(vy)<=MaxOwnSpeed)){vx=vy=0.f;unsupported=true;}
     if(!(damp>=0.f&&damp<=1.f)){damp=0.f;unsupported=true;}
     o.vx=vx;o.vy=vy;o.gain=gain;o.damp=damp;
+    const float radius=*(const float*)(t+0xac);
+    if(radius>0.f&&radius<=32.f)o.radius=uint8_t(std::lround(radius*4.f));
     if(t[0xe])o.flags|=OwnFrozen;
     if((t[0xc]&1)||field(t,0x54)||*(int*)0x7cba34)o.flags|=OwnNoCollide; // _thing_move / _game_no_collision
     if(field(t,0x25e))o.flags|=OwnInputBlocked;
@@ -1122,6 +1130,9 @@ static OwnMotion own_motion(uint8_t *t){
            !FN(0x45f870,int,uint8_t*,int)(t,0x1000))o.flags|=OwnChainsaw;
     if(unsupported)o.flags|=OwnUnsupported;
     return o;
+}
+static MoveParams prediction_params(const OwnMotion &motion){
+    return {motion.gain,motion.damp,motion.flags,{},motion.radius*.25f};
 }
 static void send_positions(){
     const uint64_t now_us=monotonic_us();
@@ -2698,7 +2709,7 @@ static void restore_source_prediction(){
     if(self && shown.header.epoch==l.epoch && shown.header.room==l.intent.room &&
        (m.own.flags&OwnPresent) && m.epoch==l.epoch && m.room==l.intent.room && m.frame>=shown.header.number){
         own_prediction.reconcile(shown,*self,{m.own.x,m.own.y,m.own.vx,m.own.vy},
-                                 {m.own.gain,m.own.damp,m.own.flags},m.input_ack,monotonic_us(),m.own.ticks,
+                                 prediction_params(m.own),m.input_ack,monotonic_us(),m.own.ticks,
                                  (m.attack_state[self->seat]&2u)!=0);
     }
 }
@@ -2726,7 +2737,7 @@ static void rollback_chain(const char *reason,bool restore=true){
     if(restore && ret.drawn && ret.scene.header.count && ret.scene.header.room==chain_parent.lease.intent.room){
         const uint64_t now=monotonic_us();
         const Actor &hero=ret.scene.actors[0];
-        const auto pos=ret.prediction.draw_position(hero,now);
+        const auto pos=ret.prediction.draw_position(hero,now,&ret.scene);
         chain_drawn={ret.lease.epoch,hero.generation,hero.id,hero.room,int16_t(pos.x*4.f),int16_t(pos.y*4.f),now};
     }
     speculative=chain_parent;chained=false;
@@ -2807,7 +2818,7 @@ static float follow_display_motion(SpeculativeDisplay &d,const PlayerMotion &m,b
     d.scene.header.number=m.frame;
     const auto &host=m.own;
     const float err=d.prediction.reconcile(d.scene,actor,{host.x,host.y,host.vx,host.vy},
-                    {host.gain,host.damp,host.flags},m.input_ack,now_us,host.ticks,(m.attack_state[seat]&2u)!=0);
+                    prediction_params(host),m.input_ack,now_us,host.ticks,(m.attack_state[seat]&2u)!=0);
     if(!d.has_motion || m.frame>=d.motion.frame){d.motion=m;d.has_motion=true;}
     return err;
 }
@@ -3377,7 +3388,7 @@ static void render(){
     // The guest's own survivor is drawn where its local prediction is (rebased on each PlayerMotion).
     const bool predict_own=!preview && own_predicting();
     const auto *prediction=predicted_room?&speculative.prediction:predict_own?&own_prediction:nullptr;
-    const DrawPosition center=prediction?prediction->draw_position(raw_camera,now_us):
+    const DrawPosition center=prediction?prediction->draw_position(raw_camera,now_us,&s):
         DrawPosition{raw_camera.x*.25f,raw_camera.y*.25f};
     Actor camera=raw_camera;camera.x=int16_t(center.x*4.f);camera.y=int16_t(center.y*4.f);
     if(predict_own || preview)own_prediction.remember_entry_draw(s.header.epoch,camera,now_us);
@@ -4287,7 +4298,7 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
             if(self){
                 const unsigned snaps=own_prediction.snaps;
                 const float err=own_prediction.reconcile(replica.shown,*self,MoveState{m.own.x,m.own.y,m.own.vx,m.own.vy},
-                                                         MoveParams{m.own.gain,m.own.damp,m.own.flags},m.input_ack,now_us,
+                                                         prediction_params(m.own),m.input_ack,now_us,
                                                          int64_t(m.own.ticks),my_seat<4&&(m.attack_state[my_seat]&2u)!=0);
                 (void)err;(void)snaps;
             }else own_prediction.reset();
