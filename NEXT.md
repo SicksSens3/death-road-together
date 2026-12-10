@@ -19,8 +19,15 @@ Bench (`endgame_bench.ps1 -Seconds 100 -KillAt 85000`, a host eval at 60 s: `60 
 .stun! player .character@ .thing@ .thing_liedown`, both `DRTC_TEST_ANIM_LOG=1`): before, the host's survivor lay
 at -90 with state 10 while the guest drew it at 0, standing, also as a dead body (kind 4). After, the guest draws
 -90 and state 10 at the same place, and the death roll to 90 as the host does; screenshots show the body lying
-beside the car on both. Not checked: a guest's own survivor knocked down (its body is predicted, so it may move or
-stand before the host's word arrives). Both players need Protocol 51.
+beside the car on both. A teammate resident knocked down at the same time fell (to -80) on both screens alike.
+
+**Found, not fixed: a guest's own survivor can't be knocked down on the host.** The same eval on every team member
+but the host's (`: dr-qa-down-others dup player .character@ = if drop else dup .thing@ 60 swap .stun! .thing@
+.thing_liedown then ; ' dr-qa-down-others foreach-team-char`) tilted the guest's survivor for half a second at most
+and its state went 1 -> 0, never 10, whether the guest walked or stood still; the host's own survivor lies down.
+Something in how the host runs a guest's survivor (`read_human_input` replaces the native input read 0x45ea80, or
+the motion that follows) undoes `.thing_liedown`. A guest's own predicted body would also need the host's word
+before it stops moving. Both players need Protocol 51.
 ## Hit pause on the guest's own swing (Protocol 50)
 
 When a punch lands, the game holds the swing 5 ticks. A guest's own swing now runs the game's hit test itself, at
