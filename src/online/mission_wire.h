@@ -110,7 +110,18 @@ constexpr uint8_t ZombiePoseMax=63;
 // Protocol 43: FireOnly is a burning thing the game draws invisible (alpha 0, e.g. a fire patch, things.df
 // burnpatch): sent for its flames only, with visual 0 and no other prop field.
 // A dropped ember (native type 3, subtype 4) uses upper for green in the native 0.1..0.6 range.
+// Protocol 50: any other prop (no step, no pose) that a melee swing can strike sends its hit box for the guest's own
+// hit pause (guestanim::swing_lands): seat = its half width 0xac in half pixels (1..255), aim_angle = its half
+// height 0xb0 in tenths of a pixel (0: a circle of the half width). seat 0: the swing passes through it.
 constexpr uint8_t LyingWeapon=1,WeaponCentred=2,FireOnly=4,DroppedEmber=8;
+struct HitBox {float w=0,h=0;};
+inline void encode_hit_box(Actor &a,float w,float h){
+    if(!std::isfinite(w)||!std::isfinite(h)||w<=0.f||h<0.f){a.seat=0;a.aim_angle=0;return;}
+    a.seat=uint8_t(std::clamp(int(std::lround(w*2.f)),1,255));
+    a.aim_angle=uint16_t(std::clamp(int(std::lround(h*10.f)),0,3600));
+}
+inline bool has_hit_box(const Actor &a){return a.kind==3&&!a.step&&!a.pose&&a.seat;}
+inline HitBox hit_box(const Actor &a){return has_hit_box(a)?HitBox{a.seat*.5f,a.aim_angle*.1f}:HitBox{};}
 inline bool fire_only(const Actor &a){return a.kind==3&&a.pose==FireOnly;}
 inline bool dropped_ember(const Actor &a){return a.kind==3&&a.pose==DroppedEmber;}
 inline uint8_t encode_ember_green(float green){
@@ -572,7 +583,7 @@ struct Receiver {
                 if(!v.visual||v.visual>=sprites||v.step||v.seat||v.weapon||v.aim_angle||
                    v.swing_ticks||v.flash||v.fatigue)return false;
             }else if(v.kind==3&&(!v.visual||v.visual>=sprites||(v.weapon&&!(v.pose&LyingWeapon))||v.swing_ticks||v.step>2||v.fatigue||
-                                 (!v.step&&(v.seat||v.aim_angle||v.flash))||v.pose>(LyingWeapon|WeaponCentred)||
+                                 (!v.step&&(v.flash||((v.seat||v.aim_angle)&&(v.pose||!v.seat))))||v.pose>(LyingWeapon|WeaponCentred)||
                                  ((v.step||!(v.pose&LyingWeapon))&&(v.pose||v.upper))))return false;
             if((v.kind==1||v.kind==4)&&(v.upper>2||v.step>2||!survivor_pose_ok(v.pose)||v.flash<0||v.fatigue>FatigueLimit))return false;
             if(prefix){

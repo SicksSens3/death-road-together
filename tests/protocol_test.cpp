@@ -2210,11 +2210,23 @@ int main(int argc,char **argv){
              CHECK(zombie_tilt(c)==-12.f&&c.aim_angle==500&&car_speed(c)==5.f&&c.flash==-30&&c.fatigue==0);}
             bz.values[2].flash=-65;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
             bz.values[2].flash=-30;bz.values[2].fatigue=1;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
-            bz.values[2].fatigue=0;bz.values[2].step=0; // a prop without wheels sends none of it
+            bz.values[2].fatigue=0;bz.values[2].step=0; // a prop without wheels sends no flash
             {Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
-            bz.values[2].flash=0;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
-            bz.values[2].aim_angle=0;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
-            bz.values[2].seat=0;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(tmp2.actors(bz,33));}
+            // Protocol 50: in seat and aim_angle it sends its hit box instead (seat 0: none).
+            bz.values[2].flash=0;encode_hit_box(bz.values[2],16.f,12.f);
+            {Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(tmp2.actors(bz,33));
+             const auto b=hit_box(tmp2.shown.actors[2]);CHECK(has_hit_box(tmp2.shown.actors[2])&&b.w==16.f&&b.h==12.f);}
+            encode_hit_box(bz.values[2],6.f,0.f);CHECK(bz.values[2].seat==12&&bz.values[2].aim_angle==0);
+            {Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(tmp2.actors(bz,33));CHECK(hit_box(tmp2.shown.actors[2]).w==6.f);}
+            encode_hit_box(bz.values[2],8.f,8.2f);CHECK(bz.values[2].seat==16&&bz.values[2].aim_angle==82);
+            encode_hit_box(bz.values[2],500.f,1000.f);CHECK(bz.values[2].seat==255&&bz.values[2].aim_angle==3600);
+            encode_hit_box(bz.values[2],0.f,3.f);CHECK(!bz.values[2].seat&&!bz.values[2].aim_angle);
+            encode_hit_box(bz.values[2],NAN,3.f);CHECK(!bz.values[2].seat&&!bz.values[2].aim_angle);
+            bz.values[2].aim_angle=40;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));} // a height needs a width
+            bz.values[2].aim_angle=0;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(tmp2.actors(bz,33));CHECK(!has_hit_box(tmp2.shown.actors[2]));}
+            // Lying weapons send none (their pose is set).
+            bz.values[2].pose=LyingWeapon;bz.values[2].seat=12;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
+            bz.values[2].pose=0;bz.values[2].seat=0;
             // Protocol 41: a lying weapon carries its weapon type for the guest's pickup prompt; no other prop does.
             bz.values[2]={3,1,50,60,0,1,3,0,0,1,0,0,0,0,0,0};bz.values[2].pose=LyingWeapon;bz.values[2].upper=64;
             bz.values[2].weapon=37;

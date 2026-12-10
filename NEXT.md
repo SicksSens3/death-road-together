@@ -7,6 +7,13 @@ camera-relative lighting. The real two-PC Steam check is deferred for this relea
 
 **Released 2.5.0 (Protocol 43, `p43`), 2026-12-09:** tag `v2.5.0` at 3d204d9 (main through #74), Online-Mod.zip sha256 32e1a960...8859030136 (GitHub lists the digest). Checked before release: build and protocol tests, a 2.4.1 install updated to 2.5.0 with `Update Online.ps1` (update.log ends in "setup done", `--verify-helpers` exits 0), and the release DLL in a two-copy lobby. Not yet checked: a real two-PC session on 2.5.0 (see the "Not checked" lines below). Everyone needs 2.5.0 to play together.
 
+## Hit pause on the guest's own swing (Protocol 50)
+
+When a punch lands, the game holds the swing 5 ticks. A guest's own swing now runs the game's hit test itself, at
+the tick the host's does, and holds the same way. Props send their hit box for it, which is the protocol change.
+On the two-copy bench every guest swing matched the host's. Details under "Hit pause, own swing" below. Both
+players need Protocol 50 for this build.
+
 ## Title lobby controls (Protocol 49)
 
 START GAME opens the host's native mode picker. Confirming a mode starts the five-second
@@ -555,8 +562,8 @@ Still open:
   - Bench notes: the bench's fake Steam passes `SteamAPI_Init` to the real DLL, so Steam must be running ("Steam is
     not initialized" otherwise). `DRTC_TEST_ZOMBIE_LOG=1` logs each prop once on both sides (sprite, offsets, tint,
     scale); the host's autopick picks a random location, so rerun until the guest's log has a `step 1`/`2` car line.
-- **Hit pause.** When a punch lands, the host holds the swing for up to ~10 ticks (14 → up to 24). The guest
-  learns this only after it would have drawn it, so it plays the plain 14.
+- **Hit pause** for teammates' and residents' swings: the guest still plays the plain 14 (its own swing holds since
+  Protocol 50, below). Their swings play from the host's word, which shows the hold late or as a jump.
 - **Residents and pets**: the hit flash comes with Protocol 33; falls and the draw order by the layer byte `+0xb`
   are still not sent.
 - **Zombie falls** were 5-9 of 27 frames: the tilt only arrives at the scene rate. Since `moki/zombie-fall-blend`
@@ -570,7 +577,27 @@ Still open:
   update while it counts down, so the swing countdown 0x22c stops for 5 ticks. The hit test is the sweep 0x460260,
   which hands each thing near the swing to the callback 0x459d90 (via 0x44d580). The player's own hit also shakes
   the screen (0x448650 with 2.0, 0.8). For the guest's own swing it would have to run that test on the zombies it
-  draws; the host's word comes too late (the hit lands 10 ticks in). Not started.
+  draws; the host's word comes too late (the hit lands 10 ticks in).
+- **Hit pause, own swing (2026-12-10, `moki/hit-pause`, Protocol 50):** the guest runs the game's hit test
+  (`guestanim::swing_lands`) on its own melee swing at countdown 4 and holds the drawn swing (and its predicted
+  cooldown) 5 ticks on a strike, as the host's freeze byte does. The test, from the disassembly and checked against
+  the host's own sweep (`DRTC_TEST_HIT_LOG`, tests only: each survivor's last sweep, its centre, radius, walls
+  and the thing it took): reach `_weapon_reach` 0x4bea30 (16 unarmed), h = reach/2, centre = attacker +
+  (reach - h) along 0x164 (0x41d370, 0 up the screen); a thing with half size w = 0xac, hh = 0xb0 is taken when
+  hh is 0 and it is within h + w of the centre, else within h + w across and h + hh up and down (0x447b30); walls
+  at 8 px steps toward 1.5 x (reach - h) (0x47d930 and `_is_pos_solid`). A wall strike pauses too (0x464a8b).
+  - Zombies are 6 px (0xac, 0xb0 0). About a third of the host's holds were props (furniture: 16 x 12), so
+    Protocol 50 sends an ordinary prop's box in seat (half width, half pixels) and aim_angle (half height, tenths)
+    when the sweep's callback (0x459d90) would take it: layer byte 0xb, words 0xa, 0x54 and 0x202, bytes 0x279 and
+    0x27a all clear. The guest tests zombies where the newest scene has them (the host's test runs a round trip
+    later, strikes land 15-18 px out with reach 22-24), props where they are drawn.
+  - Bench (`endgame_bench.ps1 -Seconds 130 -KillAt 900000 -AllAt 900000`, guest `DRTC_TEST_GUEST_WALK=1500`,
+    `DRTC_TEST_GUEST_MELEE=1`, both `DRTC_TEST_ANIM_LOG=1`, host `DRTC_TEST_HIT_LOG=1`): 36 of 36 guest
+    swings matched the host's (8 held: 5 zombies, 3 props); the guest's held swings drew 303-332 ms, the host's
+    304-331, plain ones ~235 on both.
+  - Left out: weapons whose window spans countdown 3 too (weapon byte 0xfc: a second test), the weapon's random
+    miss (float 0xb8), a wrecked car's draw offset (x is sent moved by +0x24c), and the host's screen shake on its
+    own hit (0x448650 with 2.0, 0.8; the guest has no screen shake yet).
 - **Armed melee and ranged are not benched.** The bench survivors are unarmed. Armed melee uses the same ported
   formula with that weapon's table fields; ranged keeps the old recoil approximation. The cooldown ignores the
   character's stat bonus and tiredness (at least 36 ticks, as the game clamps it). Check both in the real two-PC
