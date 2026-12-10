@@ -615,6 +615,21 @@ struct Pending {uint8_t *particle;uint16_t id;};
 static Pending pending[32];static unsigned pending_count;
 struct Sent {uint32_t epoch=0,tick=0;uint8_t length=0;char text[drfloat::MaxText]{};};
 static Sent sent[drfloat::Capacity+1];
+struct Thrown {uint16_t id;uint8_t room,glyph;int8_t push;float x,y;};
+static Thrown thrown[8];static unsigned thrown_count;
+}
+// Protocol 45 (float_text.h): _human_float_angst's three callers (0x457481 in _game_update_things, 0x45d869 in
+// _human_grapple, 0x45f915 in _human_do_grappled) come here. It returns its particle; the glyph and push are noted.
+static uint8_t *__cdecl host_angst(uint8_t *thing,const char *glyph){
+    auto *const p=FN(0x45be10,uint8_t*,uint8_t*,const char*)(thing,glyph);
+    if(hosting&&active&&thing&&p&&glyph&&float_host::thrown_count<8){
+        const ptrdiff_t off=thing-(uint8_t*)0x9632e0;
+        const ptrdiff_t id=off>=0&&off%0x304==0?off/0x304:0;
+        if(id>0&&id<=ptrdiff_t(drfloat::Capacity)&&thing[4]<200)
+            float_host::thrown[float_host::thrown_count++]={uint16_t(id),thing[4],uint8_t(glyph[0]),
+                drfloat::glyph_push(*(const float*)(p+0x20)),*(const float*)(p+0x14),*(const float*)(p+0x18)};
+    }
+    return p;
 }
 static uint8_t *__cdecl host_report(uint8_t *thing,const char *text,int duration,int instant){
     auto *const p=FN(0x44f8c0,uint8_t*,uint8_t*,const char*,int,int)(thing,text,duration,instant);
@@ -636,6 +651,7 @@ static bool hook_sites(){
         {0x474b31,0x4038b0,(uintptr_t)text_size::label},{0x474b76,0x4038b0,(uintptr_t)text_size::label,0xe9},
         {0x41bf58,0x403630,(uintptr_t)text_size::span},{0x41c0b7,0x4038b0,(uintptr_t)text_size::label},
         {0x4571eb,0x4525f0,(uintptr_t)thing_timer},
+        {0x457481,0x45be10,(uintptr_t)host_angst},{0x45d869,0x45be10,(uintptr_t)host_angst},{0x45f915,0x45be10,(uintptr_t)host_angst},
         {0x456bda,0x4468a0,(uintptr_t)actor_event},{0x456da6,0x4468a0,(uintptr_t)actor_event},
         {0x45ed74,0x44c9e0,(uintptr_t)input_poll},
         {0x46716a,0x45ea80,(uintptr_t)read_human_input},
@@ -1184,6 +1200,21 @@ static void send_floats(){
             if(peer.session.phase!=drnet::Phase::Ready||!peer.has_view||peer.mission_epoch!=epoch||pa.epoch!=epoch||pa.room!=m.room)continue;
             send_packet(peer,Type::FloatText,&m,sizeof(m));
         }
+    }
+    // Protocol 45: the pain glyphs thrown since, each to the guests in its room.
+    const unsigned g=std::min(thrown_count,8u);thrown_count=0;
+    for(unsigned i=0;i<g;i++){
+        const auto &th=thrown[i];
+        drfloat::Glyph m{};m.epoch=epoch;m.id=th.id;m.generation=life[th.id]?life[th.id]:1;m.room=th.room;
+        m.glyph=th.glyph;m.push=th.push;m.x=th.x;m.y=th.y;
+        if(!drfloat::valid(m))continue;
+        for(int seat=1;seat<4;seat++){
+            auto &peer=peers[seat-1];const auto &pa=published_actors[seat];
+            if(peer.session.phase!=drnet::Phase::Ready||!peer.has_view||peer.mission_epoch!=epoch||pa.epoch!=epoch||pa.room!=m.room)continue;
+            send_packet(peer,Type::PainGlyph,&m,sizeof(m));
+        }
+        if(static const bool gl=getenv("DRTC_TEST_GLYPH_LOG")!=nullptr;gl){ // tests only
+            char l[96];snprintf(l,sizeof(l),"test: glyph %02x id %u at %.1f,%.1f push %d",m.glyph,m.id,m.x,m.y,m.push);log_line(l);}
     }
 }
 static Actor display_actor(const Actor &a){
@@ -2907,9 +2938,18 @@ static void draw(float ox,float oy,float scale){
 namespace floats {
 struct Label {drfloat::Text t{};uint32_t start=0;bool live=false;};
 static Label labels[16];
-struct Where {uint32_t epoch=0,generation=0,stamp=0;uint8_t room=0;float x=0,y=0;};
+struct Where {uint32_t epoch=0,generation=0,stamp=0;uint8_t room=0;float x=0,y=0,feet=0;};
 static Where where[drfloat::Capacity+1];
+// Protocol 45: pain glyphs, each thrown from where its survivor is drawn on its first frame here.
+struct Thrown {drfloat::Glyph g{};uint32_t start=0;bool live=false,placed=false;float x=0,y=0;};
+static Thrown thrown[16];
 static uint32_t now_tick(){return *(const uint32_t*)0x530320;}
+static void receive_glyph(const drfloat::Glyph &g){
+    Thrown *slot=nullptr;
+    for(auto &t:thrown)if(!t.live){slot=&t;break;}
+    if(!slot){slot=&thrown[0];for(auto &t:thrown)if(t.start<slot->start)slot=&t;}
+    *slot={g,now_tick(),true,false,0.f,0.f};
+}
 static void receive(const drfloat::Text &t){
     Label *slot=nullptr;
     for(auto &l:labels)if(l.live&&l.t.id==t.id){slot=&l;break;}
@@ -2918,8 +2958,8 @@ static void receive(const drfloat::Text &t){
     *slot={t,now_tick(),true};
 }
 // Where each thing is drawn this frame (its feet less its height), from the render's actor list.
-static void place(uint32_t epoch,const Actor &a,float x,float y){
-    if(a.id&&a.id<=drfloat::Capacity)where[a.id]={epoch,a.generation,now_tick(),a.room,x,y};
+static void place(uint32_t epoch,const Actor &a,float x,float y,float feet){
+    if(a.id&&a.id<=drfloat::Capacity)where[a.id]={epoch,a.generation,now_tick(),a.room,x,y,feet};
 }
 static void draw(uint32_t epoch,uint8_t room,float ox,float oy,float scale){
     const uint32_t now=now_tick();
@@ -2932,6 +2972,23 @@ static void draw(uint32_t epoch,uint8_t room,float ox,float oy,float scale){
         const float rgb[3]={l.t.rgb[0]/255.f,l.t.rgb[1]/255.f,l.t.rgb[2]/255.f};
         char text[drfloat::MaxText+1];memcpy(text,l.t.text,l.t.length);text[l.t.length]=0;
         draw_float_text(text,drfloat::shown(l.t,age),w.x,w.y-float(l.t.lift)-drfloat::rise(int(l.t.duration-age)),rgb,ox,oy,scale);
+    }
+    for(auto &t:thrown){
+        if(!t.live)continue;
+        const uint32_t age=now-t.start;
+        if(age>=drfloat::GlyphTicks||t.g.epoch!=epoch){t.live=false;continue;}
+        if(t.g.room!=room)continue;
+        if(!t.placed){
+            const auto &w=where[t.g.id];
+            const bool drawn=w.epoch==epoch&&w.generation==t.g.generation&&w.room==room&&now-w.stamp<=1;
+            t.x=drawn?w.x:t.g.x;t.y=drawn?w.feet-drfloat::GlyphLift:t.g.y;t.placed=true;
+            if(static const bool gl=getenv("DRTC_TEST_GLYPH_LOG")!=nullptr;gl){ // tests only
+                char l[112];snprintf(l,sizeof(l),"test: glyph %02x id %u at %.1f,%.1f (host %.1f,%.1f) drawn %d",
+                    t.g.glyph,t.g.id,t.x,t.y,t.g.x,t.g.y,int(drawn));log_line(l);}
+        }
+        static const float red[3]={1.f,.25f,.25f};
+        char text[2]={char(t.g.glyph),0};
+        draw_float_text(text,1,t.x+float(t.g.push)/254.f*float(age),t.y-drfloat::GlyphRise*float(age),red,ox,oy,scale);
     }
 }
 }
@@ -3121,7 +3178,7 @@ static void render(){
         for(unsigned k=0;k<item_count;k++){
             const auto &a=items[k].a;
             if(a.kind==3)pickup::add_weapon(a,items[k].xy.x,items[k].xy.y,a.z*.25f);
-            if(!preview)floats::place(s.header.epoch,a,items[k].xy.x,items[k].xy.y-items[k].height);
+            if(!preview)floats::place(s.header.epoch,a,items[k].xy.x,items[k].xy.y-items[k].height,items[k].xy.y);
             if(blood&&!in_vehicle(*items[k].raw)){ // Protocol 43: its flames start where its body is drawn
                 Actor burning=*items[k].raw;burning.id=a.id;burning.generation=a.generation;
                 fire_source(s.header.epoch,burning,items[k].xy.x,items[k].xy.y-items[k].height);
@@ -3606,6 +3663,13 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
         drfloat::Text t{};memcpy(&t,packet.body,sizeof(t));
         if(!drfloat::valid(t))return false;
         floats::receive(t);return true;
+    }
+    if(packet.type==Type::PainGlyph){
+        // Protocol 45: a hurt survivor's pain glyph. Checked whole; one from an earlier mission is ignored.
+        if(hosting)return false;
+        drfloat::Glyph g{};memcpy(&g,packet.body,sizeof(g));
+        if(!drfloat::valid(g))return false;
+        floats::receive_glyph(g);return true;
     }
     if(packet.type==Type::MenuCommand||packet.type==Type::MenuState)return panel::receive(p,packet);
     if(packet.type==Type::MissionInput){

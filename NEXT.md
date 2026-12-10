@@ -393,9 +393,17 @@ Still open:
       - `_human_float_angst` (0x45be10; from `_game_update_things` 0x457481, `_human_grapple` 0x45d869 and
         `_human_do_grappled` 0x45f915, each after `_chara_ugh`) throws a single font glyph (0x92, or 0x93 in a grapple)
         off the survivor: 30 ticks, 8 px up, a random push across (`_frnd` ±0.5) and 0.5 up, in red (1, 0.25, 0.25 at
-        +0x84..+0x8c). It isn't over a thing and its letter isn't printable ASCII, so FloatText doesn't carry it. It
-        needs its own small record (survivor id, glyph, push), or the guest could throw it itself when it sees that
-        survivor's 0x190 go to -10 (`_game_update_things` and `_human_do_grappled` set it just before). Not done.
+        +0x84..+0x8c). It isn't over a thing and its letter isn't printable ASCII, so FloatText doesn't carry it.
+        Done on `moki/guest-pain-glyph` (Protocol 45, 2026-12-09): the three calls go through `host_angst`, which
+        notes the survivor, glyph and push from the particle it returns (+0x14/+0x18 where, +0x20 the push); the host
+        sends a `PainGlyph` record (21 bytes) to the guests in that room. The guest throws it from where it draws the
+        survivor that frame (feet less 8 px; the host's point if it isn't drawn) and moves it as 0x41ed20 does: the
+        push across and 0.625 up a tick (0x44f720 starts it at -0.125; the angst adds -0.5), 30 ticks, in
+        (1, 0.25, 0.25). The game update caller (0x457481) is the burn tick: three flames, 1 hurt, the glyph.
+        Bench (`endgame_bench.ps1 -KillAt 90000 -AllAt 90000 -ExtraEval '53000:400 player .burning!'`, both sides
+        `DRTC_TEST_GLYPH_LOG=1`): 30-odd glyphs (0x92 burning, 0x93 grappled), each started within 0.3 px of the
+        host's point; the red marks look the same on both screens. Not drawn on the guest: the host's light at the
+        point (+0x58/+0x64 ask the draw to multiply by it; it is 1 in a lit room).
       - The other `_float_text_ex` (0x44f720) callers are the editor's preview and buttons: not in a run.
   - **Burning things:** done in Protocol 43 (`moki/guest-flames`, the section at the top).
     - Bench: the `fire`, `flames` and `try2burn` script words (`_word_fire` 0x4a4470, `_word_flames` 0x4a4440,

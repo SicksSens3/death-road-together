@@ -39,6 +39,33 @@ inline uint8_t copy_text(Text &t,const char *s,unsigned limit){
     for(unsigned i=n;i<MaxText;i++)t.text[i]=0;
     t.length=uint8_t(n);return t.length;
 }
+// The pain glyph (Protocol 45): _human_float_angst (0x45be10) throws one font glyph off a hurt survivor (0x92, or 0x93
+// in a grapple) as a free particle: from its feet 8 px up, for 30 ticks, moving a push across (_frnd +-0.5) and 0.625
+// up a tick (0x41ed20), in red (1, 0.25, 0.25). The host sends which survivor, the glyph and the push; the guest
+// throws it from where it draws that survivor (the host's point if it doesn't).
+#pragma pack(push,1)
+struct Glyph {
+    uint32_t epoch=0;
+    uint16_t id=0;          // the survivor's actor id (1..599)
+    uint32_t generation=0;  // its actor generation
+    uint8_t room=0;         // its room (< 200)
+    uint8_t glyph=0;        // 0x92 or 0x93
+    int8_t push=0;          // across, in 1/254 px a tick (-127..127)
+    float x=0,y=0;          // where the host threw it (world px)
+};
+#pragma pack(pop)
+static_assert(sizeof(Glyph)==21);
+constexpr unsigned GlyphTicks=30;
+constexpr float GlyphRise=.625f,GlyphLift=8.f;
+inline bool valid(const Glyph &g){
+    return g.epoch&&g.id&&g.id<=Capacity&&g.generation&&g.room<200&&(g.glyph==0x92||g.glyph==0x93)&&g.push>=-127&&
+           g.x>=-1024.f&&g.x<=16384.f&&g.y>=-1024.f&&g.y<=16384.f; // (NaN fails these)
+}
+inline int8_t glyph_push(float vx){
+    if(!(vx>=-.5f))vx=vx>0.f?.5f:-.5f; // NaN or below
+    if(vx>.5f)vx=.5f;
+    const float v=vx*254.f;return int8_t(v<0.f?v-.5f:v+.5f);
+}
 // _game_update_float_text: the line rises 16 (10/(10+t))^3 px as its t ticks run out.
 inline float rise(int remaining){const float k=10.f/(10.f+float(remaining<0?0:remaining));return 16.f*k*k*k;}
 // _game_update_type_text: a typed line shows one more letter every other tick.
