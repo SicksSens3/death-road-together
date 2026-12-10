@@ -327,6 +327,16 @@ static bool guest_road_view(){return !hosting&&party_active&&guest_on_road&&!run
 //    (the host's own constants 0x4d44d0, 0x4d44f0);
 //  - the host's caps that line at 32 (0x434889), where the copy has ten nops (0xab1d99).
 // The patched instructions read the host's constants instead of the copy's (which other code may share).
+// Its drawing differs in three more places, also put back to the host's while the guest draws:
+//  - where the host reads the car count (mov eax,[0xa102f8] at 0x4349d3), the copy calls its own helper (0xab26b0),
+//    which first calls the runtime's title hook in mode 1. That hook draws a purple box across the bottom of the
+//    screen, where the host's road is dark: on the guest's road it showed as a purple strip under the bushes and under
+//    the event panels (the owner, 2026-12-09: "a patch where the bushes should be"). The guest reads the count as
+//    the host does;
+//  - the front bushes (layer 2, the last drawn) sit at the line + 0x30 on the host (0x434e7e), + 0x35 in the copy
+//    (0xab238e);
+//  - the sky (layer 3): the copy draws it through its own helper (0xab2670) at height 0, stretched by
+//    (line + 26) / 64; the host draws it at line - 0x26, unstretched (0x4348e4). The call goes to the host's routine.
 struct TitlePatch{uintptr_t at;uint8_t n;uint8_t stock[10],host[10];};
 static const float one=1.f;
 static TitlePatch title_patches[]={
@@ -339,6 +349,9 @@ static TitlePatch title_patches[]={
     // (0x41f280) come back while the guest draws.
     {0xab1eb6,5,{0x90,0x90,0x90,0x90,0x90},{0xe8,0xc5,0xd3,0x96,0xff}},
     {0xab2389,5,{0x90,0x90,0x90,0x90,0x90},{0xe8,0xf2,0xce,0x96,0xff}},
+    {0xab1ee3,5,{0xe8,0xc8,0x07,0x00,0x00},{0xa1,0xf8,0x02,0xa1,0x00}}, // call 0xab26b0 -> mov eax,[0xa102f8]
+    {0xab2390,1,{0x35},{0x30}},                                          // lea edx,[ebx+0x35] -> [ebx+0x30]
+    {0xab1df5,4,{0x77,0x08,0x00,0x00},{0x37,0x26,0x98,0xff}},            // call 0xab2670 -> call 0x434430
 };
 static bool title_road_known(){
     static const int known=[]{
