@@ -226,7 +226,15 @@ Still open:
       panel's `dr-return-party` does). `DRTC_TEST_GUEST_QUIT=<ms>` (tests only) presses it.
     - Bench (`endgame_bench.ps1`, host or guest last alive): both screens show the same screen over the same room;
       the test quit takes the guest to the title, still in the party, and the host returns the party to the lobby.
-    - Not the same yet: the guest's view doesn't darken during the ~5 s fade before the screen (the host's does).
+    - The fade before the screen (2026-12-09, `moki/guest-death-fade`, Protocol 44): once the whole team is dead the
+      game's `game-over` word (0x493aa0) sets 0x9d62a4 to 300; `_game_update_things` counts it down a tick and shows
+      the screen at 0 (0x456671). Meanwhile the world draw (0x44bc74) multiplies the world's colour (0x4d1110..18) by
+      (0.5 + 0.5 f/300, f/300, f/300). The guest never had the counter, so its view stayed bright until the screen.
+      The host now sends Activity 7 the tick its counter goes above 0 (in a run, before any result); the guest counts
+      its own 300 at 60 a second from then and puts the same multiply pass over its view (the clock and HUD over it,
+      as on the host). It may arrive while the guest still shows the road (its location view follows); it lapses
+      after 10 s with no game-over screen. Bench (`endgame_bench.ps1`, defaults, 1 s shots): both screens go from the
+      room's colours to dark red over ~4 s, then the game-over screen (the host's shots trail by ~1 s, as before).
   - **Vote panels differed (owner, 2026-12-08):** fixed on `moki/vote-panel-match` (no protocol change).
     - Text: `_wrap_text_ex` (0x4762c0) ends a line at `\r` as at `\n`, and the event scripts have Windows line ends,
       so the host's `\r\n` is two breaks (its paragraph gap). The guest's copy dropped the `\r`; the host now sends
