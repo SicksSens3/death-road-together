@@ -316,6 +316,10 @@ Still open:
       card; everyone ready -> 5 s countdown with EVERYONE'S READY on every screen -> the host's START GAME path
       (the game's setup screens; guests get "host is setting up"). Guests send ReadyUp (1 byte), the host
       ReadyState (mask <= 15, seconds <= 5), both checked; Protocol 34 (33 was never released).
+    - Button order (owner, 2026-12-09, `moki/lobby-button-order`, no protocol change): with READY UP showing, the row
+      is READY UP, OPEN LOBBY, INVITE FRIENDS, LEAVE LOBBY (ready up where invite friends was, invite friends where
+      leave lobby was, leave lobby where ready up was). Without it (no lobby, or in a run) the old order stays.
+      Checked in bench shots of the host's and a guest's lobby.
     - MODS: EXTRA says "Mod menus, community links, and game credits." and has MODS: "Installed mod menus." with
       CHEATS, or "No mod menus are enabled." (CHEATS moved there from EXTRA).
     - Bench: `town_bench.ps1 -TownAt 0 -P1Eval ... -P2Eval ...` (DRTC_TEST_EVAL; "!close" closes the open panel).
