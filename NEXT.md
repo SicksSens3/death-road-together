@@ -27,9 +27,10 @@ uses native portraits and item sprites for the crew and supplies.
 
 The title road's renderer uses the logo widget's original bounds to place its car. The logo now
 moves only when drawn, which puts the car back between the menu column and the right-hand card.
-The taller card extends down onto the shoulder of the road and uses the same beveled frame as
-the native controls. The two-copy bench checked a populated checkpoint (three humans, a dog,
-and food, gas, and meds) alongside the empty state.
+The taller card extends down onto the shoulder of the road. Its backdrop stays inside the
+beveled frame, and the heading uses the same tinted fill sprite as the native controls.
+The two-copy bench checked a populated checkpoint (three humans, a dog, and food, gas, and
+meds) alongside the empty state.
 
 ## Dropped ember color (Protocol 48)
 
