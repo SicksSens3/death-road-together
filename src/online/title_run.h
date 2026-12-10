@@ -192,12 +192,12 @@ static void draw(){
 
     // Flush the scenery and the card in order before adding the contents.
     FN(0x47c7d0,void,void)();
-    rectangle(fill_left,top+edge,fill_w,panel_h-2*edge,.012f,.095f,.205f,.84f);
+    rectangle(fill_left,top+edge,fill_w,panel_h-2*edge,.004f,.058f,.207f,.80f);
     FN(0x47c7d0,void,void)();
     header_gradient(fill_left,top+edge,fill_w,header-edge);
     rectangle(fill_left,top+header,fill_w,edge,.012f,.031f,.079f,1.f);
     if(checkpoint.count){
-        rectangle(fill_left,bottom-41.f*unit,fill_w,41.f*unit-edge,.039f,.079f,.157f,.74f);
+        rectangle(fill_left,bottom-41.f*unit,fill_w,41.f*unit-edge,.031f,.062f,.128f,.70f);
         rectangle(x,bottom-41.f*unit,inner,edge,.26f,.34f,.47f,.9f);
         rectangle(x,bottom-19.f*unit,inner,edge,.18f,.25f,.39f,.84f);
     }
