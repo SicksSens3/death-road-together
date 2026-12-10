@@ -1962,9 +1962,14 @@ int main(int argc,char **argv){
             {auto b=glyph;b.epoch=0;CHECK(!drfloat::valid(b));}
             {auto b=glyph;b.x=std::numeric_limits<float>::quiet_NaN();CHECK(!drfloat::valid(b));}
             {auto b=glyph;b.y=1e9f;CHECK(!drfloat::valid(b));}
-            // A fire's hurt smoked (Protocol 46): from the host only, checked whole.
+            // A fire's hurt smoked: from the host only, checked whole.
             drfire::Smoke smoke{};smoke.epoch=3;smoke.id=12;smoke.generation=2;smoke.room=1;smoke.w=5;smoke.h=7;
-            smoke.x=120.f;smoke.y=72.f;
+            smoke.x=120.f;smoke.y=72.f;smoke.drift=drfire::encode_smoke_drift(-2.f);
+            CHECK(smoke.drift==-128&&drfire::encode_smoke_drift(2.f)==128);
+            CHECK(drfire::encode_smoke_drift(100.f)==drfire::SmokeDriftLimit);
+            CHECK(drfire::encode_smoke_drift(-100.f)==-drfire::SmokeDriftLimit);
+            CHECK(drfire::encode_smoke_drift(std::numeric_limits<float>::infinity())==0);
+            CHECK(drfire::encode_smoke_drift(std::numeric_limits<float>::quiet_NaN())==0);
             CHECK(drfire::valid(smoke));
             CHECK(deliver(host,guest,Type::FireSmoke,&smoke,sizeof(smoke)));
             CHECK(p.type==Type::FireSmoke&&p.size==sizeof(drfire::Smoke));
@@ -1977,23 +1982,34 @@ int main(int argc,char **argv){
             {auto b=smoke;b.x=std::numeric_limits<float>::quiet_NaN();CHECK(!drfire::valid(b));}
             {auto b=smoke;b.y=-2000.f;CHECK(!drfire::valid(b));}
             {auto b=smoke;b.w=255;b.h=0;CHECK(drfire::valid(b));}
+            for(int sign:{-1,1}){
+                auto b=smoke;b.drift=int16_t(sign*drfire::SmokeDriftLimit);
+                CHECK(drfire::valid(b));
+                b.drift+=sign;CHECK(!drfire::valid(b));
+            }
             // Its three puffs: 90 ticks each, the second and third waiting 5 and 10 ticks, unseen while they wait,
             // fading in over 15 ticks.
             {
                 drfire::SmokeSim sim;unsigned calls=0;
-                sim.puff(100.f,50.f,4,4,[&](float lo,float hi){++calls;return (lo+hi)*.5f;},[]{return 1;});
+                sim.puff(100.f,50.f,smoke,[&](float lo,float hi){++calls;return (lo+hi)*.5f;},[]{return 1;});
                 CHECK(sim.count==3&&calls==3*6);
                 CHECK(sim.parts[0].delay==0&&sim.parts[1].delay==5&&sim.parts[2].delay==10);
                 CHECK(sim.parts[0].y==42.f&&sim.parts[0].x==100.f); // 8 px up, no spread at rnd 0
                 CHECK(sim.parts[0].spin<0.f&&sim.parts[1].spin>0.f&&sim.parts[2].spin<0.f);
                 sim.step();
                 CHECK(sim.parts[0].life==89&&sim.parts[0].start==90&&sim.parts[1].life==90&&sim.parts[1].delay==4);
+                CHECK(sim.parts[0].x==99.5f&&sim.parts[0].y==41.3125f);
+                CHECK(sim.parts[1].x==100.f&&sim.parts[1].y==42.f);
                 CHECK(drfire::SmokeSim::alpha(sim.parts[1])==0.f);
                 CHECK(drfire::SmokeSim::alpha(sim.parts[0])>0.f&&drfire::SmokeSim::alpha(sim.parts[0])<.1f);
                 for(int t=0;t<14;t++)sim.step();
                 CHECK(drfire::SmokeSim::alpha(sim.parts[0])>.8f);
                 for(int t=0;t<200;t++)sim.step();
                 CHECK(sim.count==0);
+                smoke.drift=drfire::encode_smoke_drift(2.f);
+                sim.puff(100.f,50.f,smoke,[](float lo,float hi){return (lo+hi)*.5f;},[]{return 1;});
+                sim.step();
+                CHECK(sim.parts[0].x==100.5f&&sim.parts[0].y==42.3125f);
             }
             CHECK(drfloat::shown(line,0)==1&&drfloat::shown(line,4)==3&&drfloat::shown(line,100)==5);
             {auto b=line;b.instant=1;CHECK(drfloat::shown(b,0)==5);}

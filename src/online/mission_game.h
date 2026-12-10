@@ -619,7 +619,7 @@ struct Thrown {uint16_t id;uint8_t room,glyph;int8_t push;float x,y;};
 static Thrown thrown[8];static unsigned thrown_count;
 static drfire::Smoke smoked[8];static unsigned smoked_count;
 }
-// Protocol 46 (fire.h): _game_update_things' fire smoke loop (0x456eb9..0x457094, the thing in esi, the puff 0..2 in
+// The fire smoke loop in _game_update_things (fire.h) (0x456eb9..0x457094, the thing in esi, the puff 0..2 in
 // edi) calls _game_particle_ex at 0x456ee2 for each puff. The stub notes the thing on the first puff, then goes on
 // into _game_particle_ex with the loop's own arguments and return address.
 extern "C" {uint8_t *dr_smoke_thing;int dr_smoke_index;}
@@ -636,7 +636,8 @@ extern "C" void __cdecl dr_note_smoke(){
     const float rw=*(const float*)(t+0xac),rh=*(const float*)(t+0xb0);
     const drfire::Smoke smoke{epoch,uint16_t(id),life[id]?life[id]:1,t[4],
         drfire::encode_spread(drfire::spread(rw,sw)),drfire::encode_spread(drfire::spread(rh,sh)),
-        *(const float*)(t+0x2c),*(const float*)(t+0x30)-*(const float*)(t+0x250)};
+        *(const float*)(t+0x2c),*(const float*)(t+0x30)-*(const float*)(t+0x250),
+        drfire::encode_smoke_drift(*(const float*)(t+0x38))};
     if(drfire::valid(smoke))float_host::smoked[float_host::smoked_count++]=smoke;
 }
 __attribute__((naked)) static void smoke_particle_stub(){
@@ -1283,7 +1284,7 @@ static void send_floats(){
             send_packet(peer,Type::FireSmoke,&m,sizeof(m));
         }
         if(static const bool fl=getenv("DRTC_TEST_FIRE_LOG")!=nullptr;fl){ // tests only
-            char l[96];snprintf(l,sizeof(l),"test: smoke id %u at %.1f,%.1f spread %u,%u",m.id,m.x,m.y,m.w,m.h);log_line(l);}
+            char l[112];snprintf(l,sizeof(l),"test: smoke id %u at %.1f,%.1f spread %u,%u drift %d",m.id,m.x,m.y,m.w,m.h,m.drift);log_line(l);}
     }
 }
 static Actor display_actor(const Actor &a){
@@ -2884,9 +2885,9 @@ static drfire::Smoke smoke_queue[8];static unsigned smoke_queued;
 static void receive_smoke(const drfire::Smoke &s){if(smoke_queued<8)smoke_queue[smoke_queued++]=s;}
 static void place_smoke(const drfire::Smoke &s,bool drawn,float x,float y){
     if(!drawn){x=s.x;y=s.y;}
-    smoke_sim.puff(x,y,s.w,s.h,[](float lo,float hi){return fire_rng.frnd(lo,hi);},[]{return fire_rng.coin();});
+    smoke_sim.puff(x,y,s,[](float lo,float hi){return fire_rng.frnd(lo,hi);},[]{return fire_rng.coin();});
     if(static const bool fl=getenv("DRTC_TEST_FIRE_LOG")!=nullptr;fl){ // tests only
-        char l[112];snprintf(l,sizeof(l),"test: guest smoke for %u at %.1f,%.1f (host %.1f,%.1f) drawn %d",s.id,x,y,s.x,s.y,int(drawn));
+        char l[128];snprintf(l,sizeof(l),"test: guest smoke for %u at %.1f,%.1f (host %.1f,%.1f) drawn %d drift %d",s.id,x,y,s.x,s.y,int(drawn),s.drift);
         log_line(l);
     }
 }

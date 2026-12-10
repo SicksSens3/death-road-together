@@ -111,23 +111,28 @@ struct Sim {
     }
 };
 
-// Protocol 46: the smoke of a fire's hurt (_game_update_things 0x456e32..0x457094). While a thing burns, once its
+// The smoke of a fire's hurt (_game_update_things 0x456e32..0x457094). While a thing burns, once its
 // timer is 120 or less, every 30 ticks (120, 90, 60, 30 and the 0 it goes out on) the game rolls _rnd(0, 99) < its
 // flammability (int8 0x6d); on a hit it makes three puffs, then hurts the thing (a living human's hurt throws the
 // pain glyph 0x92, the same glyph being grappled throws, so the glyph can't stand for the smoke). Any thing that
-// burns: survivors, residents, pets, zombies, props. (On the tick it goes out, a zombie or prop with float 0x58 over
-// 1 also drops a burning ember thing, 0x452890; not played.) The host notes each set (its first puff's
+// burns can produce smoke: survivors, residents, pets, zombies, props. The host notes each set (its first puff's
 // _game_particle_ex call, 0x456ee2) and sends a Smoke record to the guests in that room; the guest makes the three
 // puffs where it draws that thing, on its own random numbers. Each puff (_game_particle_ex 0x44e080, plotted plain
 // by 0x41f810, not lit):
 // - at the thing's x and y - lift - 8, moved across by rnd^3 w and up or down by rnd^3 h (rnd in -1..1; w and h at
 //   least half its sprite's width and height), sprite particles base + 0x2c, grey (0.2, 0.2, 0.2);
 // - 90 ticks, waiting i * 5 ticks first (+0xb8: neither aged nor moved, and drawn at alpha 0), rising
-//   0.125-0.25 a tick (plus a quarter of the thing's float 0x38 in x and y: 0 for a body at rest, not played);
+//   0.125-0.25 a tick, plus a quarter of the thing's horizontal velocity on both axes (0x456fd0);
 // - turned 0-360 and spinning 1-3 degrees a tick, left for the middle puff; scale 0.75-1, growing 0.5% a tick;
 // - fading in over its first 15 ticks and out over its whole life (_particle_pre_draw_and_fade, 0xc8 15, 0xcc 90).
 constexpr unsigned SmokeCap=48,SmokeIds=599;
 constexpr int SmokeLife=90,SmokeFadeIn=15,SmokeSprite=0x2c;
+constexpr int SmokeDriftUnits=256,SmokeDriftLimit=16*SmokeDriftUnits;
+inline int16_t encode_smoke_drift(float vx){
+    if(!std::isfinite(vx))return 0;
+    const float drift=std::clamp(vx*.25f,-16.f,16.f);
+    return int16_t(std::lround(drift*SmokeDriftUnits));
+}
 #pragma pack(push,1)
 struct Smoke {
     uint32_t epoch=0;
@@ -136,15 +141,17 @@ struct Smoke {
     uint8_t room=0;         // its room (< 200)
     uint8_t w=0,h=0;        // how far the puffs spread across and up or down (px)
     float x=0,y=0;          // the host's point: the thing's x, and its y less its lift 0x250 (world px)
+    int16_t drift=0;        // signed motion added to both axes in 1/256 px per tick
 };
 #pragma pack(pop)
-static_assert(sizeof(Smoke)==21);
+static_assert(sizeof(Smoke)==23);
 inline bool valid(const Smoke &s){
     return s.epoch&&s.id&&s.id<=SmokeIds&&s.generation&&s.room<200&&
+           s.drift>=-SmokeDriftLimit&&s.drift<=SmokeDriftLimit&&
            s.x>=-1024.f&&s.x<=16384.f&&s.y>=-1024.f&&s.y<=16384.f; // (NaN fails these)
 }
 struct Puff {
-    float x,y,vy,angle,spin,scale;
+    float x,y,vx,vy,angle,spin,scale;
     int life,start,delay;
     uint8_t flip;
 };
@@ -153,14 +160,16 @@ struct SmokeSim {
     void reset(){count=0;}
     void place(uint32_t e,uint8_t r){if(e!=epoch||r!=room){count=0;epoch=e;room=r;}}
     // The three puffs at (x, y): the thing's x and its y less its lift (where the guest draws it, its drawn height in
-    // place of the lift); w and h from the Smoke record.
-    template<class Frnd,class Coin> void puff(float x,float y,uint8_t w,uint8_t h,Frnd frnd,Coin coin){
+    // place of the lift); spread and drift are fixed when the host emits the smoke.
+    template<class Frnd,class Coin> void puff(float x,float y,const Smoke &s,Frnd frnd,Coin coin){
+        const float drift=float(s.drift)/SmokeDriftUnits;
         for(int i=0;i<3;i++){
             Puff p{};
             p.x=x;p.y=y-8.f;p.life=SmokeLife;p.delay=i*5;
-            p.vy=frnd(.5f,1.f)*-.25f;
-            float r=frnd(-1.f,1.f);p.x+=r*r*r*float(w);
-            r=frnd(-1.f,1.f);p.y+=r*r*r*float(h);
+            p.vx=drift;
+            p.vy=drift-frnd(.5f,1.f)*.25f;
+            float r=frnd(-1.f,1.f);p.x+=r*r*r*float(s.w);
+            r=frnd(-1.f,1.f);p.y+=r*r*r*float(s.h);
             p.angle=frnd(0.f,360.f);
             p.spin=frnd(1.f,3.f)*float((i&1)*2-1);
             p.scale=frnd(.75f,1.f);
@@ -180,7 +189,7 @@ struct SmokeSim {
             else{
                 if(!p.start)p.start=p.life;
                 --p.life;
-                p.y+=p.vy;p.angle+=p.spin;p.scale*=1.005f;
+                p.x+=p.vx;p.y+=p.vy;p.angle+=p.spin;p.scale*=1.005f;
             }
             parts[kept++]=p;
         }
