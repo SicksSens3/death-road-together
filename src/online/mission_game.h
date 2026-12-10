@@ -889,6 +889,7 @@ static int collect(){
                 unsigned bank=field(c,0x96),body=field(c,0xbc);
                 if(!pet_valid(bank,body))continue;
                 a.upper=bank;a.visual=body;
+                a.aim_angle=encode_pet_foot(*(const float*)(c+0x124),*(const float*)(c+0x128)); // Protocol 52 (the draw reads no aim)
             }else if(seat<0){
                 auto look=describe(c);if(!look.name[0]||!engine_valid(look))continue;
                 auto &r=residents[id];
@@ -2235,10 +2236,19 @@ static unsigned rendered_frames,rendered_tiles,rendered_zombies;
 constexpr int CacheFirstSlot=220,CacheSlots=16;
 struct HumanCacheKey {
     uint32_t epoch=0,generation=0;
-    uint16_t actor_id=0,visual=0,weapon=0;
+    uint16_t actor_id=0,visual=0,weapon=0,foot=0;
     uint8_t room=255,kind=0,seat=255,upper=0;
     Character look{};
 };
+// A pet's character for the draw (0x489c60): its bank and body, its foot offset (floats 0x124, 0x128; Protocol 52)
+// and the colour it multiplies the body by (floats 0xfc-0x108, 1 as the game leaves them). Left at 0 the pet
+// was drawn with no alpha: the team dog the guest never saw.
+static void apply_pet(uint8_t *ch,const Actor &a){
+    field(ch,0x96)=a.upper;field(ch,0xbc)=a.visual;
+    const auto foot=pet_foot(a);
+    *(float*)(ch+0x124)=foot.x;*(float*)(ch+0x128)=foot.y;
+    for(int off=0xfc;off<=0x108;off+=4)*(float*)(ch+off)=1.f;
+}
 struct HumanCacheEntry { bool valid=false; uint64_t used=0; HumanCacheKey key{}; };
 static HumanCacheEntry char_cache[CacheSlots];
 static uint8_t saved_cache_slots[CacheSlots][0x2e0];
@@ -2272,7 +2282,7 @@ static int acquire_human_cache_slot(const HumanCacheKey &key){
     }
     auto ch=FN(0x428ae0,uint8_t*,int)(CacheFirstSlot+idx);
     memset(ch,0,0x2e0);
-    if(key.upper){field(ch,0x96)=key.upper;field(ch,0xbc)=key.visual;}
+    if(key.upper){Actor pet{};pet.upper=key.upper;pet.visual=key.visual;pet.aim_angle=key.foot;apply_pet(ch,pet);}
     else apply_character(ch,key.look,false);
     for(int off=268;off<=280;off+=4)*(float*)(ch+off)=1.f;
     *(int*)(ch+320)=6;ch[684]=1;*(int*)(ch+692)=key.weapon;
@@ -3567,14 +3577,14 @@ static void render(){
                     HumanCacheKey key{};
                     key.epoch=s.header.epoch;key.generation=a.generation;
                     key.actor_id=a.id;key.visual=a.visual;key.weapon=eff_weapon;
-                    key.room=a.room;key.kind=a.kind;key.seat=a.seat;key.upper=a.upper;
+                    key.room=a.room;key.kind=a.kind;key.seat=a.seat;key.upper=a.upper;key.foot=a.upper?a.aim_angle:0;
                     if(!a.upper)key.look=a.kind==4?look.look:(appearance[a.seat].name[0]?appearance[a.seat]:seats[a.seat].character);
                     *(int*)(model+0x148)=acquire_human_cache_slot(key);
                     draw_human_model(model,a.id);
                 }else{
                     auto ch=FN(0x428ae0,uint8_t*,int)(255);
                     uint8_t original[0x2e0];memcpy(original,ch,sizeof(original));memset(ch,0,sizeof(original));
-                    if(a.upper){field(ch,0x96)=a.upper;field(ch,0xbc)=a.visual;}
+                    if(a.upper)apply_pet(ch,a);
                     else if(a.kind==4)apply_character(ch,look.look,false);
                     else apply_character(ch,appearance[a.seat].name[0]?appearance[a.seat]:seats[a.seat].character,false);
                     for(int off=268;off<=280;off+=4)*(float*)(ch+off)=1;
