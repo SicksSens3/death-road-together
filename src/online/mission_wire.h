@@ -114,14 +114,17 @@ constexpr uint8_t ZombiePoseMax=63;
 // Protocol 50: any other prop (no step, no pose) that a melee swing can strike sends its hit box for the guest's own
 // hit pause (guestanim::swing_lands): seat = its half width 0xac in half pixels (1..255), aim_angle = its half
 // height 0xb0 in tenths of a pixel (0: a circle of the half width). seat 0: the swing passes through it.
-constexpr uint8_t LyingWeapon=1,WeaponCentred=2,FireOnly=4,DroppedEmber=8;
+constexpr uint8_t LyingWeapon=1,WeaponCentred=2,FireOnly=4,DroppedEmber=8,PropBlocker=16,PropNotMelee=32;
 struct HitBox {float w=0,h=0;};
 inline void encode_hit_box(Actor &a,float w,float h){
     if(!std::isfinite(w)||!std::isfinite(h)||w<=0.f||h<0.f){a.seat=0;a.aim_angle=0;return;}
     a.seat=uint8_t(std::clamp(int(std::lround(w*2.f)),1,255));
     a.aim_angle=uint16_t(std::clamp(int(std::lround(h*10.f)),0,3600));
 }
-inline bool has_hit_box(const Actor &a){return a.kind==3&&!a.step&&!a.pose&&a.seat;}
+// A rectangular blocker uses the same dimensions, even when melee skips it.
+// Its upper byte is the signed quarter-pixel difference from the drawn X to the physical center.
+inline bool prop_blocks(const Actor &a){return a.kind==3&&(a.pose&PropBlocker);}
+inline bool has_hit_box(const Actor &a){return a.kind==3&&!a.step&&(a.pose==0||a.pose==PropBlocker)&&a.seat;}
 inline HitBox hit_box(const Actor &a){return has_hit_box(a)?HitBox{a.seat*.5f,a.aim_angle*.1f}:HitBox{};}
 inline bool fire_only(const Actor &a){return a.kind==3&&a.pose==FireOnly;}
 inline bool dropped_ember(const Actor &a){return a.kind==3&&a.pose==DroppedEmber;}
@@ -233,7 +236,7 @@ enum OwnFlag:uint8_t {
 };
 // ticks: the host's running count of native input ticks for this survivor (read_human_input calls), so the
 // guest can tell a host tick that repeated or skipped an input packet from a real difference.
-struct OwnMotion { float x=0,y=0,vx=0,vy=0,gain=0,damp=0; uint8_t flags=0; uint32_t ticks=0; };
+struct OwnMotion { float x=0,y=0,vx=0,vy=0,gain=0,damp=0; uint8_t flags=0; uint32_t ticks=0; uint8_t radius=0; };
 constexpr float MaxOwnSpeed=64.f,MinOwnGain=0.1f,MaxOwnGain=4.f;
 struct PlayerMotion {
     uint32_t epoch,frame; uint8_t room,mask;
@@ -440,7 +443,7 @@ inline void select_motion_candidates(MotionCandidate *p,unsigned n){
         return a.sent_us!=b.sent_us?a.sent_us<b.sent_us:closer(a,b);
     });
 }
-static_assert(sizeof(OwnMotion)==29&&sizeof(PlayerMotion)==87);
+static_assert(sizeof(OwnMotion)==30&&sizeof(PlayerMotion)==88);
 static_assert(sizeof(ActorPose)==11&&ActorMotionHeader==10&&sizeof(ActorMotion)==10+56*11);
 // Actors grew to 229 bytes with Protocol 33's flash and fatigue, and to 253 with Protocol 43's fire; a reliable
 // body may be 672 (704 - header).
@@ -616,6 +619,9 @@ struct Receiver {
             }else if(dropped_ember(v)){
                 if(!v.visual||v.visual>=sprites||v.step||v.seat||v.weapon||v.aim_angle||
                    v.swing_ticks||v.flash||v.fatigue)return false;
+            }else if(prop_blocks(v)){
+                if(!v.visual||v.visual>=sprites||!v.seat||!v.aim_angle||v.step||v.weapon||v.swing_ticks||v.flash||v.fatigue||
+                   (v.pose&~(PropBlocker|PropNotMelee)))return false;
             }else if(v.kind==3&&(!v.visual||v.visual>=sprites||(v.weapon&&!(v.pose&LyingWeapon))||v.swing_ticks||v.step>2||v.fatigue||
                                  (!v.step&&(v.flash||((v.seat||v.aim_angle)&&(v.pose||!v.seat))))||v.pose>(LyingWeapon|WeaponCentred)||
                                  ((v.step||!(v.pose&LyingWeapon))&&(v.pose||v.upper))))return false;
@@ -648,7 +654,7 @@ inline bool tile_solid(const Scene &scene,int qx,int qy){
 // Range checks written so that NaN and infinities fail.
 inline bool valid_own_motion(const OwnMotion &o){
     if(!(o.flags&OwnPresent)){static const OwnMotion zero{};return memcmp(&o,&zero,sizeof(o))==0;}
-    if(o.flags&~OwnFlagsMask)return false;
+    if((o.flags&~OwnFlagsMask)||o.radius>128)return false;
     if((o.flags&OwnDoorReady)&&(o.flags&(OwnFrozen|OwnNoCollide|OwnInputBlocked|OwnUnsupported)))return false;
     if(!(o.x>=0.f&&o.x<8192.f&&o.y>=0.f&&o.y<8192.f))return false;
     if(!(std::fabs(o.vx)<=MaxOwnSpeed&&std::fabs(o.vy)<=MaxOwnSpeed))return false;

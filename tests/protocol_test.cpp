@@ -1251,6 +1251,38 @@ int main(int argc,char **argv){
         MoveState g{280.f,100.f,0.f,0.f};
         for(int i=0;i<400;i++)native_step(s,g,MoveParams{walk.gain,walk.damp,OwnNoCollide},127,0);
         CHECK(g.x>340.f);
+        // A solid prop occupies a rectangle, with a rounded contact at each corner.
+        // Its native collision center can differ from the drawn sprite's X.
+        {
+            Scene furniture=s;
+            furniture.header.count=1;
+            Actor &rack=furniture.actors[0];
+            rack.kind=3;rack.room=furniture.header.room;rack.x=84*4;rack.y=100*4;
+            rack.pose=PropBlocker|PropNotMelee;rack.upper=uint8_t(-16);encode_hit_box(rack,16.f,8.f);
+            CHECK(prop_blocks(rack)&&!has_hit_box(rack));
+            MoveParams walk_with_radius=walk;walk_with_radius.radius=6.f;
+            MoveState approach{44.f,100.f};
+            for(int i=0;i<80;i++)native_step(furniture,approach,walk_with_radius,127,0);
+            CHECK(approach.x==58.f&&approach.y==100.f&&approach.vx==0.f);
+            for(int i=0;i<15;i++)native_step(furniture,approach,walk_with_radius,-127,0);
+            CHECK(approach.x<58.f);
+            MoveState elsewhere{44.f,100.f};++rack.room;
+            for(int i=0;i<80;i++)native_step(furniture,elsewhere,walk_with_radius,127,0);
+            CHECK(elsewhere.x>70.f);--rack.room;
+            auto noclip=walk_with_radius;noclip.flags|=OwnNoCollide;
+            MoveState through{44.f,100.f};
+            for(int i=0;i<80;i++)native_step(furniture,through,noclip,127,0);
+            CHECK(through.x>70.f);
+            float px=62.f,py=91.f;
+            clip_prop_overlap(furniture,6.f,px,py);
+            CHECK(px<62.f&&py<91.f);
+            OwnPrediction draw{};Actor own{};
+            own.id=1;own.generation=5;own.room=furniture.header.room;
+            draw.valid=true;draw.id=1;draw.generation=5;draw.room=own.room;draw.params=walk_with_radius;
+            draw.state={58.f,100.f};draw.err_x=4.f;
+            CHECK(draw.draw_position(own,0,&furniture).x==58.f);
+        }
+
         // _resolve_pos_dir from inside the wall points out of it, toward the nearer side.
         float rx=0,ry=0;resolve_pos_dir(s,322.f,100.f,rx,ry);
         CHECK(rx<0.f&&ry==0.f&&!move_solid(s,322.f+2.f*rx,100.f));
@@ -1538,11 +1570,13 @@ int main(int argc,char **argv){
         const float nan=std::nanf(""),inf=INFINITY;
         for(float v:{nan,inf,-inf,-0.01f,8192.f}){bad=ok;bad.own.x=v;CHECK(!valid_motion_wire(bad));bad=ok;bad.own.y=v;CHECK(!valid_motion_wire(bad));}
         for(float v:{nan,inf,-inf,64.01f,-64.01f}){bad=ok;bad.own.vx=v;CHECK(!valid_motion_wire(bad));bad=ok;bad.own.vy=v;CHECK(!valid_motion_wire(bad));}
+        bad=ok;bad.own.radius=24;CHECK(valid_motion_wire(bad));
+        bad.own.radius=129;CHECK(!valid_motion_wire(bad));
         for(float v:{nan,inf,0.09f,4.01f,0.f}){bad=ok;bad.own.gain=v;CHECK(!valid_motion_wire(bad));}
         for(float v:{nan,inf,-0.01f,1.01f}){bad=ok;bad.own.damp=v;CHECK(!valid_motion_wire(bad));}
         bad=ok;bad.own.x=8191.99f;bad.own.vx=64.f;bad.own.vy=-64.f;bad.own.gain=4.f;bad.own.damp=1.f;CHECK(valid_motion_wire(bad));
         bad.own.gain=0.1f;bad.own.damp=0.f;bad.own.x=0.f;CHECK(valid_motion_wire(bad));
-        CHECK(UnreliableHeaderBytes+sizeof(PlayerMotion)==123&&sizeof(OwnMotion)==29);
+        CHECK(UnreliableHeaderBytes+sizeof(PlayerMotion)==124&&sizeof(OwnMotion)==30);
     }
     {
         using namespace drmission;
@@ -1582,7 +1616,7 @@ int main(int argc,char **argv){
         m.attack_state[1]=1;CHECK(valid_motion(m,r));
         m.attack_state[0]=1;CHECK(!valid_motion(m,r));m.attack_state[0]=0;
         m.attack_ack[0]=1;CHECK(!valid_motion(m,r));m.attack_ack[0]=0;
-        CHECK(UnreliableHeaderBytes+sizeof(m)==123&&UnreliableHeaderBytes+sizeof(m)<1100);
+        CHECK(UnreliableHeaderBytes+sizeof(m)==124&&UnreliableHeaderBytes+sizeof(m)<1100);
     }
     // Step 4: Unreliable PlayerMotion 64-bit counter, replay/out-of-order rejection, domain-separated nonce, and malformed flood kick.
     {
@@ -1599,28 +1633,28 @@ int main(int argc,char **argv){
         // A body of the wrong size cannot be encoded unreliable; reliable nonce must NEVER be accepted as unreliable.
         CHECK(encode_unreliable(ubuf,Type::MissionInput,1,h2g,&pm,sizeof(pm))==0);
         size_t bad_nonce_n=encode_unreliable(ubuf,Type::PlayerMotion,1,seed,&pm,sizeof(pm));
-        CHECK(bad_nonce_n==123&&decode(ubuf,bad_nonce_n,up)&&up.unreliable);
+        CHECK(bad_nonce_n==UnreliableHeaderBytes+sizeof(pm)&&decode(ubuf,bad_nonce_n,up)&&up.unreliable);
         CHECK(guest.accept_unreliable(up)==UnreliableStatus::Invalid);
         // Reverse direction nonce also rejected.
         size_t rev_n=encode_unreliable(ubuf,Type::PlayerMotion,1,g2h,&pm,sizeof(pm));
-        CHECK(rev_n==123&&decode(ubuf,rev_n,up)&&guest.accept_unreliable(up)==UnreliableStatus::Invalid);
+        CHECK(rev_n==UnreliableHeaderBytes+sizeof(pm)&&decode(ubuf,rev_n,up)&&guest.accept_unreliable(up)==UnreliableStatus::Invalid);
         // Valid 64-bit monotonic counter accepted; host must reject unreliable from guest.
         size_t n1=encode_unreliable(ubuf,Type::PlayerMotion,100,h2g,&pm,sizeof(pm));
-        CHECK(n1==123&&decode(ubuf,n1,up)&&up.useq==100);
+        CHECK(n1==UnreliableHeaderBytes+sizeof(pm)&&decode(ubuf,n1,up)&&up.useq==100);
         CHECK(host.accept_unreliable(up)==UnreliableStatus::Invalid);
         CHECK(guest.accept_unreliable(up)==UnreliableStatus::Accepted&&guest.urx==100);
         // Replay (same counter 100) and out-of-order older (99) are Stale (not Accepted!).
         CHECK(guest.accept_unreliable(up)==UnreliableStatus::Stale);
         size_t n0=encode_unreliable(ubuf,Type::PlayerMotion,99,h2g,&pm,sizeof(pm));
-        CHECK(n0==123&&decode(ubuf,n0,up)&&guest.accept_unreliable(up)==UnreliableStatus::Stale);
+        CHECK(n0==UnreliableHeaderBytes+sizeof(pm)&&decode(ubuf,n0,up)&&guest.accept_unreliable(up)==UnreliableStatus::Stale);
         // Large 64-bit counter (> 32-bit) works cleanly.
         uint64_t big=(uint64_t(5)<<32)|77ull;
         size_t n2=encode_unreliable(ubuf,Type::PlayerMotion,big,h2g,&pm,sizeof(pm));
-        CHECK(n2==123&&decode(ubuf,n2,up)&&up.useq==big);
+        CHECK(n2==UnreliableHeaderBytes+sizeof(pm)&&decode(ubuf,n2,up)&&up.useq==big);
         CHECK(guest.accept_unreliable(up)==UnreliableStatus::Accepted&&guest.urx==big);
         // Reliable PlayerMotion is rejected on reliable stream (strict separation).
         size_t rel_pm=encode(ubuf,Type::PlayerMotion,1,seed,&pm,sizeof(pm));
-        CHECK(rel_pm==119&&decode(ubuf,rel_pm,up)&&!up.unreliable&&!guest.accept(up));
+        CHECK(rel_pm==HeaderBytes+sizeof(pm)&&decode(ubuf,rel_pm,up)&&!up.unreliable&&!guest.accept(up));
         // Protocol 24: guest->host MissionInput uses the guest->host nonce and its own counter; only a host takes it.
         {
             drmission::InputState in{};in.epoch=1;
@@ -2356,6 +2390,11 @@ int main(int argc,char **argv){
             bz.values[2].pose=0;bz.values[2].visual=1; // a visible prop may burn too
             {Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(tmp2.actors(bz,33));CHECK(!fire_only(tmp2.shown.actors[2]));}
             bz.values[2].fire=0;bz.values[2].fire_w=bz.values[2].fire_h=0;
+            bz.values[2].pose=PropBlocker|PropNotMelee;bz.values[2].upper=uint8_t(-6);encode_hit_box(bz.values[2],16,8);
+            {Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(tmp2.actors(bz,33));
+             CHECK(prop_blocks(tmp2.shown.actors[2])&&!has_hit_box(tmp2.shown.actors[2]));}
+            bz.values[2].aim_angle=0;
+            {Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
             CHECK(car_wheel_frame(0.f,0)==1&&car_wheel_frame(0.f,1)==1&&car_wheel_frame(.1f,0)==0&&car_wheel_frame(NAN,3)==0);
             CHECK(encode_zombie_tilt(500.f)==127&&int8_t(encode_zombie_tilt(-500.f))==-127&&encode_zombie_tilt(NAN)==0);
             CHECK(encode_zombie_arm(0.f)==1&&encode_zombie_arm(-90.f)==2701&&encode_zombie_arm(359.99f)==1&&encode_zombie_arm(NAN)==0);
