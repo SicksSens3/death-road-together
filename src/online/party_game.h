@@ -198,13 +198,8 @@ static bool freeze_party(){
     return true;
 }
 static int edit_pending=-1, draft_seat=-1, picker_pending=-1;
-// Death Road Together: GAME MODE (SicksSens3's 2026-11-30 design, restored on the 2.x base). The title's START GAME
-// is GAME MODE: a list of the game's own modes (gamedef{ modedefs }: count 0x7d1980, entries 0x138 bytes from
-// 0x7ceda0, +0x130 locked), the picked one in the game's selection (0xa3f6b8), which its setup screen starts with.
-// Alone, picking starts the run at once; in a lobby the host's pick only sets it, and everyone readying up starts
-// the run (ready_up.h).
-static void ready_toggle();static const char *ready_label();static void ready_card(const uint8_t*,int);static void ready_countdown();
-static uint64_t mode_start_at; // alone: a mode was picked: start the run a moment later, after the panel closes
+// START GAME lists the game's native modes. The host's choice starts the lobby countdown;
+// solo setup begins as soon as the mode panel closes.
 static int game_mode_count(){int n=*(int*)0x7d1980;return n<0?0:n>36?36:n;}
 static uint8_t *game_mode_entry(int i){return i>=0&&i<game_mode_count()?(uint8_t*)0x7ceda0+i*0x138:nullptr;}
 static void game_mode_name(int i,char *out,size_t cap){
@@ -216,12 +211,12 @@ static void game_mode_name(int i,char *out,size_t cap){
 static int selected_game_mode(){return *(int*)0xa3f6b8;}
 static int pick_game_mode(int i){
     auto e=game_mode_entry(i);
-    if(!e||(lobby_id&&!hosting))return 0;
+    if(!e||party_active||(lobby_id&&!hosting))return 0;
     if(*(int*)(e+0x130)){set_status("That mode is locked: win the modes it needs first.");eval_local("dr-online-status topmsg");return 0;}
     *(int*)0xa3f6b8=i;
     char t[128],name[64];game_mode_name(i,name,sizeof(name));
-    if(lobby_id){snprintf(t,sizeof(t),"Game mode: %s. Ready up to start.",name);set_status(t);log_line(t);eval_local("dr-online-status topmsg");}
-    else{mode_start_at=GetTickCount64()+300;snprintf(t,sizeof(t),"Starting: %s",name);log_line(t);}
+    snprintf(t,sizeof(t),"Starting: %s",name);log_line(t);
+    start_countdown::begin();
     return 1;
 }
 static Character edit_source;
@@ -254,7 +249,7 @@ static void enter_run(){
     FN(0x471fe0,void,void)();
 }
 static void open_mode_screen(){
-    if(lobby_id&&!hosting){set_status("The host picks the game mode. Ready up when you're set.");eval_local("dr-online-status topmsg");return;}
+    if(lobby_id&&!hosting){set_status("The host chooses when to start the game.");eval_local("dr-online-status topmsg");return;}
     eval_local("dr-mode-screen");
 }
 static int progress_baseline[128];
@@ -348,9 +343,8 @@ static void party_number(void *vm){
         FN(0x424b00,void,void*,int)(vm,enabled);return;
     }
     if(op==51){FN(0x424b00,void,void*,int)(vm,arg>=0&&arg<16?guest_rule(9+arg):0);return;}
-    if(op==60){FN(0x424b00,void,void*,int)(vm,pick_game_mode(arg));return;} // GAME MODE: pick mode arg
+    if(op==60){FN(0x424b00,void,void*,int)(vm,pick_game_mode(arg));return;} // START GAME: pick mode arg
     if(op==61){FN(0x424b00,void,void*,int)(vm,game_mode_count());return;}    // GAME MODE: how many modes
-    if(op==62){ready_toggle();FN(0x424b00,void,void*,int)(vm,0);return;}           // READY UP (tests and scripts)
     if(op>=35){FN(0x424b00,void,void*,int)(vm,progress_action(op,arg));return;}
     switch(op){
     case 0: result=local_slot();break;
@@ -551,19 +545,25 @@ static int card(void *button,int event){
         else if(!occupied(i)&&(!lobby_id||hosting))command=3;
         return 1;
     }
-    if(event==7&&tag==0&&at_title()){version_label();ready_countdown();if(lobby_id&&!hosting&&host_setting_up&&!party_active)setup_waiting_label();}
+    if(event==7&&tag==0&&at_title()){version_label();start_countdown::draw();if(lobby_id&&!hosting&&host_setting_up&&!party_active)setup_waiting_label();}
     if(event==7&&tag<4){
         const auto &c=seats[i].character;
         if(occupied(i)&&c.name[0]&&engine_valid(c))draw_character_card(b,c,i);
-        ready_card(b,i);
     }
     if(event==6&&lobby_id&&occupied(i)){frame_seat=i;const int r=FN(0x47acf0,int,void*,int)(b,event);frame_seat=-1;return r;}
     return FN(0x47acf0,int,void*,int)(b,event);
 }
-static void leave_lobby(){if(lobby_id&&!pending_call)leave(true);}
 static void open_extra(){eval_local("dr-extra");}
 static void invite(){if(guest_on_road&&!hosting){road_pause_key();return;}command=3;}
-static void toggle(){if(guest_on_road&&!hosting)eval_local("dr-road-roster");else command=6;}
+static void toggle(){
+    if(!lobby_id||hosting)command=6;
+    else if(guest_on_road)eval_local("dr-road-roster");
+    else if(!pending_call)leave(true);
+}
+static const char *lobby_action_label(){
+    if(lobby_id&&!hosting)return guest_on_road?"ROAD ROSTER":"LEAVE LOBBY";
+    return open_lobby?"OPEN LOBBY: ON":"OPEN LOBBY: OFF";
+}
 static uint8_t *title_control(void *callback,int tag=-1){
     for(int i=0;i<*(int*)0x6ca2e0;i++){
         auto b=btn(i);
@@ -576,7 +576,7 @@ static void kick_selected();
 static bool online_control(uint8_t *b){
     auto action=*(void**)(b+0xe8);
     return *(void**)(b+0xe4)==(void*)card||(*(uintptr_t*)(b+0xe4)==0x47b960&&
-        (action==(void*)invite||action==(void*)toggle||action==(void*)leave_lobby||action==(void*)kick_selected));
+        (action==(void*)invite||action==(void*)toggle||action==(void*)kick_selected));
 }
 static bool free_area(float x,float y,float w,float h,const uint8_t *first=nullptr,const uint8_t *second=nullptr,bool include_online=false){
     float sw=FN(0x404e00,float,void)(),sh=FN(0x404e20,float,void)();
@@ -598,7 +598,7 @@ static bool place_extra_in_menu(uint8_t *button){
     for(int i=0;i<*(int*)0x6ca2e0;i++){
         auto b=btn(i);auto label=*(const char**)(b+0xc8);
         if(!label||b[0xbd])continue;
-        for(int j=0;j<3;j++)if((!strcmp(label,labels[j])||(j==0&&!strcmp(label,"GAME MODE")))&& // (START GAME is GAME MODE)
+        for(int j=0;j<3;j++)if(!strcmp(label,labels[j])&&
             std::abs(*(float*)(b+16)-x*sw)<1&&std::abs(*(float*)(b+20)-(y+j*step)*sh)<1&&
             std::abs(*(float*)(b+32)-w*sw)<1&&std::abs(*(float*)(b+36)-h*sh)<1)rows[j]=b;
     }
@@ -611,6 +611,32 @@ static bool place_extra_in_menu(uint8_t *button){
     if(!free_area(x,y-step,w,h,button))return false;
     for(int j=0;j<3;j++)position(rows[j],x,y+(j-1)*step,w,h);
     position(button,x,y+2*step,w,h);return true;
+}
+static bool place_lower_title_menu(uint8_t *extra){
+    if(!extra)return false;
+    constexpr float x=.201f,w=.267f,old_y=.541f,old_step=.05225f,old_h=.042f;
+    // Anchor from the bottom so EXTRA and OPTIONS sit in the dark foreground.
+    constexpr float last_y=.977f,step=.039f,h=.035f,y=last_y-5*step;
+    const char *labels[]={"START GAME","CUSTOM CHARACTERS","UNLOCKS","EXTRA","OPTIONS","EXIT"};
+    uint8_t *rows[6]={nullptr,nullptr,nullptr,extra,nullptr,nullptr};
+    const int n=*(int*)0x6ca2e0;
+    const float sw=FN(0x404e00,float,void)(),sh=FN(0x404e20,float,void)();
+    for(int i=0;i<n;i++){
+        auto b=btn(i);const auto label=*(const char**)(b+0xc8);
+        if(!label||b[0xbd]||std::abs(*(float*)(b+16)-x*sw)>=1||std::abs(*(float*)(b+32)-w*sw)>=1)continue;
+        for(int j=0;j<6;j++)if(j!=3&&!strcmp(label,labels[j])&&
+            std::abs(*(float*)(b+20)-(old_y+j*old_step)*sh)<1&&std::abs(*(float*)(b+36)-old_h*sh)<1)rows[j]=b;
+    }
+    for(auto b:rows)if(!b)return false;
+    const float center=(y+last_y)*.5f,height=last_y-y+h;
+    for(int i=0;i<n;i++){
+        const auto b=btn(i);
+        if(b[0xbd]||online_control(b)||std::find(rows,rows+6,b)!=rows+6)continue;
+        if(std::abs(*(const float*)(b+16)-sw*x)<(*(const float*)(b+32)+sw*w)*.5f&&
+           std::abs(*(const float*)(b+20)-sh*center)<(*(const float*)(b+36)+sh*height)*.5f)return false;
+    }
+    for(int j=0;j<6;j++)position(rows[j],x,y+j*step,w,h);
+    return true;
 }
 static int (*native_title_logo)(void*,int);
 static float title_logo_x,title_logo_y,title_logo_scale;
@@ -658,23 +684,20 @@ static void title_layout(){
     if(n<2)return;
     for(int j=0;j<n;j++){
         auto b=btn(j);
-        if(*(uintptr_t*)(b+0xe8)==0x471fe0){*(void**)(b+0xe8)=(void*)open_mode_screen;*(const char**)(b+0xc8)="GAME MODE";}
+        if(*(uintptr_t*)(b+0xe8)==0x471fe0){*(void**)(b+0xe8)=(void*)open_mode_screen;*(const char**)(b+0xc8)="START GAME";}
         if(*(uintptr_t*)(b+0xe8)==0x472010)*(void**)(b+0xe8)=(void*)enter_town;
     }
     static bool extra_in_menu;
-    if(!title_control((void*)leave_lobby)){
-        if(n>287)return;
+    if(!title_control((void*)toggle)){
+        if(n>289)return;
         for(int i=0;i<8;i++){
             auto b=FN(0x41cb70,uint8_t*,float,float,int,const char*,void*)(0,0,i,i<4?character_labels[i]:name_labels[i-4],(void*)card);
             *(int*)(b+4)=i;*(int*)(b+8)=128;
         }
-        const char *labels[]={"INVITE FRIENDS","OPEN LOBBY: OFF","LEAVE LOBBY"};
-        void (*actions[])()={invite,toggle,leave_lobby};
-        for(int i=0;i<3;i++){
-            auto b=FN(0x41cb70,uint8_t*,float,float,int,const char*,void*)(0,0,0,labels[i],(void*)0x47b960);
-            *(void**)(b+0xe8)=(void*)actions[i];*(int*)(b+8)=128;
-        }
-        extra_in_menu=place_extra_in_menu(action_button("EXTRA",open_extra));
+        action_button("INVITE FRIENDS",invite);
+        action_button(lobby_action_label(),toggle);
+        auto extra=action_button("EXTRA",open_extra);
+        extra_in_menu=extra&&(place_lower_title_menu(extra)||place_extra_in_menu(extra));
     }
     auto extra=title_control((void*)open_extra);
     if(!extra)return;
@@ -694,11 +717,11 @@ static void title_layout(){
         }
     };
     if(!extra_in_menu)hide(extra);
-    // Death Road Together: while the host sets up the run, a guest keeps the lobby cards (to pick a character)
-    // and leaving, nothing else.
-    if(lobby_id&&!hosting&&host_setting_up&&!party_active){
+    // While the host sets up the run, guests keep their character cards and Leave Lobby.
+    const bool guest_setup=lobby_id&&!hosting&&host_setting_up&&!party_active;
+    if(guest_setup){
         for(int j=0;j<n;j++){auto b=btn(j);
-            if(*(void**)(b+0xe8)!=(void*)card&&*(void**)(b+0xe4)!=(void*)card&&b!=title_control((void*)leave_lobby))hide(b);}
+            if(*(void**)(b+0xe4)!=(void*)card&&b!=title_control((void*)toggle))hide(b);}
     }
     // Death Road Together: a guest on the road sees the road, not the title's menus (pause stays on Esc, Space or
     // the pad's Start), the same as the host while driving.
@@ -724,16 +747,9 @@ static void title_layout(){
             }else hide(update_button);
         }
     }
-    // READY UP: the fourth action in a lobby, before the run (not for a guest while the host sets the run up)
-    auto ready_button=title_control((void*)ready_toggle);
-    if(lobby_id&&!ready_button&&n<287)ready_button=action_button("READY UP",ready_toggle);
-    if(ready_button)*(const char**)(ready_button+0xc8)=ready_label();
-    const bool show_ready=lobby_id&&ready_button&&!party_active&&(hosting||!host_setting_up);
-    uint8_t *actions[]={title_control((void*)invite),title_control((void*)toggle),title_control((void*)leave_lobby),ready_button};
+    uint8_t *actions[]={title_control((void*)invite),title_control((void*)toggle)};
     for(auto b:actions)if(b)hide(b);
-    // With READY UP showing, the row is READY UP, OPEN LOBBY, INVITE FRIENDS, LEAVE LOBBY (the owner, 2026-12-09: ready up
-    // where invite friends was, invite friends where leave lobby was, leave lobby where ready up was).
-    if(show_ready){auto ready=actions[3];actions[3]=actions[2];actions[2]=actions[0];actions[0]=ready;}
+    if(actions[1])*(const char**)(actions[1]+0xc8)=lobby_action_label();
     float offset=0;
     while(offset<.72f&&!free_area(.5f,.18475f+offset,3*lobby_column_pitch+lobby_column_width,.21f))offset+=.035f;
     bool full=offset<.72f;
@@ -741,7 +757,7 @@ static void title_layout(){
         if(full)show(b,lobby_column_center(j%4,4),(j<4?.18425f:.102f)+offset,lobby_column_width,j<4?.10f:.044f);
         else hide(b);
     }
-    const int count=lobby_id?(show_ready?4:3):2;
+    constexpr int count=2;
     constexpr float action_height=.045f;
     float action_y=.267f+offset;
     bool row_fits=full;
@@ -755,10 +771,11 @@ static void title_layout(){
         }
     }
     for(int i=0;i<count;i++){
+        if(!actions[i]||(guest_setup&&i==0))continue;
         if(row_fits)show(actions[i],lobby_column_center(i,count),action_y,lobby_column_width,action_height);
         else place_free(actions[i]);
     }
-    if(!extra_in_menu)place_free(extra);
+    if(!extra_in_menu&&!guest_setup)place_free(extra);
     if(row_fits)place_title_logo(action_y+action_height*.5f);
     layout_kick(full,offset);
 }
@@ -774,10 +791,6 @@ static void party_frame(){
         return;
     }
     if(edit_pending>=0&&state()==0x4d1270)load_lobby_draft();
-    if(mode_start_at&&GetTickCount64()>=mode_start_at){ // alone: the picked mode starts at once
-        mode_start_at=0;
-        if(!lobby_id&&at_title())enter_run();
-    }
     if(!at_title()){
         if(party_active)left_title=true;
         if(hosting&&party_active&&GetTickCount64()-sample_time>1000){sample_time=GetTickCount64();eval_local("dr-sample-unlocks");}
@@ -814,8 +827,7 @@ static void party_frame(){
         if(guest_on_road&&!hosting){
             *(const char**)(b+0xc8)=road_state==RoadPaused?"RESUME ROAD":"PAUSE ROAD";
             b[0xbe]=road_state==RoadUnavailable;
-        }else{*(const char**)(b+0xc8)="INVITE FRIENDS";b[0xbe]=0;}
+        }else{*(const char**)(b+0xc8)="INVITE FRIENDS";b[0xbe]=lobby_id&&!hosting;}
     }
-    if(auto b=title_control((void*)toggle))*(const char**)(b+0xc8)=guest_on_road?"ROAD ROSTER":lobby_id&&!hosting?"GUEST":open_lobby?"OPEN LOBBY: ON":"OPEN LOBBY: OFF";
 }
 
