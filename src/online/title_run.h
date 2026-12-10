@@ -192,7 +192,7 @@ static void draw(){
 
     // Flush the scenery and the card in order before adding the contents.
     FN(0x47c7d0,void,void)();
-    rectangle(fill_left,top+edge,fill_w,panel_h-2*edge,.025f,.039f,.072f,.82f);
+    rectangle(fill_left,top+edge,fill_w,panel_h-2*edge,.012f,.095f,.205f,.84f);
     FN(0x47c7d0,void,void)();
     header_gradient(fill_left,top+edge,fill_w,header-edge);
     rectangle(fill_left,top+header,fill_w,edge,.012f,.031f,.079f,1.f);
