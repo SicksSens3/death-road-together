@@ -352,7 +352,8 @@ static Icon read_icon(uint32_t id,uintptr_t handler,int value){
         auto c=FN(0x428ae0,uint8_t*,int)(value);
         if(!c||FN(0x428b10,int,uint8_t*)(c))return i; // the game draws no one for a dead character
         if(field(c,0x96)){
-            if(mission::pet_valid(field(c,0x96),field(c,0xbc))){i.kind=PetIcon;i.upper=uint8_t(field(c,0x96));i.visual=field(c,0xbc);}
+            const unsigned bank=field(c,0x96),bodies=mission::pet_bank_bodies(bank);
+            if(bodies){i.kind=PetIcon;i.upper=uint8_t(bank);i.visual=uint16_t(field(c,0xbc)%bodies);}
         }else{
             auto look=describe(c);
             if(look.name[0]&&engine_valid(look)&&drnet::valid_character(look)){i.kind=CharacterIcon;i.look=look;}

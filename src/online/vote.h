@@ -105,7 +105,7 @@ struct Icon {uint32_t id;uint8_t kind,hint,upper,rgb[3];uint16_t visual;uint32_t
 inline bool valid_icon(const Icon &i,unsigned sprite_count){
     if(!i.id||i.kind>CardIcon)return false;
     if(i.kind==CharacterIcon)return !i.upper&&!i.visual&&!i.image&&i.look.name[0]&&drnet::valid_character(i.look);
-    if(i.kind==PetIcon)return i.upper>=1&&i.upper<=2&&!i.image;
+    if(i.kind==PetIcon)return i.upper>=1&&i.upper<=drnet::MaxPetBank&&!i.image;
     if(i.kind==CardIcon)return i.image>0&&i.image<sprite_count&&!i.upper&&!i.visual;
     return !i.upper&&!i.visual&&!i.image;
 }

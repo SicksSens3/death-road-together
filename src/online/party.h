@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <string.h>
 namespace drnet {
+constexpr uint8_t MaxPetBank=3;
 // Only plain text and appearance choices cross the network. Each engine builds
 // its own survivor and resolves perk names and sprites against its local pack.
 struct Character {

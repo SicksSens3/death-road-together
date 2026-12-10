@@ -19,8 +19,11 @@ static CrewEntry read_crew(int slot){
     if(c[15]!=2||*(int*)(c+320)<=0)return entry;
     Character look{};
     if(field(c,0x96)){
-        if(!pet_valid(field(c,0x96),field(c,0xbc))||field(c,0xbc)>255)return entry;
-        entry.pet=uint8_t(field(c,0x96));entry.pet_body=uint8_t(field(c,0xbc));
+        const unsigned bank=field(c,0x96),bodies=pet_bank_bodies(bank);
+        if(!bodies)return entry;
+        const unsigned body=field(c,0xbc)%bodies;
+        if(body>255)return entry;
+        entry.pet=uint8_t(bank);entry.pet_body=uint8_t(body);
         portable_text(look.name,sizeof(look.name),(const char*)c+28);
     }else look=describe(c);
     if(!look.name[0]||!engine_valid(look))return entry;
