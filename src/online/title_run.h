@@ -96,18 +96,32 @@ static Checkpoint latest_checkpoint(){
     return latest;
 }
 
-static void rectangle(float x,float y,float w,float h,float shade,float opacity){
+static void rectangle(float x,float y,float w,float h,float r,float g,float b,float opacity){
     mission::set_position(x+w*.5f,y+h*.5f,1.);
     FN(0x409d00,void,double)(w/16.);
     FN(0x409d10,void,double)(h/16.);
-    FN(0x409d20,void,float,float,float,float)(shade,shade,shade,opacity);
+    FN(0x409d20,void,float,float,float,float)(r,g,b,opacity);
     mission::draw_sprite(*(const int*)0x86c88c+63,0);
 }
 
-static void text(const char *s,float x,float y,float scale,float shade=1.f){
+static void frame(float x,float y,float w,float h){
+    // The same eight-piece bevel used by the title's native menu controls.
+    alignas(4) uint8_t button[0x150]{};
+    *(float*)(button+0x10)=-w;*(float*)(button+0x14)=-h; // the frame has no hover target
+    const float native=*(const float*)0x4d14ac;
+    mission::set_position(x,y,native);
+    FN(0x41ca70,void,void*,float)(button,w);
+    FN(0x41caf0,void,void*,float)(button,h);
+    FN(0x47a950,void,void*,int,int,float)(button,0,0x83,1.f);
+}
+
+static void text(const char *s,float x,float y,float scale,int align=0,float r=1.f,float g=1.f,float b=1.f){
+    mission::set_position(x+scale*.5f,y+scale*.5f,scale);
+    FN(0x409d20,void,float,float,float,float)(0.f,0.f,0.f,.90f);
+    FN(0x474b80,void,const char*,int)(s,align);
     mission::set_position(x,y,scale);
-    FN(0x409d20,void,float,float,float,float)(shade,shade,shade,1.f);
-    FN(0x474b80,void,const char*,int)(s,0);
+    FN(0x409d20,void,float,float,float,float)(r,g,b,1.f);
+    FN(0x474b80,void,const char*,int)(s,align);
 }
 
 static void portrait(const Member &member,float x,float y,float scale){
@@ -119,7 +133,7 @@ static void portrait(const Member &member,float x,float y,float scale){
     if(look.skin>=content_catalog.skin)look.skin=0;
     if(look.hair>=content_catalog.hair)look.hair=0;
     if(member.pet?!mission::pet_valid(member.pet,look.body):!engine_valid(look)){
-        text("?",x,y-14*scale,scale,.6f);
+        text("?",x,y-14*scale,scale,1,.6f,.6f,.6f);
         return;
     }
     auto *ch=FN(0x428ae0,uint8_t*,int)(255);
@@ -145,46 +159,59 @@ static void draw(){
     const uint64_t now=GetTickCount64();
     if(now>=next_refresh){checkpoint=latest_checkpoint();next_refresh=now+1000;}
     const float w=FN(0x404e00,float,void)(),h=FN(0x404e20,float,void)();
-    const float panel_w=.37f*w,panel_h=(checkpoint.count?.247f:.098f)*h;
-    const float left=.722f*w-panel_w*.5f,top=.332f*h;
-    if(!free_area(.722f,(top+panel_h*.5f)/h,panel_w/w,panel_h/h,nullptr,nullptr,true))return;
-    const float font=std::min(h/390.f,w/700.f);
-    const float pad=10.f*font,px=std::max(1.f,std::round(font)),x=left+pad,inner=panel_w-2*pad;
+    constexpr float center=.742f,top_fraction=.442f;
+    const float panel_w=.352f*w,panel_h=(checkpoint.count?.315f:.126f)*h;
+    const float left=center*w-panel_w*.5f,top=top_fraction*h,bottom=top+panel_h;
+    // The logo still occupies its original widget bounds for the car's layout.
+    // Its artwork is drawn above the left menu, outside this card.
+    if(!free_area(center,top_fraction+panel_h*.5f/h,panel_w/w,panel_h/h,
+                  title_control((void*)title_logo),nullptr,true))return;
+    const float unit=std::min(h/405.f,w/735.f);
+    const float pad=10.f*unit,edge=std::max(1.f,std::round(unit));
+    const float x=left+pad,inner=panel_w-2*pad,cx=center*w,header=20.f*unit;
     uint8_t turtle[96];memcpy(turtle,(void*)0x4d10c0,sizeof(turtle));
 
-    // The road, the translucent card, and its contents use the game's normal sprite batches.
+    // Flush the scenery and the card in order before adding the contents.
     FN(0x47c7d0,void,void)();
-    rectangle(left,top,panel_w,panel_h,0.f,.78f);
-    rectangle(left,top,panel_w,px,.56f,.92f);
-    rectangle(left,top+panel_h-px,panel_w,px,.56f,.92f);
-    rectangle(left,top+px,px,panel_h-2*px,.56f,.92f);
-    rectangle(left+panel_w-px,top+px,px,panel_h-2*px,.56f,.92f);
-    if(checkpoint.count)rectangle(x,top+panel_h-17.f*font,inner,px,.52f,.9f);
+    rectangle(left+edge*2,top+edge*2,panel_w,panel_h,0,0,0,.60f);
+    rectangle(left,top,panel_w,panel_h,.025f,.039f,.072f,.88f);
+    rectangle(left+edge,top+edge,panel_w-2*edge,header,.085f,.20f,.38f,.94f);
+    rectangle(left+edge,top+edge,panel_w-2*edge,edge,.31f,.47f,.64f,.90f);
+    rectangle(left+edge,top+header,panel_w-2*edge,edge,.012f,.031f,.079f,1.f);
+    if(checkpoint.count){
+        rectangle(left+edge,bottom-41.f*unit,panel_w-2*edge,41.f*unit,.039f,.079f,.157f,.82f);
+        rectangle(x,bottom-41.f*unit,inner,edge,.26f,.34f,.47f,.9f);
+        rectangle(x,bottom-19.f*unit,inner,edge,.18f,.25f,.39f,.84f);
+    }
+    frame(cx,top+panel_h*.5f,panel_w,panel_h);
     FN(0x47c7d0,void,void)();
-    text("CURRENT RUN",x,top+9.f*font,font,.74f);
-    if(!checkpoint.count)text("NO SAVED RUN",x,top+23.f*font,font*1.45f);
+
+    text("CURRENT RUN",cx,top+11.f*unit,unit*1.32f,1,.92f,.96f,1.f);
+    if(!checkpoint.count)text("NO SAVED RUN",cx,top+panel_h*.72f,unit*1.5f,1);
     else{
         char label[64];
         const int days=checkpoint.destination<0?-1:checkpoint.destination+1-checkpoint.day;
         if(days>0&&days<=99)snprintf(label,sizeof(label),"%d %s TO CANADA",days,days==1?"DAY":"DAYS");
         else if(days==0)snprintf(label,sizeof(label),"CANADA IS NEXT");
         else snprintf(label,sizeof(label),"DAY %d",checkpoint.day);
-        text(label,x,top+20.f*font,font*2.12f);
+        text(label,cx,top+34.f*unit,unit*2.15f,1,1.f,.89f,.60f);
+        const float spacing=inner/4.f;
         for(int i=0;i<checkpoint.count;i++)
-            portrait(checkpoint.crew[i],x+(i+.5f)*inner/4.f,top+panel_h-44.f*font,font*2.12f);
+            portrait(checkpoint.crew[i],cx+(i-(checkpoint.count-1)*.5f)*spacing,bottom-58.f*unit,unit*2.48f);
         const int items=*(const int*)0x86c89c;
         const int offsets[]={1,12,8};
         const char *names[]={"FOOD","GAS","MEDS"};
         for(int i=0;i<3;i++){
-            const float sx=x+i*inner/3.f,sy=top+panel_h-29.f*font;
-            if(items>0){mission::set_position(sx+5.f*font,sy+3.f*font,font*1.05f);mission::draw_sprite(items+offsets[i],0);}
+            const float sx=x+i*inner/3.f,sy=bottom-29.f*unit;
+            if(items>0){mission::set_position(sx+7.f*unit,sy,unit*1.4f);mission::draw_sprite(items+offsets[i],0);}
             const int amount=checkpoint.supplies[i];
             if(amount>=0)snprintf(label,sizeof(label),"%s %d",names[i],amount);
             else snprintf(label,sizeof(label),"%s --",names[i]);
-            text(label,sx+13.f*font,sy,font*1.12f);
+            const float label_scale=std::min(unit*1.35f,(inner/3.f-18.f*unit)/(5.f*strlen(label)));
+            text(label,sx+17.f*unit,sy,label_scale);
         }
         snprintf(label,sizeof(label),"%d %s ON THE ROAD",checkpoint.count,checkpoint.count==1?"SURVIVOR":"SURVIVORS");
-        text(label,x,top+panel_h-12.f*font,font*.92f,.76f);
+        text(label,cx,bottom-11.f*unit,unit*1.14f,1,.72f,.82f,.95f);
     }
     FN(0x47c7d0,void,void)();
     memcpy((void*)0x4d10c0,turtle,sizeof(turtle));
