@@ -454,8 +454,18 @@ Still open:
   learns this only after it would have drawn it, so it plays the plain 14.
 - **Residents and pets**: the hit flash comes with Protocol 33; falls and the draw order by the layer byte `+0xb`
   are still not sent.
-- **Zombie falls** are still 5-9 of 27 frames: the tilt only arrives at the scene rate. This was already so
-  before this change and needs a look.
+- **Zombie falls** were 5-9 of 27 frames: the tilt only arrives at the scene rate. Since `moki/zombie-fall-blend`
+  (2026-12-09, no protocol change) the guest blends the tilt between the two scenes either side of its drawn time
+  (`ActorAnimClock::tilt_at`; scenes over 250 ms apart are not blended). Bench (`endgame_bench.ps1 -Seconds 130
+  -KillAt 900000 -AllAt 900000`, guest `DRTC_TEST_GUEST_WALK=1500`, `DRTC_TEST_GUEST_MELEE=1`, both
+  `DRTC_TEST_ANIM_LOG=1`, then `anim_compare.py`): 5 of 5 falls drawn, 16 poses of 27 ticks (median), starting
+  3 ms from the body. A script `.kill` on zombies doesn't make them fall (no tilt logged): bench falls need hits.
+- **Hit pause, found (2026-12-09):** a landed swing sets the attacker's freeze byte `0x27e` to 5 (0x465482, after
+  `_human_attack_hit` 0x4649a0 returns a hit at countdown 4); `_game_update_things` (0x456b69) skips a thing's
+  update while it counts down, so the swing countdown 0x22c stops for 5 ticks. The hit test is the sweep 0x460260,
+  which hands each thing near the swing to the callback 0x459d90 (via 0x44d580). The player's own hit also shakes
+  the screen (0x448650 with 2.0, 0.8). For the guest's own swing it would have to run that test on the zombies it
+  draws; the host's word comes too late (the hit lands 10 ticks in). Not started.
 - **Armed melee and ranged are not benched.** The bench survivors are unarmed. Armed melee uses the same ported
   formula with that weapon's table fields; ranged keeps the old recoil approximation. The cooldown ignores the
   character's stat bonus and tiredness (at least 36 ticks, as the game clamps it). Check both in the real two-PC

@@ -1251,6 +1251,22 @@ struct ActorAnimClock {
         for(unsigned i=held_count;i-->0;)if(held[i].at<=t||i==0){v.seat=held[i].seat;v.aim_angle=held[i].aim;break;}
         return v;
     }
+    // The tilt at the drawn time, blended between the scenes either side of it: a fall takes 27 native ticks and
+    // scenes come a few times as slowly, so the guest drew only 5 of its poses. Scenes further apart than a
+    // quarter second (a gap) aren't blended.
+    float tilt_at(const Actor &a,double t)const{
+        if(!held_count)return zombie_tilt(a);
+        for(unsigned i=held_count;i-->0;){
+            if(held[i].at>t&&i)continue;
+            const float from=float(int8_t(held[i].seat));
+            if(held[i].at>t||i+1>=held_count)return from;
+            const double span=held[i+1].at-held[i].at;
+            if(!(span>0.&&span<250.))return from;
+            const float f=float(std::clamp((t-held[i].at)/span,0.,1.));
+            return from+f*(float(int8_t(held[i+1].seat))-from);
+        }
+        return float(int8_t(held[0].seat));
+    }
 };
 static ActorAnimClock anim_clocks[Capacity+1];
 static guestanim::Rng anim_rng;
@@ -3278,7 +3294,7 @@ static void render(){
                     // (-5 up to 0, never sent) from the attack's start. The turn bit 0x153 stays the host's.
                     auto &c=anim_clock(raw,s.header.epoch);
                     const Actor held=c.at(a,drawn_ms);
-                    *(float*)(model+0x44)=zombie_tilt(held);*(float*)(model+0x164)=zombie_arm(held);
+                    *(float*)(model+0x44)=c.tilt_at(a,drawn_ms);*(float*)(model+0x164)=zombie_arm(held);
                     const int attack=c.attack.value(drawn_ms);
                     *(int*)(model+0x22c)=attack;
                     int flash=c.flash.value(drawn_ms);
