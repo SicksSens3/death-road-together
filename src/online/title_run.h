@@ -159,7 +159,7 @@ static void draw(){
     const uint64_t now=GetTickCount64();
     if(now>=next_refresh){checkpoint=latest_checkpoint();next_refresh=now+1000;}
     const float w=FN(0x404e00,float,void)(),h=FN(0x404e20,float,void)();
-    constexpr float center=.742f,top_fraction=.442f;
+    constexpr float center=.742f,top_fraction=.350f;
     const float panel_w=.352f*w,panel_h=(checkpoint.count?.315f:.126f)*h;
     const float left=center*w-panel_w*.5f,top=top_fraction*h,bottom=top+panel_h;
     // The logo still occupies its original widget bounds for the car's layout.
