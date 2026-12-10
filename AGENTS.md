@@ -9,7 +9,7 @@ Online co-op mod for Death Road to Canada (Steam, 32-bit `prog.exe`). The host r
 get the host's actors and terrain (actor deltas, room preloading, their own movement predicted locally) and can
 explore a different room of the same mission. The code base is Faceshots/DR2C-Online (since 2.0.0; now
 0.6.0-preview.1, Protocol 29, plus our car controls (Protocol 30), guest animations (Protocol 31), the guest's
-road HUD (Protocol 32) and hurt flashes, sweat and the car's shake for guests (Protocol 33) the lobby's READY UP (Protocol 34) and the event's picture for guests (Protocol 35) and the road messages' icons and faces (Protocol 36) and the host's car on the guests' road (Protocol 37) and the road's backdrop under panels (Protocol 38) and rain on the guests' road (Protocol 39) and guests' panels kept up while the host's screen is off its road (Protocol 40) and the pickup prompt for guests (Protocol 41) and the host's lines over things for guests (Protocol 42) and flames on burning things for guests (Protocol 43); live release 2.4.1, p32), with Death Road Together's updater, version label, launcher fixes and test switches on top.
+road HUD (Protocol 32) and hurt flashes, sweat and the car's shake for guests (Protocol 33) the lobby's READY UP (Protocol 34) and the event's picture for guests (Protocol 35) and the road messages' icons and faces (Protocol 36) and the host's car on the guests' road (Protocol 37) and the road's backdrop under panels (Protocol 38) and rain on the guests' road (Protocol 39) and guests' panels kept up while the host's screen is off its road (Protocol 40) and the pickup prompt for guests (Protocol 41) and the host's lines over things for guests (Protocol 42) and flames on burning things for guests (Protocol 43); live release 2.5.0, p43), with Death Road Together's updater, version label, launcher fixes and test switches on top.
 Code: `src/online/` (C++, `dr_online.dll`), `src/steam_entry.c` (the launcher), game scripts in
 `Online Mod/overlay/*.df`, installer `install.ps1`. `NEXT.md` is the running log of what's known about the game's internals and where
 work stands: read the top of it, and add to it when you learn something.
@@ -103,7 +103,7 @@ approval from SicksSens3 or Moki before they merge, and only the maintainers rel
 
 - **Every release gets a new version number**, always, even for a one-line fix: `tools/package.py <x.y.z>`
   sets it, and the title screen shows it tiny in the top-left corner with the protocol number
-  ("v2.4.0  p32"). Before playing or testing together, check everyone's corner shows the same thing.
+  ("v2.5.0  p43"). Before playing or testing together, check everyone's corner shows the same thing.
   Use `x.y.z` for releases (bump `z` for fixes, `y` for features, `x` for big changes) and
   `x.y.z-something` (e.g. `1.3.0-moki1`) for builds you hand to the other developer to test, so a test
   build is never mistaken for a release.
@@ -200,7 +200,7 @@ Players update from inside the game; nobody needs to download anything by hand a
    downloads the zip, checks its SHA-256 against GitHub's digest, copies the new `Online Mod` files over the old
    ones (keeping settings, profiles, caches and backups), reruns `Setup Online.ps1`, and starts the game again
    through Steam. It writes `Online Mod/update.log`, and shows a message box if anything fails.
-4. Everyone in a lobby must be on the same protocol (`p32` in the corner); a protocol change means everyone
+4. Everyone in a lobby must be on the same protocol (`p43` in the corner); a protocol change means everyone
    updates before playing together.
 
 Rules that keep it working:

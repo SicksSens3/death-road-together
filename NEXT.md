@@ -1,5 +1,7 @@
 # Where we left off
 
+**Released 2.5.0 (Protocol 43, `p43`), 2026-12-09:** tag `v2.5.0` at 3d204d9 (main through #74), Online-Mod.zip sha256 32e1a960...8859030136 (GitHub lists the digest). Checked before release: build and protocol tests, a 2.4.1 install updated to 2.5.0 with `Update Online.ps1` (update.log ends in "setup done", `--verify-helpers` exits 0), and the release DLL in a two-copy lobby. Not yet checked: a real two-PC session on 2.5.0 (see the "Not checked" lines below). Everyone needs 2.5.0 to play together.
+
 ## The purple strip under the guest's road (owner, 2026-12-09, `moki/guest-road-bushes`, no protocol change)
 
 The owner: "On the road, the guests screens road has a patch where the bushes should be missing." The guest's road
@@ -475,7 +477,7 @@ forwarders as `_steam_api_real.X`, so the game exits with 0xc0000135 (DLL not fo
 
 ## For Moki: what we did 2026-12-05/06, and what's still needed
 
-**Live: 2.4.1 (Protocol 32, `p32`).** Main is p32, so **your next protocol bump is 33.** Pull main before starting.
+**Live then: 2.4.1 (Protocol 32, `p32`); now 2.5.0 (`p43`), see the top.** Main is p43, so **the next protocol bump is 44.** Pull main before starting.
 
 Done and released (2.1.0 -> 2.4.1), all built on your 0.6.0-preview.1 (P29 stage 1):
 - 2.1.0: your P29 stage 1 + guests no longer draw survivors inside the car.
