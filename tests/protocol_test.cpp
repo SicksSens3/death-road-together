@@ -2248,7 +2248,10 @@ int main(int argc,char **argv){
             {Receiver tmp=r;CHECK(tmp.begin(bf,1));ba.values[0].upper=1;ba.values[0].aim_angle=PetFootMax+1;CHECK(!tmp.actors(ba,33));}
             {Receiver tmp=r;CHECK(tmp.begin(bf,1));ba.values[0].upper=0;ba.values[0].aim_angle=PetFootMax+1;CHECK(tmp.actors(ba,33));
              const auto foot=pet_foot(tmp.shown.actors[0]);CHECK(foot.x==0.f&&foot.y==0.f);}
-            ba.values[0].aim_angle=900; // as the checks above left it
+            {Receiver tmp=r;CHECK(tmp.begin(bf,1));ba.values[0].upper=3;ba.values[0].aim_angle=encode_pet_foot(4.f,18.f);CHECK(tmp.actors(ba,33));
+             const auto &pet=tmp.shown.actors[0];const auto foot=pet_foot(pet);CHECK(pet.upper==3&&foot.x==4.f&&foot.y==18.f);}
+            {Receiver tmp=r;CHECK(tmp.begin(bf,1));ba.values[0].upper=4;CHECK(!tmp.actors(ba,33));}
+            ba.values[0].upper=0;ba.values[0].aim_angle=900;
             {Actor p{};p.upper=2;p.aim_angle=encode_pet_foot(4.f,18.f);auto f=pet_foot(p);CHECK(f.x==4.f&&f.y==18.f);
              p.aim_angle=encode_pet_foot(-99.f,99.f);f=pet_foot(p);CHECK(f.x==-16.f&&f.y==31.f);
              CHECK(encode_pet_foot(NAN,INFINITY)==encode_pet_foot(0.f,0.f)&&encode_pet_foot(15.f,31.f)==PetFootMax);
@@ -3012,13 +3015,13 @@ int main(int argc,char **argv){
         }
         Open o{5,3,Timed,15,1,7,"Vote"};Marks marks{5,{1,2,-1,-1}};
         Roll r{5,{0,15,17},2,0};CHECK(valid_roll(r,o,marks));
-        {   // The event's picture: a card in the installed sprites, a pet body bank 1-2, or a valid character.
+        {   // The event's picture: a card in the installed sprites, a pet body in banks 1-3, or a valid character.
             Icon i{5,NoIcon,0,0,{0,0,0},0,0,{}};CHECK(valid_icon(i,100));
             i.id=0;CHECK(!valid_icon(i,100));i.id=5;i.image=3;CHECK(!valid_icon(i,100));
             i.kind=CardIcon;CHECK(valid_icon(i,100));i.image=100;CHECK(!valid_icon(i,100));i.image=0;CHECK(!valid_icon(i,100));
             i.image=3;i.upper=1;CHECK(!valid_icon(i,100));i.upper=0;
             i.kind=4;CHECK(!valid_icon(i,100));
-            i={5,PetIcon,1,2,{0,0,0},3,0,{}};CHECK(valid_icon(i,100));i.upper=3;CHECK(!valid_icon(i,100));
+            i={5,PetIcon,1,2,{0,0,0},3,0,{}};CHECK(valid_icon(i,100));i.upper=3;CHECK(valid_icon(i,100));i.upper=4;CHECK(!valid_icon(i,100));
             i.upper=0;CHECK(!valid_icon(i,100));i.upper=1;i.image=2;CHECK(!valid_icon(i,100));
             i={5,CharacterIcon,0,0,{0,0,0},0,0,{}};CHECK(!valid_icon(i,100));
             strcpy(i.look.name,"Buddy");CHECK(valid_icon(i,100));i.upper=1;CHECK(!valid_icon(i,100));i.upper=0;

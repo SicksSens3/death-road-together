@@ -15,9 +15,11 @@ static bool switch_requested;
 static Character appearance[4];
 struct Resident {uint32_t epoch,generation;Character look;};
 static Resident residents[Capacity+1];
-static bool pet_valid(unsigned bank,unsigned body){
-    return bank>=1&&bank<=2&&body<unsigned(FN(0x489bb0,int,int)(bank));
+static unsigned pet_bank_bodies(unsigned bank){
+    if(bank<1||bank>drnet::MaxPetBank)return 0;
+    return unsigned(std::max(0,FN(0x489bb0,int,int)(bank)));
 }
+static bool pet_valid(unsigned bank,unsigned body){return body<pet_bank_bodies(bank);}
 static uint32_t epoch,frame,life[Capacity+1];
 static int character[4];
 static bool roster_started;
@@ -924,9 +926,10 @@ static int collect(){
             a.flash=int8_t(std::clamp(int(int8_t(t[0x190])),0,FlashLimit));
             a.fatigue=uint8_t(std::min<int>(t[0x278]<0x80?t[0x278]:0,FatigueLimit));
             if(field(c,0x96)){
-                unsigned bank=field(c,0x96),body=field(c,0xbc);
-                if(!pet_valid(bank,body))continue;
-                a.upper=bank;a.visual=body;
+                const unsigned bank=field(c,0x96),bodies=pet_bank_bodies(bank);
+                if(!bodies)continue;
+                // The native draw indexes the sheet by body modulo its bank count.
+                a.upper=uint8_t(bank);a.visual=uint16_t(field(c,0xbc)%bodies);
                 a.aim_angle=encode_pet_foot(*(const float*)(c+0x124),*(const float*)(c+0x128)); // Protocol 52 (the draw reads no aim)
             }else if(seat<0){
                 auto look=describe(c);if(!look.name[0]||!engine_valid(look))continue;
@@ -4040,7 +4043,7 @@ static void cycle_survivor(int seat){
             if(field(t,0)!=n||t[2]!=1||*(int*)(t+0x148)!=id)continue;
             auto ch=FN(0x428ae0,uint8_t*,int)(id);
             if(*(int*)(ch+320)<=0)continue;
-            if(!pet_valid(field(ch,0x96),field(ch,0xbc))){
+            if(!pet_bank_bodies(field(ch,0x96))){
                 auto look=describe(ch);if(!look.name[0]||!engine_valid(look))continue;
             }
             character[seat]=id;find_survivors();

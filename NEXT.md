@@ -7,6 +7,14 @@ camera-relative lighting. The real two-PC Steam check is deferred for this relea
 
 **Released 2.5.0 (Protocol 43, `p43`), 2026-12-09:** tag `v2.5.0` at 3d204d9 (main through #74), Online-Mod.zip sha256 32e1a960...8859030136 (GitHub lists the digest). Checked before release: build and protocol tests, a 2.4.1 install updated to 2.5.0 with `Update Online.ps1` (update.log ends in "setup done", `--verify-helpers` exits 0), and the release DLL in a two-copy lobby. Not yet checked: a real two-PC session on 2.5.0 (see the "Not checked" lines below). Everyone needs 2.5.0 to play together.
 
+## Third pet bank on guests (Protocol 58)
+
+Mission actors, crew portraits and event pictures now accept the third native pet bank.
+The host sends the effective body index after applying the same wrapping rule as the
+native renderer. Guests continue to validate the received index against the installed
+sprite bank. In the muted Rest Stop bench, both third-bank animals appeared on both
+screens with their native foot offsets. Both players need Protocol 58.
+
 ## Actor draw order (Protocol 57)
 
 Guests sort by the native signed draw-layer byte, then by world Y within a layer. This
@@ -98,8 +106,7 @@ and the guest sets both (`apply_pet`). The state 11 the guest gives a pet only s
 Bench (`endgame_bench.ps1 -Seconds 90`, host evals at 30 s `char-gen dup .doggify .recruit` and at 56 s
 `new-veryferaldog`, both `DRTC_TEST_ANIM_LOG=1`): before (pet1, pet4), the host's team dog and a feral husky beside
 the survivors weren't on the guest's screen though the guest logged them at the host's place; after (pet7), the
-white team dog and the yellow feral dog are on both screens through the fight. Pets of bank 3 (moose, deer) still
-aren't sent: `pet_valid` takes banks 1 and 2 only. Both players need Protocol 52.
+white team dog and the yellow feral dog are on both screens through the fight. Protocol 58 adds bank 3 (see above).
 
 ## Downed and dead survivors on guests (Protocol 51)
 
