@@ -42,9 +42,13 @@ guest's draw).
   Death Road") split 1-1. Both screens counted 3, 2, 1 (about a second each), then rolled the dice and went to the same
   place. The host's frames trailed the guest's by ~1.25 s throughout, the host's own dice too: capture lag of the
   host window, not the count.
-- **Not checked:** a guest whose survivor died during the vote. The host stops counting that guest, but the guest's
-  own countdown waits for the vote list it got when the vote opened, so its screen shows no countdown; the host still
-  decides 3 s later. Also needs a real two-PC test with lag.
+- **A guest whose survivor dies during the vote** (`moki/dead-voter-countdown`, no protocol change): the host stops
+  counting that guest, but the guest's countdown waited for every voter it got when the vote opened, so its screen
+  showed no countdown while the host's did. The guest now counts only the voters the host's LivingSeats still has
+  alive. Bench (`endgame_bench.ps1 -ExtraEval '37000:0 value dr-qa-n : dr-qa-k dr-qa-n 1 = if .kill else drop then
+  dr-qa-n 1 + to dr-qa-n ; '' dr-qa-k foreach-team-char' -HostEnv DRTC_QA_ROAD_PICK_MS=9000`: the game's `.kill` on
+  the second team member, the guest's, during the opening location vote): the host picked, and both screens counted
+  (host 3, guest 2 a second later in the shots) and went to the same location. Still needs a real two-PC test with lag.
 
 ## Flames on burning things (Moki, 2026-12-09, `moki/guest-flames`, Protocol 43)
 
