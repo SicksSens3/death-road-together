@@ -7,6 +7,13 @@ camera-relative lighting. The real two-PC Steam check is deferred for this relea
 
 **Released 2.5.0 (Protocol 43, `p43`), 2026-12-09:** tag `v2.5.0` at 3d204d9 (main through #74), Online-Mod.zip sha256 32e1a960...8859030136 (GitHub lists the digest). Checked before release: build and protocol tests, a 2.4.1 install updated to 2.5.0 with `Update Online.ps1` (update.log ends in "setup done", `--verify-helpers` exits 0), and the release DLL in a two-copy lobby. Not yet checked: a real two-PC session on 2.5.0 (see the "Not checked" lines below). Everyone needs 2.5.0 to play together.
 
+## Guest melee camera shake
+
+When the host reports the local guest's melee contact pause, the guest shakes its scene
+once for that acknowledged swing. It uses the game's two-pixel strength and .8 decay
+on the world camera. The HUD stays anchored. The shake waits for host confirmation, so
+a predicted hit can remain quiet if the host records a miss. No protocol change.
+
 ## Remote melee hit pause (Protocol 55)
 
 A landed melee strike freezes the host's swing at countdown 4 for five ticks. Player motion

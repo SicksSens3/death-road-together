@@ -96,6 +96,35 @@ struct PredictedAttack {
     int held=0;             // and it struck: the swing holds this many ticks, as the host's does
 };
 static PredictedAttack predicted_attack;
+// Native _main_update_camera samples a per-axis offset within the strength
+// each tick, multiplying it by .8 until it falls below .05 game pixels.
+struct GuestCameraRumble {
+    drblood::Mrand random{0x8bfb4269u};
+    uint32_t last_tick=0;
+    uint8_t attack=0;
+    float strength=0.f,x=0.f,y=0.f;
+    void advance(uint32_t tick){
+        const unsigned elapsed=std::min(tick-last_tick,32u);
+        last_tick=tick;
+        for(unsigned i=0;i<elapsed;++i){
+            if(strength<=.05f){strength=x=y=0.f;return;}
+            x=random.frnd(-strength,strength);
+            y=random.frnd(-strength,strength);
+            strength*=.8f;
+        }
+    }
+    void hit(uint8_t seq){
+        if(!seq||seq==attack)return;
+        attack=seq;
+        advance(*(const uint32_t*)0x530320);
+        strength+=2.f;
+        if(animlog::enabled()){
+            char line[80];snprintf(line,sizeof(line),"test: guest melee camera shake ack %u",seq);log_line(line);
+        }
+    }
+};
+static GuestCameraRumble guest_camera_rumble;
+
 static unsigned predicted_swings_started,predicted_swings_confirmed,predicted_swings_cancelled;
 static uint64_t edge_refill;
 static unsigned edge_credit=5;
@@ -3359,7 +3388,9 @@ static void render(){
     const float w=FN(0x404e00,float,void)(),h=FN(0x404e20,float,void)();
     const float scale=replica_scale(w,h);
     replica_pan(s.header,center,w,h,scale);
-    const float ox=w*.5f-(center.x+pan_x)*scale,oy=h*.5f-(center.y+pan_y)*scale;
+    guest_camera_rumble.advance(*(const uint32_t*)0x530320);
+    const float ox=w*.5f-(center.x+pan_x+guest_camera_rumble.x)*scale,
+                oy=h*.5f-(center.y+pan_y+guest_camera_rumble.y)*scale;
     uint8_t turtle[96];memcpy(turtle,(void*)0x4d10c0,96);
     const float light_cx=(w*.5f-ox)/scale,light_cy=(h*.5f-oy)/scale;
     const TileProjection tile_projection(w,h,light_cx,light_cy,scale);
@@ -3870,7 +3901,7 @@ static void clear_view(){
     own_prediction.reset();own_clock3=0;remote_interpolation.reset();remote_player_interp.reset();visible_motion={};door_motion={};last_input={};
     reset_net_telemetry();
     latched_buttons=0;prev_raw_buttons=0;pending_weapon_steps=0;
-    predicted_attack={};predicted_swings_started=predicted_swings_confirmed=predicted_swings_cancelled=0;
+    predicted_attack={};guest_camera_rumble={};predicted_swings_started=predicted_swings_confirmed=predicted_swings_cancelled=0;
     input_at=0;sent_at_us=0;last_motion_us=0;edge_credit=5;edge_refill=GetTickCount64();
     pan_x=pan_y=0;pan_room=-1;dr_clear_mouse_buttons();
     bool exit_replica=game_mode&&!hosting&&
@@ -4263,6 +4294,7 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
         }
         if(!replica.shown.header.spectator&&my_seat<4&&(m.mask&(1u<<my_seat))){
             const uint8_t ack=m.attack_ack[my_seat];
+            if(m.attack_state[my_seat]&AttackHitPause)guest_camera_rumble.hit(ack);
             if(ack&&ack!=predicted_attack.last_acked_seq){
                 predicted_attack.last_acked_seq=ack;
                 const bool accepted=(m.attack_state[my_seat]&4u)!=0;
