@@ -2,6 +2,13 @@
 
 **Released 2.5.0 (Protocol 43, `p43`), 2026-12-09:** tag `v2.5.0` at 3d204d9 (main through #74), Online-Mod.zip sha256 32e1a960...8859030136 (GitHub lists the digest). Checked before release: build and protocol tests, a 2.4.1 install updated to 2.5.0 with `Update Online.ps1` (update.log ends in "setup done", `--verify-helpers` exits 0), and the release DLL in a two-copy lobby. Not yet checked: a real two-PC session on 2.5.0 (see the "Not checked" lines below). Everyone needs 2.5.0 to play together.
 
+## Fire smoke drift (Protocol 47)
+
+The stock smoke loop adds one quarter of the actor's horizontal velocity to each puff's X and Y
+velocity. The host records that term with the smoke event, in signed 1/256 pixel-per-tick units.
+The guest applies it after each puff's initial delay. The two-copy drift-p47 bench paired 16 host
+and guest bursts, including both directions from the burning car-wreck fixture.
+
 ## Fire damage smoke on guests (Protocol 46, PR #83)
 
 When a thing is burning and its timer reaches 120, 90, 60, 30 or 0, the host's game rolls against its
