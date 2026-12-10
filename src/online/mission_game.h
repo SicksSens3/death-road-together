@@ -1175,8 +1175,34 @@ static void send_blood(){
 // Protocol 42: the lines host_report noted, each to the guests whose published room has its thing, read now that
 // the caller has coloured it. The same line on the same thing again within 10 ticks (one renewed every tick) isn't
 // sent again: the guest's copy is still up.
+// Tests only (DRTC_TEST_PARTICLE_DUMP): twice a second, the live particles (pool of 1024 x 0xe8 at 0x6e3de0, live
+// while +0xd4 is set) within 48 px of a player's survivor, with their sprite, update and draw routines, timer and colour.
+static void dump_particles(){
+    static const bool on=getenv("DRTC_TEST_PARTICLE_DUMP")!=nullptr;
+    if(!on)return;
+    static uint64_t at;const uint64_t now=GetTickCount64();
+    if(now-at<500)return;
+    at=now;
+    for(int s=0;s<4;s++){
+        auto *t=survivor[s];if(!t)continue;
+        const float sx=*(const float*)(t+0x2c),sy=*(const float*)(t+0x30);
+        int logged=0;
+        for(int i=0;i<1024&&logged<12;i++){
+            auto *p=(const uint8_t*)0x6e3de0+i*0xe8;
+            if(!*(const uint32_t*)(p+0xd4))continue;
+            const float dx=*(const float*)(p+0x14)-sx,dy=*(const float*)(p+0x18)-sy;
+            if(dx*dx+dy*dy>48.f*48.f)continue;
+            ++logged;char l[220];
+            snprintf(l,sizeof(l),"test: particle P%d #%d at %+.0f,%+.0f sprite %d upd %06x draw %06x timer %d rgb %.2f %.2f %.2f a %.2f e0 %d",
+                     s+1,i,dx,dy,*(const int*)(p+0x78),*(const uint32_t*)(p+0xd4),*(const uint32_t*)(p+0xd8),*(const int*)(p+0xbc),
+                     *(const float*)(p+0x84),*(const float*)(p+0x88),*(const float*)(p+0x8c),*(const float*)(p+0x90),*(const int*)(p+0xe0));
+            log_line(l);
+        }
+    }
+}
 static void send_floats(){
     using namespace float_host;
+    dump_particles();
     const unsigned n=std::min(pending_count,32u);pending_count=0;
     const uint32_t tick=*(const uint32_t*)0x530320;
     for(unsigned i=0;i<n;i++){

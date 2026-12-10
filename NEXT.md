@@ -418,9 +418,23 @@ Still open:
         `DRTC_TEST_GLYPH_LOG=1`): 30-odd glyphs (0x92 burning, 0x93 grappled), each started within 0.3 px of the
         host's point. Checked again with `DRTC_TEST_GLYPH_HOLD=1` on both sides (tests only: each glyph stays 5 s,
         still, where its path ends): the guest draws the same red `!` above the survivor's head as the host. In
-        play each glyph lasts half a second and starts mid-body. Still seen only on the host in that run: a white
-        figure over a grabbed survivor (the owner's screenshot, 2026-12-09), and the survivor's ring red on the host,
-        yellow on the guest. Not drawn on the guest: the host's light at the
+        play each glyph lasts half a second and starts mid-body. The owner's screenshot of that run (2026-12-09)
+        also showed a white figure over the survivor and a red ring on the host, yellow on the guest. Found with
+        `DRTC_TEST_PARTICLE_DUMP=1` (host, tests only: the live particles within 48 px of each player's survivor, twice
+        a second; pool 1024 x 0xe8 at 0x6e3de0, live while +0xd4 is set, sprite +0x78, draw +0xd8, timer +0xbc, rgb
+        +0x84):
+        - the white figure is the game's **exit hint**: in `_human_update` (0x4674xx-0x467718) a survivor within 24 px
+          of a room edge that can be left (the room's edge flags, bytes +0x44..+0x4b) gets a particle each tick
+          (0x45a8d0, draw 0x45a5f0), sprite base + 0x72 + (tick >> 4 & 1) (11341/11342, so it blinks), 16 px from the
+          survivor toward that edge, bobbing 4 px. Guests never run `_human_update`, so it's host-only. Not ported yet:
+          a guest could draw it for its own survivor from its position and the room's edges.
+        - after a fire goes out, three dark smoke puffs (sprite 11271, rgb .2, ~90 ticks, linear 0x41ed20, draw
+          0x41f810) rise from the body. Guests don't draw them either.
+        - the ring blinks yellow/orange on both screens in the same phase (zoomed glyph7 frames): the screenshot caught
+          two phases, not a difference.
+        - a white dog near the car (a team follower, glyph7 only) wasn't drawn on the guest; NPC dogs
+          (`new-veryferaldog`, bench dog1) are drawn on both. Unexplained; needs a forced team pet to bench.
+        Not drawn on the guest: the host's light at the
         point (+0x58/+0x64 ask the draw to multiply by it; it is 1 in a lit room).
       - The other `_float_text_ex` (0x44f720) callers are the editor's preview and buttons: not in a run.
   - **Burning things:** done in Protocol 43 (`moki/guest-flames`, the section at the top).
