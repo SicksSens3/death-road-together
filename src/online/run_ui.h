@@ -329,10 +329,12 @@ static bool guest_road_view(){return !hosting&&party_active&&guest_on_road&&!run
 // The patched instructions read the host's constants instead of the copy's (which other code may share).
 // Its drawing differs in three more places, also put back to the host's while the guest draws:
 //  - where the host reads the car count (mov eax,[0xa102f8] at 0x4349d3), the copy calls its own helper (0xab26b0),
-//    which first calls the runtime's title hook in mode 1. That hook draws a purple box across the bottom of the
-//    screen, where the host's road is dark: on the guest's road it showed as a purple strip under the bushes and under
-//    the event panels (the owner, 2026-12-09: "a patch where the bushes should be"). The guest reads the count as
-//    the host does;
+//    which first calls the runtime's title hook in mode 1. That hook draws the title scene's purple ground across the
+//    bottom of the screen, before the front bushes. On the title, the bushes (lower there, on the title's road line)
+//    cover it; on the guest's road, with the host's line, the bushes sit higher and the black no longer covers it,
+//    so the background showed through as a strip under the bushes and under the event panels (the owner,
+//    2026-12-09: "a patch where the bushes should be"). The host's road has no such ground: the guest reads the
+//    count as the host does, and the screen there stays dark as on the host;
 //  - the front bushes (layer 2, the last drawn) sit at the line + 0x30 on the host (0x434e7e), + 0x35 in the copy
 //    (0xab238e);
 //  - the sky (layer 3): the copy draws it through its own helper (0xab2670) at height 0, stretched by
