@@ -707,7 +707,14 @@ Still needed:
    guest's view flips back to the source room for ~120 ms (log: guest-first 0->1 at +0, host moves P2 at +220,
    guest view 1->0 "host scene" at +300, back to 1 at +420) -- looks like the speculative lease ends before
    `replica.shown` reaches the destination. In that window the destination also shows terrain only: no zombies, no car.
-   Not re-measured since (2026-12-09).
+   Confirmed on Protocol 52 with 150 ms in both directions (door10): 31 of 32 authoritative
+   crossings flickered back to the source at about 300 ms, then returned on the host's destination
+   scene. The guest now sizes the pending lease from the existing heartbeat round trip plus time
+   for the host to apply the input and reply, bounded to 300–1,000 ms. Acknowledged refusals and
+   confirmed rooms still settle through the existing motion and scene handlers. No wire change.
+   The pinned Rest Stop run (door17, 150 ms each way) confirmed 46 crossings in 283–433 ms without
+   flipping back after a host crossing. One prediction returned to the source when the host never
+   crossed. The door log now shows the lease duration and the reason a prediction ends.
    - The door code has had rounds since this note (speculative leases, chained returns, `expire_speculation`).
    - The view-lag harness that forced rapid returns (`tests/view_lag_qa.h`, `DRTC_QA_RAPID_RETURN`) exists only in
      the pre-shared-checkout backup, not in this repo.
