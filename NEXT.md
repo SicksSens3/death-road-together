@@ -2,6 +2,16 @@
 
 **Released 2.5.0 (Protocol 43, `p43`), 2026-12-09:** tag `v2.5.0` at 3d204d9 (main through #74), Online-Mod.zip sha256 32e1a960...8859030136 (GitHub lists the digest). Checked before release: build and protocol tests, a 2.4.1 install updated to 2.5.0 with `Update Online.ps1` (update.log ends in "setup done", `--verify-helpers` exits 0), and the release DLL in a two-copy lobby. Not yet checked: a real two-PC session on 2.5.0 (see the "Not checked" lines below). Everyone needs 2.5.0 to play together.
 
+## Current Run on the title screen
+
+The title logo uses the stock widget and fits the space above the main button column. The lobby
+keeps its evenly spaced cards and actions. A translucent card on the right reads the newest
+local checkpoint from the game's three save slots. It reads selected numbers from the save and
+uses native portraits and item sprites for the crew and supplies.
+
+The title-current-run-polished two-copy bench checked the empty state and a checkpoint with
+three humans, a dog, and food, gas, and meds. The bottom of the card stays above the road lane.
+
 ## Dropped ember color (Protocol 48)
 
 A successful fire roll at timer zero can spawn a world ember (type 3, subtype 4) when a zombie

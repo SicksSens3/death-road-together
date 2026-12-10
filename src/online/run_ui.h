@@ -456,8 +456,13 @@ static void guest_rain(){
 }
 // Under a panel the host's road shows only while its screen is a road screen (Protocol 38 backdrop); the event
 // screen is black behind its panel.
+#include "title_run.h"
 static void __cdecl title_scenery(){
-    if(!guest_road_view()){FN(0x4512c0,void,void)();return;}
+    if(!guest_road_view()){
+        FN(0x4512c0,void,void)();
+        title_run::draw();
+        return;
+    }
     if(eventvote::panel_up()&&!road_hud.backdrop)return;
     if(title_road_known()){
         if(!eventvote::panel_up())guest_rain(); // the host's event screen doesn't run the road's update
