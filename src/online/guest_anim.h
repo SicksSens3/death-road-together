@@ -141,6 +141,24 @@ struct Countdown {
     double ticks_since_start(double t)const{return t>=start&&start>-1e17?(t-start)/TickMs:-1.;}
 };
 
+
+// The committed actor's displayed swing runs on the scene's own delayed clock.
+// A native pause sample turns its elapsed ticks into a 5-tick hold at contact.
+struct HumanSwing {
+    Countdown clock;
+    int held=0,last=0;
+    void observe(int count,int pause,double at){
+        if(count>0){
+            if(!last||count>last){clock.reset();held=0;}
+            if(pause)held=HitPauseTicks;
+            const int consumed=pause?held-pause:count<=4?held:0;
+            clock.observe(count,14,at-consumed*TickMs);
+        }else clock.observe(0,14,at-held*TickMs);
+        last=count;
+    }
+    double elapsed(double at)const{return held_swing(clock.ticks_since_start(at),held);}
+};
+
 struct Rng {
     uint32_t s=0x2545f491u;
     uint32_t next(){s^=s<<13;s^=s>>17;s^=s<<5;return s;}

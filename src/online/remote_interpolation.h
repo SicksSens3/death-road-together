@@ -1,5 +1,6 @@
 #pragma once
 #include "mission_wire.h"
+#include "guest_anim.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -181,6 +182,7 @@ struct RemotePlayerInterp {
         double period=1000./60.;
         Pose poses[History]{};
         double swing_at[2]{-1e18,-1e18}; // the newest swing starts (attack bit 1 rising), newest first
+        bool swing_held[2]{};
     };
     // A teammate that fresh motion for the shown room no longer lists has left it (or is gone).
     // Hidden until motion lists it again or a scene newer than that motion commits.
@@ -247,7 +249,13 @@ struct RemotePlayerInterp {
         if(anim){
             pose.anim=anim->anim;pose.attack=anim->attack;pose.weapon=anim->weapon;
             const bool was=last&&last->anim!=NoAnim&&(last->attack&2u);
-            if((anim->attack&2u)&&!was){s.swing_at[1]=s.swing_at[0];s.swing_at[0]=at;}
+            const bool paused=(anim->attack&AttackHitPause)!=0;
+            if((anim->attack&AttackSwinging)&&!was){
+                s.swing_at[1]=s.swing_at[0];s.swing_held[1]=s.swing_held[0];
+                s.swing_at[0]=paused?at-guestanim::HitCheckTick*guestanim::TickMs:at;
+                s.swing_held[0]=false;
+            }
+            if(paused)s.swing_held[0]=true;
         }else if(last){pose.anim=last->anim;pose.attack=last->attack;pose.weapon=last->weapon;}
         if(s.count==History){
             std::move(s.poses+1,s.poses+History,s.poses);--s.count;
@@ -273,7 +281,11 @@ struct RemotePlayerInterp {
             out.swing_ticks=(a.attack&2u)?8:0;
             if(render){
                 render->anim=true;
-                for(double e:s.swing_at)if(e>-1e17&&e<=play){render->swing_ms=play-e;break;}
+                for(unsigned i=0;i<2;++i)if(s.swing_at[i]>-1e17&&s.swing_at[i]<=play){
+                    const double elapsed=(play-s.swing_at[i])/guestanim::TickMs;
+                    render->swing_ms=guestanim::held_swing(elapsed,s.swing_held[i]?guestanim::HitPauseTicks:0)*guestanim::TickMs;
+                    break;
+                }
             }
         }
         return out;

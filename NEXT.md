@@ -7,6 +7,18 @@ camera-relative lighting. The real two-PC Steam check is deferred for this relea
 
 **Released 2.5.0 (Protocol 43, `p43`), 2026-12-09:** tag `v2.5.0` at 3d204d9 (main through #74), Online-Mod.zip sha256 32e1a960...8859030136 (GitHub lists the digest). Checked before release: build and protocol tests, a 2.4.1 install updated to 2.5.0 with `Update Online.ps1` (update.log ends in "setup done", `--verify-helpers` exits 0), and the release DLL in a two-copy lobby. Not yet checked: a real two-PC session on 2.5.0 (see the "Not checked" lines below). Everyone needs 2.5.0 to play together.
 
+## Remote melee hit pause (Protocol 55)
+
+A landed melee strike freezes the host's swing at countdown 4 for five ticks. Player motion
+carries whether the freeze occurred. The committed actor carries the remaining freeze for
+residents and when a teammate is drawn from a scene. Each holds the swing on its existing
+render timeline. The guest's own prediction keeps its existing local hit check.
+
+In a muted three-copy Rest Stop bench with 150 ms each way, the observing guest held
+15 of 16 sustained host pauses for a median of 83 ms, matching the host's median.
+Protocol tests also cover the resident's remaining freeze, resumption, and next unpaused
+swing. Both players need Protocol 55.
+
 ## Guest road scenery (Protocol 54)
 
 The guest road uses the host's parallax tile slots, offsets, theme, and trip position.
@@ -637,8 +649,7 @@ Still open:
   - Bench notes: the bench's fake Steam passes `SteamAPI_Init` to the real DLL, so Steam must be running ("Steam is
     not initialized" otherwise). `DRTC_TEST_ZOMBIE_LOG=1` logs each prop once on both sides (sprite, offsets, tint,
     scale); the host's autopick picks a random location, so rerun until the guest's log has a `step 1`/`2` car line.
-- **Hit pause** for teammates' and residents' swings: the guest still plays the plain 14 (its own swing holds since
-  Protocol 50, below). Their swings play from the host's word, which shows the hold late or as a jump.
+- **Hit pause** for teammates and residents: carries the host's contact freeze as of Protocol 55 (see above).
 - **Residents and pets**: the hit flash comes with Protocol 33, falls with Protocol 51 (below); the draw order by the
   layer byte `+0xb` is still not sent.
 - **Zombie falls** were 5-9 of 27 frames: the tilt only arrives at the scene rate. Since `moki/zombie-fall-blend`

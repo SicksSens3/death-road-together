@@ -187,15 +187,23 @@ static uint16_t encode_actor_aim(uint8_t *t){
     int tenths=int(std::lround(deg*10.f));
     return uint16_t(1+((tenths%3600)+3600)%3600);
 }
+
+static uint8_t native_hit_pause(const uint8_t *actor,int swing){
+    // The melee hit test pauses the swing at countdown 4. Other freezes can
+    // belong to unrelated states, such as a survivor being stunned.
+    return swing==4?uint8_t(std::min<unsigned>(actor[0x27e],5)):0;
+}
 static uint8_t host_survivor_attack_bits(uint8_t *t,int seat){
     if(!t)return 0;
     auto *c=FN(0x45c500,uint8_t*,void*)(t);
     bool alive=c&&*(int*)(c+320)>0&&!t[0x64];
     bool ranged=FN(0x460890,int,void*)(t)!=0;
     bool has_ammo=!ranged||field(t,0x200)||FN(0x45ffa0,int,void*)(t)>0;
-    bool swinging=*(int*)(t+0x22c)>0;
+    const int swing=*(int*)(t+0x22c);
+    const bool swinging=swing>0;
     bool can_atk=alive&&!field(t,0x54)&&!field(t,0x25e)&&!swinging&&has_ammo;
     uint8_t bits=uint8_t((can_atk?1u:0u)|(swinging?2u:0u)|(ranged?8u:0u));
+    if(!ranged&&native_hit_pause(t,swing))bits|=AttackHitPause;
     if(seat>0&&seat<4&&peers[seat-1].last_attack_ack&&peers[seat-1].last_attack_accepted)bits|=4u;
     return bits;
 }
@@ -867,6 +875,7 @@ static int collect(){
             a.weapon=actor_equipped_weapon(t);
             a.aim_angle=encode_actor_aim(t);
             a.swing_ticks=*(int*)(t+0x22c)>0?uint8_t(std::clamp(*(int*)(t+0x22c),0,15)):0;
+            a.hit_pause=native_hit_pause(t,a.swing_ticks);
             if(static const bool hl=getenv("DRTC_TEST_HIT_LOG")!=nullptr;hl){ // tests only: the last hit test's sweep
                 static float seen[Capacity+1];const float cx=*(const float*)(t+0x138);
                 if(*(int*)(t+0x22c)>0&&*(int*)(t+0x22c)<=4&&seen[id]!=cx){
@@ -1335,7 +1344,7 @@ static Actor display_actor(const Actor &a){
 // countdowns once per scene, on the arrival clock, and is read back at the actor's drawn (delayed) time.
 struct ActorAnimClock {
     uint32_t epoch=0,generation=0,frame=0;uint8_t kind=0;
-    guestanim::Countdown attack,flash;guestanim::ZombieLegs legs;
+    guestanim::Countdown attack,flash;guestanim::HumanSwing swing;guestanim::ZombieLegs legs;
     // Protocol 33: a survivor's hurt flash, or the car's shake (negative on the host: hurt_sign), counted down
     // locally one per tick, as every thing's update does (0x456a5d).
     guestanim::Countdown hurt;int hurt_sign=1;
@@ -1382,7 +1391,7 @@ static ActorAnimClock &anim_clock(const Actor &raw,uint32_t scene_epoch){
             if(c.held_count==8){std::move(c.held+1,c.held+8,c.held);--c.held_count;}
             c.held[c.held_count++]={at,raw.seat,raw.aim_angle};
         }else{
-            if(raw.kind!=3)c.attack.observe(raw.swing_ticks,14,at);
+            if(raw.kind!=3)c.swing.observe(raw.swing_ticks,raw.hit_pause,at);
             if(raw.flash)c.hurt_sign=raw.flash<0?-1:1;
             c.hurt.follow(std::abs(int(raw.flash)),at);
         }
@@ -3657,7 +3666,7 @@ static void render(){
                     }else if(items[k].remote.anim){
                         if(items[k].remote.swing_ms>=0)swing_e=items[k].remote.swing_ms/guestanim::TickMs;
                     }else if(items[k].live){
-                        swing_e=anim_clock(raw,s.header.epoch).attack.ticks_since_start(a.kind==1?double(now_ms):drawn_ms);
+                        swing_e=anim_clock(raw,s.header.epoch).swing.elapsed(a.kind==1?double(now_ms):drawn_ms);
                     }else if(a.swing_ticks>0)swing_e=14-std::min<int>(14,a.swing_ticks);
                     bool ranged=eff_weapon&&weapon_is_ranged_def(eff_weapon);
                     if(own&&swing_e>=0&&swing_e<15)ranged=eff_weapon&&predicted_attack.ranged; // the host's word when it swung
@@ -4322,7 +4331,7 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
             for(int i=0;i<sh.header.count;i++){
                 const auto &act=sh.actors[i];
                 if(act.kind==1&&act.room==sh.header.room&&act.seat!=sh.header.seat){
-                    const PlayerAnim anim{uint8_t((act.facing?1u:0u)|(std::min<unsigned>(act.step,2)<<1)),act.weapon,uint8_t(act.swing_ticks?2u:0u)};
+                    const PlayerAnim anim{uint8_t((act.facing?1u:0u)|(std::min<unsigned>(act.step,2)<<1)),act.weapon,uint8_t((act.swing_ticks?AttackSwinging:0)|(act.hit_pause?AttackHitPause:0))};
                     remote_player_interp.push(sh.header.epoch,sh.header.room,act.seat,act.x,act.y,act.z,now_ms,0,false,&anim);
                 }
             }
