@@ -617,6 +617,30 @@ struct Sent {uint32_t epoch=0,tick=0;uint8_t length=0;char text[drfloat::MaxText
 static Sent sent[drfloat::Capacity+1];
 struct Thrown {uint16_t id;uint8_t room,glyph;int8_t push;float x,y;};
 static Thrown thrown[8];static unsigned thrown_count;
+static drfire::Smoke smoked[8];static unsigned smoked_count;
+}
+// Protocol 46 (fire.h): _game_update_things' fire smoke loop (0x456eb9..0x457094, the thing in esi, the puff 0..2 in
+// edi) calls _game_particle_ex at 0x456ee2 for each puff. The stub notes the thing on the first puff, then goes on
+// into _game_particle_ex with the loop's own arguments and return address.
+extern "C" {uint8_t *dr_smoke_thing;int dr_smoke_index;}
+extern "C" void __cdecl dr_note_smoke(){
+    auto *const t=dr_smoke_thing;
+    if(!hosting||!active||!t||dr_smoke_index!=0||float_host::smoked_count>=8)return;
+    const uintptr_t addr=reinterpret_cast<uintptr_t>(t),base=reinterpret_cast<uintptr_t>(thing(0));
+    if(addr<=base)return;
+    const uintptr_t off=addr-base,id=off/0x304;
+    if(off%0x304||id>drfire::SmokeIds||field(t,0)!=id||t[4]>=200)return;
+    // The loop's spread: the thing's 0xac and 0xb0, each at least half its sprite's width and height.
+    float sw=0.f,sh=0.f;
+    if(const auto *sprite=FN(0x406930,const uint8_t*,int)(*(const uint16_t*)(t+0xd8))){sw=*(const int16_t*)(sprite+4)*.5f;sh=*(const int16_t*)(sprite+6)*.5f;}
+    const float rw=*(const float*)(t+0xac),rh=*(const float*)(t+0xb0);
+    const drfire::Smoke smoke{epoch,uint16_t(id),life[id]?life[id]:1,t[4],
+        drfire::encode_spread(drfire::spread(rw,sw)),drfire::encode_spread(drfire::spread(rh,sh)),
+        *(const float*)(t+0x2c),*(const float*)(t+0x30)-*(const float*)(t+0x250)};
+    if(drfire::valid(smoke))float_host::smoked[float_host::smoked_count++]=smoke;
+}
+__attribute__((naked)) static void smoke_particle_stub(){
+    __asm__ volatile("movl %esi,_dr_smoke_thing\n movl %edi,_dr_smoke_index\n call _dr_note_smoke\n push $0x44e080\n ret\n");
 }
 // Protocol 45 (float_text.h): _human_float_angst's three callers (0x457481 in _game_update_things, 0x45d869 in
 // _human_grapple, 0x45f915 in _human_do_grappled) come here. It returns its particle; the glyph and push are noted.
@@ -657,6 +681,7 @@ static bool hook_sites(){
         {0x41bf58,0x403630,(uintptr_t)text_size::span},{0x41c0b7,0x4038b0,(uintptr_t)text_size::label},
         {0x4571eb,0x4525f0,(uintptr_t)thing_timer},
         {0x457481,0x45be10,(uintptr_t)host_angst},{0x45d869,0x45be10,(uintptr_t)host_angst},{0x45f915,0x45be10,(uintptr_t)host_angst},
+        {0x456ee2,0x44e080,(uintptr_t)smoke_particle_stub}, // Protocol 46: a fire's hurt smoked
         {0x456bda,0x4468a0,(uintptr_t)actor_event},{0x456da6,0x4468a0,(uintptr_t)actor_event},
         {0x45ed74,0x44c9e0,(uintptr_t)input_poll},
         {0x46716a,0x45ea80,(uintptr_t)read_human_input},
@@ -1246,6 +1271,19 @@ static void send_floats(){
         }
         if(static const bool gl=getenv("DRTC_TEST_GLYPH_LOG")!=nullptr;gl){ // tests only
             char l[96];snprintf(l,sizeof(l),"test: glyph %02x id %u at %.1f,%.1f push %d",m.glyph,m.id,m.x,m.y,m.push);log_line(l);}
+    }
+    // Protocol 46: the fire smoke made since, each to the guests in its room.
+    const unsigned sm=std::min(smoked_count,8u);smoked_count=0;
+    for(unsigned i=0;i<sm;i++){
+        const auto &m=smoked[i];
+        if(m.epoch!=epoch)continue;
+        for(int seat=1;seat<4;seat++){
+            auto &peer=peers[seat-1];const auto &pa=published_actors[seat];
+            if(peer.session.phase!=drnet::Phase::Ready||!peer.has_view||peer.mission_epoch!=epoch||pa.epoch!=epoch||pa.room!=m.room)continue;
+            send_packet(peer,Type::FireSmoke,&m,sizeof(m));
+        }
+        if(static const bool fl=getenv("DRTC_TEST_FIRE_LOG")!=nullptr;fl){ // tests only
+            char l[96];snprintf(l,sizeof(l),"test: smoke id %u at %.1f,%.1f spread %u,%u",m.id,m.x,m.y,m.w,m.h);log_line(l);}
     }
 }
 static Actor display_actor(const Actor &a){
@@ -2839,8 +2877,40 @@ static void fire_source(uint32_t epoch,const Actor &a,float x,float y){
     }
     fire_sources[fire_source_count++]={a.id,a.fire,a.fire_w,a.fire_h,x,y,t.vx,t.vy};
 }
+// Protocol 46 (fire.h): the smoke of a fire's hurt, three puffs the guest makes where it draws the thing the host's
+// Smoke record names (the host's point when it doesn't draw it), placed on its first frame after it came.
+static drfire::SmokeSim smoke_sim;
+static drfire::Smoke smoke_queue[8];static unsigned smoke_queued;
+static void receive_smoke(const drfire::Smoke &s){if(smoke_queued<8)smoke_queue[smoke_queued++]=s;}
+static void place_smoke(const drfire::Smoke &s,bool drawn,float x,float y){
+    if(!drawn){x=s.x;y=s.y;}
+    smoke_sim.puff(x,y,s.w,s.h,[](float lo,float hi){return fire_rng.frnd(lo,hi);},[]{return fire_rng.coin();});
+    if(static const bool fl=getenv("DRTC_TEST_FIRE_LOG")!=nullptr;fl){ // tests only
+        char l[112];snprintf(l,sizeof(l),"test: guest smoke for %u at %.1f,%.1f (host %.1f,%.1f) drawn %d",s.id,x,y,s.x,s.y,int(drawn));
+        log_line(l);
+    }
+}
+static void draw_smoke(float ox,float oy,float scale){
+    auto *const atlas=*(uint8_t**)0x6e3dc4;
+    const int id=*(const int*)0x86c88c+drfire::SmokeSprite;
+    if(!smoke_sim.count||!atlas||id<=0||id>=sprites())return;
+    auto *sprite=atlas+32*id;
+    if(!*(void**)(sprite+0x1c))return;
+    for(unsigned i=0;i<smoke_sim.count;i++){
+        const auto &p=smoke_sim.parts[i];
+        const float a=drfire::SmokeSim::alpha(p);
+        if(!(a>0.f))continue;
+        // _particles_draw_ex, then 0x41f810: placed, turned, scaled, its colour at alpha times the fade, plain.
+        set_position(ox+p.x*scale,oy+p.y*scale,scale);
+        FN(0x409c60,void,double)(p.angle);
+        FN(0x409d00,void,double)(scale*p.scale);FN(0x409d10,void,double)(scale*p.scale);
+        FN(0x409d20,void,float,float,float,float)(.2f,.2f,.2f,a);
+        FN(0x406460,void,void*,int,int)(sprite,p.flip,0);
+    }
+    set_position(ox,oy,scale);
+}
 static void fire_advance(const Frame &h){
-    fire_sim.place(h.epoch,h.room);
+    fire_sim.place(h.epoch,h.room);smoke_sim.place(h.epoch,h.room);
     const uint32_t now=guest_tick();
     const uint32_t ticks=fire_tick?std::min<uint32_t>(now-fire_tick,10):0;
     fire_tick=now;
@@ -2852,6 +2922,7 @@ static void fire_advance(const Frame &h){
                 [](float lo,float hi){return fire_rng.frnd(lo,hi);},coin,
                 [](float dx,float dy){return FN(0x41d4e0,float,float,float)(dx,dy);});
         fire_sim.step(coin);
+        smoke_sim.step();
     }
     if(static const bool fl=getenv("DRTC_TEST_FIRE_LOG")!=nullptr;fl){ // tests only: what the guest burns
         static uint64_t at;const uint64_t ms=GetTickCount64();
@@ -3038,6 +3109,18 @@ static void draw(uint32_t epoch,uint8_t room,float ox,float oy,float scale){
         char text[2]={char(t.g.glyph),0};
         draw_float_text(text,1,t.x+float(t.g.push)/254.f*float(age),t.y-drfloat::GlyphRise*float(age),red,ox,oy,scale);
     }
+}
+// Place smoke after advancing to this room so a room change can't discard a newly received burst.
+static void place_smoke_sources(uint32_t epoch,uint8_t room){
+    const uint32_t now=now_tick();
+    for(unsigned i=0;i<smoke_queued;i++){
+        const auto &s=smoke_queue[i];
+        if(s.epoch!=epoch||s.room!=room)continue;
+        const auto &w=where[s.id];
+        const bool drawn=w.epoch==epoch&&w.generation==s.generation&&w.room==room&&now-w.stamp<=1;
+        place_smoke(s,drawn,w.x,w.y);
+    }
+    smoke_queued=0;
 }
 }
 // Tests only (DRTC_TEST_ANIM_LOG, anim_log.h): the draw model as the guest hands it to the game's draw function.
@@ -3419,7 +3502,12 @@ static void render(){
         }
     }
     if(blood)draw_blood(false,ox,oy,scale); // bits in the air: native particle layer 0 after map layer 4
-    if(blood){fire_advance(s.header);draw_fire(ox,oy,scale);} // flames: particle layer 0 too (Protocol 43)
+    if(blood){ // Flames and fire damage smoke use particle layer 0.
+        fire_advance(s.header);
+        floats::place_smoke_sources(s.header.epoch,hero->room);
+        draw_smoke(ox,oy,scale);
+        draw_fire(ox,oy,scale);
+    }
     if(blood)pickup::draw(ox,oy,scale);     // the pickup prompt: particles too
     if(blood)floats::draw(s.header.epoch,hero->room,ox,oy,scale); // the host's lines over things (Protocol 42)
     if(!cover)draw_room_exit(s.header,center,ox,oy,scale); // over the lines, as the host draws it
@@ -3543,7 +3631,8 @@ static void clear_view(){
     // The terrain stream runs on its own lane: the next location's rooms can arrive before this view ends.
     live_grid.reset();live_emitters={};live_activity={};
     blood_sim.reset();blood_seen={};blood_tick=0;
-    fire_sim.reset();fire_tick=0;fire_source_count=0;
+    fire_sim.reset();smoke_sim.reset();fire_tick=0;fire_source_count=0;
+    smoke_queued=0;float_host::smoked_count=0;
     changed_tile_art.clear();art_epoch=0;pending_art_count=0;
     if(terrain_cache.epoch<=replica.shown.header.epoch)terrain_cache.reset(0);
     for(auto &peer:peers){peer.patch_slot.patch={};peer.pending_patch={};peer.proof_until=0;peer.door_proof_until=0;peer.terrain_out={};}
@@ -3718,6 +3807,13 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
         drfloat::Glyph g{};memcpy(&g,packet.body,sizeof(g));
         if(!drfloat::valid(g))return false;
         floats::receive_glyph(g);return true;
+    }
+    if(packet.type==Type::FireSmoke){
+        // Protocol 46: a fire's hurt smoked. Checked whole; one from an earlier mission or another room is dropped.
+        if(hosting)return false;
+        drfire::Smoke s{};memcpy(&s,packet.body,sizeof(s));
+        if(!drfire::valid(s))return false;
+        receive_smoke(s);return true;
     }
     if(packet.type==Type::MenuCommand||packet.type==Type::MenuState)return panel::receive(p,packet);
     if(packet.type==Type::MissionInput){
