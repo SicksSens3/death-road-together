@@ -92,6 +92,8 @@ struct PredictedAttack {
     uint32_t epoch=0;
     uint8_t room=255;
     uint64_t started_ms=0,cooldown_until_ms=0;
+    bool hit_checked=false; // the guest ran the game's hit test at countdown 4 (guestanim::swing_lands)
+    int held=0;             // and it struck: the swing holds this many ticks, as the host's does
 };
 static PredictedAttack predicted_attack;
 static unsigned predicted_swings_started,predicted_swings_confirmed,predicted_swings_cancelled;
@@ -865,6 +867,18 @@ static int collect(){
             a.weapon=actor_equipped_weapon(t);
             a.aim_angle=encode_actor_aim(t);
             a.swing_ticks=*(int*)(t+0x22c)>0?uint8_t(std::clamp(*(int*)(t+0x22c),0,15)):0;
+            if(static const bool hl=getenv("DRTC_TEST_HIT_LOG")!=nullptr;hl){ // tests only: the last hit test's sweep
+                static float seen[Capacity+1];const float cx=*(const float*)(t+0x138);
+                if(*(int*)(t+0x22c)>0&&*(int*)(t+0x22c)<=4&&seen[id]!=cx){
+                    seen[id]=cx;const uint16_t target=*(const uint16_t*)(t+0x118);
+                    const uint8_t *tt=target?thing(target):nullptr;
+                    char l[260];snprintf(l,sizeof(l),"test: host sweep %u countdown %d freeze %d at %.1f,%.1f angle %.1f centre %.1f,%.1f radius %.1f walls %d wall %.1f,%.1f target %u type %d sub %d at %.1f,%.1f size %.1f,%.1f",
+                        id,*(int*)(t+0x22c),t[0x27e],*(float*)(t+0x2c),*(float*)(t+0x30),*(float*)(t+0x164),cx,*(float*)(t+0x13c),*(float*)(t+0x11c),
+                        *(int*)(t+0x110),*(float*)(t+0x140),*(float*)(t+0x144),target,tt?tt[2]:-1,tt?tt[3]:-1,tt?*(float*)(tt+0x2c):0.f,tt?*(float*)(tt+0x30):0.f,
+                        tt?*(float*)(tt+0xac):0.f,tt?*(float*)(tt+0xb0):0.f);
+                    log_line(l);
+                }
+            }
             a.pose=car_pose(t); // in the car: the game doesn't draw them; the car's state for the guest's menu
             // The hurt flash (positive 0x190; negative is the swing's, which the guest plays itself) and fatigue.
             a.flash=int8_t(std::clamp(int(int8_t(t[0x190])),0,FlashLimit));
@@ -946,6 +960,10 @@ static int collect(){
                 // guest drew them that far low.
                 auto add=[](int16_t v,float d){return std::isfinite(d)?int16_t(std::clamp(v+d*4.f,-32768.f,32767.f)):v;};
                 a.x=add(a.x,(t[8]?1.f:-1.f)**(const float*)(t+0x24c));a.z=add(a.z,*(const float*)(t+0x250));
+                // Protocol 50: its hit box when a melee swing's sweep would take it (the sweep's callback 0x459d90:
+                // layer byte 0xb, words 0xa and 0x202, bytes 0x279 and 0x27a all clear; word 0x54 is above).
+                if(!t[0xb]&&!field(t,0xa)&&!field(t,0x202)&&!t[0x279]&&!t[0x27a])
+                    encode_hit_box(a,*(const float*)(t+0xac),*(const float*)(t+0xb0));
             }
             if(id==mission_car&&mission_car_epoch==epoch){
                 a.step=uint8_t(1+car_wheel_frame(*(float*)(t+0x38),*(int*)(t+0x228)));
@@ -3463,8 +3481,41 @@ static void render(){
                     // its body plays from, a resident's from its scene countdown at the actor delay.
                     double swing_e=-1;
                     if(own){
-                        if(predicted_attack.started_ms&&predicted_attack.epoch==s.header.epoch&&predicted_attack.room==a.room&&now_ms>=predicted_attack.started_ms)
-                            swing_e=double(now_ms-predicted_attack.started_ms)/guestanim::TickMs;
+                        auto &pa=predicted_attack;
+                        if(pa.started_ms&&pa.epoch==s.header.epoch&&pa.room==a.room&&now_ms>=pa.started_ms){
+                            swing_e=double(now_ms-pa.started_ms)/guestanim::TickMs;
+                            // Hit pause (guestanim::swing_lands): at countdown 4 the game's hit test on the zombies
+                            // as drawn and the room's walls; a strike holds the swing 5 ticks, and its cooldown with it.
+                            if(!pa.ranged&&!pa.hit_checked&&swing_e>=guestanim::HitCheckTick){
+                                pa.hit_checked=true;
+                                guestanim::HitTarget targets[96];int zn=0;
+                                for(unsigned j=0;j<item_count&&zn<96;j++){
+                                    const auto &z=items[j].a;
+                                    if(z.room!=a.room)continue;
+                                    // A zombie where the newest scene has it, nearer the host's test (which runs a
+                                    // round trip after this one) than its body drawn a playout delay later.
+                                    if(z.kind==2&&zombie_tilt(z)>-45.f)targets[zn++]={items[j].raw->x*.25f,items[j].raw->y*.25f,6.f,0.f};
+                                    else if(has_hit_box(z)){const auto b=hit_box(z);targets[zn++]={items[j].xy.x,items[j].xy.y,b.w,b.h};}
+                                }
+                                uint64_t unit=FN(0x41d370,uint64_t,float,float)(deg,1.f);float u[2];memcpy(u,&unit,8);
+                                const auto wall=[&s](float x,float y){
+                                    if(!(x>=0.f)||!(y>=0.f))return false;
+                                    const int tx=int(x)>>4,ty=int(y)>>4,rx=tx-s.header.left,ry=ty-s.header.top;
+                                    if(tx>=s.header.room_columns||ty>=s.header.room_rows||rx<0||rx>=Columns||ry<0||ry>=Rows)return false;
+                                    return (s.tiles[ry].solid&(uint64_t(1)<<rx))!=0;
+                                };
+                                const int reach=FN(0x4bea30,int,int)(eff_weapon);
+                                if(guestanim::swing_lands(xy.x,xy.y,u[0],u[1],reach,targets,zn,wall)){
+                                    pa.held=guestanim::HitPauseTicks;
+                                    pa.cooldown_until_ms+=uint64_t(guestanim::HitPauseTicks*guestanim::TickMs+.5);
+                                }
+                                if(animlog::enabled()){
+                                    char l[160];snprintf(l,sizeof(l),"test: guest swing check reach %d targets %d angle %.0f at %.0f,%.0f held %d",
+                                        reach,zn,deg,xy.x,xy.y,pa.held);log_line(l);
+                                }
+                            }
+                            swing_e=guestanim::held_swing(swing_e,pa.held);
+                        }
                     }else if(items[k].remote.anim){
                         if(items[k].remote.swing_ms>=0)swing_e=items[k].remote.swing_ms/guestanim::TickMs;
                     }else if(items[k].live){
@@ -4372,6 +4423,7 @@ static void mission_tick(){
                         predicted_attack.ranged=is_ranged;
                         predicted_attack.epoch=sh.header.epoch;
                         predicted_attack.room=hero->room;
+                        predicted_attack.hit_checked=false;predicted_attack.held=0;
                         ++predicted_swings_started;
                         if(animlog::enabled())animlog::event(animlog::open(save_dir),monotonic_us(),"own_swing",is_ranged,int(wid));
                         if(is_ranged)eval_local("sfx{ crunch 650 filt! 0.45 q! 0.55 scale! 0.85 pitch! }");

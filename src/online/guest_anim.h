@@ -78,6 +78,36 @@ inline HumanSwingPose melee_pose(const uint8_t *w,int fx,float aim,double e,int 
     return o;
 }
 
+// Hit pause. At swing countdown 4 the host's melee hit test runs (_human_attack_hit 0x4649a0, its sweep 0x460260):
+//   reach r: _weapon_reach 0x4bea30 (16 unarmed); h = r/2, ahead = r - h (whole pixels);
+//   centre = the attacker + ahead x the unit vector of its angle 0x164 (0 up the screen); a thing with half size
+//   w = 0xac, hh = 0xb0 is hit (0x447b30) when hh is 0 and |thing - centre| <= h + w (a zombie: w 6), else when
+//   |dx| <= h + w and |dy| <= h + hh (props: Protocol 50 sends their box); walls: from the attacker toward
+//   1.5 x ahead, a point every 8 px while i < max(|dx|,|dy|) / 8, solid where the tile exists (0x47d930) and
+//   _is_pos_solid (0x447940).
+// A thing or a wall struck sets the attacker's freeze byte 0x27e to 5 (0x465482, 0x464a8b): the swing holds at
+// countdown 4 for 5 more ticks. Residents and survivors (type 1) are never hit. Host log (DRTC_TEST_HIT_LOG):
+// strikes land at 15-18 px from the centre with reach 24, so the zombies' drawn delay decides the edge cases.
+constexpr int HitPauseTicks=5,HitCheckTick=10; // countdown 4 of 14
+struct HitTarget {float x,y,w,h;};
+template<class Solid>
+inline bool swing_lands(float x,float y,float ux,float uy,int reach,const HitTarget *t,int n,Solid solid){
+    const int h=reach/2,ahead=reach-h;
+    const float cx=x+ux*float(ahead),cy=y+uy*float(ahead);
+    for(int i=0;i<n;i++){
+        const float dx=t[i].x-cx,dy=t[i].y-cy,rw=float(h)+t[i].w;
+        if(t[i].h==0.f?dx*dx+dy*dy<=rw*rw:std::fabs(dx)<=rw&&std::fabs(dy)<=float(h)+t[i].h)return true;
+    }
+    const float ex=ux*float(ahead)*1.5f,ey=uy*float(ahead)*1.5f;
+    const float steps=std::max(std::fabs(ex),std::fabs(ey))*.125f;
+    if(steps<1.f)return false;
+    const float len=std::sqrt(ex*ex+ey*ey),sx=ex/len*8.f,sy=ey/len*8.f;
+    for(int i=0;float(i)<steps;i++)if(solid(x+sx*float(i),y+sy*float(i)))return true;
+    return false;
+}
+// The drawn swing ticks once a hit has paused it: the countdown stays at 4 for `held` ticks.
+inline double held_swing(double e,int held){return e>HitCheckTick?e-std::min(e-HitCheckTick,double(held)):e;}
+
 // A countdown the host runs on a thing (zombie attack 0x22c, hit flash 0x190, a human's swing 0x22c), seen
 // only at the scene rate. Anchor its start on the guest's arrival clock, then read it on the drawn (delayed)
 // timeline at full frame rate. len: the value on the countdown's first tick.
