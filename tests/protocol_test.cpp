@@ -9,6 +9,7 @@
 #include "../src/online/remote_interpolation.h"
 #include "../src/online/hiccup.h"
 #include "../src/online/line_vary.h"
+#include <limits>
 #define DRTC_RESIDENT_TILE_UNIT_TEST 1
 #include "../src/online/resident_room_study.h"
 #undef DRTC_RESIDENT_TILE_UNIT_TEST
@@ -1945,6 +1946,22 @@ int main(int argc,char **argv){
             {drfloat::Text b=line;char longer[80];memset(longer,'a',79);longer[79]=0;
              CHECK(drfloat::copy_text(b,longer,200)==drfloat::MaxText&&drfloat::valid(b));
              CHECK(!drfloat::copy_text(b,"\x02\x03",5)&&!drfloat::valid(b));}
+            // A hurt survivor's pain glyph (Protocol 45) goes from the host only, checked whole.
+            drfloat::Glyph glyph{};glyph.epoch=3;glyph.id=12;glyph.generation=2;glyph.room=1;glyph.glyph=0x92;
+            glyph.push=drfloat::glyph_push(.5f);glyph.x=120.f;glyph.y=80.f;
+            CHECK(glyph.push==127&&drfloat::glyph_push(-.5f)==-127&&drfloat::glyph_push(0.f)==0&&drfloat::glyph_push(9.f)==127);
+            CHECK(drfloat::valid(glyph));
+            CHECK(deliver(host,guest,Type::PainGlyph,&glyph,sizeof(glyph)));
+            CHECK(p.type==Type::PainGlyph&&p.size==sizeof(drfloat::Glyph));
+            CHECK(!deliver(guest,host,Type::PainGlyph,&glyph,sizeof(glyph)));guest.tx--;
+            {auto b=glyph;b.glyph=0x93;CHECK(drfloat::valid(b));b.glyph='A';CHECK(!drfloat::valid(b));}
+            {auto b=glyph;b.push=-128;CHECK(!drfloat::valid(b));}
+            {auto b=glyph;b.id=600;CHECK(!drfloat::valid(b));b.id=0;CHECK(!drfloat::valid(b));}
+            {auto b=glyph;b.generation=0;CHECK(!drfloat::valid(b));}
+            {auto b=glyph;b.room=200;CHECK(!drfloat::valid(b));}
+            {auto b=glyph;b.epoch=0;CHECK(!drfloat::valid(b));}
+            {auto b=glyph;b.x=std::numeric_limits<float>::quiet_NaN();CHECK(!drfloat::valid(b));}
+            {auto b=glyph;b.y=1e9f;CHECK(!drfloat::valid(b));}
             CHECK(drfloat::shown(line,0)==1&&drfloat::shown(line,4)==3&&drfloat::shown(line,100)==5);
             {auto b=line;b.instant=1;CHECK(drfloat::shown(b,0)==5);}
             CHECK(drfloat::rise(0)==16.f&&drfloat::rise(30)<.26f);
