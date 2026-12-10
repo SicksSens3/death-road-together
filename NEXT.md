@@ -7,6 +7,13 @@ camera-relative lighting. The real two-PC Steam check is deferred for this relea
 
 **Released 2.5.0 (Protocol 43, `p43`), 2026-12-09:** tag `v2.5.0` at 3d204d9 (main through #74), Online-Mod.zip sha256 32e1a960...8859030136 (GitHub lists the digest). Checked before release: build and protocol tests, a 2.4.1 install updated to 2.5.0 with `Update Online.ps1` (update.log ends in "setup done", `--verify-helpers` exits 0), and the release DLL in a two-copy lobby. Not yet checked: a real two-PC session on 2.5.0 (see the "Not checked" lines below). Everyone needs 2.5.0 to play together.
 
+## Guest siege HUD (Protocol 59)
+
+- The guest now draws the game's flashing `SIEGE!` label from the host's active
+  siege message. The Gas Station Siege bench showed the label on both copies
+  with 150 ms of simulated delay each way. Both copies showed `PHEW!` after the
+  scripted end. An escape after surviving a full siege remains unchecked.
+
 ## Protocol 58 playtest follow-up
 
 - Dooring at Rest Stop with 150 ms in both directions and up to 60 ms jitter per copy
@@ -15,9 +22,8 @@ camera-relative lighting. The real two-PC Steam check is deferred for this relea
   of the prediction. The host scene confirmed in 398–550 ms.
 - The Yall-Mart storefront sign appeared on both copies. The machete and pistol
   were exercised in the same run.
-- Both copies played the Gas Station Siege and reached defeat. The guest HUD is
-  missing the host's flashing SIEGE! label. An escape after a surviving siege
-  remains unchecked.
+- Both copies played the Gas Station Siege and reached defeat. Protocol 59
+  restores the guest's flashing siege label.
 - The guest's own survivor reached native lying state 10 at 90 degrees on both
   copies after two explicit P2 stun and lie-down commands. One run of the stock
   team-filter script also knocked P2 down. The original equality-filter script
@@ -27,8 +33,8 @@ camera-relative lighting. The real two-PC Steam check is deferred for this relea
   Rest Stop fixture. A 2.4-second sample contained 129 distinct positions on the
   host and 128 on the guest. The owner's original visual discrepancy needs a
   matching repro.
-- A real two-PC Steam session remains pending. Both copies need matching Protocol
-  58 builds for this candidate.
+- A real two-PC Steam session remains pending. Both copies need matching builds
+  from the candidate under test.
 
 ## Guest ranged recoil
 

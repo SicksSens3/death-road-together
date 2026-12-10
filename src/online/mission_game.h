@@ -553,6 +553,18 @@ static int follow_link(uint8_t *t,void *tile,int x,int y){
     const int result=with_owner(t,[&]{return FN(0x454b20,int,uint8_t*,void*,int,int)(t,tile,x,y);});
     return result;
 }
+// The stock siege script uses msgtickxy with a fixed flashing caption. Capture
+// its lifetime without sending native particle state or arbitrary script text.
+static char siege_caption[]="\xf9" "SIEGE!";
+static uint32_t siege_caption_epoch,siege_caption_tick;
+static unsigned siege_caption_life;
+static uint8_t *host_xy_message(const char *text,float x,float y,int ticks){
+    if(hosting&&active&&text&&ticks>0&&ticks<=60&&!strcmp(text,siege_caption)){
+        siege_caption_epoch=epoch;siege_caption_tick=*(const uint32_t*)0x7cba40;
+        siege_caption_life=unsigned(ticks);
+    }
+    return FN(0x44f810,uint8_t*,const char*,float,float,int)(text,x,y,ticks);
+}
 static void (*native_mission_render)();
 static void draw_net_debug_overlay();
 static void draw_ping_indicator(bool field);
@@ -726,6 +738,7 @@ static bool hook_sites(){
         {0x456bda,0x4468a0,(uintptr_t)actor_event},{0x456da6,0x4468a0,(uintptr_t)actor_event},
         {0x45ed74,0x44c9e0,(uintptr_t)input_poll},
         {0x46716a,0x45ea80,(uintptr_t)read_human_input},
+        {0x49833a,0x44f810,(uintptr_t)host_xy_message},
         {0x46b63f,0x4694a0,(uintptr_t)follow_car_stub},{0x46be44,0x4694a0,(uintptr_t)follow_car_stub},
         {0x457518,0x4794d0,(uintptr_t)panel::world_buttons},{0x457543,0x4751a0,(uintptr_t)panel::world_start},
         {0x4b032f,0x478490,(uintptr_t)panel::options_return},
@@ -1923,6 +1936,8 @@ static bool publish(Peer &p,int seat,int n){
     // Native held-item processing rejoins the edge check. Only the attachment at 0x54 bypasses it.
     h.exit_marker_eligible=uint8_t(!field(hero,0x54));
     h.links_digest=current_links_digest(h.room);
+    h.siege_label=uint8_t(siege_caption_epoch==epoch&&
+        *(const uint32_t*)0x7cba40-siege_caption_tick<siege_caption_life);
     set_clock(h,*(int*)0x9e20fc,*(int*)0x9d62b8,*(int*)0xa1164c||*(int*)0x9d6394);
     const int focus_col=std::clamp(int(*(float*)(hero+0x2c)/16)-left,0,Columns-1);
     const int focus_row=std::clamp(int(*(float*)(hero+0x30)/16)-top,0,Rows-1);
@@ -3133,6 +3148,12 @@ static void draw_float_text(char *text,unsigned shown,float x,float y,const floa
     FN(0x409d20,void,float,float,float,float)(rgb[0],rgb[1],rgb[2],1.f);
     FN(0x44a520,void,void*)(particle);
 }
+static void draw_siege_label(float screen_width){
+    const float scale=*(const float*)0x4d14ac;
+    if(!(scale>0.f))return;
+    const float white[3]={1.f,1.f,1.f};
+    draw_float_text(siege_caption,sizeof(siege_caption)-1,screen_width/(2.f*scale),16.f,white,0.f,0.f,scale);
+}
 namespace pickup {
 struct Survivor {uint8_t seat;float x,y;};
 struct Weapon {uint16_t id,weapon;float x,y,z;};
@@ -3834,6 +3855,9 @@ static void render(){
         draw_car_menu();
         if(s.header.spectator)spectator_hud(panel::freeze()||vote_showing());
     }
+    // Siege is location-wide, including speculative door views and the ending backdrop.
+    const auto &hud=replica.shown.header;
+    if(hud.epoch==s.header.epoch&&hud.siege_label)draw_siege_label(w);
     if(net_debug_overlay)draw_net_debug_overlay();
     draw_ping_indicator(true);
     memcpy((void*)0x4d10c0,turtle,96);
