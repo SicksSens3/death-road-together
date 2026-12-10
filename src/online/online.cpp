@@ -54,6 +54,7 @@ static uint64_t self_id,lobby_id,host_id;
 static HSteamListenSocket listener;
 struct Peer {
     HSteamNetConnection connection{};
+    uint64_t road_layer_sent[drroad::Layers]{};
     uint64_t peer_id{},connected_at{},last_message{},last_ping{};
     drnet::Session session{};
     drlocal::PingColor ping_color=drlocal::PingColor::Unknown;
@@ -131,6 +132,9 @@ static RoadState road_state=RoadUnavailable;
 static bool road_pause_key();
 static bool receive_road_pause(unsigned);
 static bool receive_road_hud(const drnet::Packet &p);
+static bool receive_road_scenery(const drnet::Packet &p);
+static bool receive_road_motion(const drnet::Packet &p,uint64_t now,bool stale);
+static void reset_road_scenery();
 static void update_online_ui();
 static void update_tick();
 static void version_label();
@@ -321,7 +325,7 @@ static void close_connection(Peer &peer,const char *why,int reason=1001){
 }
 static void leave(bool explicit_leave=false){
     end_hold();host_missing=authority_lost=session_abandoned=false;present_guests=0;remote_run=0;run_announced=verify_returning_run=false;remote_wait=120;remote_generation=0;
-    clear_preview();reset_run_navigation();removed_guests.clear();
+    clear_preview();reset_run_navigation();reset_road_scenery();removed_guests.clear();
     vote_reset();
     mission_reset();
     party_active=false;recovery_lobby=false;memset(skipped_members,0,sizeof(skipped_members));
@@ -424,7 +428,7 @@ static void update_lighting_budget(Peer& p,uint64_t now){
 static bool send_unreliable(Peer &peer,Type type,const void *body,size_t size){
     auto connection=peer.connection;auto &session=peer.session;
     if(!connection||session.phase!=drnet::Phase::Ready||session.utx==UINT64_MAX)return false;
-    if(session.host?(type!=Type::PlayerMotion&&type!=Type::ActorMotion&&type!=Type::RoomPrefetch&&type!=Type::LiveLight&&type!=Type::LiveEmitters&&type!=Type::BloodEvents):type!=Type::MissionInput)return false;
+    if(session.host?(type!=Type::PlayerMotion&&type!=Type::ActorMotion&&type!=Type::RoomPrefetch&&type!=Type::LiveLight&&type!=Type::LiveEmitters&&type!=Type::BloodEvents&&type!=Type::RoadMotion):type!=Type::MissionInput)return false;
     if(type==Type::BloodEvents && !peer.patch_lane)return false; // cosmetic: only on the low-priority lane
     if(type==Type::LiveLight || type==Type::LiveEmitters){
         if(!peer.patch_lane)return false;
@@ -459,6 +463,7 @@ static bool send_unreliable_input(Peer &peer,const drmission::InputState &v){
 static bool receive_unreliable(Peer &peer,const drnet::Packet &packet,drnet::UnreliableStatus us,uint64_t now,bool &kick){
     kick=false;
     if(us==drnet::UnreliableStatus::Invalid)return false;
+    if(packet.type==Type::RoadMotion)return receive_road_motion(packet,now,us==drnet::UnreliableStatus::Stale);
     if(packet.type==Type::LiveLight||packet.type==Type::LiveEmitters||packet.type==Type::BloodEvents){
         if(us==drnet::UnreliableStatus::Stale)return true;
         if(now-peer.light_window>=1000){peer.light_window=now;peer.light_packets=0;}
@@ -705,6 +710,7 @@ static void poll_messages(Peer &peer,uint64_t now){
             }else if(packet.type==Type::Activity){valid=receive_activity(packet.body[0]);}
             else if(packet.type==Type::RoadPause)valid=receive_road_pause(packet.body[0]);
             else if(packet.type==Type::RoadHud)valid=receive_road_hud(packet);
+            else if(packet.type==Type::RoadScenery)valid=receive_road_scenery(packet);
             else if(packet.type==Type::ReturnLobby)valid=receive_return(packet.body[0]);
             else if(packet.type==Type::Award){valid=packet.body[0]<=60&&packet.body[1]>0&&packet.body[1]<=99;
                 if(valid&&party_active)received_award(packet.body[0],packet.body[1]);}

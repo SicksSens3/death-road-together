@@ -7,6 +7,19 @@ camera-relative lighting. The real two-PC Steam check is deferred for this relea
 
 **Released 2.5.0 (Protocol 43, `p43`), 2026-12-09:** tag `v2.5.0` at 3d204d9 (main through #74), Online-Mod.zip sha256 32e1a960...8859030136 (GitHub lists the digest). Checked before release: build and protocol tests, a 2.4.1 install updated to 2.5.0 with `Update Online.ps1` (update.log ends in "setup done", `--verify-helpers` exits 0), and the release DLL in a two-copy lobby. Not yet checked: a real two-PC session on 2.5.0 (see the "Not checked" lines below). Everyone needs 2.5.0 to play together.
 
+## Guest road scenery (Protocol 54)
+
+The guest road uses the host's parallax tile slots, offsets, theme, and trip position.
+The existing reliable lane sends changed layers and the existing unreliable lane carries
+small position samples. The guest replaces the parallax input only during the title road's
+draw. Its menu scenery and the car renderer keep using their own data.
+
+Muted two-copy bench, 150 ms each way and up to 60 ms jitter, covered the opening road
+and its event panels. The guest applied all eight layers, matched captured host layout
+digests, and kept scrolling under the panels. At the same wall-clock time its trip sample
+was typically 23 road pixels behind the host. The separate guest car drive-in issue remains
+open (#99). Both players need Protocol 54.
+
 ## Guest rain at locations (Protocol 53)
 
 The host publishes the current outdoor precipitation with room tint. The guest draws rain
