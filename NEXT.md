@@ -27,6 +27,20 @@ size from outside left its picture at 1024 x 576; the game draws at the size its
 taller and a wider window in the two-PC test. The title screen itself is untouched (the patches come off after the
 guest's draw).
 
+## Changing a vote (owner, 2026-12-09: "buttons blacked out on guest after vote", `moki/vote-change`)
+
+- **Cause.** A click on a choice starts the game's own "chosen" flash (0xa61830 counts down from 0xa61814, then the
+  panel closes). While it's non-zero, each choice's per-frame update (event 5, 0x432cd1) disables the button (+0xbe:
+  the game's input skips it, drawn black) and marks the clicked one chosen (+0xbc). `capture()` takes the click as a
+  vote and clears the countdown, but the disabled flags stayed, so after a first pick no other choice could be clicked.
+- **Now.** `reopen_choices()` clears +0xbe on a voter's choices right after each captured click (host and guest), so
+  picks can change until the vote is decided. The chosen mark stays, as the current pick's highlight.
+- **Test.** `DRTC_TEST_VOTE_CLICKS="ms:choice,..."` (per copy) clicks choices that long after a timed vote's choices
+  show, unless the button is disabled (logged), and the host logs its tally (`test: marks`). Bench, guest
+  `1000:0,2000:1,2500:2`, host `1500:1,2200:2`: with the fix both changed twice (host tally 0 0 -> ... -> 2 2); without
+  it the guest's second and third clicks found their buttons disabled. (Key presses posted to the copies didn't reach
+  the vote, and posted mouse clicks weren't reliable.)
+
 ## 3 second countdown once everyone has voted (owner, 2026-12-09, `moki/vote-countdown`, no protocol change)
 
 - **Before.** A timed vote ended the moment everyone picked the same choice, and waited out its whole timer
