@@ -40,6 +40,7 @@ struct Frame {
     DoorSite doors[DoorSites]{};
     uint32_t links_digest=0;
     uint8_t exit_marker_eligible=0;
+    uint8_t siege_label=0;
 };
 constexpr unsigned ArtChangeCap=8;
 struct ArtEdit { uint8_t col=0,row=0; drtile::Art art{}; };
@@ -275,7 +276,7 @@ struct InputState {
     uint8_t presses[PressKinds];
     DoorIntent door{};
 };
-static_assert(sizeof(DoorSite)==4 && sizeof(DoorIntent)==11 && sizeof(Frame)==90 && sizeof(InputState)==33);
+static_assert(sizeof(DoorSite)==4 && sizeof(DoorIntent)==11 && sizeof(Frame)==91 && sizeof(InputState)==33);
 enum MenuAction:uint8_t {OpenMenu=1,CloseMenu,SwapGear,CarMenu}; // CarMenu: a guest's car menu pick (target = word)
 struct MenuCommand {uint32_t epoch,revision;uint8_t action,target,from,to,target_id=0;};
 // One local roster position, including independent gear/status data for NPCs.
@@ -534,7 +535,7 @@ struct Receiver {
            f.actor_delta||f.changed_rows!=AllRows||f.changed_cols))return false;
         if(!f.epoch||!f.number||f.number<=shown.header.number||f.seat>3||f.spectator>1||(f.seat!=seat)!=bool(f.spectator)||
            !seat||seat>3||!f.room_columns||!f.room_rows||f.room_columns>512||f.room_rows>512||f.room>=200||!f.count||f.count>Capacity||
-           f.exit_marker_eligible>1||f.clock_minute>HiddenClock||f.clock_day>9999||(f.clock_minute==HiddenClock&&f.clock_day)||f.actor_delta>1)return false;
+           f.exit_marker_eligible>1||f.siege_label>1||f.clock_minute>HiddenClock||f.clock_day>9999||(f.clock_minute==HiddenClock&&f.clock_day)||f.actor_delta>1)return false;
         if(!valid_door_sites(f)||f.near_count>Batch||f.near_count>f.count||
            (f.near_count?(f.near_start>Rows-NearRows||f.spectator||f.actor_delta||f.changed_rows!=AllRows||f.changed_cols):f.near_start!=0))return false;
         bool new_room=!shown.header.number||shown.header.epoch!=f.epoch||shown.header.room!=f.room;

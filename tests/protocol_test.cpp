@@ -2197,6 +2197,15 @@ int main(int argc,char **argv){
         using namespace drmission;
         Receiver r;Frame f{1,1,0,0,2,1,1,0,24,32};TileRow row{};row.number=1;
         Frame invalid_exit=f;invalid_exit.exit_marker_eligible=2;CHECK(!r.begin(invalid_exit,1));
+        Frame invalid_siege=f;invalid_siege.siege_label=2;CHECK(!r.begin(invalid_siege,1));
+        {
+            Frame siege=f;siege.siege_label=1;
+            uint8_t bytes[MaxPacketBytes]{},nonce[16]{1};Packet packet{};
+            const auto size=encode(bytes,Type::MissionFrame,1,nonce,&siege,sizeof(siege));
+            CHECK(size&&decode(bytes,size,packet));
+            Frame received{};if(packet.body)memcpy(&received,packet.body,sizeof(received));
+            Receiver staged{};CHECK(staged.begin(received,1)&&staged.staging.header.siege_label==1);
+        }
         Frame clock=f;
         set_clock(clock,86460,7,false);CHECK(clock.clock_minute==1&&clock.clock_day==7);
         set_clock(clock,46800,10000,false);CHECK(clock.clock_minute==780&&!clock.clock_day);
