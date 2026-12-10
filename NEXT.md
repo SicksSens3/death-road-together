@@ -20,8 +20,10 @@ showed a purple strip across the bottom, under the bushes and under the event pa
 
 Bench (L1, 2 copies, 44 s, screenshots every 2 s): before, 31-40 rows of the guest's bottom strip were purple on every
 road and panel frame; after, 0-2 (the bushes' own pixels). The road, the supplies row, the gauges and the panels
-match the host's frames. Not checked: other window sizes and the runtime's title road on the title screen itself
-(it is untouched there: the patches come off after the guest's draw).
+match the host's frames. Not checked: other window sizes (the bench can't make one: moving a copy's window to another
+size from outside left its picture at 1024 x 576; the game draws at the size its own settings give), so check a
+taller and a wider window in the two-PC test. The title screen itself is untouched (the patches come off after the
+guest's draw).
 
 ## 3 second countdown once everyone has voted (owner, 2026-12-09, `moki/vote-countdown`, no protocol change)
 
@@ -301,8 +303,13 @@ Still open:
     - Bench when put back (L1, `town_bench.ps1 -TownAt 0`, host evals `dr-mode-screen`, `1 60 dr-party-action
       drop`, then `0 62 dr-party-action drop` on both): GAME MODE on both titles, the host's panel lists the modes
       (locked ones marked), "Game mode: Familiar Characters Mode. Ready up to start.", READY on both cards, the
-      5 s countdown, then the host's setup screens and "HOST IS SETTING UP THE RUN" on the guest. Not checked here:
-      a guest pressing GAME MODE (it only says the host picks), playing alone, or the run's mode after setup.
+      5 s countdown, then the host's setup screens and "HOST IS SETTING UP THE RUN" on the guest.
+    - Alone (`two_copies.ps1 -NoHost`, host evals `dr-mode-screen`, `1 60 dr-party-action drop`, then `!close`):
+      "Starting: Familiar Characters Mode" and the game's setup screen (New Game / Custom Characters) a moment
+      later. The run starts only once the panel is closed (a real click closes it; an eval of the pick alone, or
+      `dr-close` from an eval, leaves it open). Not checked: a guest pressing GAME MODE (it only says the host
+      picks) and the setup's own mode list starting on the pick (keys sent to an unfocused copy didn't press
+      through setup); click through both in the two-PC test.
     - READY UP (`ready_up.h`): a fourth button in the lobby row (READY UP / READY!), READY on a ready player's
       card; everyone ready -> 5 s countdown with EVERYONE'S READY on every screen -> the host's START GAME path
       (the game's setup screens; guests get "host is setting up"). Guests send ReadyUp (1 byte), the host
