@@ -629,6 +629,11 @@ static uint8_t *__cdecl host_angst(uint8_t *thing,const char *glyph){
             float_host::thrown[float_host::thrown_count++]={uint16_t(id),thing[4],uint8_t(glyph[0]),
                 drfloat::glyph_push(*(const float*)(p+0x20)),*(const float*)(p+0x14),*(const float*)(p+0x18)};
     }
+    if(static const bool hold=getenv("DRTC_TEST_GLYPH_HOLD")!=nullptr;hold&&p){ // tests only: 5 s, still, at its end
+        *(float*)(p+0x18)-=drfloat::GlyphRise*float(drfloat::GlyphTicks-1);
+        *(float*)(p+0x14)+=*(const float*)(p+0x20)*float(drfloat::GlyphTicks-1);
+        *(float*)(p+0x20)=0.f;*(float*)(p+0x24)=0.f;*(int*)(p+0xbc)=300;
+    }
     return p;
 }
 static uint8_t *__cdecl host_report(uint8_t *thing,const char *text,int duration,int instant){
@@ -2975,8 +2980,9 @@ static void draw(uint32_t epoch,uint8_t room,float ox,float oy,float scale){
     }
     for(auto &t:thrown){
         if(!t.live)continue;
-        const uint32_t age=now-t.start;
-        if(age>=drfloat::GlyphTicks||t.g.epoch!=epoch){t.live=false;continue;}
+        static const bool hold=getenv("DRTC_TEST_GLYPH_HOLD")!=nullptr; // tests only: each glyph stays 5 s at its end
+        const uint32_t age=hold?drfloat::GlyphTicks-1:now-t.start;
+        if((hold?now-t.start>=300u:age>=drfloat::GlyphTicks)||t.g.epoch!=epoch){t.live=false;continue;}
         if(t.g.room!=room)continue;
         if(!t.placed){
             const auto &w=where[t.g.id];

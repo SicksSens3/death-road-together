@@ -402,7 +402,11 @@ Still open:
         (1, 0.25, 0.25). The game update caller (0x457481) is the burn tick: three flames, 1 hurt, the glyph.
         Bench (`endgame_bench.ps1 -KillAt 90000 -AllAt 90000 -ExtraEval '53000:400 player .burning!'`, both sides
         `DRTC_TEST_GLYPH_LOG=1`): 30-odd glyphs (0x92 burning, 0x93 grappled), each started within 0.3 px of the
-        host's point; the red marks look the same on both screens. Not drawn on the guest: the host's light at the
+        host's point. Checked again with `DRTC_TEST_GLYPH_HOLD=1` on both sides (tests only: each glyph stays 5 s,
+        still, where its path ends): the guest draws the same red `!` above the survivor's head as the host. In
+        play each glyph lasts half a second and starts mid-body. Still seen only on the host in that run: a white
+        figure over a grabbed survivor (the owner's screenshot, 2026-12-09), and the survivor's ring red on the host,
+        yellow on the guest. Not drawn on the guest: the host's light at the
         point (+0x58/+0x64 ask the draw to multiply by it; it is 1 in a lit room).
       - The other `_float_text_ex` (0x44f720) callers are the editor's preview and buttons: not in a run.
   - **Burning things:** done in Protocol 43 (`moki/guest-flames`, the section at the top).
