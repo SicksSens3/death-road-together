@@ -1007,7 +1007,7 @@ static int collect(){
                 const bool melee=!t[0xb]&&!field(t,0xa)&&!field(t,0x202)&&!t[0x279]&&!t[0x27a];
                 const float hw=*(const float*)(t+0xac),hh=*(const float*)(t+0xb0),z=*(const float*)(t+0x34);
                 const int origin_delta=int(physical_x)-a.x;
-                const bool blocks=t[3]!=4&&!t[9]&&!t[0xd]&&!(t[0xc]&1)&&!t[0x10]&&!t[0x1a5]&&
+                const bool blocks=t[3]!=3&&t[3]!=4&&!t[9]&&!t[0xd]&&!(t[0xc]&1)&&!t[0x10]&&!t[0x1a5]&&
                     !field(t,0x202)&&std::abs(z)<=.25f&&origin_delta>=-128&&origin_delta<=127&&hw>0.f&&hw<=127.5f&&hh>=.05f&&hh<=360.f;
                 if(melee||blocks)encode_hit_box(a,hw,hh);
                 if(blocks){a.pose=PropBlocker|(melee?0:PropNotMelee);a.upper=uint8_t(origin_delta);}
