@@ -22,6 +22,7 @@ static uint32_t epoch,frame,life[Capacity+1];
 static int character[4];
 static bool roster_started;
 static int remote_living=-1;
+static uint64_t death_fade_at; // guest: when the host's Activity 7 said its death fade began (0: none); see render()
 static uint8_t *survivor[4];
 static int polling_seat;
 namespace panel {
@@ -3324,9 +3325,21 @@ static void render(){
         glDisable(GL_SCISSOR_TEST);glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
         glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT);glPopAttrib();
     }
-    if(const int fade=*(const int*)0x9d62a4;!hosting&&state()==0x4d13f0&&fade>0){
-        // Under the game-over screen (its render sets the death fade 0x9d62a4 to 1): _base_render's tint, the
-        // world's colour times (0.5 + 0.5 f/300, f/300, f/300), here as a multiply pass over the drawn view.
+    // The death fade before the game-over screen (Protocol 44): the host's game counts 0x9d62a4 down from 300 a tick
+    // once the whole team is dead, and its world draw (0x44bc74) tints the world by it. The guest counts its own from
+    // the host's Activity 7, at 60 a second.
+    int fade=*(const int*)0x9d62a4;
+    if(!hosting&&state()!=0x4d13f0&&death_fade_at){
+        // (It may come while this guest still shows the road: its view of the location follows.) Ten seconds on with
+        // no game-over screen, it lapses.
+        const uint64_t ticks=(GetTickCount64()-death_fade_at)*60/1000;
+        if(ticks>=600)death_fade_at=0;
+        else fade=ticks<300?int(300-ticks):1;
+    }
+    if(!hosting&&fade>0&&(state()==0x4d13f0||death_fade_at)){
+        // Under the game-over screen (its render sets the death fade 0x9d62a4 to 1) or during the fade before it:
+        // the world draw's tint, the world's colour times (0.5 + 0.5 f/300, f/300, f/300), here as a multiply pass
+        // over the drawn view.
         FN(0x47c7d0,void,void)();
         const float t=std::min(fade,300)/300.f;
         glPushAttrib(GL_ENABLE_BIT|GL_COLOR_BUFFER_BIT|GL_CURRENT_BIT);
@@ -3337,7 +3350,8 @@ static void render(){
         glBegin(GL_QUADS);glVertex2f(-1,-1);glVertex2f(1,-1);glVertex2f(1,1);glVertex2f(-1,1);glEnd();
         glPopMatrix();glMatrixMode(GL_PROJECTION);glPopMatrix();glMatrixMode(GL_MODELVIEW);
         glPopAttrib();
-    }else{
+    }
+    if(hosting||state()!=0x4d13f0){ // the HUD goes over the world (and its fade), not under the game-over screen
         draw_clock(s.header);
         draw_car_menu();
         if(s.header.spectator)spectator_hud(panel::freeze()||vote_showing());
@@ -3371,7 +3385,7 @@ static struct {bool hold,pending,shown;} ending;
 static bool ending_view_live(){return !hosting&&state()==(int)(uintptr_t)guest_state&&replica.shown.header.number;}
 static void clear_view();
 static void release_ending(){
-    const bool clear=ending.pending;ending={};
+    const bool clear=ending.pending;ending={};death_fade_at=0;
     if(clear)clear_view();
 }
 // The view follows this guest's own survivor, which the host's LivingSeats says is dead: the whole team died and
@@ -3532,7 +3546,7 @@ static bool mission_owned(int id){
     return false;
 }
 static void mission_reset(){
-    resume_pending=false;
+    resume_pending=false;mission::death_fade_at=0;
     mission::active=false;mission::clear_view();
     memset(mission::crew,0,sizeof(mission::crew));mission::next_crew=0;
     for(auto &p:peers)memset(p.last_crew,0,sizeof(p.last_crew));

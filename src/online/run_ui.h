@@ -42,8 +42,11 @@ static bool receive_return(unsigned action){
     return true;
 }
 static bool receive_activity(unsigned activity){
-    if(hosting||activity>6)return false;
+    if(hosting||activity>7)return false;
     if(activity==6){host_setting_up=!party_active;return true;} // the host is in the start menus
+    // Protocol 44: the whole team is dead and the host's death fade began (0x9d62a4 from 300); the guest dims its view
+    // the same way until the game-over screen (Activity 4).
+    if(activity==7){if(party_active&&!mission::death_fade_at)mission::death_fade_at=GetTickCount64();return true;}
     host_setting_up=false;
     if(activity!=3&&activity!=4)mission::release_ending();
     if(activity==5){leave();set_status("The host removed you from the lobby.");return true;}
@@ -606,6 +609,12 @@ static void update_online_ui(){
         if(current!=road_state){road_state=current;uint8_t wire=current;broadcast(Type::RoadPause,&wire,1);}
     }
     if(hosting&&in_shared_run&&state()==0x4d13f0)run_ending=4;
+    if(hosting&&in_shared_run){ // Protocol 44: tell guests when the death fade begins (Activity 7)
+        static bool fade_sent;
+        const int fade=*(const int*)0x9d62a4;
+        if(fade>0&&!fade_sent&&!run_ending&&mission::active){fade_sent=true;uint8_t start=7;broadcast(Type::Activity,&start,1);}
+        if(fade<=0&&state()!=0x4d13f0)fade_sent=false;
+    }
     if(run_ending&&!shown_ending){
         shown_ending=run_ending;
         if(hosting){
