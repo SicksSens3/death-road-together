@@ -7,6 +7,29 @@ camera-relative lighting. The real two-PC Steam check is deferred for this relea
 
 **Released 2.5.0 (Protocol 43, `p43`), 2026-12-09:** tag `v2.5.0` at 3d204d9 (main through #74), Online-Mod.zip sha256 32e1a960...8859030136 (GitHub lists the digest). Checked before release: build and protocol tests, a 2.4.1 install updated to 2.5.0 with `Update Online.ps1` (update.log ends in "setup done", `--verify-helpers` exits 0), and the release DLL in a two-copy lobby. Not yet checked: a real two-PC session on 2.5.0 (see the "Not checked" lines below). Everyone needs 2.5.0 to play together.
 
+## Protocol 58 playtest follow-up
+
+- Dooring at Rest Stop with 150 ms in both directions and up to 60 ms jitter per copy
+  completed 60 host-confirmed crossings without a flip-back. Each predicted room
+  drew its cached tiles and any cached zombies on the first render, within 0–1 ms
+  of the prediction. The host scene confirmed in 398–550 ms.
+- The Yall-Mart storefront sign appeared on both copies. The machete and pistol
+  were exercised in the same run.
+- Both copies played the Gas Station Siege and reached defeat. The guest HUD is
+  missing the host's flashing SIEGE! label. An escape after a surviving siege
+  remains unchecked.
+- The guest's own survivor reached native lying state 10 at 90 degrees on both
+  copies after two explicit P2 stun and lie-down commands. One run of the stock
+  team-filter script also knocked P2 down. The original equality-filter script
+  did not produce a knockdown in that fixture. These scripted results establish
+  that P2 can be knocked down. A naturally triggered gameplay case remains unchecked.
+- Issue #99 remains open. The location car rolled in on both copies in the
+  Rest Stop fixture. A 2.4-second sample contained 129 distinct positions on the
+  host and 128 on the guest. The owner's original visual discrepancy needs a
+  matching repro.
+- A real two-PC Steam session remains pending. Both copies need matching Protocol
+  58 builds for this candidate.
+
 ## Guest ranged recoil
 
 Guest animation now uses the game's ranged-weapon classifier. The guest's own firing
@@ -133,13 +156,11 @@ at -90 with state 10 while the guest drew it at 0, standing, also as a dead body
 -90 and state 10 at the same place, and the death roll to 90 as the host does; screenshots show the body lying
 beside the car on both. A teammate resident knocked down at the same time fell (to -80) on both screens alike.
 
-**Found, not fixed: a guest's own survivor can't be knocked down on the host.** The same eval on every team member
-but the host's (`: dr-qa-down-others dup player .character@ = if drop else dup .thing@ 60 swap .stun! .thing@
-.thing_liedown then ; ' dr-qa-down-others foreach-team-char`) tilted the guest's survivor for half a second at most
-and its state went 1 -> 0, never 10, whether the guest walked or stood still; the host's own survivor lies down.
-Something in how the host runs a guest's survivor (`read_human_input` replaces the native input read 0x45ea80, or
-the motion that follows) undoes `.thing_liedown`. A guest's own predicted body would also need the host's word
-before it stops moving. Both players need Protocol 51.
+**Guest-controlled survivor knockdown, retested on Protocol 58.** Two explicit P2 stun
+and lie-down actions produced state 10 on both copies, as did one attempt through the game's
+`team-stack-except` helper. The earlier script using `=` did not reliably trigger the state
+in the fixture. Natural knockdowns remain part of the real two-PC check.
+
 ## Hit pause on the guest's own swing (Protocol 50)
 
 When a punch lands, the game holds the swing 5 ticks. A guest's own swing now runs the game's hit test itself, at
