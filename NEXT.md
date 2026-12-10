@@ -6,11 +6,15 @@ The owner: "On the road, the guests screens road has a patch where the bushes sh
 showed a purple strip across the bottom, under the bushes and under the event panels, where the host's is dark.
 - **Cause.** The guest draws the road with the online runtime's title road (a copy of the host's road screen,
   0xab1d10). Where the host reads the car count (`mov eax,[0xa102f8]`, 0x4349d3), the copy calls its own helper
-  (0xab26b0), which first calls the runtime's title hook in mode 1, and that hook draws the purple box. Found by
-  skipping calls in the copy one at a time and in groups (every road layer, the particles, the cars, the clear) until
-  only that hook was left.
+  (0xab26b0), which first calls the runtime's title hook in mode 1. That hook draws the title scene's purple ground
+  (background) across the bottom, before the front bushes. On the title, the black bushes cover it (with the front
+  bushes skipped, 15-22 purple rows showed on the title too); on the guest's road the host's road line puts the
+  bushes higher, so the black no longer covered it and the background showed through (the owner: "the black wasn't
+  covering it"). Found by skipping calls in the copy one at a time and in groups (every road layer, the particles,
+  the cars, the clear) until only that hook was left.
 - **Fix** (`title_patches` in run_ui.h, applied only while a guest draws its road, code bytes checked first): that
-  call becomes the host's `mov eax,[0xa102f8]`. Two more spots put back to the host's while there: the front bushes
+  call becomes the host's `mov eax,[0xa102f8]`, so that ground isn't drawn and the screen there stays dark, as
+  the host's road (which has no such ground) is. Two more spots put back to the host's while there: the front bushes
   at the line + 0x30 (the copy had + 0x35) and the sky drawn by the host's routine at line - 0x26 (the copy stretched
   it from height 0).
 
