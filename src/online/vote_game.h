@@ -634,8 +634,30 @@ static void test_vote_clicks(){
         }
     }
 }
+// Tests only (DRTC_TEST_VOTE_LOG): the event panel as this copy's game has it, whenever it changes: modal, title,
+// text length and its last 60 bytes, the choice count, the chosen countdown, and the host's ballot or guest's prompt.
+static void log_panel(){
+    static const bool on=getenv("DRTC_TEST_VOTE_LOG")!=nullptr;
+    if(!on)return;
+    using namespace eventvote;
+    struct Seen {bool modal;size_t length;int count,chosen;uint32_t ballot;char title[41];} now{};
+    now.modal=modal();
+    const char *text=(const char*)data()+0x5c;now.length=strnlen(text,0x1387);
+    now.count=num(0x13fc);now.chosen=num(0x17a0);now.ballot=hosting?ballot.id:prompt.id;
+    clean(now.title,sizeof(now.title),(const char*)data(),40);
+    static Seen seen{};
+    if(now.modal==seen.modal&&now.length==seen.length&&now.count==seen.count&&(now.chosen!=0)==(seen.chosen!=0)&&
+       now.ballot==seen.ballot&&!strcmp(now.title,seen.title))return;
+    seen=now;
+    char tail[64];clean(tail,sizeof(tail),text+(now.length>60?now.length-60:0),60);
+    for(char *c=tail;*c;c++)if(*c=='\n')*c='|';
+    char l[240];snprintf(l,sizeof(l),"test: panel modal %d title \"%s\" text %u \"...%s\" choices %d chosen %d %s %u displayed %d",
+        int(now.modal),now.title,unsigned(now.length),tail,now.count,now.chosen,hosting?"ballot":"prompt",now.ballot,int(displayed));
+    log_line(l);
+}
 static void vote_tick(){
     using namespace eventvote;
+    log_panel();
     if(getenv("DRTC_TEST_VOTE_CLICKS")&&hosting&&ballot.id){ // tests only: the host's tally as it changes
         static Marks logged{};
         if(memcmp(&logged,&marks,sizeof(marks))){logged=marks;char l[96];
