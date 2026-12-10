@@ -2223,6 +2223,25 @@ int main(int argc,char **argv){
             {Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
             bz.values[2].weapon=0;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(tmp2.actors(bz,33));}
             CHECK(encode_car_speed(0,0)==0&&encode_car_speed(100.f,0)==3600&&encode_car_speed(NAN,1)==0);
+            // A dropped ember uses the existing actor record and keeps the host's randomized green.
+            {
+                const Actor prop=bz.values[2];
+                auto &ember=bz.values[2];ember.pose=DroppedEmber;ember.upper=encode_ember_green(.35f);
+                uint8_t wire[drnet::MaxPacketBytes]{};drnet::Packet packet{};
+                const size_t bytes=drnet::encode(wire,drnet::Type::MissionActors,1,seed,&bz,sizeof(bz));
+                CHECK(bytes>0&&drnet::decode(wire,bytes,packet));
+                Actors copy{};memcpy(&copy,packet.body,sizeof(copy));
+                Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(tmp2.actors(copy,33));
+                const auto &shown=tmp2.shown.actors[2];
+                CHECK(dropped_ember(shown)&&shown.id==ember.id&&shown.upper==ember.upper);
+                CHECK(std::fabs(ember_green(shown)-.35f)<.001f);
+                CHECK(encode_ember_green(-1.f)==0&&encode_ember_green(1.f)==255&&encode_ember_green(NAN)==0);
+                ember.step=1;{Receiver other=r;CHECK(other.begin(bf,1));CHECK(!other.actors(bz,33));}
+                ember.step=0;ember.visual=0;{Receiver other=r;CHECK(other.begin(bf,1));CHECK(!other.actors(bz,33));}
+                ember.visual=1;ember.pose=DroppedEmber|LyingWeapon;
+                {Receiver other=r;CHECK(other.begin(bf,1));CHECK(!other.actors(bz,33));}
+                ember=prop;
+            }
             {
                 // At rest the car only sits 8 up; moving it bounces, and a crash turns it with the flash.
                 const auto rest=car_shake(0.f,0.f,-30,.3f);CHECK(rest.lift==8.f&&rest.turn==0.f);

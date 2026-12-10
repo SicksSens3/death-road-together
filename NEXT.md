@@ -2,6 +2,14 @@
 
 **Released 2.5.0 (Protocol 43, `p43`), 2026-12-09:** tag `v2.5.0` at 3d204d9 (main through #74), Online-Mod.zip sha256 32e1a960...8859030136 (GitHub lists the digest). Checked before release: build and protocol tests, a 2.4.1 install updated to 2.5.0 with `Update Online.ps1` (update.log ends in "setup done", `--verify-helpers` exits 0), and the release DLL in a two-copy lobby. Not yet checked: a real two-PC session on 2.5.0 (see the "Not checked" lines below). Everyone needs 2.5.0 to play together.
 
+## Dropped ember color (Protocol 48)
+
+A successful fire roll at timer zero can spawn a world ember (type 3, subtype 4) when a zombie
+or prop has mass above 1. The two-copy ember-baseline run showed that the existing actor stream
+already carries the drop and its position. The guest now also draws it unlit with the host's
+orange tint. The actor's upper byte carries only the randomized green. The ember-p48 bench
+matched all three drops by actor ID, generation and color, plus all four smoke bursts.
+
 ## Fire smoke drift (Protocol 47)
 
 The stock smoke loop adds one quarter of the actor's horizontal velocity to each puff's X and Y
@@ -31,8 +39,8 @@ show grey puffs rising near the exit on both screens. Use endgame_bench.ps1 with
 -AllAt 900000, and -ExtraEval '53000:100 player .flammability! 400 player .burning!' on disposable
 copies. Enable DRTC_TEST_FIRE_LOG on both copies and DRTC_TEST_PARTICLE_DUMP on the host.
 
-The extinguished ember drop at 0x452890 for some zombies and props, and the native motion term at
-0x38 in puff velocity, remain outside this smoke change. Real two-PC Steam verification is pending.
+Protocols 47 and 48 cover the puff velocity and dropped ember color above. Real two-PC Steam
+verification is pending.
 
 ## The purple strip under the guest's road (owner, 2026-12-09, `moki/guest-road-bushes`, no protocol change)
 
