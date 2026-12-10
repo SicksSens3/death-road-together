@@ -3138,6 +3138,15 @@ int main(int argc,char **argv){
         CHECK(!no_reply.expired(1009999)&&no_reply.expired(1010000));
         m.room=1;m.input_ack=87;
         CHECK(no_reply.observe(m,1,400000,false)==DoorDecision::Refused);
+
+        SpeculativeRoom approaching{};
+        CHECK(approaching.start(f,door,links.entries[0],84,10000,127,0,422));
+        m.own.x=100;
+        CHECK(approaching.observe(m,1,492000)==DoorDecision::Wait); // approaching the entrance, not there yet
+        auto stalled=approaching;
+        CHECK(stalled.observe(m,1,582000)==DoorDecision::Refused); // source position still off the doorway
+        m.room=2;
+        CHECK(approaching.observe(m,1,570000)==DoorDecision::Confirm);
     }
     {
         // Rapid return (A -> B -> A -> B) while the destination scene is late: the guest takes back the door it

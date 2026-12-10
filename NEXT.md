@@ -7,6 +7,22 @@ camera-relative lighting. The real two-PC Steam check is deferred for this relea
 
 **Released 2.5.0 (Protocol 43, `p43`), 2026-12-09:** tag `v2.5.0` at 3d204d9 (main through #74), Online-Mod.zip sha256 32e1a960...8859030136 (GitHub lists the digest). Checked before release: build and protocol tests, a 2.4.1 install updated to 2.5.0 with `Update Online.ps1` (update.log ends in "setup done", `--verify-helpers` exits 0), and the release DLL in a two-copy lobby. Not yet checked: a real two-PC session on 2.5.0 (see the "Not checked" lines below). Everyone needs 2.5.0 to play together.
 
+## First-frame door previews
+
+The location stream gives priority to the occupied room and nearby linked rooms. It publishes
+ready links before streaming unrelated rooms, and a partially received destination scene can
+fill its missing rows from its cached terrain. The host's committed actor scene already carries
+actors in other rooms. The guest draws those in the destination on entry, replaces them with
+fresher actors as the authority arrives, and draws its own predicted survivor once.
+
+A delayed source-room motion sample can report the host still approaching the door after it
+accepted newer input. A guest still pressing toward the door defers that position-only refusal
+until the end of its lease. A direction change still cancels promptly.
+
+Rest Stop bench, 150 ms in both directions and up to 60 ms jitter per copy: the first predicted
+draw already showed the destination tiles and its zombies. Unbuilt rooms still require the
+host to generate them. No protocol change.
+
 ## Pets on guests (Protocol 52)
 
 A team dog was missing on guests. The host did send it (a resident with its pet bank 0x96 and body 0xbc), but the
