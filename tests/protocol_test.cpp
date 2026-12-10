@@ -2176,6 +2176,18 @@ int main(int argc,char **argv){
              CHECK(!body_lying(tmp.shown.actors[0])&&body_tilt(tmp.shown.actors[0])==60.f);}
             {Receiver tmp=r;CHECK(tmp.begin(bf,1));ba.values[0].pose=InVehicle|Lying;CHECK(!tmp.actors(ba,33));
              Actor in_car{};in_car.kind=1;in_car.pose=InVehicle|CarReady;CHECK(!body_down(in_car));}
+            // Protocol 52: a pet's foot offset rides in aim_angle (1..2048); an aim past that is a survivor's only.
+            ba.values[0].pose=0;
+            {Receiver tmp=r;CHECK(tmp.begin(bf,1));ba.values[0].upper=1;ba.values[0].aim_angle=encode_pet_foot(0.f,6.f);CHECK(tmp.actors(ba,33));
+             const auto foot=pet_foot(tmp.shown.actors[0]);CHECK(foot.x==0.f&&foot.y==6.f);}
+            {Receiver tmp=r;CHECK(tmp.begin(bf,1));ba.values[0].upper=1;ba.values[0].aim_angle=PetFootMax+1;CHECK(!tmp.actors(ba,33));}
+            {Receiver tmp=r;CHECK(tmp.begin(bf,1));ba.values[0].upper=0;ba.values[0].aim_angle=PetFootMax+1;CHECK(tmp.actors(ba,33));
+             const auto foot=pet_foot(tmp.shown.actors[0]);CHECK(foot.x==0.f&&foot.y==0.f);}
+            ba.values[0].aim_angle=900; // as the checks above left it
+            {Actor p{};p.upper=2;p.aim_angle=encode_pet_foot(4.f,18.f);auto f=pet_foot(p);CHECK(f.x==4.f&&f.y==18.f);
+             p.aim_angle=encode_pet_foot(-99.f,99.f);f=pet_foot(p);CHECK(f.x==-16.f&&f.y==31.f);
+             CHECK(encode_pet_foot(NAN,INFINITY)==encode_pet_foot(0.f,0.f)&&encode_pet_foot(15.f,31.f)==PetFootMax);
+             p.aim_angle=0;f=pet_foot(p);CHECK(f.x==0.f&&f.y==0.f);}
             // The in-car bit carries the car's state for the guest's own car menu (Death Road Together).
             {Receiver tmp=r;CHECK(tmp.begin(bf,1));ba.values[0].pose=InVehicle|CarArriving|CarStopped|CarReady;CHECK(tmp.actors(ba,33));
              CHECK(tmp.shown.actors[0].pose==15);}

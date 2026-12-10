@@ -7,6 +7,21 @@ camera-relative lighting. The real two-PC Steam check is deferred for this relea
 
 **Released 2.5.0 (Protocol 43, `p43`), 2026-12-09:** tag `v2.5.0` at 3d204d9 (main through #74), Online-Mod.zip sha256 32e1a960...8859030136 (GitHub lists the digest). Checked before release: build and protocol tests, a 2.4.1 install updated to 2.5.0 with `Update Online.ps1` (update.log ends in "setup done", `--verify-helpers` exits 0), and the release DLL in a two-copy lobby. Not yet checked: a real two-PC session on 2.5.0 (see the "Not checked" lines below). Everyone needs 2.5.0 to play together.
 
+## Pets on guests (Protocol 52)
+
+A team dog was missing on guests. The host did send it (a resident with its pet bank 0x96 and body 0xbc), but the
+guest's stand-in character for the draw was all zeros apart from those two, and the pet draw (0x489c60) reads more
+of the character: it multiplies the body by floats 0xfc-0x108 (1,1,1,1 on the host; 0 drew it with no alpha) and
+moves it by the foot offset, floats 0x124 and 0x128 (`.footoff.x/.y`: 0,6 for a dog, cat or rat; a moose 4,18).
+The host now sends the foot offset in the pet's `aim_angle`, which a pet's draw never reads (`encode_pet_foot`),
+and the guest sets both (`apply_pet`). The state 11 the guest gives a pet only stops a flag in that draw.
+
+Bench (`endgame_bench.ps1 -Seconds 90`, host evals at 30 s `char-gen dup .doggify .recruit` and at 56 s
+`new-veryferaldog`, both `DRTC_TEST_ANIM_LOG=1`): before (pet1, pet4), the host's team dog and a feral husky beside
+the survivors weren't on the guest's screen though the guest logged them at the host's place; after (pet7), the
+white team dog and the yellow feral dog are on both screens through the fight. Pets of bank 3 (moose, deer) still
+aren't sent: `pet_valid` takes banks 1 and 2 only. Both players need Protocol 52.
+
 ## Downed and dead survivors on guests (Protocol 51)
 
 A survivor, resident or pet that is knocked down (the game's stun and `.thing_liedown`, state 0x23a 10), falling
@@ -537,8 +552,8 @@ Still open:
         - the dark smoke puffs are a fire damage effect, including the last burn tick when the fire goes out.
           Protocol 46 sends the burst (see above).
         - the ring's yellow/orange blink stays in phase on host and guest (zoomed glyph7 frames).
-        - a white dog near the car (a team follower, glyph7 only) wasn't drawn on the guest; NPC dogs
-          (`new-veryferaldog`, bench dog1) are drawn on both. Unexplained; needs a forced team pet to bench.
+        - a white dog near the car (a team follower, glyph7 only) wasn't drawn on the guest: drawn with no
+          alpha and no foot offset; fixed with Protocol 52 (see "Pets on guests").
         Not drawn on the guest: the host's light at the
         point (+0x58/+0x64 ask the draw to multiply by it; it is 1 in a lit room).
       - The other `_float_text_ex` (0x44f720) callers are the editor's preview and buttons: not in a run.

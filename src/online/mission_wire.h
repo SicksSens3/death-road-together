@@ -180,6 +180,22 @@ inline bool body_down(const Actor &a){return (a.kind==1||a.kind==4)&&!(a.pose&In
 inline bool body_lying(const Actor &a){return body_down(a)&&(a.pose&Lying);}
 inline float body_tilt(const Actor &a){return body_down(a)?float((((a.pose>>1)&63)-32)*3):0.f;}
 inline bool survivor_pose_ok(uint8_t pose){return !pose||((pose&InVehicle)&&pose<16)||(!(pose&InVehicle)&&((pose>>1)&63));}
+// Protocol 52: a pet (kind 1 or 4 with upper) sends its character's foot offset (.footoff.x and .footoff.y, floats
+// 0x124 and 0x128: 6 down for a dog, cat or rat) in aim_angle, which a pet's draw (0x489c60) never reads:
+// 1 + (x + 16) * 64 + (y + 32), x whole pixels -16..15, y -32..31 (1..2048). 0: none (drawn at its feet).
+constexpr uint16_t PetFootMax=2048;
+inline uint16_t encode_pet_foot(float x,float y){
+    if(!std::isfinite(x))x=0.f;
+    if(!std::isfinite(y))y=0.f;
+    const int px=std::clamp(int(std::lround(x)),-16,15),py=std::clamp(int(std::lround(y)),-32,31);
+    return uint16_t(1+(px+16)*64+(py+32));
+}
+struct PetFoot {float x,y;};
+inline PetFoot pet_foot(const Actor &a){
+    if(!a.upper||!a.aim_angle||a.aim_angle>PetFootMax)return {};
+    const int v=a.aim_angle-1;
+    return {float(v/64-16),float(v%64-32)};
+}
 // A guest's own car menu (Death Road Together): the items, as car-logic.df car-menu-setup builds them.
 // word: 0 car-get-out (LET'S BOOGIE / GET OUT), 1 car-start, 2 car-go, 3 car-honk.
 constexpr int CarWords=4;
@@ -600,7 +616,8 @@ struct Receiver {
             }else if(v.kind==3&&(!v.visual||v.visual>=sprites||(v.weapon&&!(v.pose&LyingWeapon))||v.swing_ticks||v.step>2||v.fatigue||
                                  (!v.step&&(v.flash||((v.seat||v.aim_angle)&&(v.pose||!v.seat))))||v.pose>(LyingWeapon|WeaponCentred)||
                                  ((v.step||!(v.pose&LyingWeapon))&&(v.pose||v.upper))))return false;
-            if((v.kind==1||v.kind==4)&&(v.upper>2||v.step>2||!survivor_pose_ok(v.pose)||v.flash<0||v.fatigue>FatigueLimit))return false;
+            if((v.kind==1||v.kind==4)&&(v.upper>2||v.step>2||!survivor_pose_ok(v.pose)||v.flash<0||v.fatigue>FatigueLimit||
+                                        (v.upper&&v.aim_angle>PetFootMax)))return false;
             if(prefix){
                 if(!near_position(staging.header,v))return false;
                 if(v.kind==1){
