@@ -1914,12 +1914,14 @@ int main(int argc,char **argv){
         CHECK(deliver(host,guest,Type::Collect,&pick,sizeof(pick)));
         uint8_t town=1;CHECK(deliver(host,guest,Type::Activity,&town,1));
         CHECK(!deliver(guest,host,Type::Activity,&town,1));guest.tx--;
-        // Ready up (Protocol 34): a guest's ready goes to the host, the host's ready mask and countdown to guests.
-        uint8_t ready=1;CHECK(deliver(guest,host,Type::ReadyUp,&ready,1));
-        CHECK(!deliver(host,guest,Type::ReadyUp,&ready,1));host.tx--;
-        uint8_t ready_state[2]={3,5};CHECK(deliver(host,guest,Type::ReadyState,ready_state,2));
-        CHECK(p.type==Type::ReadyState&&p.size==2&&p.body[0]==3&&p.body[1]==5);
-        CHECK(!deliver(guest,host,Type::ReadyState,ready_state,2));guest.tx--;
+        // Only the host starts or clears the countdown.
+        const uint8_t countdown=StartCountdownSeconds,clear=0,invalid=countdown+1;
+        CHECK(deliver(host,guest,Type::StartCountdown,&countdown,1));
+        CHECK(p.type==Type::StartCountdown&&p.size==1&&p.body[0]==countdown);
+        CHECK(!deliver(guest,host,Type::StartCountdown,&countdown,1));guest.tx--;
+        CHECK(!deliver(host,guest,Type::StartCountdown,&invalid,1));host.tx--;
+        CHECK(deliver(host,guest,Type::StartCountdown,&clear,1));
+        CHECK(!encode(buf,Type::ReservedReadyUp,1,seed,&clear,1));
         // The event's picture (Protocol 35) goes from the host only.
         drvote::Icon event_icon{9,drvote::CardIcon,0,0,{255,128,0},0,12,{}};
         CHECK(deliver(host,guest,Type::VoteIcon,&event_icon,sizeof(event_icon)));

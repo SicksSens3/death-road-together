@@ -7,6 +7,17 @@ camera-relative lighting. The real two-PC Steam check is deferred for this relea
 
 **Released 2.5.0 (Protocol 43, `p43`), 2026-12-09:** tag `v2.5.0` at 3d204d9 (main through #74), Online-Mod.zip sha256 32e1a960...8859030136 (GitHub lists the digest). Checked before release: build and protocol tests, a 2.4.1 install updated to 2.5.0 with `Update Online.ps1` (update.log ends in "setup done", `--verify-helpers` exits 0), and the release DLL in a two-copy lobby. Not yet checked: a real two-PC session on 2.5.0 (see the "Not checked" lines below). Everyone needs 2.5.0 to play together.
 
+## Title lobby controls (Protocol 49)
+
+START GAME opens the host's native mode picker. Confirming a mode starts the five-second
+countdown for everyone and then opens the game's run setup. Ready-up is removed. The host
+sends one byte for the remaining seconds. INVITE FRIENDS is on the left, with OPEN LOBBY on
+the right. Guests use that same right-hand slot to leave.
+
+The left column and logo sit lower, with EXTRA and OPTIONS in the dark foreground.
+The two-copy bench checked the actual mode choice, the countdown on both screens, and leaving
+as a guest. Both players need Protocol 49 for this build.
+
 ## Current Run on the title screen
 
 The title logo uses the stock widget and fits the space above the main button column. The lobby

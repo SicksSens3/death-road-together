@@ -140,7 +140,14 @@ static void reset_run_navigation(){road_state=RoadUnavailable;mission::clear_fol
 static uint64_t last_poll;
 static bool engine_valid(const drnet::Character &c);
 static void party_frame();
-static bool ready_receive(Peer &,const drnet::Packet &);static void ready_tick(); // ready_up.h
+namespace start_countdown {
+static void begin();
+static void reset();
+static bool sync_peer(Peer &);
+static void receive(uint8_t);
+static void tick();
+static void draw();
+}
 static void open_friend_picker();
 static void push_roster();
 static bool receive_rare(const drnet::Character &c);
@@ -176,7 +183,7 @@ static void dismiss_local_panel();
 static bool vote_showing();
 static bool mission_cycle_key();
 static void received_award(unsigned key,unsigned amount);
-static void clear_party(){memset(seats,0,sizeof(seats));seats[0].id=self_id;guest_on_road=in_shared_run=left_title=host_setting_up=setup_announced=false;guest_draft={};party_active=town_session=false;selected_seat=0;}
+static void clear_party(){start_countdown::reset();memset(seats,0,sizeof(seats));seats[0].id=self_id;guest_on_road=in_shared_run=left_title=host_setting_up=setup_announced=false;guest_draft={};party_active=town_session=false;selected_seat=0;}
 static Peer *by_handle(HSteamNetConnection h){for(auto &p:peers)if(h&&p.connection==h)return &p;return nullptr;}
 static Peer *by_id(uint64_t id){for(auto &p:peers)if(id&&p.peer_id==id)return &p;return nullptr;}
 static Peer *unused(){for(auto &p:peers)if(!p.connection)return &p;return nullptr;}
@@ -664,7 +671,8 @@ static void poll_messages(Peer &peer,uint64_t now){
             if(valid&&packet.type==Type::Hello){
                 if(game_mode)valid=send_wait_policy(peer);
                 if(valid){seats[1+(&peer-peers)].id=peer_id;push_roster();}
-                if(valid&&peer.connection&&party_active)valid=restore_guest(peer)&&recovery_snapshot(peer);}
+                if(valid&&peer.connection&&party_active)valid=restore_guest(peer)&&recovery_snapshot(peer);
+                if(valid&&peer.connection&&game_mode&&!party_active)valid=start_countdown::sync_peer(peer);}
             if(valid&&packet.type==Type::Ready&&game_mode&&!host_missing&&!preview_matches(lobby_id)){
                 message->Release();leave();set_status("Host upgrades changed before joining. Review them again.");continue;
             }
@@ -698,7 +706,7 @@ static void poll_messages(Peer &peer,uint64_t now){
             else if(packet.type==Type::LivingSeats)valid=mission_receive(peer,packet);
             else if(packet.type==Type::StatGain)valid=shared_progress(packet);
             else if(packet.type>=Type::VoteOpen&&packet.type<=Type::VoteRoll)valid=vote_receive(peer,packet);
-            else if(packet.type==Type::ReadyUp||packet.type==Type::ReadyState)valid=ready_receive(peer,packet);
+            else if(packet.type==Type::StartCountdown)start_countdown::receive(packet.body[0]);
             else if(packet.type==Type::VoteIcon)valid=vote_receive(peer,packet);
             else if(packet.type>=Type::MissionFrame)valid=mission_receive(peer,packet);
         }
@@ -851,7 +859,7 @@ extern "C" __declspec(dllexport) void __cdecl dr_online_tick(){
     }else command=0;
     if(game_mode&&available){checkpoint_notice_tick();recovery_tick();}
     if(game_mode&&hold_since)return;
-    if(game_mode){update_online_ui();seat_tick();progression_tick();vote_tick();mission_tick();update_tick();ready_tick();party_frame();text_size::menu_button_gaps();}
+    if(game_mode){update_online_ui();seat_tick();progression_tick();vote_tick();mission_tick();update_tick();start_countdown::tick();party_frame();text_size::menu_button_gaps();}
     if(available&&sockets){for(auto &p:peers)if(p.connection)sockets->FlushMessagesOnConnection(p.connection);}
     static uint64_t last_report;if(now-last_report>1000){report();last_report=now;}
 }
@@ -990,7 +998,7 @@ static void update_tick(){update::tick();}
 #include "party_game.h"
 #include "mission_game.h"
 #include "vote_game.h"
-#include "ready_up.h" // Death Road Together: READY UP and the countdown (after mission_game.h: it draws with it)
+#include "start_countdown.h"
 
 #include "progression.h"
 #include "mission_panel.h"

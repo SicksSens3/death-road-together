@@ -16,11 +16,11 @@
 namespace drnet {
 constexpr uint32_t Magic = 0x4f325244;
 #define DRTC_PROTOCOL_VERSION(value) constexpr uint16_t Version = value; constexpr char VersionText[] = #value
-DRTC_PROTOCOL_VERSION(48);
+DRTC_PROTOCOL_VERSION(49);
 #undef DRTC_PROTOCOL_VERSION
 constexpr size_t HeaderBytes = 32, UnreliableHeaderBytes = 36, FingerprintBytes = 32, MaxPacketBytes = 704;
 // Closed set of fixed game records. No file, URL, path, script or blob message.
-enum class Type : uint8_t { Challenge=1, Hello=2, Ready=3, Ping=4, Pong=5, Pick=6, SeatUpdate=7, Activity=8, Award=9, Collect=10, MissionFrame, MissionTiles, MissionActors, MissionInput, MissionEnd, Appearance, Resident, MenuCommand, MenuState, CrewEntry, VoteOpen, VoteText, VotePick, VoteMarks, VoteClose, LobbyRules, StatGain, LivingSeats, ReturnLobby, RoadPause, Recovery, VoteRoll, PlayerMotion, MissionTileCol, MissionActorRemovals, ActorMotion, RoomPrefetch, TerrainHead, TerrainDict, TerrainRuns, TerrainLinks, StaticLight, LiveLight, LiveEmitters, RoomTint, BloodEvents, RoomSigns, RoadHud, ReadyUp, ReadyState, VoteIcon, FloatText, PainGlyph, FireSmoke };
+enum class Type : uint8_t { Challenge=1, Hello=2, Ready=3, Ping=4, Pong=5, Pick=6, SeatUpdate=7, Activity=8, Award=9, Collect=10, MissionFrame, MissionTiles, MissionActors, MissionInput, MissionEnd, Appearance, Resident, MenuCommand, MenuState, CrewEntry, VoteOpen, VoteText, VotePick, VoteMarks, VoteClose, LobbyRules, StatGain, LivingSeats, ReturnLobby, RoadPause, Recovery, VoteRoll, PlayerMotion, MissionTileCol, MissionActorRemovals, ActorMotion, RoomPrefetch, TerrainHead, TerrainDict, TerrainRuns, TerrainLinks, StaticLight, LiveLight, LiveEmitters, RoomTint, BloodEvents, RoomSigns, RoadHud, ReservedReadyUp, StartCountdown, VoteIcon, FloatText, PainGlyph, FireSmoke };
 enum class Phase { AwaitChallenge, AwaitHello, AwaitReady, Ready, Closed };
 enum class UnreliableStatus : uint8_t { Accepted, Stale, Invalid };
 // stream 2: the host's location terrain (Protocol 27), its own ordered reliable stream on the lowest-priority lane.
@@ -43,7 +43,9 @@ inline bool expired(uint64_t start,unsigned seconds,uint64_t now){
     return start&&seconds&&now>=start&&now-start>=uint64_t(seconds)*1000;
 }
 }
-inline bool type_valid(Type t){return t>=Type::Challenge&&t<=Type::FireSmoke;}
+// Keep the retired guest-ready packet number reserved so later packet IDs stay fixed.
+constexpr uint8_t StartCountdownSeconds=5;
+inline bool type_valid(Type t){return t>=Type::Challenge&&t<=Type::FireSmoke&&t!=Type::ReservedReadyUp;}
 inline bool terrain_type(Type t){return t==Type::TerrainHead||t==Type::TerrainDict||t==Type::TerrainRuns||t==Type::TerrainLinks||t==Type::StaticLight||t==Type::RoomTint||t==Type::RoomSigns;}
 // PlayerMotion may carry a door proof (Protocol 27): the confirmed patch's ticket (0 for none), then the published
 // destination frame, its window origin and window_digest, for the guest's cached room.
@@ -63,8 +65,7 @@ inline size_t body_bytes(Type t){
     case Type::RoomTint:return sizeof(drlight::RoomTint);
     case Type::RoomSigns:return sizeof(drtile::Sign);
     case Type::RoadHud:return sizeof(drroad::Hud);
-    case Type::ReadyUp:return 1;    // guest to host: 0 or 1
-    case Type::ReadyState:return 2; // host to guests: ready seats (mask <= 15), countdown seconds (<= 5)
+    case Type::StartCountdown:return 1; // host to guests: seconds left (0 clears the display)
     case Type::VoteIcon:return sizeof(drvote::Icon); // host to guests: the open event's picture
     case Type::FloatText:return sizeof(drfloat::Text); // host to guests: a line over a thing (Protocol 42)
     case Type::PainGlyph:return sizeof(drfloat::Glyph); // host to guests: a hurt survivor's pain glyph (Protocol 45)
@@ -191,6 +192,7 @@ struct Session {
             rx2=p.seq;return true;
         }
         if(p.type==Type::Recovery&&!recovery_wire::valid(host,p.body,p.size))return false;
+        if(p.type==Type::StartCountdown&&(!p.body||p.size!=1||p.body[0]>StartCountdownSeconds))return false;
         if(phase==Phase::Closed||rx==UINT32_MAX||p.seq!=rx+1)return false;
         if(phase==Phase::AwaitChallenge){
             if(p.type!=Type::Challenge||memcmp(p.body,fingerprint,32))return false;
@@ -205,10 +207,10 @@ struct Session {
                 if(p.type!=Type::Ready||memcmp(p.body,fingerprint,32))return false;
                 phase=Phase::Ready;
             }else if(p.type!=Type::Ping&&p.type!=Type::Pong&&p.type!=Type::Recovery&&p.type!=Type::RoadPause){
-                if(host ? (p.type!=Type::Pick&&p.type!=Type::VotePick&&p.type!=Type::MenuCommand&&p.type!=Type::ReturnLobby&&p.type!=Type::ReadyUp) :
+                if(host ? (p.type!=Type::Pick&&p.type!=Type::VotePick&&p.type!=Type::MenuCommand&&p.type!=Type::ReturnLobby) :
                    (p.type!=Type::SeatUpdate&&p.type!=Type::Activity&&p.type!=Type::Award&&p.type!=Type::Collect&&
                     p.type!=Type::MissionActorRemovals&&p.type!=Type::MissionTileCol&&p.type!=Type::MissionFrame&&p.type!=Type::MissionTiles&&p.type!=Type::MissionActors&&p.type!=Type::MissionEnd&&
-                    p.type!=Type::Appearance&&p.type!=Type::Resident&&p.type!=Type::CrewEntry&&p.type!=Type::VoteOpen&&p.type!=Type::VoteText&&p.type!=Type::MenuState&&p.type!=Type::VoteRoll&&p.type!=Type::VoteMarks&&p.type!=Type::VoteClose&&p.type!=Type::LobbyRules&&p.type!=Type::StatGain&&p.type!=Type::LivingSeats&&p.type!=Type::RoadHud&&p.type!=Type::ReadyState&&p.type!=Type::VoteIcon&&p.type!=Type::FloatText&&p.type!=Type::PainGlyph&&p.type!=Type::FireSmoke))return false;
+                    p.type!=Type::Appearance&&p.type!=Type::Resident&&p.type!=Type::CrewEntry&&p.type!=Type::VoteOpen&&p.type!=Type::VoteText&&p.type!=Type::MenuState&&p.type!=Type::VoteRoll&&p.type!=Type::VoteMarks&&p.type!=Type::VoteClose&&p.type!=Type::LobbyRules&&p.type!=Type::StatGain&&p.type!=Type::LivingSeats&&p.type!=Type::RoadHud&&p.type!=Type::StartCountdown&&p.type!=Type::VoteIcon&&p.type!=Type::FloatText&&p.type!=Type::PainGlyph&&p.type!=Type::FireSmoke))return false;
             }
         }
         rx=p.seq;return true;

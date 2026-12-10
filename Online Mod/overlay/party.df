@@ -176,9 +176,8 @@ last to dr-peer-cheat-page
 : dr-show-victory
  dr-panel "YOU MADE IT TO CANADA!" cyoa-title!
  choice( "QUIT TO MAIN MENU" )choice: dr-return-party ;
-\ GAME MODE (the title's START GAME button, SicksSens3's design): pick the mode. The modes are the game's own
-\ (gamedef{ modedefs }), locked ones marked. Alone, picking starts the run; in a lobby it only sets the mode and
-\ everyone readying up starts the run in it. 60 picks mode n, 61 counts them; label 9 is mode n, 10 the picked one.
+\ START GAME uses the native list of modes. The host's choice begins the lobby countdown.
+\ 60 picks the mode, 61 counts them; label 9 is mode n, 10 the last choice.
 0 value dr-mode-offset
 defer dr-mode-page
 : dr-mode-pick choicenum dr-mode-offset + 60 dr-party-action if dr-close then ;
@@ -189,7 +188,7 @@ defer dr-mode-page
  gamedef{ modedefs }
  dr-panel "PICK A GAME MODE" cyoa-title!
  "Now: " 0 10 dr-party-label .. text!
- 0 10 dr-party-action if "Pick a mode and invite friends, then everyone readies up (READY UP) to start." +crtext then
+ 0 10 dr-party-action if "Choose a mode to start the countdown." +crtext then
  5 for 5 i - dr-mode-offset + dr-mode-choice next
  dr-mode-offset 5 + 0 61 dr-party-action < if choice( "NEXT" )choice: dr-mode-next then
  dr-mode-offset if choice( "PREVIOUS" )choice: dr-mode-prev then
