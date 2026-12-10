@@ -879,7 +879,9 @@ static int collect(){
                     log_line(l);
                 }
             }
-            a.pose=car_pose(t); // in the car: the game doesn't draw them; the car's state for the guest's menu
+            a.pose=car_pose(t);
+            // Protocol 51: knocked down, dead or falling (see encode_body): its tilt, and Lying while state 0x23a is 10.
+            if(!a.pose)a.pose=encode_body(*(const float*)(t+0x44),int8_t(t[0x23a])==10); // in the car: the game doesn't draw them; the car's state for the guest's menu
             // The hurt flash (positive 0x190; negative is the swing's, which the guest plays itself) and fatigue.
             a.flash=int8_t(std::clamp(int(int8_t(t[0x190])),0,FlashLimit));
             a.fatigue=uint8_t(std::min<int>(t[0x278]<0x80?t[0x278]:0,FatigueLimit));
@@ -3543,6 +3545,13 @@ static void render(){
                         model[0x190]=uint8_t(pose.flash190);
                         if(swing_e>=0&&swing_e<14)*(int*)(model+0x22c)=14-int(swing_e);
                     }
+                }
+                // Protocol 51: knocked down, dead or falling, the body as the host has it: its tilt (the draw, 0x461a10,
+                // turns the body by 0x44), no lunge, and state 10 while it lies (`.thing_liedown`).
+                if(body_down(a)){
+                    *(float*)(model+0x44)=body_tilt(a);
+                    *(float*)(model+0x24c)=0.f;*(float*)(model+0x250)=0.f;
+                    if(body_lying(a))model[0x23a]=10;
                 }
                 // Protocol 33: the hurt flash wins over the swing's (both live in 0x190 on the host too), and
                 // fatigue, which the draw reads for the tired look (above 59).

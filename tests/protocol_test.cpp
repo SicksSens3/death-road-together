@@ -2164,12 +2164,22 @@ int main(int argc,char **argv){
             // A survivor's pose is only the in-vehicle bit; it round-trips and hides the survivor.
             {Receiver tmp=r;CHECK(tmp.begin(bf,1));ba.values[0].pose=InVehicle;CHECK(tmp.actors(ba,33));
              CHECK(in_vehicle(tmp.shown.actors[0])&&!in_vehicle(tmp.shown.actors[1]));}
-            {Receiver tmp=r;CHECK(tmp.begin(bf,1));ba.values[0].pose=2;CHECK(!tmp.actors(ba,33));}
+            // Protocol 51: out of the car, the other bits are its body (knocked down, dead or falling).
+            {Receiver tmp=r;CHECK(tmp.begin(bf,1));ba.values[0].pose=encode_body(-90.f,true);CHECK(tmp.actors(ba,33));
+             const auto &b=tmp.shown.actors[0];CHECK(body_down(b)&&body_lying(b)&&body_tilt(b)==-90.f&&!in_vehicle(b));
+             CHECK(!body_down(tmp.shown.actors[1]));}
+            CHECK(encode_body(10.f,false)==0&&encode_body(-29.f,false)==0&&encode_body(NAN,false)==0);
+            CHECK(encode_body(45.f,false)==uint8_t((15+32)<<1)&&body_tilt(Actor{1,1,0,0,0,0,1,0,0,0,0,0,uint8_t((15+32)<<1)})==45.f);
+            CHECK(encode_body(0.f,true)==uint8_t(Lying|(32<<1))&&encode_body(500.f,false)==uint8_t(63<<1)&&encode_body(-500.f,true)==uint8_t(Lying|2));
+            {Receiver tmp=r;CHECK(tmp.begin(bf,1));ba.values[0].pose=Lying;CHECK(!tmp.actors(ba,33));} // lying with no tilt code
+            {Receiver tmp=r;CHECK(tmp.begin(bf,1));ba.values[0].pose=encode_body(60.f,false);CHECK(tmp.actors(ba,33));
+             CHECK(!body_lying(tmp.shown.actors[0])&&body_tilt(tmp.shown.actors[0])==60.f);}
+            {Receiver tmp=r;CHECK(tmp.begin(bf,1));ba.values[0].pose=InVehicle|Lying;CHECK(!tmp.actors(ba,33));
+             Actor in_car{};in_car.kind=1;in_car.pose=InVehicle|CarReady;CHECK(!body_down(in_car));}
             // The in-car bit carries the car's state for the guest's own car menu (Death Road Together).
             {Receiver tmp=r;CHECK(tmp.begin(bf,1));ba.values[0].pose=InVehicle|CarArriving|CarStopped|CarReady;CHECK(tmp.actors(ba,33));
              CHECK(tmp.shown.actors[0].pose==15);}
             {Receiver tmp=r;CHECK(tmp.begin(bf,1));ba.values[0].pose=16|InVehicle;CHECK(!tmp.actors(ba,33));}
-            {Receiver tmp=r;CHECK(tmp.begin(bf,1));ba.values[0].pose=CarReady;CHECK(!tmp.actors(ba,33));}
             ba.values[0].pose=0;
             {int word[CarWords];const char *label[CarWords];
              CHECK(car_menu_items(0,word,label)==0);

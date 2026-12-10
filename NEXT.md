@@ -7,6 +7,20 @@ camera-relative lighting. The real two-PC Steam check is deferred for this relea
 
 **Released 2.5.0 (Protocol 43, `p43`), 2026-12-09:** tag `v2.5.0` at 3d204d9 (main through #74), Online-Mod.zip sha256 32e1a960...8859030136 (GitHub lists the digest). Checked before release: build and protocol tests, a 2.4.1 install updated to 2.5.0 with `Update Online.ps1` (update.log ends in "setup done", `--verify-helpers` exits 0), and the release DLL in a two-copy lobby. Not yet checked: a real two-PC session on 2.5.0 (see the "Not checked" lines below). Everyone needs 2.5.0 to play together.
 
+## Downed and dead survivors on guests (Protocol 51)
+
+A survivor, resident or pet that is knocked down (the game's stun and `.thing_liedown`, state 0x23a 10), falling
+or dead used to stand on guests: the host sent no body tilt for people, only for zombies. The host now sends it in
+the survivor pose byte when out of the car (`encode_body`: bit 7 lying, bits 1-6 the tilt 0x44 in 3-degree steps),
+while lying or tilted 30 degrees or more; the guest draws that tilt (the human draw 0x461a10 turns the body by
+0x44), no lunge, and state 10 while lying. Swing tilts under 30 still come from the guest's own swing.
+
+Bench (`endgame_bench.ps1 -Seconds 100 -KillAt 85000`, a host eval at 60 s: `60 player .character@ .thing@
+.stun! player .character@ .thing@ .thing_liedown`, both `DRTC_TEST_ANIM_LOG=1`): before, the host's survivor lay
+at -90 with state 10 while the guest drew it at 0, standing, also as a dead body (kind 4). After, the guest draws
+-90 and state 10 at the same place, and the death roll to 90 as the host does; screenshots show the body lying
+beside the car on both. Not checked: a guest's own survivor knocked down (its body is predicted, so it may move or
+stand before the host's word arrives). Both players need Protocol 51.
 ## Hit pause on the guest's own swing (Protocol 50)
 
 When a punch lands, the game holds the swing 5 ticks. A guest's own swing now runs the game's hit test itself, at
@@ -564,8 +578,8 @@ Still open:
     scale); the host's autopick picks a random location, so rerun until the guest's log has a `step 1`/`2` car line.
 - **Hit pause** for teammates' and residents' swings: the guest still plays the plain 14 (its own swing holds since
   Protocol 50, below). Their swings play from the host's word, which shows the hold late or as a jump.
-- **Residents and pets**: the hit flash comes with Protocol 33; falls and the draw order by the layer byte `+0xb`
-  are still not sent.
+- **Residents and pets**: the hit flash comes with Protocol 33, falls with Protocol 51 (below); the draw order by the
+  layer byte `+0xb` is still not sent.
 - **Zombie falls** were 5-9 of 27 frames: the tilt only arrives at the scene rate. Since `moki/zombie-fall-blend`
   (2026-12-09, no protocol change) the guest blends the tilt between the two scenes either side of its drawn time
   (`ActorAnimClock::tilt_at`; scenes over 250 ms apart are not blended). Bench (`endgame_bench.ps1 -Seconds 130
