@@ -588,9 +588,8 @@ static void draw_player_ring(int seat){
     }
     memcpy((void*)0x4d10c0,keep,sizeof(keep));
 }
-// A survivor's position is about 6 pixels above its soles: the ring's centre goes down that far, so the survivor
-// stands in the middle of it.
-constexpr float RingDrop=6.f;
+// Center the ring under the survivor's feet. The same offset is used by the host and guest.
+constexpr float RingDrop=5.f;
 static int seat_alive(const uint8_t *t){return t&&t[2]==1&&FN(0x45c800,int,const void*)(t)>0;}
 // The host's rings, under every thing: _base_render (0x44be9b) draws the things right after the floor's sprites,
 // from the turtle at the camera, each at (x, -y) from there (_game_draw_things 0x44b030).
