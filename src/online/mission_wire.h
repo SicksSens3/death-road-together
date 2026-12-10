@@ -79,6 +79,7 @@ struct Actor {
     //   flammability (int8 0x6d, 0..126) in bits 0-6 and FireTwice in bit 7. fire_w, fire_h: how far its flames
     //   spread across and up (_flame_base: 0xac and 0xb0, at least half its sprite), whole pixels; 0 unless burning.
     uint8_t fire=0,fire_w=0,fire_h=0;
+    uint8_t hit_pause=0; // Protocol 55: remaining native melee freeze ticks for a human at contact.
 };
 constexpr int FlashLimit=64,FatigueLimit=100;
 // A survivor's pose (kind 1 or 4): bit 0 = inside a vehicle (native word 0x54, the vehicle's id). The game
@@ -214,7 +215,8 @@ struct Actors { uint32_t number; uint8_t count; Actor values[Batch]; };
 struct ActorRemovals { uint32_t number; uint8_t count; uint16_t ids[RemovalBatch]; };
 // A seat is bound to the actor in this exact committed scene.
 // anim[seat]: bit 0 = facing (0/1), bits 1..2 = walk step (0..2), upper bits 0.
-// attack_state[seat]: bit 0 = can_attack, bit 1 = swinging, bit 2 = last_attack_accepted, bit 3 = ranged_attack.
+// attack_state[seat]: bits 0..3 = can attack, swinging, last attack accepted, ranged attack.
+constexpr uint8_t AttackSwinging=2,AttackHitPause=16,AttackStateMask=31;
 struct Position { int16_t x,y,z; };
 // The recipient's own survivor movement state (Protocol 24), for the guest's own prediction.
 // x,y pixels; vx,vy pixels per 60 Hz tick; gain and damp the native _human_update factors.
@@ -442,7 +444,7 @@ static_assert(sizeof(OwnMotion)==29&&sizeof(PlayerMotion)==87);
 static_assert(sizeof(ActorPose)==11&&ActorMotionHeader==10&&sizeof(ActorMotion)==10+56*11);
 // Actors grew to 229 bytes with Protocol 33's flash and fatigue, and to 253 with Protocol 43's fire; a reliable
 // body may be 672 (704 - header).
-static_assert(sizeof(Actor)==31);
+static_assert(sizeof(Actor)==32);
 static_assert(sizeof(TileRow)<=672 && sizeof(TileCol)<=672 && sizeof(Actors)<=672 && sizeof(ActorRemovals)<=224);
 static_assert(sizeof(MenuState)<=224);
 constexpr uint16_t UnknownTileSprite=0xffffu;
@@ -600,6 +602,7 @@ struct Receiver {
             if(!v.id||v.id>Capacity||!v.generation||(index && index!=split && v.id<=(i?a.values[i-1].id:upserted_actors[index-1].id))||
                v.room>=200||!v.kind||v.kind>4||v.facing>1||v.weapon>1025||v.aim_angle>3600||v.swing_ticks>15||
                v.flash<-FlashLimit||v.flash>FlashLimit||!drfire::valid_fire(v.fire,v.fire_w,v.fire_h))return false;
+            if(v.hit_pause&&(v.hit_pause>5||v.swing_ticks!=4||(v.kind!=1&&v.kind!=4)))return false;
             if(v.kind==1){
                 if(v.seat>3||v.step>2)return false;
                 if(v.seat==staging.header.seat&&v.room!=staging.header.room)return false;
@@ -675,7 +678,8 @@ inline bool valid_motion_wire(const PlayerMotion &m){
     for(int i=0;i<4;i++){
         if(m.mask&(1u<<i)){
             if((m.anim[i]&~7u)||(m.anim[i]>>1)>2)return false;
-            if(m.weapon[i]>1025||(m.attack_state[i]&~15u)||(!m.attack_ack[i]&&(m.attack_state[i]&4u)))return false;
+            if(m.weapon[i]>1025||(m.attack_state[i]&~AttackStateMask)||(!m.attack_ack[i]&&(m.attack_state[i]&4u))||
+               ((m.attack_state[i]&AttackHitPause)&&!(m.attack_state[i]&AttackSwinging)))return false;
         }else if(m.anim[i]||m.weapon[i]||m.attack_ack[i]||m.attack_state[i])return false;
     }
     return true;

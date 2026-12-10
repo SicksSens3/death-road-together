@@ -639,6 +639,28 @@ int main(int argc,char **argv){
         CHECK(batch.poses[batch.count-1].at<=3500+batch.period+.001);
         CHECK(r.draw(p2,5,true,3500).x>600 && r.draw(p2,5,true,3580).x==636);
         r.reset();
+        drmission::PlayerAnim swing{0,0,drmission::AttackSwinging};
+        r.push(7,3,1,0,0,0,1000,0,true,&swing);
+        swing.attack|=drmission::AttackHitPause;
+        r.push(7,3,1,0,0,0,1167,0,true,&swing);
+        r.draw(p2,7,true,1250,&exact);
+        CHECK(std::abs(exact.swing_ms-10*guestanim::TickMs)<.001);
+        r.draw(p2,7,true,1300,&exact);
+        CHECK(std::abs(exact.swing_ms-10*guestanim::TickMs)<.001);
+        r.draw(p2,7,true,1326,&exact);
+        CHECK(exact.swing_ms>11*guestanim::TickMs);
+        guestanim::HumanSwing npc;
+        constexpr double tick=guestanim::TickMs;
+        npc.observe(14,0,1000);
+        npc.observe(4,3,1000+12*tick);
+        CHECK(std::abs(npc.elapsed(1000+13*tick)-10)<.001);
+        npc.observe(4,0,1000+15*tick);
+        npc.observe(2,0,1000+17*tick);
+        CHECK(std::abs(npc.elapsed(1000+17*tick)-12)<.001);
+        npc.observe(0,0,1000+19*tick);
+        npc.observe(14,0,1600);
+        CHECK(std::abs(npc.elapsed(1600+12*tick)-12)<.001);
+        r.reset();
         CHECK(!r.departed(p2,5,40));
     }
     {
@@ -1553,7 +1575,9 @@ int main(int argc,char **argv){
         m.weapon[1]=1026;CHECK(!valid_motion(m,r));m.weapon[1]=0;
         m.weapon[0]=5;CHECK(!valid_motion(m,r));m.weapon[0]=0; // unmasked weapon rejected
         m.attack_ack[1]=7;m.attack_state[1]=15;CHECK(valid_motion(m,r));
-        m.attack_state[1]=16;CHECK(!valid_motion(m,r)); // upper bit rejected
+        m.attack_state[1]=AttackHitPause;CHECK(!valid_motion(m,r)); // a pause belongs to an active swing
+        m.attack_state[1]=AttackSwinging|AttackHitPause;CHECK(valid_motion(m,r));
+        m.attack_state[1]=32;CHECK(!valid_motion(m,r)); // remaining upper bits rejected
         m.attack_ack[1]=0;m.attack_state[1]=4;CHECK(!valid_motion(m,r)); // accepted bit requires non-zero ack
         m.attack_state[1]=1;CHECK(valid_motion(m,r));
         m.attack_state[0]=1;CHECK(!valid_motion(m,r));m.attack_state[0]=0;
@@ -2313,7 +2337,14 @@ int main(int argc,char **argv){
              bs.values[1].fire=0;{Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}
              bs.values[1].fire=drfire::FireTwice;bs.values[1].fire_w=bs.values[1].fire_h=0; // bit 7 alone isn't a fire
              {Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}}
-            CHECK(sizeof(Actor)==31&&sizeof(Actors)==253);
+            CHECK(sizeof(Actor)==32&&sizeof(Actors)==261);
+            {Frame b2=bf;b2.count=2;Actors bs=batch;bs.number=2;
+             bs.values[1].swing_ticks=4;bs.values[1].hit_pause=5;
+             {Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(tmp2.actors(bs,33));
+              CHECK(tmp2.shown.actors[1].hit_pause==5);}
+             bs.values[1].hit_pause=6;{Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}
+             bs.values[1].hit_pause=2;bs.values[1].swing_ticks=5;
+             {Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}}
             // A fire patch the game draws invisible: flames only, nothing else of a prop.
             bz.values[2]={3,1,50,60,0,1,3,0,0,1,0,0,0,0,0,0};bz.values[2].pose=FireOnly;bz.values[2].visual=0;
             bz.values[2].fire=drfire::encode_fire(1,100,16.f,0.f);bz.values[2].fire_w=16;bz.values[2].fire_h=16;
