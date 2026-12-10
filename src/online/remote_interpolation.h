@@ -44,6 +44,7 @@ struct RemoteInterpolation {
         Pose poses[History]{};
     };
     Entry entries[Capacity+1]{};
+    Entry arrival_camera{};
     uint32_t epoch=0,last_frame=0;
     uint8_t room=255,seat=255,spectator=255;
     uint64_t last_commit_at=0,scene_interval_ms=50,scene_jitter_ms=0;
@@ -52,6 +53,7 @@ struct RemoteInterpolation {
 
     void reset(){
         memset(entries,0,sizeof(entries));
+        arrival_camera={};
         epoch=0;last_frame=0;room=255;seat=255;spectator=255;
         last_commit_at=0;scene_interval_ms=50;scene_jitter_ms=0;
         last_motion_at=0;motion_interval_ms=33;motion_jitter_ms=0;last_now=0;
@@ -82,11 +84,12 @@ struct RemoteInterpolation {
         estimate(last_motion_at,motion_interval_ms,motion_jitter_ms,now,10,200);
     }
     // One pose from ActorMotion. Unknown ids, other rooms or epochs and stale generations are ignored.
-    bool push_motion(uint32_t ep,uint8_t rm,uint32_t fr,const ActorPose &p,uint64_t now){
+    bool push_motion(uint32_t ep,uint8_t rm,uint32_t fr,const ActorPose &p,uint64_t now,bool arrival=false){
         if(!last_frame||ep!=epoch||rm!=room||fr<last_frame||!p.id||p.id>Capacity){++motion_ignored;return false;}
         auto &e=entries[p.id];
         if(!e.count||(e.generation&0xffffu)!=p.generation||e.room!=rm){++motion_ignored;return false;}
         const Pose &last=e.poses[e.count-1];
+        if(arrival!=(e.kind==3)||(arrival&&last.anim==NoAnim)){++motion_ignored;return false;}
         if(now<last.at)return false;
         // A jump of more than 32 px is a teleport: restart the history at the new pose.
         if(std::abs(p.x-last.x)>128||std::abs(p.y-last.y)>128||std::abs(p.z-last.z)>128)e.count=0;
@@ -105,10 +108,13 @@ struct RemoteInterpolation {
         // A long gap between scenes restarts the rate estimate; the stream may have kept poses current.
         if(discontinuous||(last_commit_at&&now-last_commit_at>350)){scene_interval_ms=50;scene_jitter_ms=0;last_commit_at=0;}
         estimate(last_commit_at,scene_interval_ms,scene_jitter_ms,now,20,200);
+        if(discontinuous||!h.arrival_camera.active())arrival_camera={};
+        if(h.arrival_camera.active())add_pose(arrival_camera,{h.arrival_camera.x,h.arrival_camera.y,0,NoAnim,now});
         bool seen[Capacity+1]{};
         for(int i=0;i<h.count;i++){
             const Actor &a=scene.actors[i];
             if(a.kind==1||!a.id||a.id>Capacity||a.room!=h.room)continue;
+            const uint8_t anim=a.kind==3&&a.step?actor_anim(a):NoAnim;
             seen[a.id]=true;
             auto &e=entries[a.id];
             if(!discontinuous&&e.count>0&&e.generation==a.generation&&e.room==a.room&&e.kind==a.kind){
@@ -116,13 +122,13 @@ struct RemoteInterpolation {
                 if(e.motion_at&&e.motion_frame>=h.number)continue;
                 const Pose &last=e.poses[e.count-1];
                 if(std::abs(a.x-last.x)<=128&&std::abs(a.y-last.y)<=128&&std::abs(a.z-last.z)<=128){
-                    add_pose(e,{a.x,a.y,a.z,NoAnim,now});
+                    add_pose(e,{a.x,a.y,a.z,anim,now});
                     continue;
                 }
             }
             e={};
             e.generation=a.generation;e.room=a.room;e.kind=a.kind;e.count=1;
-            e.poses[0]={a.x,a.y,a.z,NoAnim,now};
+            e.poses[0]={a.x,a.y,a.z,anim,now};
         }
         // Clear despawned or absent slots immediately so future ID reuse starts clean.
         for(int id=1;id<=Capacity;id++)if(!seen[id])entries[id]={};
@@ -135,6 +141,25 @@ struct RemoteInterpolation {
             shown.facing=p.anim&1u;shown.step=(p.anim>>1)&3u;
             if(shown.kind==2)shown.pose=uint8_t((shown.pose&~3u)|((p.anim>>3)&3u)); // (the other bits: the scene's)
         }
+    }
+    struct PoseSpan { const Pose &from,&to; float alpha; };
+    static PoseSpan poses_at(const Entry &e,uint64_t at){
+        const Pose &first=e.poses[0],&last=e.poses[e.count-1];
+        if(at<=first.at)return {first,first,0.f};
+        if(at>=last.at)return {last,last,0.f};
+        for(unsigned i=1;i<e.count;++i){
+            const Pose &a=e.poses[i-1],&b=e.poses[i];
+            if(at<=b.at)return {a,b,float(at-a.at)/float(b.at-a.at)};
+        }
+        return {last,last,0.f};
+    }
+    // Use the car's scene playout time so the camera and the car advance together.
+    void sample_arrival_camera(uint64_t now,float &x,float &y)const{
+        if(!arrival_camera.count)return;
+        const auto delay=current_delay_ms(now);
+        const auto [a,b,alpha]=poses_at(arrival_camera,now>delay?now-delay:0);
+        x=(a.x+(b.x-a.x)*alpha)*.25f;
+        y=(a.y+(b.y-a.y)*alpha)*.25f;
     }
     Actor draw(const Actor &raw,const Scene &scene,bool enabled,uint64_t now,RenderPose *render=nullptr){
         if(!enabled){if(last_frame)reset();return raw;}
@@ -152,20 +177,10 @@ struct RemoteInterpolation {
             return shown;
         }
         const uint64_t render_at=now>delay?now-delay:0;
-        if(render_at<=e.poses[0].at){apply(shown,e.poses[0]);return shown;}
-        const Pose &newest=e.poses[e.count-1];
-        if(render_at>=newest.at){apply(shown,newest);return shown;}
-        for(unsigned k=0;k+1<e.count;k++){
-            const Pose &a=e.poses[k],&b=e.poses[k+1];
-            if(render_at>=a.at&&render_at<=b.at){
-                const uint64_t span=b.at>a.at?b.at-a.at:1;
-                const float alpha=std::clamp(float(render_at-a.at)/float(span),0.f,1.f);
-                apply(shown,a);
-                interpolate_pose(shown,a,b,alpha,render);
-                return shown;
-            }
-        }
-        return raw;
+        const auto [a,b,alpha]=poses_at(e,render_at);
+        apply(shown,a);
+        if(&a!=&b)interpolate_pose(shown,a,b,alpha,render);
+        return shown;
     }
 };
 

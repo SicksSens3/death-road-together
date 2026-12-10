@@ -49,6 +49,7 @@ inline void row(FILE *f,char side,uint64_t t_us,uint32_t tick,int id,int kind,in
 }
 // An event row: E,t_us,name,a,b,c (the guest's input changes, its own predicted swings, and "breath": each survivor's
 // idle breathing in thousandths as its draw uses it, with the host's tick or the counter the guest's draw replaced).
+// "car-view" stores camera-relative x and y in hundredths of a game pixel and the native wheel frame (0 or 1).
 inline void event(FILE *f,uint64_t t_us,const char *name,int a=0,int b=0,int c=0){
     if(f)fprintf(f,"E,%llu,%s,%d,%d,%d\n",(unsigned long long)t_us,name,a,b,c);
 }

@@ -1078,6 +1078,9 @@ static void host_anim_log(){
         else if(id==mission_car)kind=3;
         else continue;
         animlog::row(f,'H',now,tick,id,kind,seat,0,*(float*)(t+0x2c),*(float*)(t+0x30),t);
+        if(kind==3)animlog::event(f,now,"car-view",int(std::lround((*(float*)(t+0x2c)-*(float*)0xa10340)*100)),
+            int(std::lround((*(float*)(t+0x30)-*(float*)0xa10344)*100)),
+            car_wheel_frame(*(float*)(t+0x38),*(int*)(t+0x228)));
         // The idle breathing the draw will use (_human_breath only reads), in thousandths.
         if(t[2]==1)animlog::event(f,now,"breath",id,int(FN(0x45c600,float,void*)(t)*1000.f),int(tick));
     }
@@ -1158,7 +1161,7 @@ static void send_positions(){
            a.previous.epoch!=epoch || a.previous.room!=published_tiles[seat].room)continue;
         PlayerMotion m=a.previous;m.mask=0;memset(m.anim,0,sizeof(m.anim));
         memset(m.weapon,0,sizeof(m.weapon));memset(m.attack_ack,0,sizeof(m.attack_ack));memset(m.attack_state,0,sizeof(m.attack_state));
-        m.input_ack=p.applied_input;m.own={};
+        m.input_ack=p.applied_input;m.own={};m.arrival_car={};
         for(int i=0;i<4;i++){
             auto t=survivor[i];const auto &v=a.players[i];
             if(!v.id||!t||t!=thing(v.id)||field(t,0)!=v.id||t[4]!=m.room||
@@ -1185,6 +1188,15 @@ static void send_positions(){
         // on each one and a lost packet is replaced by the next tick's.
         if(!m.mask){
             continue;
+        }
+        if((m.mask&(1u<<seat))&&mission_car&&mission_car_epoch==epoch&&field(survivor[seat],0x54)==mission_car){
+            const auto car=thing(mission_car);
+            if(field(car,0)==mission_car&&car[4]==m.room&&int8_t(car[0x23a])==-2){
+                const unsigned wheel=1+car_wheel_frame(*(float*)(car+0x38),*(int*)(car+0x228));
+                m.arrival_car={mission_car,uint16_t(life[mission_car]?life[mission_car]:1),
+                               coordinate(car,0x2c),coordinate(car,0x30),coordinate(car,0x34),
+                               uint8_t((wheel<<1)|(car[8]!=0))};
+            }
         }
         SteamNetConnectionRealTimeStatus_t status{};
         SteamNetConnectionRealTimeLaneStatus_t lanes[2]{};
@@ -1921,15 +1933,31 @@ static unsigned collect_art_changes(ArtHistory& history,const Frame& f,int limit
     return used;
 }
 static bool keyframe_due[4];
+static ArrivalCamera native_arrival_camera(uint8_t *hero,int width,int height){
+    const unsigned car=field(hero,0x54);
+    auto host=survivor[0];
+    if(!car||car>Capacity||!host||host[4]!=hero[4]||field(host,0x54)!=car)return {};
+    const auto vehicle=thing(car);
+    if(field(vehicle,0)!=car||vehicle[4]!=hero[4]||int8_t(vehicle[0x23a])!=-2)return {};
+    const float x=*(const float*)0xa10340,y=*(const float*)0xa10344;
+    if(!std::isfinite(x)||!std::isfinite(y))return {};
+    const ArrivalCamera camera{int16_t(std::clamp(x*4.f,-32767.f,32767.f)),
+                               int16_t(std::clamp(y*4.f,-32767.f,32767.f))};
+    return valid_arrival_camera(camera,width,height)?camera:ArrivalCamera{};
+}
 static bool publish(Peer &p,int seat,int n){
     int watch;auto hero=view_hero(seat,watch);
     if(!hero||!n){p.pending_patch={};p.patch_slot.patch={};p.proof_until=0;return end_view(p);}
+    const bool host_room=*(const int*)0x9d6294==hero[4];
     const int old=FN(0x47d2e0,int,int)(hero[4]);
     const int width=FN(0x47d580,int,void)(),height=FN(0x47d590,int,void)();
+    const ArrivalCamera arrival=host_room?native_arrival_camera(hero,width,height):ArrivalCamera{};
+    const float view_x=arrival.active()?arrival.x*.25f:*(float*)(hero+0x2c);
+    const float view_y=arrival.active()?arrival.y*.25f:*(float*)(hero+0x30);
     // Keep the window inside the map wherever possible. A room smaller than
     // the window is sent once, even as its occupants move or enter by car.
-    const int left=std::clamp(int(std::floor(*(float*)(hero+0x2c)/16))-Columns/2,0,std::max(0,std::min(512,width)-Columns));
-    const int top=std::clamp(int(std::floor(*(float*)(hero+0x30)/16))-Rows/2,0,std::max(0,std::min(512,height)-Rows));
+    const int left=std::clamp(int(std::floor(view_x/16))-Columns/2,0,std::max(0,std::min(512,width)-Columns));
+    const int top=std::clamp(int(std::floor(view_y/16))-Rows/2,0,std::max(0,std::min(512,height)-Rows));
     Frame h{epoch,frame,int16_t(left),int16_t(top),uint16_t(n),hero[4],uint8_t(watch),uint8_t(watch!=seat),
             uint16_t(std::clamp(width,1,512)),uint16_t(std::clamp(height,1,512))};
     h.input_ack=p.applied_input;
@@ -1938,6 +1966,7 @@ static bool publish(Peer &p,int seat,int n){
     h.links_digest=current_links_digest(h.room);
     h.siege_label=uint8_t(siege_caption_epoch==epoch&&
         *(const uint32_t*)0x7cba40-siege_caption_tick<siege_caption_life);
+    h.arrival_camera=arrival;
     set_clock(h,*(int*)0x9e20fc,*(int*)0x9d62b8,*(int*)0xa1164c||*(int*)0x9d6394);
     const int focus_col=std::clamp(int(*(float*)(hero+0x2c)/16)-left,0,Columns-1);
     const int focus_row=std::clamp(int(*(float*)(hero+0x30)/16)-top,0,Rows-1);
@@ -3424,8 +3453,13 @@ static void render(){
     const float scale=replica_scale(w,h);
     replica_pan(s.header,center,w,h,scale);
     guest_camera_rumble.advance(*(const uint32_t*)0x530320);
-    const float ox=w*.5f-(center.x+pan_x+guest_camera_rumble.x)*scale,
-                oy=h*.5f-(center.y+pan_y+guest_camera_rumble.y)*scale;
+    DrawPosition view{center.x+pan_x+guest_camera_rumble.x,center.y+pan_y+guest_camera_rumble.y};
+    const auto arrival=s.header.arrival_camera;
+    if(!preview&&in_vehicle(camera)&&(camera.pose&CarArriving)&&arrival.active()){
+        view={arrival.x*.25f,arrival.y*.25f};
+        if(interp_active)remote_interpolation.sample_arrival_camera(now_ms,view.x,view.y);
+    }
+    const float ox=w*.5f-view.x*scale,oy=h*.5f-view.y*scale;
     uint8_t turtle[96];memcpy(turtle,(void*)0x4d10c0,96);
     const float light_cx=(w*.5f-ox)/scale,light_cy=(h*.5f-oy)/scale;
     const TileProjection tile_projection(w,h,light_cx,light_cy,scale);
@@ -3600,6 +3634,8 @@ static void render(){
                     if(animlog::enabled()){ // tests only: the car's shake (0x44 = its turn, 0x38 = its speed)
                         alignas(4) uint8_t m[0x304]{};m[8]=a.facing;*(float*)(m+0x44)=shake.turn;
                         m[0x190]=uint8_t(int8_t(flash));*(float*)(m+0x38)=car_speed(a);
+                        animlog::event(animlog::open(save_dir),now_us,"car-view",int(std::lround((xy.x-light_cx)*100)),
+                            int(std::lround((xy.y-light_cy)*100)),a.step-1);
                         guest_anim_row(a,xy,m,false,preview);
                     }
                     FN(0x409f60,void,double)(shake.lift);FN(0x409bb0,void,double)(shake.turn);
@@ -4360,6 +4396,8 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
             const PlayerAnim anim{m.anim[s],m.weapon[s],m.attack_state[s]};
             remote_player_interp.push(m.epoch,m.room,s,m.positions[s].x,m.positions[s].y,m.positions[s].z,now_ms,(m.own.flags&OwnPresent)?m.own.ticks:0,true,&anim);
         }
+        if(m.arrival_car.id&&replica.shown.header.arrival_camera.active()&&remote_interp_enabled)
+            remote_interpolation.push_motion(m.epoch,m.room,m.frame,m.arrival_car,now_ms,true);
         // The host lists every survivor still in this room. A teammate in the committed scene that this
         // newer motion omits has left (through a door, or is gone): stop drawing it at its last pose.
         for(int i=0;i<replica.shown.header.count;i++){

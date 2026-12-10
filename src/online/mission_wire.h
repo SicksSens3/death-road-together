@@ -24,6 +24,14 @@ constexpr unsigned DoorSites=8,NearRows=7;
 constexpr uint8_t DoorEnterable=1;
 struct DoorSite { uint8_t column=0,row=0,facing=0,flags=0; };
 struct DoorIntent { uint16_t id=0;uint32_t generation=0;uint16_t x=0,y=0;uint8_t room=0; };
+struct ArrivalCamera {
+    int16_t x=INT16_MIN,y=0; // Quarter pixels. The missing value leaves the camera on the guest's survivor.
+    bool active()const{return x!=INT16_MIN;}
+};
+inline bool valid_arrival_camera(ArrivalCamera c,int columns,int rows){
+    constexpr int Margin=256*4;
+    return c.active()?c.x>=-Margin&&c.y>=-Margin&&c.x<=columns*64+Margin&&c.y<=rows*64+Margin:c.y==0;
+}
 struct Frame {
     uint32_t epoch, number;
     int16_t left, top;
@@ -41,6 +49,7 @@ struct Frame {
     uint32_t links_digest=0;
     uint8_t exit_marker_eligible=0;
     uint8_t siege_label=0;
+    ArrivalCamera arrival_camera{};
 };
 constexpr unsigned ArtChangeCap=8;
 struct ArtEdit { uint8_t col=0,row=0; drtile::Art art{}; };
@@ -240,11 +249,13 @@ enum OwnFlag:uint8_t {
 // guest can tell a host tick that repeated or skipped an input packet from a real difference.
 struct OwnMotion { float x=0,y=0,vx=0,vy=0,gain=0,damp=0; uint8_t flags=0; uint32_t ticks=0; uint8_t radius=0; };
 constexpr float MaxOwnSpeed=64.f,MinOwnGain=0.1f,MaxOwnGain=4.f;
+struct ActorPose { uint16_t id, generation; int16_t x,y,z; uint8_t anim; };
 struct PlayerMotion {
     uint32_t epoch,frame; uint8_t room,mask;
     Position positions[4]; uint8_t anim[4]={}; uint32_t input_ack=0; // input_ack: newest applied MissionInput counter
     uint16_t weapon[4]={}; uint8_t attack_ack[4]={}; uint8_t attack_state[4]={};
     OwnMotion own{};
+    ActorPose arrival_car{}; // Shares the per-tick send while the guest is in the arriving car.
 };
 // Protocol 24 host->guest ActorMotion: unreliable, newest-wins positions of the moving non-player actors
 // (zombies, residents) near the recipient, ~30 Hz. Only actors that moved in the last 250 ms are listed,
@@ -252,7 +263,6 @@ struct PlayerMotion {
 // pose only to an actor it already has with the same generation (low 16 bits) and ignores the rest.
 // anim: bit 0 facing, bits 1..2 walk step (0..2), bits 3..4 zombie pose.
 constexpr int ActorMotionMax=56;
-struct ActorPose { uint16_t id, generation; int16_t x,y,z; uint8_t anim; };
 struct ActorMotion { uint32_t epoch, frame; uint8_t room, count; ActorPose poses[ActorMotionMax]; };
 constexpr size_t ActorMotionHeader=offsetof(ActorMotion,poses);
 // Host-side applied control state (and the guest's local sample). Not sent on the wire since Protocol 24.
@@ -276,7 +286,7 @@ struct InputState {
     uint8_t presses[PressKinds];
     DoorIntent door{};
 };
-static_assert(sizeof(DoorSite)==4 && sizeof(DoorIntent)==11 && sizeof(Frame)==91 && sizeof(InputState)==33);
+static_assert(sizeof(DoorSite)==4 && sizeof(DoorIntent)==11 && sizeof(Frame)==95 && sizeof(InputState)==33);
 enum MenuAction:uint8_t {OpenMenu=1,CloseMenu,SwapGear,CarMenu}; // CarMenu: a guest's car menu pick (target = word)
 struct MenuCommand {uint32_t epoch,revision;uint8_t action,target,from,to,target_id=0;};
 // One local roster position, including independent gear/status data for NPCs.
@@ -445,7 +455,7 @@ inline void select_motion_candidates(MotionCandidate *p,unsigned n){
         return a.sent_us!=b.sent_us?a.sent_us<b.sent_us:closer(a,b);
     });
 }
-static_assert(sizeof(OwnMotion)==30&&sizeof(PlayerMotion)==88);
+static_assert(sizeof(OwnMotion)==30&&sizeof(PlayerMotion)==99);
 static_assert(sizeof(ActorPose)==11&&ActorMotionHeader==10&&sizeof(ActorMotion)==10+56*11);
 // Actors grew to 229 bytes with Protocol 33's flash and fatigue, and to 253 with Protocol 43's fire; a reliable
 // body may be 672 (704 - header).
@@ -536,7 +546,8 @@ struct Receiver {
         if(!f.epoch||!f.number||f.number<=shown.header.number||f.seat>3||f.spectator>1||(f.seat!=seat)!=bool(f.spectator)||
            !seat||seat>3||!f.room_columns||!f.room_rows||f.room_columns>512||f.room_rows>512||f.room>=200||!f.count||f.count>Capacity||
            f.exit_marker_eligible>1||f.siege_label>1||f.clock_minute>HiddenClock||f.clock_day>9999||(f.clock_minute==HiddenClock&&f.clock_day)||f.actor_delta>1)return false;
-        if(!valid_door_sites(f)||f.near_count>Batch||f.near_count>f.count||
+        if(!valid_arrival_camera(f.arrival_camera,f.room_columns,f.room_rows)||
+           !valid_door_sites(f)||f.near_count>Batch||f.near_count>f.count||
            (f.near_count?(f.near_start>Rows-NearRows||f.spectator||f.actor_delta||f.changed_rows!=AllRows||f.changed_cols):f.near_start!=0))return false;
         bool new_room=!shown.header.number||shown.header.epoch!=f.epoch||shown.header.room!=f.room;
         if(!new_room&&(f.room_columns!=shown.header.room_columns||f.room_rows!=shown.header.room_rows))return false;
@@ -683,6 +694,8 @@ inline bool valid_actor_motion(const ActorMotion &m,size_t bytes){
 inline bool valid_motion_wire(const PlayerMotion &m){
     if(!m.epoch||!m.frame||m.room>=200||!m.mask||(m.mask&~15))return false;
     if(!valid_own_motion(m.own))return false;
+    const auto &car=m.arrival_car;
+    if(car.id?(car.id>Capacity||car.anim<2||car.anim>5):(car.generation||car.x||car.y||car.z||car.anim))return false;
     for(int i=0;i<4;i++){
         if(m.mask&(1u<<i)){
             if((m.anim[i]&~7u)||(m.anim[i]>>1)>2)return false;
