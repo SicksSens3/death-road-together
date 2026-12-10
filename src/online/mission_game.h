@@ -2584,7 +2584,16 @@ static const Actor *own_actor(const Scene &scene,uint16_t id,uint32_t generation
     return nullptr;
 }
 static void speculation_event(const char *event,float value=0,const char *reason="none"){
-    (void)event;(void)value;(void)reason;
+    static const bool log_doors=getenv("DRTC_TEST_DOOR_LOG")!=nullptr;
+    if(!log_doors)return;
+    const auto &lease=speculative.lease;
+    const uint64_t now=monotonic_us();
+    const auto elapsed=lease.started_us&&now>=lease.started_us?(now-lease.started_us)/1000:0;
+    char line[172];
+    snprintf(line,sizeof(line),"test: door prediction %s %u -> %u input %u after %llu ms, lease %llu ms, RTT %u ms (%s, %.1f)",
+             event,unsigned(lease.intent.room),unsigned(lease.destination),lease.seq,
+             (unsigned long long)elapsed,(unsigned long long)(lease.limit_us/1000),peers[0].heartbeat_rtt_ms,reason,value);
+    log_line(line);
 }
 static void clear_speculation(){
     speculative.lease={};speculative.prediction.reset();
@@ -2696,7 +2705,9 @@ static void enter_speculative_room(const Frame &source,const Actor &actor,const 
     if(!base)base=&own_prediction;
     const MoveState base_state=base->state;
     const auto base_params=base->params;
-    if(!d.lease.start(source,door,link,seq,now_us,x,y))return;
+    const auto &host=peers[0];
+    const uint32_t round_trip_ms=std::max(host.heartbeat_rtt_ms,uint32_t(std::max(0,host.ping_ms)));
+    if(!d.lease.start(source,door,link,seq,now_us,x,y,round_trip_ms))return;
     d.entry_column=link.entry_column;d.entry_row=link.entry_row;
     auto &h=d.scene.header;
     h=source;h.room=link.destination;h.count=1;h.room_columns=h.room_rows=0;h.door_count=0;

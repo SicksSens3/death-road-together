@@ -59,6 +59,7 @@ struct Peer {
     drlocal::PingColor ping_color=drlocal::PingColor::Unknown;
     int ping_ms=-1;
     uint64_t ping_sample_at=0;
+    uint32_t heartbeat_rtt_ms=0;
     drmission::PatchSlot patch_slot{};
     drmission::RoomPatch pending_patch{};
     uint64_t proof_until=0,patch_window=0;
@@ -665,7 +666,11 @@ static void poll_messages(Peer &peer,uint64_t now){
             else if(packet.type==Type::Ping)valid=send_packet(peer,Type::Pong,packet.body,8);
             else if(packet.type==Type::Pong){
                 uint64_t stamp;memcpy(&stamp,packet.body,8);
-                if(stamp<=last_ping&&stamp>peer.last_applied)peer.last_applied=stamp;
+                if(stamp<=last_ping&&stamp>peer.last_applied){
+                    peer.last_applied=stamp;
+                    if(stamp==last_ping&&stamp<=now)
+                        peer.heartbeat_rtt_ms=uint32_t(std::min<uint64_t>(now-stamp,1000));
+                }
                 pings_received++;
             }
             if(valid&&packet.type==Type::Hello){

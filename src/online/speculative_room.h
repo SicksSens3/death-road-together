@@ -26,11 +26,12 @@ inline DoorCandidate speculative_link(const TerrainCache &cache,const Frame &fra
 enum class DoorDecision { Wait, Confirm, Refused, Timeout, OtherRoom };
 struct SpeculativeRoom {
     static constexpr uint32_t AckGrace=3;
-    static constexpr uint64_t LimitUs=300000;
+    static constexpr uint64_t MinLimitUs=300000,MaxLimitUs=1000000;
+    static constexpr uint64_t ApplyAndReplyUs=250000;
     DoorIntent intent{};
     uint32_t epoch=0,seq=0,source_frame=0,source_links_digest=0,confirmed_frame=0;
     uint8_t destination=0,facing=0;
-    uint64_t started_us=0;
+    uint64_t started_us=0,limit_us=MinLimitUs;
     float dx=0,dy=0;
 
     bool active()const{return seq!=0;}
@@ -41,10 +42,13 @@ struct SpeculativeRoom {
         if(mag>1.f){ix/=mag;iy/=mag;}
         return toward_door(ix,iy,facing);
     }
-    bool start(const Frame &frame,const DoorIntent &door,const TerrainLink &link,uint32_t input_seq,uint64_t now_us,int8_t x,int8_t y){
+    bool start(const Frame &frame,const DoorIntent &door,const TerrainLink &link,uint32_t input_seq,uint64_t now_us,
+               int8_t x,int8_t y,uint32_t round_trip_ms=0){
         if(active() || !input_seq || !door.id)return false;
         intent=door;epoch=frame.epoch;seq=input_seq;source_frame=frame.number;facing=link.facing;
         source_links_digest=frame.links_digest;destination=link.destination;started_us=now_us;
+        // The input travels to the host before its confirming motion or scene travels back.
+        limit_us=std::clamp(uint64_t(round_trip_ms)*1000+ApplyAndReplyUs,MinLimitUs,MaxLimitUs);
         dx=x/127.f;dy=y/127.f;
         const float mag=std::sqrt(dx*dx+dy*dy);
         if(mag>1.f){dx/=mag;dy/=mag;}
@@ -62,7 +66,7 @@ struct SpeculativeRoom {
         }
         return false;
     }
-    bool expired(uint64_t now_us)const{return waiting() && now_us>=started_us && now_us-started_us>=LimitUs;}
+    bool expired(uint64_t now_us)const{return waiting() && now_us>=started_us && now_us-started_us>=limit_us;}
     // heading: the input the host applied last (motion.input_ack), which drives its ticks until a newer one
     // arrives, or a newer input points into the door. Otherwise the host cannot cross before the player turns
     // back, so a survivor still standing at the door no longer keeps the visit waiting.

@@ -3126,6 +3126,18 @@ int main(int argc,char **argv){
         CHECK(lease.start(f,door,links.entries[0],82,10000,127,0));
         lease.cancel(false,[&]{++restores;});
         CHECK(!lease.active() && restores==1);
+
+        // At 150 ms each way the host can confirm only after the old 300 ms lease would expire.
+        SpeculativeRoom delayed{};
+        CHECK(delayed.start(f,door,links.entries[0],83,10000,127,0,300));
+        CHECK(!delayed.expired(559999)&&delayed.expired(560000));
+        CHECK(delayed.observe(m,1,520000)==DoorDecision::Confirm);
+        CHECK(!delayed.expired(900000));
+        SpeculativeRoom no_reply{};
+        CHECK(no_reply.start(f,door,links.entries[0],84,10000,127,0,9000));
+        CHECK(!no_reply.expired(1009999)&&no_reply.expired(1010000));
+        m.room=1;m.input_ack=87;
+        CHECK(no_reply.observe(m,1,400000,false)==DoorDecision::Refused);
     }
     {
         // Rapid return (A -> B -> A -> B) while the destination scene is late: the guest takes back the door it
