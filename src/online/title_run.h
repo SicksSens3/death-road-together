@@ -104,6 +104,24 @@ static void rectangle(float x,float y,float w,float h,float r,float g,float b,fl
     mission::draw_sprite(*(const int*)0x86c88c+63,0);
 }
 
+static void header_gradient(float x,float y,float w,float h){
+    // The stock menu buttons use this blue fill sprite.
+    constexpr int button_fill=0x80;
+    if(button_fill>=mission::sprites())return;
+    const auto *sprite=*(const uint8_t**)0x86ca3c+32*button_fill;
+    const int width=*(const int16_t*)(sprite+4),height=*(const int16_t*)(sprite+6);
+    if(width<=0||height<=0)return;
+    mission::set_position(x+w*.5f,y+h*.5f,1.);
+    FN(0x409d00,void,double)(w/width);
+    FN(0x409d10,void,double)(h/height);
+    // Use the lobby button's normal tint so hovering it does not recolor the heading.
+    static constexpr float blue[]={0.f,.25f,.5f,1.f};
+    const auto *button=title_control((void*)toggle);
+    const auto *tint=button?reinterpret_cast<const float*>(button+0x40):blue;
+    FN(0x409d20,void,float,float,float,float)(tint[0],tint[1],tint[2],tint[3]);
+    mission::draw_sprite(button_fill,0);
+}
+
 static void frame(float x,float y,float w,float h){
     // The same eight-piece bevel used by the title's native menu controls.
     alignas(4) uint8_t button[0x150]{};
@@ -169,17 +187,17 @@ static void draw(){
     const float unit=std::min(h/405.f,w/735.f);
     const float pad=10.f*unit,edge=std::max(1.f,std::round(unit));
     const float x=left+pad,inner=panel_w-2*pad,cx=center*w,header=20.f*unit;
+    const float fill_left=left+edge,fill_w=panel_w-2*edge;
     uint8_t turtle[96];memcpy(turtle,(void*)0x4d10c0,sizeof(turtle));
 
     // Flush the scenery and the card in order before adding the contents.
     FN(0x47c7d0,void,void)();
-    rectangle(left+edge*2,top+edge*2,panel_w,panel_h,0,0,0,.60f);
-    rectangle(left,top,panel_w,panel_h,.025f,.039f,.072f,.88f);
-    rectangle(left+edge,top+edge,panel_w-2*edge,header,.085f,.20f,.38f,.94f);
-    rectangle(left+edge,top+edge,panel_w-2*edge,edge,.31f,.47f,.64f,.90f);
-    rectangle(left+edge,top+header,panel_w-2*edge,edge,.012f,.031f,.079f,1.f);
+    rectangle(fill_left,top+edge,fill_w,panel_h-2*edge,.004f,.058f,.207f,.80f);
+    FN(0x47c7d0,void,void)();
+    header_gradient(fill_left,top+edge,fill_w,header-edge);
+    rectangle(fill_left,top+header,fill_w,edge,.012f,.031f,.079f,1.f);
     if(checkpoint.count){
-        rectangle(left+edge,bottom-41.f*unit,panel_w-2*edge,41.f*unit,.039f,.079f,.157f,.82f);
+        rectangle(fill_left,bottom-41.f*unit,fill_w,41.f*unit-edge,.031f,.062f,.128f,.70f);
         rectangle(x,bottom-41.f*unit,inner,edge,.26f,.34f,.47f,.9f);
         rectangle(x,bottom-19.f*unit,inner,edge,.18f,.25f,.39f,.84f);
     }
