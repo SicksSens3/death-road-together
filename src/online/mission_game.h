@@ -1662,10 +1662,17 @@ static bool terrain_cells(int room,uint8_t *hero,std::vector<TerrainCell> &cells
     FN(0x47d2e0,int,int)(old);
     return ok;
 }
+static int16_t native_weather(){
+    const float weather=*(const float*)0x9d62b0;
+    if(!std::isfinite(weather)||weather==0.f)return 0;
+    const int value=int(std::lround(std::clamp(weather,-10.f,10.f)*1000.f));
+    return int16_t(value?value:weather>0.f?1:-1);
+}
 // Capture effective native colour inputs on the main thread. A split view changes the default
 // size by room class. Sampling daylight is read-only; running the native update a second time is unnecessary.
 static drlight::RoomTint read_room_tint(int room){
     drlight::RoomTint t{};t.epoch=epoch;t.room=uint8_t(room);
+    if(room==0)t.precipitation=native_weather();
     t.second=uint32_t(std::max(0,*(int*)0x9e20fc)%86400);
     int size=*(int*)0x9d62c8;
     if(!*(int*)0x9d62cc && !*(int*)0xa11650 && (room!=0)!=(*(int*)0x9d6294!=0)){
@@ -3227,6 +3234,61 @@ static void guest_anim_row(const Actor &a,DrawPosition xy,const uint8_t *model,b
     animlog::row(animlog::open(save_dir),'G',monotonic_us(),guest_tick(),a.id,a.kind,a.kind==1?int(a.seat):-1,
                  own?0:preview?3:a.kind==1?1:2,xy.x,xy.y,model);
 }
+// Location rain is cosmetic. Draw locally with the native streak and splash
+// sprites because a replica has tile snapshots instead of the native particle map.
+static void draw_location_rain(const Scene &scene,const drlight::RoomTint *tint,float ox,float oy,float scale,float w,float h){
+    struct Drop {float x,y,vx,angle;unsigned life;bool splash;};
+    static Drop drops[2048];
+    static unsigned count;
+    static uint32_t last_tick,rain_epoch;
+    static drblood::Mrand rng{0x74c1a5d3u};
+    const uint32_t tick=*(const uint32_t*)0x530320;
+    if(scene.header.room!=0||scene.header.epoch!=rain_epoch||!tint){count=0;last_tick=tick;rain_epoch=scene.header.epoch;}
+    if(!tint||scene.header.room!=0)return;
+    const float weather=tint->precipitation*.001f;
+    if(!weather&&!count){last_tick=tick;return;}
+    const float left=-ox/scale,top=-oy/scale,view_w=w/scale,view_h=h/scale;
+    const unsigned steps=std::min<uint32_t>(tick-last_tick,4);
+    last_tick=tick;
+    for(unsigned frame=0;frame<steps;++frame){
+        for(unsigned i=0;i<count;){
+            auto &drop=drops[i];
+            if(!drop.splash){drop.x+=drop.vx;drop.y+=10.f;}
+            if(!--drop.life){
+                if(drop.splash||move_solid(scene,drop.x,drop.y)){drop=drops[--count];continue;}
+                drop.splash=true;drop.life=5;
+            }
+            ++i;
+        }
+        unsigned spawn=0;
+        const float rate=15.f*weather;
+        if(rate>=1.f)spawn=unsigned(std::ceil(std::min(rate,15.f)));
+        else if(weather&&rng.rnd(1,int((2.f-weather)*5.f))==1)spawn=1;
+        for(unsigned i=0;i<spawn&&count<std::size(drops);++i){
+            const float vx=rng.frnd(.15f,.55f);
+            drops[count++]={left+rng.frnd(-16.f,view_w+16.f),top-rng.frnd(16.f,48.f),vx,
+                FN(0x41d4e0,float,float,float)(vx,10.f),unsigned(rng.rnd(1,std::max(1,int((view_h+96.f)/10.f)))),false};
+        }
+    }
+    const int base=*(const int*)0x86c88c;
+    const float opacity=std::clamp(.5f+.5f*weather,.5f,.75f);
+    unsigned drawn=0;
+    for(unsigned i=0;i<count;++i){
+        const auto &drop=drops[i];const float x=ox+drop.x*scale,y=oy+drop.y*scale;
+        if(x<-16.f||x>w+16.f||y<-32.f||y>h+32.f)continue;
+        set_position(x,y,scale*(drop.splash?.5f:1.f));
+        if(!drop.splash)FN(0x409c60,void,double)(drop.angle);
+        float rgb[3];
+        drlight::ambient_rgb(*tint,drop.x-left-view_w*.5f,drop.y-top-view_h*.5f,false,rgb);
+        FN(0x409d20,void,float,float,float,float)(rgb[0],rgb[1],rgb[2],drop.splash?opacity*.7f:opacity);
+        draw_sprite(base+(drop.splash?78:8),0);
+        ++drawn;
+    }
+    if(static const bool report=getenv("DRTC_TEST_WEATHER_LOG")!=nullptr;report&&weather){
+        static uint32_t reported;
+        if(tick-reported>=60){reported=tick;char line[88];snprintf(line,sizeof(line),"test: location rain %d, drew %u",tint->precipitation,drawn);log_line(line);}
+    }
+}
 static void render(){
     expire_speculation(monotonic_us());
     // A native mission updates global_scale through main_update_with_buttons.
@@ -3666,6 +3728,7 @@ static void render(){
         draw_smoke(ox,oy,scale);
         draw_fire(ox,oy,scale);
     }
+    draw_location_rain(s,cover?nullptr:tint,ox,oy,scale,w,h);
     if(blood)pickup::draw(ox,oy,scale);     // the pickup prompt: particles too
     if(blood)floats::draw(s.header.epoch,hero->room,ox,oy,scale); // the host's lines over things (Protocol 42)
     if(!cover)draw_room_exit(s.header,center,ox,oy,scale); // over the lines, as the host draws it

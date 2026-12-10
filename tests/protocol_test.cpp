@@ -370,7 +370,11 @@ int main(int argc,char **argv){
         wrong=tint;wrong.room=200;CHECK(!cache.set_tint(wrong));
         wrong=tint;wrong.water[1]=-.01f;CHECK(!drlight::valid(wrong));wrong.water[1]=16.01f;CHECK(!drlight::valid(wrong));
         wrong.water[1]=std::nanf("");CHECK(!drlight::valid(wrong));wrong.water[1]=.75f;CHECK(drlight::valid(wrong));
-        wrong=tint;wrong.reserved[1]=255;CHECK(!cache.set_tint(wrong));
+        wrong=tint;wrong.reserved=255;CHECK(!cache.set_tint(wrong));
+        wrong=tint;wrong.precipitation=4000;CHECK(!cache.set_tint(wrong)); // indoors
+        wrong.room=0;CHECK(drlight::valid(wrong));
+        wrong.precipitation=10001;CHECK(!drlight::valid(wrong));
+        wrong.precipitation=-10001;CHECK(!drlight::valid(wrong));
         wrong=tint;wrong.second=86400;CHECK(!cache.set_tint(wrong));
         wrong=tint;wrong.size=16777217;CHECK(!cache.set_tint(wrong));
         wrong=tint;wrong.gloom=NAN;CHECK(!cache.set_tint(wrong));
@@ -389,13 +393,16 @@ int main(int argc,char **argv){
             other=tint;other.actor_near[0]=.5f;CHECK(drlight::tint_changed(tint,other));
             other=tint;other.actor_far[1]=.5f;CHECK(drlight::tint_changed(tint,other));
             other=tint;other.water[2]=.5f;other.second=0;CHECK(drlight::tint_changed(tint,other));
-            other=tint;other.reserved[0]=1;CHECK(drlight::tint_changed(tint,other));
+            other=tint;other.reserved=1;CHECK(drlight::tint_changed(tint,other));
+            auto outdoors=tint;outdoors.room=0;other=outdoors;other.precipitation=4000;
+            CHECK(drlight::tint_changed(outdoors,other));
             CHECK(drlight::tint_changed(tint,drlight::RoomTint{})); // a guest's first tint always goes out
             auto copy=tint;CHECK(!drlight::tint_changed(tint,copy)&&copy.second==86399&&tint.second==86399); // inputs untouched
         }
         {
             // Wire round trip: the water colour crosses with the rest of the tint and a short body is refused.
-            auto wet=tint;wet.water[0]=.25f;wet.water[1]=.5f;wet.water[2]=1.5f;CHECK(drlight::valid(wet));
+            auto wet=tint;wet.room=0;wet.precipitation=4000;
+            wet.water[0]=.25f;wet.water[1]=.5f;wet.water[2]=1.5f;CHECK(drlight::valid(wet));
             uint8_t bytes[drnet::MaxPacketBytes]{},fp[32]{},base[16]{3};
             drnet::Session guest{};guest.begin(false,fp,base);guest.phase=drnet::Phase::Ready;memcpy(guest.nonce,base,16);
             drnet::Packet packet{};
@@ -403,9 +410,9 @@ int main(int argc,char **argv){
             auto n=drnet::encode(bytes,drnet::Type::RoomTint,1,base,&wet,sizeof(wet));
             CHECK(n&&drnet::decode(bytes,n,packet)&&guest.accept(packet)&&packet.size==sizeof(wet));
             drlight::RoomTint back{};if(packet.body)memcpy(&back,packet.body,sizeof(back));
-            CHECK(drlight::valid(back)&&!memcmp(&back,&wet,sizeof(back))&&back.water[2]==1.5f);
-            drmission::TerrainCache wet_cache;wet_cache.reset(9);wet_cache.rooms[2].complete=true;
-            CHECK(wet_cache.set_tint(back)&&wet_cache.rooms[2].tint.water[1]==.5f);
+            CHECK(drlight::valid(back)&&!memcmp(&back,&wet,sizeof(back))&&back.water[2]==1.5f&&back.precipitation==4000);
+            drmission::TerrainCache wet_cache;wet_cache.reset(9);wet_cache.rooms[0].complete=true;
+            CHECK(wet_cache.set_tint(back)&&wet_cache.rooms[0].tint.water[1]==.5f&&wet_cache.rooms[0].tint.precipitation==4000);
         }
         {
             // Shop signs: the location record's fields, one sign's bounds, lookup and the ordered terrain stream.
