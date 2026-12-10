@@ -895,7 +895,7 @@ static int collect(){
         if(field(t,0)!=id||t[4]>=200)continue;
         Actor a{};a.id=id;a.generation=life[id]?life[id]:1;a.room=t[4];
         a.x=coordinate(t,0x2c);a.y=coordinate(t,0x30);a.z=coordinate(t,0x34);
-        a.facing=t[8]!=0;
+        a.facing=t[8]!=0;a.draw_layer=int8_t(t[0xb]);
         if(t[2]==1){
             int seat=seat_of(t);int ch=*(int*)(t+0x148);if(ch<1||ch>255)continue;
             if(seat<0)seat=dead_seat(t); // a dead player a view still follows (the death fade)
@@ -3520,9 +3520,12 @@ static void render(){
                 DrawPosition{a.x*.25f,a.y*.25f};
             items[item_count++]={&raw,a,xy,remote.blended?remote.z:a.z*.25f,remote,!preview&&raw.id&&raw.id<=Capacity};
         }
-        // The game draws its things back to front by y, so the nearer one covers the farther (Death Road
-        // Together): without this, a zombie standing behind the car is drawn on its roof.
-        std::stable_sort(items,items+item_count,[](const DrawItem &l,const DrawItem &r){return l.xy.y<r.xy.y;});
+        // Native _game_sort_things orders higher signed layers first, then
+        // draws back to front by world Y within each layer.
+        std::stable_sort(items,items+item_count,[](const DrawItem &l,const DrawItem &r){
+            if(l.a.draw_layer!=r.a.draw_layer)return l.a.draw_layer>r.a.draw_layer;
+            return l.xy.y<r.xy.y;
+        });
         // The players' rings (draw_player_ring) at their feet, under every thing, as on the host.
         pickup::begin();
         for(unsigned k=0;k<item_count;k++){
