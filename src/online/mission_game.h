@@ -200,7 +200,7 @@ static uint16_t actor_equipped_weapon(uint8_t *t){
 static bool weapon_is_ranged_def(uint16_t wid){
     if(!wid||wid>=unsigned(weapon_limit))return false;
     auto *wdef=FN(0x4be5e0,const uint8_t*,int)(wid);
-    return wdef&&*(const uintptr_t*)(wdef+0x1bc)==0x4bf6a0u;
+    return wdef&&FN(0x4c0250,int,const uint8_t*)(wdef)!=0; // _weapon_is_ranged
 }
 static unsigned weapon_cooldown_ms(uint16_t wid){
     if(!wid||wid>=unsigned(weapon_limit))return 250u;
@@ -3674,8 +3674,14 @@ static void render(){
                     // Ticks since this survivor's newest swing started, on the timeline its body is drawn on:
                     // the own swing from the press (its body is predicted), a teammate's from the pose history
                     // its body plays from, a resident's from its scene countdown at the actor delay.
+                    bool ranged=eff_weapon&&weapon_is_ranged_def(eff_weapon);
+                    if(own&&eff_weapon){
+                        const auto &m=visible_motion;
+                        if(m.epoch==s.header.epoch&&m.room==raw.room&&a.seat<4&&(m.mask&(1u<<a.seat))&&m.weapon[a.seat]==eff_weapon)
+                            ranged=(m.attack_state[a.seat]&8u)!=0;
+                    }
                     double swing_e=-1;
-                    if(own){
+                    if(own&&!ranged){
                         auto &pa=predicted_attack;
                         if(pa.started_ms&&pa.epoch==s.header.epoch&&pa.room==a.room&&now_ms>=pa.started_ms){
                             swing_e=double(now_ms-pa.started_ms)/guestanim::TickMs;
@@ -3716,14 +3722,15 @@ static void render(){
                     }else if(items[k].live){
                         swing_e=anim_clock(raw,s.header.epoch).swing.elapsed(a.kind==1?double(now_ms):drawn_ms);
                     }else if(a.swing_ticks>0)swing_e=14-std::min<int>(14,a.swing_ticks);
-                    bool ranged=eff_weapon&&weapon_is_ranged_def(eff_weapon);
-                    if(own&&swing_e>=0&&swing_e<15)ranged=eff_weapon&&predicted_attack.ranged; // the host's word when it swung
+                    // Recoil follows the confirmed shot, including presses whose local prediction
+                    // was skipped because its last motion sample still showed a cooldown.
                     if(ranged){
                         *(float*)(model+0x15c)=deg;
                         if(swing_e>=0&&swing_e<15){
                             const float kick=1.f-float(swing_e/15.);
                             *(float*)(model+0x21c)=-3.5f*kick;
                             *(float*)(model+0x218)=(a.facing?10.f:-10.f)*kick;
+                            *(int*)(model+0x22c)=std::max(0,14-int(swing_e));
                         }
                     }else{
                         // The game's melee swing (fists when unarmed): _human_do_swing_anim's pose, then the
