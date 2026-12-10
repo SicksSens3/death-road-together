@@ -7,6 +7,17 @@ camera-relative lighting. The real two-PC Steam check is deferred for this relea
 
 **Released 2.5.0 (Protocol 43, `p43`), 2026-12-09:** tag `v2.5.0` at 3d204d9 (main through #74), Online-Mod.zip sha256 32e1a960...8859030136 (GitHub lists the digest). Checked before release: build and protocol tests, a 2.4.1 install updated to 2.5.0 with `Update Online.ps1` (update.log ends in "setup done", `--verify-helpers` exits 0), and the release DLL in a two-copy lobby. Not yet checked: a real two-PC session on 2.5.0 (see the "Not checked" lines below). Everyone needs 2.5.0 to play together.
 
+## Guest ranged recoil
+
+Guest animation now uses the game's ranged-weapon classifier. The guest's own firing
+pose follows the confirmed host swing instead of depending on a local melee or ranged
+prediction starting on the same input edge. Melee hit prediction keeps its own timeline.
+The recoil pose retains the existing approximation. No protocol change.
+
+The Yall-Mart bench showed the sign on both copies and exercised an equipped machete and
+pistol. Before the fix the host consumed pistol ammo while the guest's recoil stayed still.
+The patched guest rendered recoil on successive host shots.
+
 ## Third pet bank on guests (Protocol 58)
 
 Mission actors, crew portraits and event pictures now accept the third native pet bank.
@@ -718,10 +729,8 @@ Still open:
   - Left out: weapons whose window spans countdown 3 too (weapon byte 0xfc: a second test), the weapon's random
     miss (float 0xb8), a wrecked car's draw offset (x is sent moved by +0x24c), and the host's screen shake on its
     own hit (0x448650 with 2.0, 0.8; the guest has no screen shake yet).
-- **Armed melee and ranged are not benched.** The bench survivors are unarmed. Armed melee uses the same ported
-  formula with that weapon's table fields; ranged keeps the old recoil approximation. The cooldown ignores the
-  character's stat bonus and tiredness (at least 36 ticks, as the game clamps it). Check both in the real two-PC
-  session.
+- **Armed melee and ranged** were exercised in the Yall-Mart bench (see guest ranged recoil above). The predicted
+  melee cooldown still uses the approximate values below. Both weapons await the real two-PC check.
 - No real two-PC Steam test yet (no testers available). Don't ship before one.
 
 ## Guest animations: measured (Moki, 2026-12-08, `moki/anim-measure`, no protocol change)
