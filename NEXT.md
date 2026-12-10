@@ -14,7 +14,7 @@ countdown for everyone and then opens the game's run setup. Ready-up is removed.
 sends one byte for the remaining seconds. INVITE FRIENDS is on the left, with OPEN LOBBY on
 the right. Guests use that same right-hand slot to leave.
 
-The left column and logo sit lower, with EXTRA and OPTIONS in the dark foreground.
+The left column and logo sit slightly lower than stock, with the original row height and spacing.
 The two-copy bench checked the actual mode choice, the countdown on both screens, and leaving
 as a guest. Both players need Protocol 49 for this build.
 

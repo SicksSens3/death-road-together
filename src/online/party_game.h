@@ -615,8 +615,8 @@ static bool place_extra_in_menu(uint8_t *button){
 static bool place_lower_title_menu(uint8_t *extra){
     if(!extra)return false;
     constexpr float x=.201f,w=.267f,old_y=.541f,old_step=.05225f,old_h=.042f;
-    // Anchor from the bottom so EXTRA and OPTIONS sit in the dark foreground.
-    constexpr float last_y=.959f,step=.039f,h=.035f,y=last_y-5*step;
+    // Lower the stock column by a small amount, keeping the stock row spacing and height.
+    constexpr float top_offset=.06775f,y=old_y+top_offset,last_y=y+5*old_step;
     const char *labels[]={"START GAME","CUSTOM CHARACTERS","UNLOCKS","EXTRA","OPTIONS","EXIT"};
     uint8_t *rows[6]={nullptr,nullptr,nullptr,extra,nullptr,nullptr};
     const int n=*(int*)0x6ca2e0;
@@ -628,14 +628,14 @@ static bool place_lower_title_menu(uint8_t *extra){
             std::abs(*(float*)(b+20)-(old_y+j*old_step)*sh)<1&&std::abs(*(float*)(b+36)-old_h*sh)<1)rows[j]=b;
     }
     for(auto b:rows)if(!b)return false;
-    const float center=(y+last_y)*.5f,height=last_y-y+h;
+    const float center=(y+last_y)*.5f,height=last_y-y+old_h;
     for(int i=0;i<n;i++){
         const auto b=btn(i);
         if(b[0xbd]||online_control(b)||std::find(rows,rows+6,b)!=rows+6)continue;
         if(std::abs(*(const float*)(b+16)-sw*x)<(*(const float*)(b+32)+sw*w)*.5f&&
            std::abs(*(const float*)(b+20)-sh*center)<(*(const float*)(b+36)+sh*height)*.5f)return false;
     }
-    for(int j=0;j<6;j++)position(rows[j],x,y+j*step,w,h);
+    for(int j=0;j<6;j++)position(rows[j],x,y+j*old_step,w,old_h);
     return true;
 }
 static int (*native_title_logo)(void*,int);
