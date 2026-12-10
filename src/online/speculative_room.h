@@ -67,6 +67,15 @@ struct SpeculativeRoom {
         return false;
     }
     bool expired(uint64_t now_us)const{return waiting() && now_us>=started_us && now_us-started_us>=limit_us;}
+    bool refused(const PlayerMotion &motion,uint64_t now_us,bool heading)const{
+        if(motion.input_ack<seq||motion.input_ack-seq<AckGrace)return false;
+        if(!heading)return true;
+        // On a delayed link, one early source-room pose can show the host still
+        // approaching. Leave time for its destination confirmation to overtake that pose.
+        constexpr uint64_t RefusalWindowUs=100000;
+        if(limit_us>MinLimitUs&&(now_us<started_us||now_us-started_us<limit_us-RefusalWindowUs))return false;
+        return !at_door(motion);
+    }
     // heading: the input the host applied last (motion.input_ack), which drives its ticks until a newer one
     // arrives, or a newer input points into the door. Otherwise the host cannot cross before the player turns
     // back, so a survivor still standing at the door no longer keeps the visit waiting.
@@ -80,7 +89,7 @@ struct SpeculativeRoom {
             confirmed_frame=motion.frame;
             return DoorDecision::Confirm;
         }
-        if(motion.input_ack>=seq && motion.input_ack-seq>=AckGrace && (!heading || !at_door(motion)))
+        if(refused(motion,now_us,heading))
             return DoorDecision::Refused;
         return DoorDecision::Wait;
     }
@@ -112,7 +121,7 @@ struct SpeculativeRoom {
             return DoorDecision::Wait;
         }
         if(motion.room!=intent.room)return forward_confirmed?DoorDecision::OtherRoom:DoorDecision::Wait;
-        if(motion.input_ack>=seq && motion.input_ack-seq>=AckGrace && (!heading || !at_door(motion)))
+        if(refused(motion,now_us,heading))
             return DoorDecision::Refused;
         return DoorDecision::Wait;
     }

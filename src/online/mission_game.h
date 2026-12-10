@@ -1717,6 +1717,24 @@ static bool send_static_lights(Peer& peer){
     }
     return true;
 }
+static int next_terrain_room(const TerrainOut &out,const uint8_t *hero){
+    if(hero&&hero[4]<TerrainRooms){
+        const unsigned room=hero[4];
+        if(out.queued[room])return int(room);
+        const auto &links=terrain_link_tables[room];
+        const int x=int(*(const float*)(hero+0x2c)/16.f),y=int(*(const float*)(hero+0x30)/16.f);
+        int nearest=-1,best=INT_MAX;
+        for(unsigned i=0;i<links.count;++i){
+            const auto &link=links.entries[i];
+            if(!out.queued[link.destination])continue;
+            const int dx=int(link.column)-x,dy=int(link.row)-y,distance=dx*dx+dy*dy;
+            if(distance<best){nearest=link.destination;best=distance;}
+        }
+        if(nearest>=0)return nearest;
+    }
+    for(int room=0;room<TerrainRooms;++room)if(out.queued[room])return room;
+    return -1;
+}
 // Called on the motion cadence. At most two records per guest per call, only while that guest's gameplay lanes are
 // clear, so the stream fills idle bandwidth: a whole location is 1-30 KB.
 static void send_location_terrain(){
@@ -1763,9 +1781,10 @@ static void send_location_terrain(){
         }
         for(unsigned k=sent_tint;k<2;++k){
             if(o.room<0){
-                int next=-1;
-                for(int r=0;r<TerrainRooms&&next<0;++r)if(o.queued[r])next=r;
-                if(next<0){if(!send_next_link_table(p)&&!send_room_signs(p)&&!send_static_lights(p))break;continue;}
+                // Publish ready door links before encoding another unrelated room.
+                if(send_next_link_table(p))continue;
+                const int next=next_terrain_room(o,watched<4?survivor[watched]:nullptr);
+                if(next<0){if(!send_room_signs(p)&&!send_static_lights(p))break;continue;}
                 o.queued[next]=0;o.signs_sent[next]=0;
                 if(o.sign_room==next){o.sign_room=-1;o.sign_list.clear();} // resent terrain: its signs restart too
                 std::vector<TerrainCell> cells;uint16_t w=0,h=0;
@@ -3242,13 +3261,13 @@ static void render(){
             s.header.room,(unsigned long long)GetTickCount64(),predicted_room?"guest first":cache_room?"cached":nearby?"preloaded":cached?"patch":"host scene");
             log_line(l);last_room=s.header.room;}
     }
-    const auto *actors=(predicted_room?destination_actors:nearby)?replica.upserted_actors:s.actors;
-    const unsigned actor_count=predicted_room?(destination_actors?replica.staging.header.near_count:1u):
-        nearby?replica.staging.header.near_count:s.header.count;
+    const bool full_room_preview=predicted_room||cache_room;
+    const auto *actors=near_rows?replica.upserted_actors:s.actors;
+    const unsigned actor_count=near_rows?replica.staging.header.near_count:s.header.count;
     if(!s.header.number){
         return;
     }
-    const Actor *hero=predicted_room?&speculative.scene.actors[0]:nullptr;
+    const Actor *hero=full_room_preview?&s.actors[0]:nullptr;
     if(!hero)for(unsigned i=0;i<actor_count;i++)if(actors[i].kind==1&&actors[i].seat==s.header.seat)hero=&actors[i];
     if(!hero){
         return;
@@ -3282,6 +3301,9 @@ static void render(){
     const int y1=std::clamp(grid.row+grid.rows-s.header.top,0,Rows);
     unsigned tiles=0,zombies=0;
     const bool cover=waiting && !preview;
+    static TileRow remaining_preview_rows[Rows];
+    const bool fill_preview=near_rows && terrain_cache.epoch==s.header.epoch &&
+        terrain_cache.window(s.header.room,s.header.room_columns,s.header.room_rows,s.header.left,s.header.top,remaining_preview_rows);
     const auto* lightroom=terrain_cache.epoch==s.header.epoch && s.header.room<TerrainRooms?
         &terrain_cache.rooms[s.header.room]:nullptr;
     const auto* tint=lightroom && lightroom->tint.epoch==s.header.epoch && lightroom->tint.room==s.header.room?
@@ -3297,8 +3319,9 @@ static void render(){
     for(int layer:{0,1,-1,2,-2,-3,3,4}){
         if(layer==1 && blood)draw_blood(true,ox,oy,scale); // landed splats: native particle layer 3 after map layer 0
         if(layer<0 && (!lightroom||!lightroom->has_debris) && changed_tile_art.empty())continue;
-        const int begin=near_rows?std::max(y0,int(s.header.near_start)):y0;
-        const int end=near_rows?std::min(y1,int(s.header.near_start+NearRows)):cached&&!predicted_room?std::min(y1,PatchSide):y1;
+        const bool prefix_only=near_rows&&!fill_preview;
+        const int begin=prefix_only?std::max(y0,int(s.header.near_start)):y0;
+        const int end=prefix_only?std::min(y1,int(s.header.near_start+NearRows)):cached&&!predicted_room?std::min(y1,PatchSide):y1;
         for(int y=begin;y<end;y++)for(int x=x0;x<(cached&&!predicted_room?std::min(x1,PatchSide):x1);x++){
             const int tx=x+s.header.left,ty=y+s.header.top;
             const auto* cell=lightroom?lightroom->cell(tx,ty):nullptr;
@@ -3311,7 +3334,8 @@ static void render(){
                 if(effective)draw_tile_debris(effective->debris[-layer-1],tile_projection,tx,ty);
                 continue;
             }
-            auto id=s.tiles[y].sprite[x][layer];
+            const bool host_row=!fill_preview||(y>=s.header.near_start&&y<s.header.near_start+int(NearRows));
+            auto id=(host_row?s.tiles[y]:remaining_preview_rows[y]).sprite[x][layer];
             if(destination_actors && speculative.proof_mismatch){
                 const auto &staged=replica.staging;
                 const int ty=s.header.top+y-staged.header.top,tx=s.header.left+x-staged.header.left;
@@ -3353,10 +3377,27 @@ static void render(){
         }
         // The drawn time of interpolated non-player actors: their body plays this far behind arrival.
         const double drawn_ms=interp_active&&!preview?double(now_ms)-double(remote_interpolation.current_delay_ms(now_ms)):double(now_ms);
-        for(unsigned i=0;i<actor_count+unsigned(predicted_room&&destination_actors);i++){
-            const bool speculative_actor=predicted_room&&i==actor_count;
-            const auto &raw=speculative_actor?speculative.scene.actors[0]:actors[i];
-            if(raw.room!=hero->room || (predicted_room && destination_actors && i<actor_count && raw.id==hero->id))continue;
+        static const Actor *arrival_actors[Capacity+1];
+        if(full_room_preview){
+            // A committed scene already contains the validated actors in other rooms.
+            // Use those until fresh destination actors arrive, then replace by actor ID.
+            std::fill_n(arrival_actors,Capacity+1,nullptr);
+            const auto &saved=replica.shown;
+            if(saved.header.epoch==s.header.epoch)for(unsigned i=0;i<saved.header.count;i++){
+                const auto &a=saved.actors[i];
+                if(a.room==s.header.room)arrival_actors[a.id]=&a;
+            }
+            if(destination_actors||(cache_room&&nearby))for(unsigned i=0;i<replica.staging.header.near_count;i++){
+                const auto &a=replica.upserted_actors[i];
+                arrival_actors[a.id]=&a;
+            }
+            arrival_actors[hero->id]=&s.actors[0];
+        }
+        const unsigned total=full_room_preview?Capacity+1:actor_count;
+        for(unsigned i=0;i<total;i++){
+            const Actor *source=full_room_preview?arrival_actors[i]:&actors[i];
+            if(!source||source->room!=hero->room)continue;
+            const auto &raw=*source;
             if(!preview&&raw.id!=hero->id&&remote_player_interp.departed(raw,s.header.epoch,s.header.number))continue;
             RenderPose remote{};
             const auto a=raw.id==hero->id&&(predicted_room||!preview)?camera:preview?raw:
@@ -3364,7 +3405,7 @@ static void render(){
                 remote_interpolation.draw(raw,s,interp_active,now_ms,&remote);
             const DrawPosition xy=raw.id==hero->id?center:remote.blended?DrawPosition{remote.x,remote.y}:
                 DrawPosition{a.x*.25f,a.y*.25f};
-            items[item_count++]={&raw,a,xy,remote.blended?remote.z:a.z*.25f,remote,!preview&&!speculative_actor&&raw.id&&raw.id<=Capacity};
+            items[item_count++]={&raw,a,xy,remote.blended?remote.z:a.z*.25f,remote,!preview&&raw.id&&raw.id<=Capacity};
         }
         // The game draws its things back to front by y, so the nearer one covers the farther (Death Road
         // Together): without this, a zombie standing behind the car is drawn on its roof.
@@ -3673,7 +3714,8 @@ static void render(){
     if(animlog::enabled())animlog::flush(animlog::open(save_dir),now_us);
     if(predicted_room && !speculative.drawn){
         speculative.drawn=true;
-        speculation_event("draw");
+        speculation_event("draw_tiles",float(tiles));
+        speculation_event("draw_zombies",float(zombies),destination_actors?"incoming":"committed");
     }
 
 }
