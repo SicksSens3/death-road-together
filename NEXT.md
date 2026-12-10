@@ -1,5 +1,24 @@
 # Where we left off
 
+## The purple strip under the guest's road (owner, 2026-12-09, `moki/guest-road-bushes`, no protocol change)
+
+The owner: "On the road, the guests screens road has a patch where the bushes should be missing." The guest's road
+showed a purple strip across the bottom, under the bushes and under the event panels, where the host's is dark.
+- **Cause.** The guest draws the road with the online runtime's title road (a copy of the host's road screen,
+  0xab1d10). Where the host reads the car count (`mov eax,[0xa102f8]`, 0x4349d3), the copy calls its own helper
+  (0xab26b0), which first calls the runtime's title hook in mode 1, and that hook draws the purple box. Found by
+  skipping calls in the copy one at a time and in groups (every road layer, the particles, the cars, the clear) until
+  only that hook was left.
+- **Fix** (`title_patches` in run_ui.h, applied only while a guest draws its road, code bytes checked first): that
+  call becomes the host's `mov eax,[0xa102f8]`. Two more spots put back to the host's while there: the front bushes
+  at the line + 0x30 (the copy had + 0x35) and the sky drawn by the host's routine at line - 0x26 (the copy stretched
+  it from height 0).
+
+Bench (L1, 2 copies, 44 s, screenshots every 2 s): before, 31-40 rows of the guest's bottom strip were purple on every
+road and panel frame; after, 0-2 (the bushes' own pixels). The road, the supplies row, the gauges and the panels
+match the host's frames. Not checked: other window sizes and the runtime's title road on the title screen itself
+(it is untouched there: the patches come off after the guest's draw).
+
 ## 3 second countdown once everyone has voted (owner, 2026-12-09, `moki/vote-countdown`, no protocol change)
 
 - **Before.** A timed vote ended the moment everyone picked the same choice, and waited out its whole timer
