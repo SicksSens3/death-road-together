@@ -599,6 +599,12 @@ Still needed:
      _particles_update (0x41f140; the title doesn't) until 180 frames after the rain stops. (The layer-0 drops
      0x445d30 belong to locations, not the road.) Bench (forced `4.0 weather!`): streaks on both copies, both drives.
      The event screen (0x4d1344) also shows the guest's HUD now while the host's road shows under it.
+   - The host's road moves under event panels (2026-12-09, moki/road-moves-under-events, no protocol change): the
+     event screens' update (0x433890) didn't run the road's, so the host's scenery, rain and car stood still under
+     every panel while the guest's (the title road) kept moving. In a shared run the host now runs the road update's
+     scenery stretch (0x4358c0 to 0x435816, entered through a stub with the update's frame; 0x435816 jumps to its
+     epilogue for that call) and _particles_update after each event-screen tick. Locations still pause under panels.
+     Bench (20 s vote, forced rain): the host's road edge changes every second under the panel; rain falls on both.
    - Road flash between panels (2026-12-09, moki/vote-gap, Protocol 40): the guest closed its panel at VoteClose and
      showed the road until the next VoteOpen (a follow-up page) or the location (the host's loadout screen 0x4d14fc
      and fade) while the host still showed its panel. RoadHud.away is 1 while the host's state isn't a road screen

@@ -523,6 +523,62 @@ template<uintptr_t State> static void install(){
     DWORD tmp;VirtualProtect(p,sizeof(*p),old,&tmp);
 }
 }
+// The road keeps moving behind event panels on the host, as it does on guests (the owner, 2026-12-09: "on the road,
+// i like the moving background"). The road screen's update (0x435720) moves it from 0x4358c0 to 0x435816: the light,
+// the rain, the scroll (0x79db70), the scenery tiles that come into view, the car's sway and its exhaust. Only RNG,
+// maths, particles and the light are called there. From 0x435816 on come its event countdown and keys, so the stretch
+// ends there. Before it, the update moves the particles (0x47d180 -> _particles_update), called here too, or the rain
+// would hang in the air. The event screens' update (0x433890) has none of it, so the road stood still under every panel.
+// In a shared run the host runs that stretch after each event-screen tick: a stub builds the road update's frame
+// (four registers, 0x3c bytes, the speed at +0x1c as 0x4357bf works it out, ebx 0 as when no event is counting
+// down) and enters at 0x4358c0; for that call 0x435816 jumps to the update's own epilogue (0x43575f), which returns to
+// the stub's caller. Locations are untouched: zombies stay paused there while a panel is up.
+namespace road_motion {
+static uint8_t at_end[5];static bool ready;
+extern "C" float dr_road_speed;
+float dr_road_speed;
+__attribute__((naked)) static void scenery_stub(){
+    __asm__ volatile(
+        "push %ebp\n push %edi\n push %esi\n push %ebx\n sub $0x3c,%esp\n"
+        "movl _dr_road_speed,%eax\n movl %eax,0x1c(%esp)\n xor %ebx,%ebx\n push $0x4358c0\n ret\n");
+}
+static void (*original)();
+static bool road_ready(){return *(void**)0x79db80&&*(void**)0x79db84;}
+static void update(){
+    original();
+    if(!ready||!hosting||!lobby_id||!party_active||!in_shared_run||!road_ready())return;
+    if(state()!=0x4d1344&&state()!=0x4d1354)return;
+    const float v=*(float*)0xa10308;
+    dr_road_speed=*(int*)0xa102f8==0?.375f:v==0.f?0.f:v*.75f+.25f;
+    auto *site=(uint8_t*)0x435816;uint8_t jump[5]={0xe9};
+    const int32_t rel=int32_t(0x43575f-(0x435816+5));memcpy(jump+1,&rel,4);
+    FN(0x47d180,void,void)(); // the particles (rain, exhaust), which the road update moves first (0x4357ba)
+    memcpy(site,jump,5);FlushInstructionCache(GetCurrentProcess(),site,5);
+    scenery_stub();
+    memcpy(site,at_end,5);FlushInstructionCache(GetCurrentProcess(),site,5);
+}
+static void install(){
+    // the stretch's start, its end (call 0x44df40) and the epilogue it returns through
+    static const uint8_t start[]={0xe8,0xdb,0x2f,0x01,0x00},end[]={0xe8,0x25,0x87,0x01,0x00},
+        epilogue[]={0x83,0xc4,0x3c,0x5b,0x5e,0x5f,0x5d,0xc3};
+    if(memcmp((void*)0x4358c0,start,5)||memcmp((void*)0x435816,end,5)||memcmp((void*)0x43575f,epilogue,8)){
+        log_line("Road motion under event panels unavailable.");return;
+    }
+    DWORD old;if(!VirtualProtect((void*)0x435816,5,PAGE_EXECUTE_READWRITE,&old))return;
+    memcpy(at_end,(void*)0x435816,5);
+    for(uintptr_t screen:{0x4d1344u,0x4d1354u}){
+        auto p=(void(**)())(screen+4);
+        if((uintptr_t)*p!=0x433890)return;
+    }
+    original=*(void(**)())(0x4d1344+4);
+    for(uintptr_t screen:{0x4d1344u,0x4d1354u}){
+        auto p=(void(**)())(screen+4);
+        if(!VirtualProtect(p,sizeof(*p),PAGE_READWRITE,&old))return;
+        *p=update;DWORD tmp;VirtualProtect(p,sizeof(*p),old,&tmp);
+    }
+    ready=true;
+}
+}
 namespace options_tabs {
 static int tab_event(void *ptr,int event){
     auto button=static_cast<uint8_t*>(ptr);
@@ -595,6 +651,7 @@ static void update_online_ui(){
         install<0x4d1400>();install<0x4d1364>();install<0x4d1374>();
         install<0x4d1354>();install<0x4d1344>();install<0x4d147c>();install<0x4d145c>();
         if(!install_title_scenery())log_line("Guest road scenery hook unavailable.");
+        road_motion::install();
     }
     if(state()==0x4d14bc){
         text_size::options();options_tabs::layout("SETTINGS");
