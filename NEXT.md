@@ -712,9 +712,17 @@ Still needed:
    - The view-lag harness that forced rapid returns (`tests/view_lag_qa.h`, `DRTC_QA_RAPID_RETURN`) exists only in
      the pre-shared-checkout backup, not in this repo.
    - `endgame_bench.ps1` with `DRTC_TEST_GUEST_DOOR` walked the guest to the hotel's exit (the leave vote), not
-     through a door.
-   - `2:DRTC_FAKE_LAG_MS=150` still showed a 1 ms ping. Check that the lag reaches the copy.
-   - Needs a location with an inside door, forced rather than picked at random.
+     through a door. The walker now leaves the door the survivors arrived by alone (within 64 px of where the
+     guest's survivor first stood outside the car), prefers sites flagged `DoorEnterable`, waits while in the car,
+     and logs each new target ("test: door walk target ... enterable ... sites ...").
+   - The 1 ms ping with `2:DRTC_FAKE_LAG_MS=150` says nothing: the fake Steam's `GetConnectionRealTimeStatus`
+     always reports a ping of 1. The lag itself is applied to every received message.
+   - Forcing a location: host evals `21000:cyoa{ ' inner5-cyoa cyoa! }|25000:cyoa{ ' inner5-cyoa cyoa! }` (House on
+     the Road; the second covers the game's intro racing the first) gave an indoor start in 2 of 3 runs. There the
+     nearest inside doors in the guest's window weren't enterable (a closed door, `can_enter_link`), so the guest
+     pressed against the wall and never crossed (bench door6), and the house's zombies ended the run by ~95 s.
+     Next: a location whose start room has an open passage (link type 15) in reach, or a walker that opens doors
+     the way a player does.
 2. **Not yet tested** from your list: signs at a parking lot/store vs the host, and a siege.
 3. **Guest road view, car and scenery:** the car is the host's now (Protocol 37, below); the scenery is still the
    title road's own. Findings:
