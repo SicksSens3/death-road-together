@@ -63,7 +63,10 @@ static int settle_seconds(){
         if(!ballot.id||ballot.mode!=Timed||pending_choice>=0||dice::roll.id||!all_picked(ballot.members,ballot.picks))return 0;
         end=std::min<uint64_t>(ballot.deadline,now+SettleMs); // (the tick that brings the deadline forward may not have run yet)
     }else{
-        if(!prompt.id||prompt.mode!=Timed||dice::roll.id||marks.id!=prompt.id||!all_picked(prompt.members,marks.picks)){
+        // The host stops counting a voter whose survivor dies during the vote (its marks then show -1 for that seat), so
+        // a guest counts only the voters the host's LivingSeats still has alive.
+        const unsigned voters=prompt.members&(mission::remote_living>=0?unsigned(mission::remote_living):15u);
+        if(!prompt.id||prompt.mode!=Timed||dice::roll.id||marks.id!=prompt.id||!all_picked(voters,marks.picks)){
             settle_for=0;return 0;
         }
         if(settle_for!=prompt.id){settle_for=prompt.id;settle_since=now;}
