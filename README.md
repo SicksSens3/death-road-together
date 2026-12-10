@@ -35,7 +35,7 @@ closes, installs the update and starts again by itself. Running the installer ag
 
 ## Playing together
 
-**The lobby is on the title screen.** The leader presses **INVITE FRIENDS** and picks Steam friends; friends accept the Steam invite. Each player picks their own survivor in their slot. **OPEN LOBBY** lets any Steam friend join without an invite. The leader presses **START GAME**.
+**The lobby is on the title screen.** The leader presses **INVITE FRIENDS** and picks Steam friends; friends accept the Steam invite. Each player picks their own survivor in their slot. **OPEN LOBBY** lets any Steam friend join without an invite. The leader picks the mode with **GAME MODE**, then everyone presses **READY UP**; when all are ready, the run starts after a 5 second countdown.
 
 ![The title screen lobby](docs/images/title-lobby.png)
 
