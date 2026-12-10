@@ -376,8 +376,14 @@ Still open:
       beside the same indented text on both screens; the next event (no picture) shows and votes as before.
       A location event (Hotel in Quiet Town) shows the same survivor on both too. Not seen in a bench yet: a card
       picture or a pet's. Each ballot opened with no buttons on screen and was laid out ~160 ms later.
-    - Seen, not from this: after the host's OK on a location event, the game adds the zombie forecast to the same
-      event and opens no new ballot, so a guest goes on to the location without that text.
+    - Seen once (not from this): after the host's OK on a location event, the forecast seemed to be added to the
+      same event after the ballot, so a guest went on without it. Not so on 2.6.0 (2026-12-09, bench forecast1,
+      `DRTC_TEST_VOTE_LOG`): every location event (`locationlogic.df` `zforecast`, called in the event's own body
+      before its choices: the hotels, cities, stores, cabins) has the forecast in its text when its ballot opens,
+      and the guest's panel shows SWARM SIZE, AGGRESSION and CURRENT TIME as the host's does (Quiet Factory). The
+      guest's copy is 6 bytes shorter (297 vs 291: bytes `clean` drops); the colours and lines match.
+    - `DRTC_TEST_VOTE_LOG` (tests only, either side): logs the event panel whenever it changes: modal, title, text
+      length and its last 60 bytes, choice count, the chosen countdown, the host's ballot or the guest's prompt.
   - **GAME MODE, READY UP, MODS restored (owner, 2026-12-08):** #51 (Protocol 34). GAME MODE was taken out in #52
     (owner, 2026-12-09: "I do not like game mode change") and put back the same day at the owner's request
     (`moki/game-mode-back`, no protocol change).
