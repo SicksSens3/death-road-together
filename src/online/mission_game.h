@@ -2443,7 +2443,7 @@ static void test_door_walk(const Scene &s,Input &v){
     static int start_room=-1;static uint64_t crossed_at;static unsigned crossings;
     const Actor *self=nullptr;
     for(unsigned i=0;i<Capacity;i++){const auto &a=s.actors[i];if(a.id&&a.kind==1&&a.seat==s.header.seat){self=&a;break;}}
-    if(!self||!s.header.door_count)return;
+    if(!self||!s.header.door_count||in_vehicle(*self))return;
     const uint64_t now=GetTickCount64();
     if(start_room<0)start_room=s.header.room;
     if(s.header.room!=start_room){
@@ -2452,12 +2452,24 @@ static void test_door_walk(const Scene &s,Input &v){
         start_room=s.header.room;crossed_at=0;
     }
     const float px=self->x*.25f,py=self->y*.25f;
-    float best=1e9f,tx=0,ty=0;int facing=0;
+    // The location's way out (where the survivors arrive) is a door site too: leave it alone (it opens the
+    // leave vote), so the walk uses the location's own inside doors.
+    static int arrival_room=-1;static float ax,ay;
+    if(arrival_room<0){arrival_room=s.header.room;ax=px;ay=py;}
+    float best=1e9f,tx=0,ty=0;int facing=0;bool enterable=false;
+    for(int pass=0;pass<2&&best==1e9f;pass++) // an enterable door first (pass 0), else any site
     for(unsigned i=0;i<s.header.door_count&&i<DoorSites;i++){
         const auto &d=s.header.doors[i];
+        if(!pass&&!(d.flags&DoorEnterable))continue;
         const float dx=(s.header.left+d.column)*16.f+8.f,dy=(s.header.top+d.row)*16.f+8.f;
+        if(s.header.room==arrival_room&&(dx-ax)*(dx-ax)+(dy-ay)*(dy-ay)<64.f*64.f)continue;
         const float dist=(dx-px)*(dx-px)+(dy-py)*(dy-py);
-        if(dist<best){best=dist;tx=dx;ty=dy;facing=d.facing&3;}
+        if(dist<best){best=dist;tx=dx;ty=dy;facing=d.facing&3;enterable=!pass;}
+    }
+    if(best==1e9f)return; // only the way out in reach: stand still
+    if(static float lx,ly;tx!=lx||ty!=ly){
+        lx=tx;ly=ty;char l[140];snprintf(l,sizeof(l),"test: door walk target %.0f,%.0f facing %d enterable %d from %.0f,%.0f room %d sites %u",
+                                         tx,ty,facing,int(enterable),px,py,s.header.room,s.header.door_count);log_line(l);
     }
     float mx=tx-px,my=ty-py;
     if(best<20.f*20.f){constexpr int fx[]={0,1,0,-1},fy[]={-1,0,1,0};mx=float(fx[facing]);my=float(fy[facing]);} // push through
