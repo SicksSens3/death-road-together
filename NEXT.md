@@ -7,6 +7,14 @@ camera-relative lighting. The real two-PC Steam check is deferred for this relea
 
 **Released 2.5.0 (Protocol 43, `p43`), 2026-12-09:** tag `v2.5.0` at 3d204d9 (main through #74), Online-Mod.zip sha256 32e1a960...8859030136 (GitHub lists the digest). Checked before release: build and protocol tests, a 2.4.1 install updated to 2.5.0 with `Update Online.ps1` (update.log ends in "setup done", `--verify-helpers` exits 0), and the release DLL in a two-copy lobby. Not yet checked: a real two-PC session on 2.5.0 (see the "Not checked" lines below). Everyone needs 2.5.0 to play together.
 
+## Actor draw order (Protocol 57)
+
+Guests sort by the native signed draw-layer byte, then by world Y within a layer. This
+keeps a resident or pet on the same side of an overlapping actor or prop as on the host.
+In the muted Rest Stop bench, two overlapping residents had layers +2 and -2 and were
+5 game pixels apart vertically. The higher-layer resident drew first on every sampled
+guest frame. Both players need Protocol 57.
+
 ## Guest collision with furniture (Protocol 56)
 
 Own movement prediction now uses the physical boxes of grounded rectangular props that
@@ -670,8 +678,7 @@ Still open:
     not initialized" otherwise). `DRTC_TEST_ZOMBIE_LOG=1` logs each prop once on both sides (sprite, offsets, tint,
     scale); the host's autopick picks a random location, so rerun until the guest's log has a `step 1`/`2` car line.
 - **Hit pause** for teammates and residents: carries the host's contact freeze as of Protocol 55 (see above).
-- **Residents and pets**: the hit flash comes with Protocol 33, falls with Protocol 51 (below); the draw order by the
-  layer byte `+0xb` is still not sent.
+- **Residents and pets** have their draw layer with Protocol 57, their hit flash with Protocol 33, and their falls with Protocol 51.
 - **Zombie falls** were 5-9 of 27 frames: the tilt only arrives at the scene rate. Since `moki/zombie-fall-blend`
   (2026-12-09, no protocol change) the guest blends the tilt between the two scenes either side of its drawn time
   (`ActorAnimClock::tilt_at`; scenes over 250 ms apart are not blended). Bench (`endgame_bench.ps1 -Seconds 130

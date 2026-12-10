@@ -80,6 +80,7 @@ struct Actor {
     //   spread across and up (_flame_base: 0xac and 0xb0, at least half its sprite), whole pixels; 0 unless burning.
     uint8_t fire=0,fire_w=0,fire_h=0;
     uint8_t hit_pause=0; // Protocol 55: remaining native melee freeze ticks for a human at contact.
+    int8_t draw_layer=0; // Protocol 57: native signed byte 0xb. Higher layers draw first.
 };
 constexpr int FlashLimit=64,FatigueLimit=100;
 // A survivor's pose (kind 1 or 4): bit 0 = inside a vehicle (native word 0x54, the vehicle's id). The game
@@ -447,7 +448,7 @@ static_assert(sizeof(OwnMotion)==30&&sizeof(PlayerMotion)==88);
 static_assert(sizeof(ActorPose)==11&&ActorMotionHeader==10&&sizeof(ActorMotion)==10+56*11);
 // Actors grew to 229 bytes with Protocol 33's flash and fatigue, and to 253 with Protocol 43's fire; a reliable
 // body may be 672 (704 - header).
-static_assert(sizeof(Actor)==32);
+static_assert(sizeof(Actor)==33);
 static_assert(sizeof(TileRow)<=672 && sizeof(TileCol)<=672 && sizeof(Actors)<=672 && sizeof(ActorRemovals)<=224);
 static_assert(sizeof(MenuState)<=224);
 constexpr uint16_t UnknownTileSprite=0xffffu;

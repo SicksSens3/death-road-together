@@ -2371,11 +2371,11 @@ int main(int argc,char **argv){
              bs.values[1].fire=0;{Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}
              bs.values[1].fire=drfire::FireTwice;bs.values[1].fire_w=bs.values[1].fire_h=0; // bit 7 alone isn't a fire
              {Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}}
-            CHECK(sizeof(Actor)==32&&sizeof(Actors)==261);
+            CHECK(sizeof(Actor)==33&&sizeof(Actors)==269);
             {Frame b2=bf;b2.count=2;Actors bs=batch;bs.number=2;
-             bs.values[1].swing_ticks=4;bs.values[1].hit_pause=5;
+             bs.values[1].swing_ticks=4;bs.values[1].hit_pause=5;bs.values[1].draw_layer=-4;
              {Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(tmp2.actors(bs,33));
-              CHECK(tmp2.shown.actors[1].hit_pause==5);}
+              CHECK(tmp2.shown.actors[1].hit_pause==5&&tmp2.shown.actors[1].draw_layer==-4);}
              bs.values[1].hit_pause=6;{Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}
              bs.values[1].hit_pause=2;bs.values[1].swing_ticks=5;
              {Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}}
