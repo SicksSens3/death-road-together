@@ -452,17 +452,31 @@ static void display(){
     }
     FN(0x433c60,void,int)(1);displayed=true;
 }
+// A click on a choice (event 3) starts the game's own "chosen" flash: 0xa61830 counts down, then the panel closes.
+// While it's non-zero each choice's per-frame update (event 5, 0x432cd1) disables the button (+0xbe) and marks the
+// clicked one chosen (+0xbc). capture() takes the click as a vote and clears the countdown, but the disabled flags
+// stayed, so a player couldn't change their vote (the owner, 2026-12-09). Until the vote is decided, a voter's
+// choices are opened again; the chosen mark stays, as the last pick's highlight.
+static void reopen_choices(){
+    if(!local_voter(hosting?ballot.members:prompt.members)||(!hosting&&prompt.mode==Host))return;
+    for(int i=0;i<*(int*)0x6ca2e0;i++){
+        auto b=btn(i);
+        const auto handler=*(uintptr_t*)(b+0xe4);
+        if(handler==0x4329e0||handler==uintptr_t(choice_button))b[0xbe]=0;
+    }
+}
 static void capture(){
     if(!modal()||resolving||!num(0x17a0))return;
     int choice=num(0x179c);
     if(hosting&&ballot.id){
         num(0x17a0)=0;
-        if(pending_choice<0&&(ballot.mode!=Timed||GetTickCount64()<ballot.deadline))ballot.pick(0,choice);
+        if(pending_choice<0&&(ballot.mode!=Timed||GetTickCount64()<ballot.deadline)){ballot.pick(0,choice);reopen_choices();}
     }
     else if(!hosting&&displayed){
         num(0x17a0)=0;
         if(!dice::roll.id&&local_voter(prompt.members)&&prompt.mode!=Host&&choice>=0&&choice<prompt.count){
             Pick p{prompt.id,uint8_t(choice)};send_packet(peers[0],Type::VotePick,&p,sizeof(p));
+            reopen_choices();
         }
     }
 }
@@ -585,8 +599,49 @@ static bool vote_receive(Peer &peer,const drnet::Packet &p){
     if(++receivedParts==unsigned(prompt.lines+prompt.count)&&icon.id)display(); // and the picture (Protocol 35)
     return true;
 }
+// Tests only: DRTC_TEST_VOTE_CLICKS="ms:choice,..." clicks choice buttons (event 3 on the button's own handler, as the
+// game's input does) that long after each timed vote's choices first show on this copy, logging each click, or that
+// the button was disabled (as the game's input would find it).
+static void test_vote_clicks(){
+    using namespace eventvote;
+    static const char *spec=getenv("DRTC_TEST_VOTE_CLICKS");
+    if(!spec||!modal())return;
+    const uint32_t id=hosting?ballot.id:prompt.id;
+    if(!id||(hosting?ballot.mode:prompt.mode)!=Timed||(!hosting&&!displayed))return;
+    static uint32_t seen;static uint64_t since;static unsigned done;
+    const uint64_t now=GetTickCount64();
+    if(seen!=id){seen=id;since=0;done=0;}
+    if(!since){
+        for(int i=0;i<*(int*)0x6ca2e0;i++)if(*(uintptr_t*)(btn(i)+0xe4)==uintptr_t(choice_button)&&choice_drawn(btn(i)))since=now;
+        if(!since)return;
+    }
+    unsigned n=0;
+    for(const char *s=spec;*s;n++){
+        const unsigned ms=unsigned(strtoul(s,const_cast<char**>(&s),10));const int c=*s==':'?atoi(++s):-1;
+        while(*s&&*s!=',')++s;if(*s)++s;
+        if(n<done)continue;
+        if(now-since<ms)return;
+        done=n+1;
+        for(int i=0;i<*(int*)0x6ca2e0;i++){
+            auto b=btn(i);
+            if(*(uintptr_t*)(b+0xe4)!=uintptr_t(choice_button)||*(int*)(b+4)!=c)continue;
+            char l[80];
+            if(b[0xbe]){ // the game's input skips a disabled button, so a player's click wouldn't reach it either
+                snprintf(l,sizeof(l),"test: vote %u choice %d disabled at %u ms",id,c,unsigned(now-since));log_line(l);continue;
+            }
+            const int r=choice_button(b,3);
+            snprintf(l,sizeof(l),"test: vote %u clicked %d at %u ms (%d)",id,c,unsigned(now-since),r);log_line(l);
+        }
+    }
+}
 static void vote_tick(){
     using namespace eventvote;
+    if(getenv("DRTC_TEST_VOTE_CLICKS")&&hosting&&ballot.id){ // tests only: the host's tally as it changes
+        static Marks logged{};
+        if(memcmp(&logged,&marks,sizeof(marks))){logged=marks;char l[96];
+            snprintf(l,sizeof(l),"test: marks %u: %d %d %d %d",marks.id,marks.picks[0],marks.picks[1],marks.picks[2],marks.picks[3]);log_line(l);}
+    }
+    test_vote_clicks();
     if(!lobby_id||run_ending)return;
     publish_rules();
     lock_controls();
