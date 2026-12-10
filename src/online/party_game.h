@@ -616,7 +616,7 @@ static bool place_lower_title_menu(uint8_t *extra){
     if(!extra)return false;
     constexpr float x=.201f,w=.267f,old_y=.541f,old_step=.05225f,old_h=.042f;
     // Anchor from the bottom so EXTRA and OPTIONS sit in the dark foreground.
-    constexpr float last_y=.977f,step=.039f,h=.035f,y=last_y-5*step;
+    constexpr float last_y=.959f,step=.039f,h=.035f,y=last_y-5*step;
     const char *labels[]={"START GAME","CUSTOM CHARACTERS","UNLOCKS","EXTRA","OPTIONS","EXIT"};
     uint8_t *rows[6]={nullptr,nullptr,nullptr,extra,nullptr,nullptr};
     const int n=*(int*)0x6ca2e0;
