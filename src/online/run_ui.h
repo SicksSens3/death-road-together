@@ -476,17 +476,31 @@ static void __cdecl title_scenery(){
     FN(0x47c7d0,void,void)(); // the scenery's sprites are batched: draw them while the shift applies
     glMatrixMode(GL_MODELVIEW);glPopMatrix();
 }
-static bool install_title_scenery(){
-    constexpr uintptr_t call=0x47c85a;
+static void __cdecl title_car_position(double x,double y){
+    FN(0x409c70,void,double,double)(x,y);
+    if(at_title()&&!guest_road_view()){
+        // Shift the car's screen-space origin within the gap beside the left menu.
+        const double shift=.0125*FN(0x404e00,float,void)();
+        *reinterpret_cast<double*>(0x4d10c0)+=shift;
+    }
+}
+static bool replace_title_call(uintptr_t call,uintptr_t original,uintptr_t replacement){
     auto *site=reinterpret_cast<uint8_t*>(call);
-    const uint8_t stock_call[]={0xe8,0x61,0x4a,0xfd,0xff}; // call 0x4512c0
-    if(memcmp(site,stock_call,sizeof(stock_call)))return false;
+    constexpr size_t call_size=5;
+    const uint32_t stock_offset=uint32_t(original-call-call_size);
+    if(site[0]!=0xe8||memcmp(site+1,&stock_offset,sizeof(stock_offset)))return false;
     DWORD protection;
-    if(!VirtualProtect(site,sizeof(stock_call),PAGE_EXECUTE_READWRITE,&protection))return false;
-    const uint32_t relative=uint32_t(reinterpret_cast<uintptr_t>(title_scenery)-call-sizeof(stock_call));
-    memcpy(site+1,&relative,sizeof(relative));
-    FlushInstructionCache(GetCurrentProcess(),site,sizeof(stock_call));
-    DWORD previous;VirtualProtect(site,sizeof(stock_call),protection,&previous);
+    if(!VirtualProtect(site,call_size,PAGE_EXECUTE_READWRITE,&protection))return false;
+    const uint32_t offset=uint32_t(replacement-call-call_size);
+    memcpy(site+1,&offset,sizeof(offset));
+    FlushInstructionCache(GetCurrentProcess(),site,call_size);
+    DWORD previous;VirtualProtect(site,call_size,protection,&previous);
+    return true;
+}
+static bool install_title_scenery(){
+    if(!replace_title_call(0x47c85a,0x4512c0,reinterpret_cast<uintptr_t>(title_scenery)))return false;
+    // The runtime's title renderer also backs the guest's road. The position hook checks both screens.
+    if(title_road_known())replace_title_call(0xab205e,0x409c70,reinterpret_cast<uintptr_t>(title_car_position));
     return true;
 }
 namespace native_spectator {

@@ -15,6 +15,7 @@ sends one byte for the remaining seconds. INVITE FRIENDS is on the left, with OP
 the right. Guests use that same right-hand slot to leave.
 
 The left column and logo sit slightly lower than stock, with the original row height and spacing.
+The title car sits a little farther right between the menu and the Current Run card.
 The two-copy bench checked the actual mode choice, the countdown on both screens, and leaving
 as a guest. Both players need Protocol 49 for this build.
 
