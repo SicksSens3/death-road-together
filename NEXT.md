@@ -14,8 +14,11 @@ keeps its evenly spaced cards and actions. A translucent card on the right reads
 local checkpoint from the game's three save slots. It reads selected numbers from the save and
 uses native portraits and item sprites for the crew and supplies.
 
-The title-current-run-polished two-copy bench checked the empty state and a checkpoint with
-three humans, a dog, and food, gas, and meds. The bottom of the card stays above the road lane.
+The title road's renderer uses the logo widget's original bounds to place its car. The logo now
+moves only when drawn, which puts the car back between the menu column and the right-hand card.
+The taller card extends down onto the shoulder of the road and uses the same beveled frame as
+the native controls. The two-copy bench checked a populated checkpoint (three humans, a dog,
+and food, gas, and meds) alongside the empty state.
 
 ## Dropped ember color (Protocol 48)
 

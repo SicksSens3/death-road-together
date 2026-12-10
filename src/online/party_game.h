@@ -612,16 +612,17 @@ static bool place_extra_in_menu(uint8_t *button){
     for(int j=0;j<3;j++)position(rows[j],x,y+(j-1)*step,w,h);
     position(button,x,y+2*step,w,h);return true;
 }
+static int (*native_title_logo)(void*,int);
+static float title_logo_x,title_logo_y,title_logo_scale;
 static int title_logo(void *button,int event){
-    if(event!=7)return FN(0x47c050,int,void*,int)(button,event);
-    auto b=(const uint8_t*)button;
-    const auto sprite=*(const uint8_t**)0x86c9f8;
-    const double scale=*(const float*)(b+0x20)/double(*(const int16_t*)(sprite+4));
-    auto current=(double*)0x4d10d8;
-    const double x=current[0],y=current[1];
-    current[0]=current[1]=scale;
+    if(event!=7||!title_logo_scale)return native_title_logo(button,event);
+    // The road renderer uses this widget's original bounds to position the car.
+    // Move the sprite at draw time while leaving the native layout intact.
+    uint8_t turtle[96];memcpy(turtle,(void*)0x4d10c0,sizeof(turtle));
+    FN(0x409ca0,void,double,double)(title_logo_x,title_logo_y);
+    FN(0x409ce0,void,double)(title_logo_scale);
     const int result=FN(0x47c050,int,void*,int)(button,event);
-    current[0]=x;current[1]=y;
+    memcpy((void*)0x4d10c0,turtle,sizeof(turtle));
     return result;
 }
 static void place_title_logo(float multiplayer_bottom){
@@ -641,12 +642,18 @@ static void place_title_logo(float multiplayer_bottom){
         auto b=btn(i);
         const uintptr_t callback=*(const uintptr_t*)(b+0xe4);
         if(*(const int*)(b+0xfc)!=id||(callback!=0x47c050&&callback!=0xab3010&&callback!=(uintptr_t)title_logo))continue;
-        if(callback==0x47c050)*(void**)(b+0xe4)=(void*)title_logo;
-        position(b,x,top-gap*.5f,logo_w,logo_w*w/h*height/width);
+        if(callback!=(uintptr_t)title_logo){
+            native_title_logo=(int(*)(void*,int))callback;
+            *(void**)(b+0xe4)=(void*)title_logo;
+        }
+        title_logo_x=x*w;
+        title_logo_y=(top-gap*.5f)*h;
+        title_logo_scale=logo_w*w/width;
         break;
     }
 }
 static void title_layout(){
+    title_logo_scale=0.f;
     int n=*(int*)0x6ca2e0;
     if(n<2)return;
     for(int j=0;j<n;j++){
