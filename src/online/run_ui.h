@@ -124,9 +124,7 @@ static void host_road_hud(){
     for(int i=0;i<9;i++){const float t=((float*)0x9d62d0)[i];hud.tint[i]=!lit?1000:t>0.f&&t<4.f?uint16_t(t*1000.f+.5f):t>=4.f?drroad::MaxTint:0;}
     hud.backdrop=1;hud.away=host_away();
     if(const uint32_t theme=*(uint32_t*)0x9d62ac;theme<=drroad::MaxTheme)hud.theme=uint8_t(theme);
-    if(const float w=*(float*)0x9d62b0;w==w&&w!=0.f){ // a light drizzle stays rain, not rounded to none
-        const int k=int(std::lround(std::clamp(w,-10.f,10.f)*1000.f));hud.weather=int16_t(k?k:w>0?1:-1);
-    }
+    hud.weather=mission::native_weather();
     hud.seq=road_hud_sent.seq;
     if(!memcmp(&hud,&road_hud_sent,sizeof(hud)))return;
     hud.seq=road_hud_sent.seq+1;if(!hud.seq)hud.seq=1;
@@ -414,7 +412,7 @@ static void title_road_draw(){
     }
     // Protocol 39: the title road clears the weather (0x9d62b0) with an immediate at 0xab2e1d; with the host's, the
     // road screen darkens its colours as the host's does in rain.
-    const float weather=car?hud.weather*.001f:0.f;
+    const float weather=hud.weather*.001f;
     title_framing(true);memcpy((void*)0xab2e1d,&weather,4);
     FN(0x4512c0,void,void)();
     title_framing(false);memset((void*)0xab2e1d,0,4);
@@ -465,7 +463,7 @@ static void __cdecl title_scenery(){
     }
     if(eventvote::panel_up()&&!road_hud.backdrop)return;
     if(title_road_known()){
-        if(!eventvote::panel_up())guest_rain(); // the host's event screen doesn't run the road's update
+        guest_rain(); // Road-backed events advance weather just as the driving screen does.
         title_road_draw();return;
     }
     // Another runtime's title road: its own car, raised by a share of the height tuned at 1024x576.
