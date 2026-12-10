@@ -164,7 +164,22 @@ inline uint16_t encode_zombie_arm(float degrees){
     return uint16_t(std::min(3599,int(std::lround(d*10.f))%3600)+1);
 }
 inline float zombie_arm(const Actor &a){return a.aim_angle?(a.aim_angle-1)*.1f:0.f;}
-inline bool survivor_pose_ok(uint8_t pose){return !pose||((pose&InVehicle)&&pose<16);}
+// Protocol 51: a survivor, resident or pet out of the car that is knocked down, dead or falling sends its body
+// in pose: bit 7 Lying (the native state 0x23a is 10: down, `.thing_liedown`), bits 1-6 its tilt 0x44 in 3-degree
+// steps + 32 (1..63; -93..93 degrees), bit 0 clear. Sent while Lying or |tilt| >= 30; the guest plays its own
+// swing tilts (under 30) from the swing. pose 0: standing, as before.
+constexpr uint8_t Lying=0x80;
+constexpr float BodyTiltMin=30.f;
+inline uint8_t encode_body(float tilt,bool lying){
+    if(!std::isfinite(tilt))tilt=0.f;
+    if(!lying&&std::fabs(tilt)<BodyTiltMin)return 0;
+    const int code=std::clamp(int(std::lround(tilt/3.f)),-31,31)+32;
+    return uint8_t((lying?Lying:0)|(code<<1));
+}
+inline bool body_down(const Actor &a){return (a.kind==1||a.kind==4)&&!(a.pose&InVehicle)&&((a.pose>>1)&63);}
+inline bool body_lying(const Actor &a){return body_down(a)&&(a.pose&Lying);}
+inline float body_tilt(const Actor &a){return body_down(a)?float((((a.pose>>1)&63)-32)*3):0.f;}
+inline bool survivor_pose_ok(uint8_t pose){return !pose||((pose&InVehicle)&&pose<16)||(!(pose&InVehicle)&&((pose>>1)&63));}
 // A guest's own car menu (Death Road Together): the items, as car-logic.df car-menu-setup builds them.
 // word: 0 car-get-out (LET'S BOOGIE / GET OUT), 1 car-start, 2 car-go, 3 car-honk.
 constexpr int CarWords=4;
