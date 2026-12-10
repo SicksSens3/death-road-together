@@ -2987,6 +2987,32 @@ int main(int argc,char **argv){
         {int8_t none[4]{-1,-1,-1,-1};CHECK(!all_picked(0,none));}
         char badText[]={'a',0,'b',0};CHECK(!plain(badText));CHECK(plain("Food\nfound"));CHECK(!plain("bad\ttext"));
         CHECK(plain("To start the \x9c\xd6 road"));CHECK(!plain("del\x7f"));CHECK(!plain("bell\x07"));
+        {
+            // Road scenery uses one bounded layer per reliable packet and a separate
+            // newest-wins position sample. The guest never consumes a native pointer.
+            drroad::SceneryLayer layer{};
+            layer.generation=5;layer.index=3;layer.base=100;layer.stride=16;layer.theme=2;layer.parallax=.5f;
+            layer.tiles[3]={10,4.f,6.f,10.f,1};
+            CHECK(drroad::valid(layer,200));
+            auto bad=layer;bad.index=drroad::Layers;CHECK(!drroad::valid(bad,200));
+            bad=layer;bad.tiles[3].x=NAN;CHECK(!drroad::valid(bad,200));
+            bad=layer;bad.tiles[3].sprite=200;CHECK(!drroad::valid(bad,200));
+            bad=layer;bad.tiles[3].flip=4;CHECK(!drroad::valid(bad,200));
+            bad=layer;bad.parallax=INFINITY;CHECK(!drroad::valid(bad,200));
+            drroad::Motion motion{5,-1456.f,-.85f};
+            CHECK(drroad::valid(motion));auto impossible=motion;impossible.trip=INFINITY;CHECK(!drroad::valid(impossible));
+            drnet::Session guest{};uint8_t nonce[16]={1},fp[32]{},wire[drnet::MaxPacketBytes],domain[16];
+            guest.begin(false,fp,nonce);guest.phase=drnet::Phase::Ready;memcpy(guest.nonce,nonce,16);
+            drnet::Session::derive_unreliable_nonce(nonce,true,domain);
+            drnet::Packet packet{};
+            size_t n=drnet::encode(wire,drnet::Type::RoadScenery,1,nonce,&layer,sizeof(layer));
+            CHECK(n&&drnet::decode(wire,n,packet)&&guest.accept(packet));
+            drroad::SceneryLayer copy{};if(packet.body)memcpy(&copy,packet.body,sizeof(copy));
+            CHECK(drroad::valid(copy,200)&&copy.tiles[3].sprite==10&&copy.tiles[3].y==6.f);
+            n=drnet::encode_unreliable(wire,drnet::Type::RoadMotion,12,domain,&motion,sizeof(motion));
+            CHECK(n&&drnet::decode(wire,n,packet)&&guest.accept_unreliable(packet)==drnet::UnreliableStatus::Accepted);
+            CHECK(guest.accept_unreliable(packet)==drnet::UnreliableStatus::Stale);
+        }
         // The host's road HUD for guests (Protocol 32): round trip, then the rejections.
         {
             drroad::Hud good{};drroad::Hud hud{};hud.seq=7;hud.gas=73;hud.gas_max=100;hud.speed=0x42480000u;hud.supplies_y=866;hud.count=2;

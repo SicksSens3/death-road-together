@@ -58,6 +58,7 @@ static bool receive_activity(unsigned activity){
         else mission::clear_view();
         return true;
     }
+    if(!activity)reset_road_scenery();
     if(!activity&&party_active){
         eventvote::clear_prompt();mission_reset();
         if(!at_title())eval_local("quit-to-title");
@@ -78,8 +79,105 @@ static void copy_text(char *dst,size_t n,const char *src){
 }
 static uint64_t road_drawn_at; // the host's last frame on a road screen
 static uint8_t host_away(){const int s=state();return s!=0x4d1364&&s!=0x4d1374;} // Protocol 40
+// The title and driving screens share the native layer renderer. The host's
+// slots can change as they pass offscreen, so publish only layers that differ.
+struct NativeRoadTile {drroad::SceneryTile tile;uint32_t unused;};
+struct NativeRoadLayer {
+    NativeRoadTile tiles[drroad::Tiles];
+    int32_t base,stride;
+    uint32_t unused;
+    float parallax;
+};
+static_assert(sizeof(NativeRoadTile)==0x18&&sizeof(NativeRoadLayer)==0x190);
+static drroad::SceneryLayer road_layers[drroad::Layers],guest_road_layers[drroad::Layers];
+static uint64_t road_layer_revision[drroad::Layers],next_road_revision;
+static uint32_t road_generation,guest_road_generation;
+static uint8_t guest_road_layers_ready;
+static uint64_t road_scenery_at,guest_road_motion_at;
+static drroad::Motion road_motion_sent,guest_road_motion;
+static float road_motion_error;
+static void reset_road_scenery(){
+    guest_road_generation=0;guest_road_layers_ready=0;
+    guest_road_motion={};guest_road_motion_at=0;road_motion_error=0.f;
+}
+static float guest_trip(uint64_t now){
+    const float elapsed=float(now-guest_road_motion_at);
+    return guest_road_motion.trip+guest_road_motion.velocity*std::min(elapsed,300.f)+
+           road_motion_error*std::max(0.f,1.f-elapsed*.01f);
+}
+static bool receive_road_motion(const drnet::Packet &packet,uint64_t now,bool stale){
+    drroad::Motion motion{};memcpy(&motion,packet.body,sizeof(motion));
+    if(!drroad::valid(motion))return false;
+    if(stale)return true;
+    // The host and guest's simulated latency can differ. Age extrapolation
+    // follows the received timeline, then fades small corrections over 100 ms.
+    const float error=guest_road_motion.generation==motion.generation?guest_trip(now)-motion.trip:0.f;
+    road_motion_error=std::abs(error)<=64.f?error:0.f;
+    guest_road_motion=motion;guest_road_motion_at=now;
+    return true;
+}
+static bool receive_road_scenery(const drnet::Packet &packet){
+    drroad::SceneryLayer layer{};memcpy(&layer,packet.body,sizeof(layer));
+    if(!drroad::valid(layer,mission::sprites()))return false;
+    if(layer.generation!=guest_road_generation){
+        guest_road_generation=layer.generation;guest_road_layers_ready=0;
+    }
+    guest_road_layers[layer.index]=layer;
+    guest_road_layers_ready|=uint8_t(1u<<layer.index);
+    return true;
+}
+static uint32_t road_scene_digest(const drroad::SceneryLayer (&layers)[drroad::Layers]){
+    return drlight::hash_bytes(2166136261u,layers,sizeof(layers));
+}
+static void publish_road_scenery(uint64_t now){
+    const auto *native=*reinterpret_cast<const NativeRoadLayer* const*>(0x79db80);
+    if(!native||now-road_scenery_at<100)return;
+    const bool fresh=!road_generation||now-road_scenery_at>500;
+    if(fresh&&++road_generation==0)++road_generation;
+    const float trip=*(const float*)0x79db70;
+    const float velocity=fresh?0.f:(trip-road_motion_sent.trip)/float(now-road_scenery_at);
+    const drroad::Motion motion{road_generation,trip,std::clamp(velocity,-4.f,4.f)};
+    if(!drroad::valid(motion))return;
+    // Sample motion at 10 Hz and scan the layer array on alternating samples.
+    static bool scan_next;
+    scan_next=!scan_next;
+    road_scenery_at=now;road_motion_sent=motion;
+    const uint32_t theme=*(const uint32_t*)0x9d62ac;
+    if((fresh||scan_next)&&theme<=drroad::MaxTheme){
+        const int sprites=mission::sprites();
+        for(unsigned i=0;i<drroad::Layers;++i){
+            const auto &src=native[i];
+            drroad::SceneryLayer layer{};
+            layer.generation=road_generation;layer.index=uint8_t(i);layer.theme=uint8_t(theme);
+            layer.base=src.base;layer.stride=src.stride;layer.parallax=src.parallax;
+            for(unsigned j=0;j<drroad::Tiles;++j)if(src.tiles[j].tile.sprite>=0)layer.tiles[j]=src.tiles[j].tile;
+            if(!drroad::valid(layer,sprites)){
+                if(static const bool test=getenv("DRTC_TEST_ROAD_SCENERY")!=nullptr;test&&fresh){
+                    char line[180];snprintf(line,sizeof(line),"test: rejected native layer %u base %d stride %d parallax %.3f",i,src.base,src.stride,src.parallax);log_line(line);
+                }
+                continue;
+            }
+            if(!memcmp(&layer,&road_layers[i],sizeof(layer)))continue;
+            road_layers[i]=layer;road_layer_revision[i]=++next_road_revision;
+        }
+    }
+    if(static const bool test=getenv("DRTC_TEST_ROAD_SCENERY")!=nullptr;test){
+        static uint64_t logged;
+        if(now-logged>=1000){logged=now;char line[116];snprintf(line,sizeof(line),"test: native road scene %u trip %.2f layout %08x",
+            road_generation,trip,road_scene_digest(road_layers));log_line(line);}
+    }
+    for(auto &peer:peers){
+        if(peer.session.phase!=drnet::Phase::Ready)continue;
+        send_unreliable(peer,Type::RoadMotion,&motion,sizeof(motion));
+        for(unsigned i=0;i<drroad::Layers;++i){
+            const auto &layer=road_layers[i];
+            if(layer.generation==road_generation&&peer.road_layer_sent[i]!=road_layer_revision[i]&&
+               send_packet(peer,Type::RoadScenery,&layer,sizeof(layer)))peer.road_layer_sent[i]=road_layer_revision[i];
+        }
+    }
+}
 static void host_road_hud(){
-    const uint64_t now=GetTickCount64();road_drawn_at=now;if(now-road_hud_at<100)return;road_hud_at=now;
+    const uint64_t now=GetTickCount64();road_drawn_at=now;publish_road_scenery(now);if(now-road_hud_at<100)return;road_hud_at=now;
     const float h=FN(0x404e20,float,void)(),sw=FN(0x404e00,float,void)();if(h<=0||sw<=0)return;
     drroad::Hud hud{};
     hud.gas=*(uint32_t*)0x9e2268;hud.gas_max=*(uint32_t*)0xa10310;hud.speed=*(uint32_t*)0xa10308;
@@ -399,6 +497,34 @@ static bool title_theme_fits(unsigned theme){
     }
     return true;
 }
+static bool draw_remote_road;
+static void __cdecl title_road_frame(){
+    const auto draw=FN(0xab1d10,void,void);
+    if(!draw_remote_road||guest_road_layers_ready!=0xff||guest_road_motion.generation!=guest_road_generation){
+        draw();return;
+    }
+    const uint32_t theme=guest_road_layers[0].theme;
+    for(const auto &layer:guest_road_layers)if(layer.theme!=theme){draw();return;}
+    auto &parallax=*reinterpret_cast<const void**>(0x79db80);
+    auto &trip=*reinterpret_cast<float*>(0x79db70);
+    auto &theme_pick=*reinterpret_cast<uint32_t*>(0x9d62ac);
+    NativeRoadLayer scene[drroad::Layers]{};
+    for(unsigned i=0;i<drroad::Layers;++i){
+        const auto &src=guest_road_layers[i];auto &dst=scene[i];
+        dst.base=src.base;dst.stride=src.stride;dst.parallax=src.parallax;
+        for(unsigned j=0;j<drroad::Tiles;++j)dst.tiles[j].tile=src.tiles[j];
+    }
+    const auto *saved_parallax=parallax;
+    const float saved_trip=trip;const uint32_t saved_theme=theme_pick;
+    trip=guest_trip(GetTickCount64());theme_pick=theme;
+    parallax=scene;
+    if(static const bool test=getenv("DRTC_TEST_ROAD_SCENERY")!=nullptr;test){
+        static uint64_t logged;const uint64_t now=GetTickCount64();
+        if(now-logged>=1000){logged=now;char line[116];snprintf(line,sizeof(line),"test: remote road scene %u trip %.2f layout %08x",guest_road_generation,trip,road_scene_digest(guest_road_layers));log_line(line);}
+    }
+    draw();
+    parallax=saved_parallax;trip=saved_trip;theme_pick=saved_theme;
+}
 static void title_road_draw(){
     const auto &hud=road_hud;
     auto *pick=(uint32_t*)0xab0c80;const uint32_t row=pick[3];
@@ -414,7 +540,7 @@ static void title_road_draw(){
     // road screen darkens its colours as the host's does in rain.
     const float weather=hud.weather*.001f;
     title_framing(true);memcpy((void*)0xab2e1d,&weather,4);
-    FN(0x4512c0,void,void)();
+    draw_remote_road=true;FN(0x4512c0,void,void)();draw_remote_road=false;
     title_framing(false);memset((void*)0xab2e1d,0,4);
     if(car){pick[0]=saved[0];pick[1]=saved[1];pick[2]=saved[2];memcpy(light,saved_light,sizeof(saved_light));}
 }
@@ -498,7 +624,11 @@ static bool replace_title_call(uintptr_t call,uintptr_t original,uintptr_t repla
 static bool install_title_scenery(){
     if(!replace_title_call(0x47c85a,0x4512c0,reinterpret_cast<uintptr_t>(title_scenery)))return false;
     // The runtime's title renderer also backs the guest's road. The position hook checks both screens.
-    if(title_road_known())replace_title_call(0xab205e,0x409c70,reinterpret_cast<uintptr_t>(title_car_position));
+    if(title_road_known()){
+        replace_title_call(0xab205e,0x409c70,reinterpret_cast<uintptr_t>(title_car_position));
+        if(!replace_title_call(0xab2ef8,0xab1d10,reinterpret_cast<uintptr_t>(title_road_frame)))
+            log_line("Guest road layer hook unavailable.");
+    }
     return true;
 }
 namespace native_spectator {
@@ -573,6 +703,7 @@ static void update(){
     memcpy(site,jump,5);FlushInstructionCache(GetCurrentProcess(),site,5);
     scenery_stub();
     memcpy(site,at_end,5);FlushInstructionCache(GetCurrentProcess(),site,5);
+    publish_road_scenery(GetTickCount64());
 }
 static void install(){
     // the stretch's start, its end (call 0x44df40) and the epilogue it returns through

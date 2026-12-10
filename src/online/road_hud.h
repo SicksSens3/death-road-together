@@ -52,6 +52,44 @@ struct Hud {
 #pragma pack(pop)
 constexpr uint8_t MaxCar=30,MaxTheme=15;constexpr uint16_t MaxTint=4000;constexpr int16_t MaxWeather=10000;
 static_assert(sizeof(Line)==87&&sizeof(Hud)==4*4+2+2+1+SupplyBytes+MaxLines*87+16+2+18+2+2+1);
+
+// The eight native parallax layers contain sixteen cells each. Only fields read
+// by the renderer go on the wire. The guest constructs its own native block.
+constexpr unsigned Layers=8,Tiles=16;
+struct SceneryTile {
+    int32_t sprite=-1;
+    float x=0,y=0,angle=0;
+    uint32_t flip=0;
+};
+struct SceneryLayer {
+    uint32_t generation=0;
+    uint8_t index=0,theme=0;
+    uint16_t reserved=0;
+    int32_t base=0,stride=0;
+    float parallax=0;
+    SceneryTile tiles[Tiles]{};
+};
+struct Motion {
+    uint32_t generation=0;
+    float trip=0,velocity=0; // road pixels and road pixels per millisecond
+};
+static_assert(sizeof(SceneryTile)==20&&sizeof(SceneryLayer)==340&&sizeof(Motion)==12);
+inline bool valid(const SceneryLayer &layer,int sprites){
+    if(!layer.generation||layer.index>=Layers||layer.theme>MaxTheme||layer.reserved||
+       layer.base<0||layer.base>=sprites||layer.stride<0||layer.stride>=sprites||
+       !(layer.parallax>=0.f&&layer.parallax<=16.f))return false;
+    for(const auto &t:layer.tiles){
+        if(t.sprite==-1){if(t.x||t.y||t.angle||t.flip)return false;continue;}
+        const int64_t sprite=int64_t(t.sprite)+layer.base+int64_t(layer.theme)*layer.stride;
+        if(t.sprite<0||sprite>=sprites||t.flip>3||
+           !(t.x>=-2048.f&&t.x<=2048.f&&t.y>=-2048.f&&t.y<=2048.f&&t.angle>=-360.f&&t.angle<=360.f))return false;
+    }
+    return true;
+}
+inline bool valid(const Motion &motion){
+    return motion.generation&&motion.trip>=-10000000.f&&motion.trip<=10000000.f&&
+           motion.velocity>=-4.f&&motion.velocity<=4.f;
+}
 inline bool text_ok(const char *s,size_t n){
     size_t i=0;
     for(;i<n&&s[i];++i){const auto u=uint8_t(s[i]);if(!(u>=32&&u!=127))return false;}
