@@ -109,8 +109,15 @@ constexpr uint8_t ZombiePoseMax=63;
 // shows the game's pickup prompt from it (pickup.h). Other props still send 0.
 // Protocol 43: FireOnly is a burning thing the game draws invisible (alpha 0, e.g. a fire patch, things.df
 // burnpatch): sent for its flames only, with visual 0 and no other prop field.
-constexpr uint8_t LyingWeapon=1,WeaponCentred=2,FireOnly=4;
+// A dropped ember (native type 3, subtype 4) uses upper for green in the native 0.1..0.6 range.
+constexpr uint8_t LyingWeapon=1,WeaponCentred=2,FireOnly=4,DroppedEmber=8;
 inline bool fire_only(const Actor &a){return a.kind==3&&a.pose==FireOnly;}
+inline bool dropped_ember(const Actor &a){return a.kind==3&&a.pose==DroppedEmber;}
+inline uint8_t encode_ember_green(float green){
+    if(!std::isfinite(green))return 0;
+    return uint8_t(std::lround((std::clamp(green,.1f,.6f)-.1f)*510.f));
+}
+inline float ember_green(const Actor &a){return .1f+a.upper/510.f;}
 inline uint8_t encode_lying_angle(float degrees){
     if(!(degrees==degrees)||std::fabs(degrees)>1e6f)return 0;
     return uint8_t(int(std::lround(degrees*256.f/360.f))&255);
@@ -561,6 +568,9 @@ struct Receiver {
                 // Flames only: nothing else of a prop.
                 if(!drfire::burning(v.fire)||v.visual||v.upper||v.step||v.seat||v.weapon||v.aim_angle||v.swing_ticks||
                    v.flash||v.fatigue)return false;
+            }else if(dropped_ember(v)){
+                if(!v.visual||v.visual>=sprites||v.step||v.seat||v.weapon||v.aim_angle||
+                   v.swing_ticks||v.flash||v.fatigue)return false;
             }else if(v.kind==3&&(!v.visual||v.visual>=sprites||(v.weapon&&!(v.pose&LyingWeapon))||v.swing_ticks||v.step>2||v.fatigue||
                                  (!v.step&&(v.seat||v.aim_angle||v.flash))||v.pose>(LyingWeapon|WeaponCentred)||
                                  ((v.step||!(v.pose&LyingWeapon))&&(v.pose||v.upper))))return false;

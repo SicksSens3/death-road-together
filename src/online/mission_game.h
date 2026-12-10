@@ -915,7 +915,19 @@ static int collect(){
             a.kind=3;
             if(unseen){a.pose=FireOnly;a.facing=0;}else{
             a.visual=field(t,0xd8)&0x3fff;
-            if(t[3]==2){
+            const int particles_base=*(const int*)0x86c88c;
+            if(t[3]==4&&particles_base>0&&a.visual==particles_base+0xf){
+                // _thing_spawn_ember (0x452890) makes a world actor with unlit color (1, random green, .01).
+                a.pose=DroppedEmber;
+                a.upper=encode_ember_green(*(const float*)(t+0xc4));
+                if(static const bool fl=getenv("DRTC_TEST_FIRE_LOG")!=nullptr;fl){
+                    static uint32_t seen[Capacity+1];
+                    if(seen[id]!=a.generation){
+                        seen[id]=a.generation;char l[96];
+                        snprintf(l,sizeof(l),"test: host ember %u generation %u green %u",a.id,a.generation,a.upper);log_line(l);
+                    }
+                }
+            }else if(t[3]==2){
                 // A weapon lying on the floor (_item_draw 0x46ebd0): turned to its angle 0x44 - 90 * _flipx, and
                 // plotted centred when its weapon info's byte 0x82 is set (see mission_wire.h, LyingWeapon).
                 const int w=field(t,0xdc);
@@ -3387,7 +3399,19 @@ static void render(){
                     auto sprite=*(uint8_t**)0x86ca3c+32*a.visual;
                     FN(0x409f10,void,double,double)((a.facing?1:-1)*double(*(int16_t*)(sprite+0x14)),double(*(int16_t*)(sprite+0x16)));
                 }
-                draw_sprite_placed(a.visual,a.facing);continue;
+                if(dropped_ember(a)){
+                    FN(0x409d20,void,float,float,float,float)(1.f,ember_green(a),.01f,1.f);
+                    draw_sprite_placed(a.visual,a.facing);
+                    FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
+                    if(static const bool fl=getenv("DRTC_TEST_FIRE_LOG")!=nullptr;fl&&items[k].live){
+                        static uint32_t seen[Capacity+1];
+                        if(seen[a.id]!=a.generation){
+                            seen[a.id]=a.generation;char l[96];
+                            snprintf(l,sizeof(l),"test: guest ember %u generation %u green %u",a.id,a.generation,a.upper);log_line(l);
+                        }
+                    }
+                }else draw_sprite_placed(a.visual,a.facing);
+                continue;
             }
             // Construct only local renderer inputs. Never deserialize native structures.
             alignas(4) uint8_t model[0x304]{};
