@@ -612,6 +612,40 @@ static bool place_extra_in_menu(uint8_t *button){
     for(int j=0;j<3;j++)position(rows[j],x,y+(j-1)*step,w,h);
     position(button,x,y+2*step,w,h);return true;
 }
+static int title_logo(void *button,int event){
+    if(event!=7)return FN(0x47c050,int,void*,int)(button,event);
+    auto b=(const uint8_t*)button;
+    const auto sprite=*(const uint8_t**)0x86c9f8;
+    const double scale=*(const float*)(b+0x20)/double(*(const int16_t*)(sprite+4));
+    auto current=(double*)0x4d10d8;
+    const double x=current[0],y=current[1];
+    current[0]=current[1]=scale;
+    const int result=FN(0x47c050,int,void*,int)(button,event);
+    current[0]=x;current[1]=y;
+    return result;
+}
+static void place_title_logo(float multiplayer_bottom){
+    auto first=title_control((void*)open_mode_screen);
+    const auto sprite=*(const uint8_t**)0x86c9f8;
+    if(!first||first[0xbd]||!sprite)return;
+    const int width=*(const int16_t*)(sprite+4),height=*(const int16_t*)(sprite+6);
+    if(width<=0||height<=0)return;
+    const float w=FN(0x404e00,float,void)(),h=FN(0x404e20,float,void)();
+    const float x=*(const float*)(first+16)/w;
+    const float top=*(const float*)(first+20)/h-*(const float*)(first+36)/h*.5f;
+    const float gap=top-multiplayer_bottom;
+    if(x>=.45f||gap<.06f)return;
+    const float logo_w=std::min(*(const float*)(first+32)/w,(gap-.035f)*h/w*width/height);
+    const int id=FN(0x406950,int,const void*)(sprite);
+    for(int i=0;i<*(int*)0x6ca2e0;i++){
+        auto b=btn(i);
+        const uintptr_t callback=*(const uintptr_t*)(b+0xe4);
+        if(*(const int*)(b+0xfc)!=id||(callback!=0x47c050&&callback!=0xab3010&&callback!=(uintptr_t)title_logo))continue;
+        if(callback==0x47c050)*(void**)(b+0xe4)=(void*)title_logo;
+        position(b,x,top-gap*.5f,logo_w,logo_w*w/h*height/width);
+        break;
+    }
+}
 static void title_layout(){
     int n=*(int*)0x6ca2e0;
     if(n<2)return;
@@ -718,6 +752,7 @@ static void title_layout(){
         else place_free(actions[i]);
     }
     if(!extra_in_menu)place_free(extra);
+    if(row_fits)place_title_logo(action_y+action_height*.5f);
     layout_kick(full,offset);
 }
 #include "title_check.h"
