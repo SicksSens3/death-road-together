@@ -104,6 +104,7 @@ struct Actor {
     int8_t pet_tilt=0;  // degrees, including the bite windup
     int8_t draw_layer=0; // Protocol 57: native signed byte 0xb. Higher layers draw first.
     WeaponPose wield{};
+    uint8_t zombie_gait=0; // bits 0–1 native leg step, bit 2 alternate head frame
     int8_t shake_x=0,shake_y=0; // native scale coefficients, in sixty-fourths
     uint8_t head_ticks=0;
 };
@@ -494,7 +495,7 @@ static_assert(sizeof(OwnMotion)==30&&sizeof(PlayerMotion)==138);
 static_assert(sizeof(ActorPose)==11&&ActorMotionHeader==10&&sizeof(ActorMotion)==10+56*11);
 // Actors grew to 229 bytes with Protocol 33's flash and fatigue, and to 253 with Protocol 43's fire; a reliable
 // body may be 672 (704 - header).
-static_assert(sizeof(Actor)==46);
+static_assert(sizeof(Actor)==47);
 static_assert(sizeof(TileRow)<=672 && sizeof(TileCol)<=672 && sizeof(Actors)<=672 && sizeof(ActorRemovals)<=224);
 static_assert(sizeof(MenuState)<=224);
 constexpr uint16_t UnknownTileSprite=0xffffu;
@@ -656,6 +657,7 @@ struct Receiver {
             if(!valid_weapon_pose(v.wield,((v.kind==1||v.kind==4)&&!v.upper)?v.weapon:0))return false;
             if(std::abs(int(v.shake_x))>64||std::abs(int(v.shake_y))>64||
                (v.kind==3&&(v.shake_x||v.shake_y))||((v.kind!=1&&v.kind!=4)&&v.head_ticks))return false;
+            if(v.zombie_gait>6||(v.zombie_gait&3)==3||(v.kind!=2&&v.zombie_gait))return false;
             const bool pet=(v.kind==1||v.kind==4)&&v.upper;
             if(v.pet_pose>15||v.pet_tilt==-128||(!pet&&(v.pet_pose||v.pet_tilt)))return false;
             if(v.hit_pause&&(v.hit_pause>5||v.swing_ticks!=4||(v.kind!=1&&v.kind!=4)))return false;
@@ -719,7 +721,12 @@ inline bool own_motion_matches(const PlayerMotion &m,unsigned seat){
     if(seat>=4||!(m.mask&(1u<<seat)))return false;
     return int16_t(m.own.x*4.f)==m.positions[seat].x&&int16_t(m.own.y*4.f)==m.positions[seat].y;
 }
-inline uint8_t actor_anim(const Actor &a){return uint8_t((a.facing&1u)|(std::min<unsigned>(2,a.step)<<1)|((a.pose&3u)<<3));}
+inline uint8_t zombie_gait(unsigned leg,unsigned flop){
+    return uint8_t(std::min(leg,2u)|((flop&1u)<<2));
+}
+inline uint8_t actor_anim(const Actor &a){
+    return uint8_t((a.facing&1u)|(std::min<unsigned>(2,a.step)<<1)|((a.pose&3u)<<3)|(a.zombie_gait<<5));
+}
 // bytes: the received body size. Ids strictly ascending (no repeats), every field in range.
 inline bool valid_actor_motion(const ActorMotion &m,size_t bytes){
     if(!m.epoch||!m.frame||m.room>=200||!m.count||m.count>ActorMotionMax)return false;
@@ -727,7 +734,7 @@ inline bool valid_actor_motion(const ActorMotion &m,size_t bytes){
     for(int i=0;i<m.count;i++){
         const auto &p=m.poses[i];
         if(!p.id||p.id>Capacity||(i&&p.id<=m.poses[i-1].id))return false;
-        if((p.anim&~31u)||((p.anim>>1)&3u)>2)return false;
+        if(((p.anim>>5)&3u)>2||((p.anim>>1)&3u)>2)return false;
     }
     return true;
 }

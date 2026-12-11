@@ -159,49 +159,4 @@ struct HumanSwing {
     double elapsed(double at)const{return held_swing(clock.ticks_since_start(at),held);}
 };
 
-struct Rng {
-    uint32_t s=0x2545f491u;
-    uint32_t next(){s^=s<<13;s^=s>>17;s^=s<<5;return s;}
-    bool onein(unsigned n){return next()%n==0;}
-};
-
-// _zombie_update's leg step 0x152 and flop 0x239, run locally from the drawn movement.
-//   state 0: every 4th tick, 1 in 15: flop = 0..7; the other 3 ticks, while it wants to walk, 1 in 2:
-//            step = (step + 1) % 3
-//   state 1: 1 in 20: flop = 0..255
-//   state 2: 1 in 10: flop = 0..255; 1 in 10: step = (step + 1..255) % 3
-//   attacking, odd countdown: 1 in 2: flop = 0..255
-// "Wants to walk" is the host's intent vector, not sent. On the host it is set only part of the time, more
-// the faster the zombie goes: its legs change on about 0.7 x speed (px/tick) of ticks, at most 0.3
-// (anim_compare host logs). On the 3 stepping ticks of 4 the guest steps with chance 0.62 x drawn speed,
-// at most 0.27: the rate that brought the drawn walk ratio to the host's on the 3-copy bench.
-struct ZombieLegs {
-    uint32_t generation=0;uint8_t step=0,flop=0;
-    int64_t tick=-1;float x=0,y=0;
-    // at_ms: the drawn time (the attack countdown's clock) of now_tick.
-    void advance(uint32_t gen,int64_t now_tick,float nx,float ny,uint8_t state,const Countdown &attack,double at_ms,Rng &rng){
-        if(gen!=generation||tick<0||now_tick<tick||now_tick-tick>120){
-            *this=ZombieLegs{};generation=gen;tick=now_tick;x=nx;y=ny;step=uint8_t(rng.next()%3);return;
-        }
-        const int64_t n=now_tick-tick;
-        if(!n)return;
-        const float speed=std::hypot(nx-x,ny-y)/float(n);
-        const uint32_t walk=uint32_t(std::min(.27f,.62f*speed)*4294967295.f);
-        for(int64_t i=1;i<=n;i++){
-            const int64_t k=tick+i;
-            if(state==0){
-                if((k&3)==0){if(rng.onein(15))flop=uint8_t(rng.next()%8);}
-                else if(rng.next()<walk)step=uint8_t((step+1)%3);
-            }else if(state==1){
-                if(rng.onein(20))flop=uint8_t(rng.next());
-            }else if(state==2){
-                if(rng.onein(10))flop=uint8_t(rng.next());
-                if(rng.onein(10))step=uint8_t((step+1+rng.next()%255)%3);
-            }
-            const int a=attack.value(at_ms-double(n-i)*TickMs);
-            if(a>0&&(a&1)&&(rng.next()&1))flop=uint8_t(rng.next());
-        }
-        tick=now_tick;x=nx;y=ny;
-    }
-};
 }

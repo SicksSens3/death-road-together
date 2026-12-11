@@ -1010,6 +1010,7 @@ static int collect(){
         }else if(t[2]==2){
             a.kind=2;a.visual=field(t,0x14c);a.upper=t[0x14e];a.step=t[0x153]&1;
             a.pose=uint8_t((t[0x23a]&3)|(((t[0x239]>>1)&3)<<2)|(t[0x23d]?16:0)|(*(int*)(t+0x234)?32:0));
+            a.zombie_gait=zombie_gait(t[0x152],t[0x239]);
             a.seat=encode_zombie_tilt(*(float*)(t+0x44));
             const int attack=*(int*)(t+0x22c);
             a.weapon=uint16_t(std::clamp(attack,0,1023));
@@ -1314,7 +1315,10 @@ static void send_actor_motion(uint64_t now_us){
             if(v.kind==2?t[2]!=2:(t[2]!=1||seat_of(t)>=0))continue;
             Actor live=v;
             live.x=coordinate(t,0x2c);live.y=coordinate(t,0x30);live.z=coordinate(t,0x34);live.facing=t[8]!=0;
-            if(v.kind==2){live.step=t[0x153]&1;live.pose=t[0x23a]&3;}else live.step=std::min<unsigned>(2,t[0x152]);
+            if(v.kind==2){
+                live.step=t[0x153]&1;live.pose=t[0x23a]&3;
+                live.zombie_gait=zombie_gait(t[0x152],t[0x239]);
+            }else live.step=std::min<unsigned>(2,t[0x152]);
             const ActorPose pose{v.id,uint16_t(v.generation),live.x,live.y,live.z,actor_anim(live)};
             auto &last=st.last[v.id];
             if(!last.id)last=pose; // first sight: the scene has it; send once it moves
@@ -1470,7 +1474,7 @@ static Actor display_actor(const Actor &a){
 // countdowns once per scene, on the arrival clock, and is read back at the actor's drawn (delayed) time.
 struct ActorAnimClock {
     uint32_t epoch=0,generation=0,frame=0;uint8_t kind=0;
-    guestanim::Countdown attack,flash;guestanim::HumanSwing swing;guestanim::ZombieLegs legs;
+    guestanim::Countdown attack,flash;guestanim::HumanSwing swing;
     // Protocol 33: a survivor's hurt flash, or the car's shake (negative on the host: hurt_sign), counted down
     // locally one per tick, as every thing's update does (0x456a5d).
     guestanim::Countdown hurt;int hurt_sign=1;
@@ -1506,7 +1510,6 @@ struct ActorAnimClock {
     }
 };
 static ActorAnimClock anim_clocks[Capacity+1];
-static guestanim::Rng anim_rng;
 static uint32_t anim_scene_frame,anim_scene_epoch;
 static uint64_t anim_scene_at;
 static ActorAnimClock &anim_clock(const Actor &raw,uint32_t scene_epoch){
@@ -3757,14 +3760,12 @@ static void render(){
             field(model,0)=601;model[8]=a.facing;model[0x152]=a.step;
             if(a.kind==2){
                 field(model,0x14c)=a.visual;model[0x14e]=a.upper;model[0x153]=a.step;
-                model[0x23a]=a.pose&3;model[0x239]=uint8_t(((a.pose>>2)&3)<<1);model[0x23d]=(a.pose>>4)&1;
+                model[0x23a]=a.pose&3;model[0x152]=a.zombie_gait&3;model[0x239]=uint8_t((((a.pose>>2)&3)<<1)|(a.zombie_gait>>2));model[0x23d]=(a.pose>>4)&1;
                 *(int*)(model+0x234)=(a.pose>>5)&1;
                 *(float*)(model+0x44)=zombie_tilt(a);*(int*)(model+0x22c)=a.weapon;
                 *(float*)(model+0x164)=zombie_arm(a);model[0x190]=a.swing_ticks;
                 if(items[k].live){
-                    // The zombie's own rules on its drawn timeline: legs and flop from its drawn movement, the
-                    // attack (59 ticks) and hit flash counted down at frame rate, the attack's opening flash
-                    // (-5 up to 0, never sent) from the attack's start. The turn bit 0x153 stays the host's.
+                    // Play the attack and hit flash on the same delayed timeline as the sampled gait.
                     auto &c=anim_clock(raw,s.header.epoch);
                     const Actor held=c.at(a,drawn_ms);
                     *(float*)(model+0x44)=c.tilt_at(a,drawn_ms);*(float*)(model+0x164)=zombie_arm(held);
@@ -3773,8 +3774,6 @@ static void render(){
                     int flash=c.flash.value(drawn_ms);
                     if(!flash&&attack>0&&c.attack.len-attack<5)flash=-5+(c.attack.len-attack);
                     model[0x190]=uint8_t(int8_t(flash));
-                    c.legs.advance(raw.generation,int64_t(drawn_ms/guestanim::TickMs),xy.x,xy.y,a.pose&3,c.attack,drawn_ms,anim_rng);
-                    model[0x152]=c.legs.step;model[0x239]=c.legs.flop;
                 }
                 guest_anim_row(a,xy,model,false,preview);
                 flash_shake(int8_t(model[0x190]),a.shake_x,a.shake_y);
