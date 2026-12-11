@@ -7,6 +7,20 @@ camera-relative lighting. The real two-PC Steam check is deferred for this relea
 
 **Released 2.5.0 (Protocol 43, `p43`), 2026-12-09:** tag `v2.5.0` at 3d204d9 (main through #74), Online-Mod.zip sha256 32e1a960...8859030136 (GitHub lists the digest). Checked before release: build and protocol tests, a 2.4.1 install updated to 2.5.0 with `Update Online.ps1` (update.log ends in "setup done", `--verify-helpers` exits 0), and the release DLL in a two-copy lobby. Not yet checked: a real two-PC session on 2.5.0 (see the "Not checked" lines below). Everyone needs 2.5.0 to play together.
 
+## Protocol 62 playtest handoff
+
+- Gas Station Siege ran through its stock timer. The muted bench protected
+  the survivors, positioned them by an exit and operated the native
+  confirmation buttons. Both copies saw `PHEW!`, the escape vote, the
+  mission summary and the next road event. One run also verified that the
+  guest could vote to leave a survivor behind and then spectate the next
+  road event.
+- The Yall-Mart armed bench recorded the same four fallen zombie IDs on
+  both copies. This covers the standing-corpse symptom in issue #24.
+- The local matching Steam test package is `2.6.1-moki1` (Protocol 62).
+  The archive hashes and extracted launcher's helper verification passed.
+  The real two-PC Steam invite and mission check remains pending.
+
 ## Guest wheel animation under jitter (Protocol 62)
 
 - The existing arrival motion now repeats up to 16 recent native wheel ticks.
@@ -53,7 +67,7 @@ camera-relative lighting. The real two-PC Steam check is deferred for this relea
   with 150 ms of simulated delay each way. Both copies showed `PHEW!` after the
   scripted end. A follow-up run with the stock siege timer reached defeat on
   both copies. Protocol 61 also mirrors the caption on the frozen defeat screen.
-  An escape after surviving a full siege remains unchecked.
+  The Protocol 62 bench follow-up above also covers the native escape vote.
 
 ## Protocol 58 playtest follow-up
 
