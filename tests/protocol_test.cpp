@@ -2235,6 +2235,9 @@ int main(int argc,char **argv){
             Frame received{};if(packet.body)memcpy(&received,packet.body,sizeof(received));
             Receiver staged{};CHECK(staged.begin(received,1)&&staged.staging.header.siege_label==1);
             CHECK(staged.staging.header.arrival_camera.x==480&&staged.staging.header.arrival_camera.y==1024);
+            const uint8_t defeat=DefeatWithSiegeCaption;
+            const auto defeat_size=encode(bytes,Type::Activity,2,nonce,&defeat,sizeof(defeat));
+            CHECK(defeat_size&&decode(bytes,defeat_size,packet)&&packet.body[0]==DefeatWithSiegeCaption);
         }
         Frame clock=f;
         set_clock(clock,86460,7,false);CHECK(clock.clock_minute==1&&clock.clock_day==7);

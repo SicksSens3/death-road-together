@@ -25,6 +25,7 @@ static int character[4];
 static bool roster_started;
 static int remote_living=-1;
 static uint64_t death_fade_at; // guest: when the host's Activity 7 said its death fade began (0: none); see render()
+static bool defeat_siege_caption;
 static uint8_t *survivor[4];
 static int polling_seat;
 namespace panel {
@@ -556,14 +557,25 @@ static int follow_link(uint8_t *t,void *tile,int x,int y){
 // The stock siege script uses msgtickxy with a fixed flashing caption. Capture
 // its lifetime without sending native particle state or arbitrary script text.
 static char siege_caption[]="\xf9" "SIEGE!";
-static uint32_t siege_caption_epoch,siege_caption_tick;
-static unsigned siege_caption_life;
+static uint32_t siege_caption_epoch;
+static const uint8_t *siege_caption_particle;
+static bool native_siege_caption_live(){
+    const auto *p=siege_caption_particle;
+    return p&&siege_caption_epoch==epoch&&*(const uint32_t*)(p+0xd4)==0x4464b0&&
+        *(const uint32_t*)(p+0xd8)==0x44a520&&*(const int*)(p+0xbc)>0&&
+        *(const int*)(p+0x70)==int(sizeof(siege_caption)-1)&&
+        *(const char* const*)(p+0xdc)&&!strcmp(*(const char* const*)(p+0xdc),siege_caption);
+}
 static uint8_t *host_xy_message(const char *text,float x,float y,int ticks){
+    auto *particle=FN(0x44f810,uint8_t*,const char*,float,float,int)(text,x,y,ticks);
     if(hosting&&active&&text&&ticks>0&&ticks<=60&&!strcmp(text,siege_caption)){
-        siege_caption_epoch=epoch;siege_caption_tick=*(const uint32_t*)0x7cba40;
-        siege_caption_life=unsigned(ticks);
+        constexpr uintptr_t pool=0x6e3de0, stride=0xe8;
+        const uintptr_t offset=uintptr_t(particle)-pool;
+        if(offset<1024*stride&&offset%stride==0){
+            siege_caption_epoch=epoch;siege_caption_particle=particle;
+        }
     }
-    return FN(0x44f810,uint8_t*,const char*,float,float,int)(text,x,y,ticks);
+    return particle;
 }
 static void (*native_mission_render)();
 static void draw_net_debug_overlay();
@@ -1964,8 +1976,7 @@ static bool publish(Peer &p,int seat,int n){
     // Native held-item processing rejoins the edge check. Only the attachment at 0x54 bypasses it.
     h.exit_marker_eligible=uint8_t(!field(hero,0x54));
     h.links_digest=current_links_digest(h.room);
-    h.siege_label=uint8_t(siege_caption_epoch==epoch&&
-        *(const uint32_t*)0x7cba40-siege_caption_tick<siege_caption_life);
+    h.siege_label=uint8_t(native_siege_caption_live());
     h.arrival_camera=arrival;
     set_clock(h,*(int*)0x9e20fc,*(int*)0x9d62b8,*(int*)0xa1164c||*(int*)0x9d6394);
     const int focus_col=std::clamp(int(*(float*)(hero+0x2c)/16)-left,0,Columns-1);
@@ -3893,7 +3904,8 @@ static void render(){
     }
     // Siege is location-wide, including speculative door views and the ending backdrop.
     const auto &hud=replica.shown.header;
-    if(hud.epoch==s.header.epoch&&hud.siege_label)draw_siege_label(w);
+    if((!hosting&&state()==0x4d13f0)?defeat_siege_caption:(hud.epoch==s.header.epoch&&hud.siege_label))
+        draw_siege_label(w);
     if(net_debug_overlay)draw_net_debug_overlay();
     draw_ping_indicator(true);
     memcpy((void*)0x4d10c0,turtle,96);
@@ -3924,7 +3936,7 @@ static struct {bool hold,pending,shown;} ending;
 static bool ending_view_live(){return !hosting&&state()==(int)(uintptr_t)guest_state&&replica.shown.header.number;}
 static void clear_view();
 static void release_ending(){
-    const bool clear=ending.pending;ending={};death_fade_at=0;
+    const bool clear=ending.pending;ending={};death_fade_at=0;defeat_siege_caption=false;
     if(clear)clear_view();
 }
 // The view follows this guest's own survivor, which the host's LivingSeats says is dead: the whole team died and
