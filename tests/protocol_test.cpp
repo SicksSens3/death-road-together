@@ -1735,12 +1735,14 @@ int main(int argc,char **argv){
         wheels.record(60,0);wheels.record(61,1);wheels.record(62,0);
         CHECK(wheels.count==3&&wheels.bits==2);
         interp.arrival_wheels.push(1,car.generation,car_motion,wheels,1040);
-        CHECK(interp.arrival_wheels.frame(car,1,1008)==1&&interp.arrival_wheels.frame(car,1,1025)==2&&
-              interp.arrival_wheels.frame(car,1,1040)==1);
+        uint32_t native_tick=0;
+        CHECK(interp.arrival_wheels.frame(car,1,1008,90,native_tick)==1&&native_tick==60);
+        CHECK(interp.arrival_wheels.frame(car,1,1016,91,native_tick)==2&&native_tick==61);
+        CHECK(interp.arrival_wheels.frame(car,1,1040,92,native_tick)==1&&native_tick==62);
         wheels.record(66,1);
         CHECK(wheels.count==1&&wheels.bits==1); // a missed native tick leaves a gap
         interp.arrival_wheels.push(1,car.generation,car_motion,wheels,1140);
-        CHECK(interp.arrival_wheels.frame(car,1,1107)==2&&interp.arrival_wheels.frame(car,2,1107)==car.step);
+        CHECK(interp.arrival_wheels.frame(car,1,1107,96,native_tick)==2&&interp.arrival_wheels.frame(car,2,1107,96,native_tick)==car.step);
         // Scene 11 at +50 ms (1050): zombie moved +20 qpx in x, +8 qpx in z.
         s.header.number=11;s.actors[1].x=220;s.actors[1].z=8;s.actors[1].facing=0;s.actors[1].step=0;
         s.header.arrival_camera={480,1024};

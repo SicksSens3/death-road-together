@@ -1133,6 +1133,7 @@ static void host_anim_log(){
         else if(id==mission_car)kind=3;
         else continue;
         animlog::row(f,'H',now,tick,id,kind,seat,0,*(float*)(t+0x2c),*(float*)(t+0x30),t);
+        if(kind==3)animlog::event(f,now,"wheel-tick",tick,tick,car_wheel_frame(*(float*)(t+0x38),*(int*)(t+0x228)));
         if(kind==3)animlog::event(f,now,"car-view",int(std::lround((*(float*)(t+0x2c)-*(float*)0xa10340)*100)),
             int(std::lround((*(float*)(t+0x30)-*(float*)0xa10344)*100)),
             car_wheel_frame(*(float*)(t+0x38),*(int*)(t+0x228)));
@@ -3690,12 +3691,13 @@ static void render(){
                             a.pose,lying_angle(a));log_line(l);}
                 }
                 if(a.step){
+                    uint32_t shake_tick=0;
                     const unsigned wheel=interp_active&&arrival.active()?
-                        remote_interpolation.arrival_wheels.frame(a,s.header.epoch,uint64_t(std::max(0.,drawn_ms))):a.step;
+                        remote_interpolation.arrival_wheels.frame(a,s.header.epoch,uint64_t(std::max(0.,drawn_ms)),guest_tick(),shake_tick):a.step;
                     // The car as its draw (0x4bc180) shakes it: up and turned, the wheels under the body, the body
-                    // up a little more. The random draw is seeded per tick like the game's; the guest's own tick.
+                    // up a little more. The wheels and body bounce use the same sampled native tick.
                     const int flash=items[k].live?anim_clock(raw,s.header.epoch).hurt_at(drawn_ms):int(a.flash);
-                    uint32_t seed=guest_tick()*0x12da00u;
+                    uint32_t seed=(shake_tick?shake_tick:guest_tick())*0x12da00u;
                     const float r=FN(0x405d20,float,uint32_t*,float,float)(&seed,0.f,1.f);
                     const auto shake=car_shake(car_speed(a),zombie_tilt(a),flash,r);
                     flash_shake(flash);
@@ -3709,6 +3711,7 @@ static void render(){
                         m[0x190]=uint8_t(int8_t(flash));*(float*)(m+0x38)=car_speed(a);
                         animlog::event(animlog::open(save_dir),now_us,"car-view",int(std::lround((xy.x-light_cx)*100)),
                             int(std::lround((xy.y-light_cy)*100)),int(wheel)-1);
+                        animlog::event(animlog::open(save_dir),now_us,"wheel-tick",shake_tick,guest_tick(),int(wheel)-1);
                         guest_anim_row(a,xy,m,false,preview);
                     }
                     FN(0x409f60,void,double)(shake.lift);FN(0x409bb0,void,double)(shake.turn);
