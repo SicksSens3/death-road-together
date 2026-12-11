@@ -773,9 +773,9 @@ static TestPetDraw test_guest_pet,test_drawing_pet;
 static void test_pet_draw(uint8_t *t,int index){
     const auto saved=test_drawing_pet;
     test_drawing_pet={};
-    if(animlog::enabled()&&active){
+    if(animlog::enabled()){
         const unsigned id=field(t,0);
-        if(hosting&&id&&id<=Capacity&&t==thing(id))
+        if(hosting&&active&&id&&id<=Capacity&&t==thing(id))
             test_drawing_pet={epoch,life[id]?life[id]:1,t[4],id};
         else if(!hosting&&id==601)test_drawing_pet=test_guest_pet;
     }
