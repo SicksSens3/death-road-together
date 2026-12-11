@@ -330,7 +330,6 @@ static void host_road_backdrop(){
     if(hud.backdrop&&GetTickCount64()-road_drawn_at>=300)hud.backdrop=0;
     hud.away=host_away();
     if(hud.backdrop==road_hud_sent.backdrop&&hud.away==road_hud_sent.away)return;
-    hud.colour_phase=uint16_t(*(const uint32_t*)0x7cba3c%360);
     hud.seq=road_hud_sent.seq+1;if(!hud.seq)hud.seq=1;
     if(getenv("DRTC_TEST_HUD_LOG")){char l[80];snprintf(l,sizeof(l),"test: backdrop %d away %d, state %x",hud.backdrop,hud.away,state());log_line(l);} // tests only
     road_hud_sent=hud;broadcast(Type::RoadHud,(const uint8_t*)&hud,sizeof(hud));
@@ -427,7 +426,7 @@ static void guest_road_hud(){
                 hud_line(l,i,w*l.picture_x*.001f,h*l.picture_y*.001f,native);
                 mission::set_position(w*l.x*.001f,h*l.y*.001f,native);
                 FN(0x409d20,void,float,float,float,float)(l.rgb[0]/255.f,l.rgb[1]/255.f,l.rgb[2]/255.f,1.f);
-                FN(0x474a80,void,const char*,int,int,void*)(l.text,0,1,nullptr);
+                FN(0x474b80,void,const char*,int)(l.text,0);
             }
             memcpy((void*)0x7cc1e0,saved_palette,sizeof(saved_palette));
             *(uint32_t*)0x7cba3c=saved_phase;
