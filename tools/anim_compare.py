@@ -21,6 +21,11 @@ Standard library only. Reports, per kind (1 player, 2 zombie, 4 resident or pet)
   one-shots        attacks, hit flashes and falls: drawn or not, start vs body, frames drawn, held poses, and the
                    attack's direction error (0x164, which the native swing and zombie arm read)
   own survivor     stick/button change to the first drawn frame that reacts
+  render coverage  actual submitted pet layers, selected prop sprites, and equipped weapon sprite sets
+
+Pass --expect-pet-cycle, --expect-item-cycle, or --expect-weapon ID to fail when a
+fixture misses its changing sprites. These checks compare sampled sets. They do not
+assert frame-exact timing. The per-field report measures alignment on shared tracks.
 """
 import argparse, bisect, csv, json, math, statistics, sys
 from collections import defaultdict
@@ -66,13 +71,15 @@ def load(path, side):
             src = int(row[col["src"]])
             if side == "G" and src == 3:
                 continue  # previews of another room are not the live view
-            key = (int(row[col["id"]]), src == 0) if side == "G" else (int(row[col["id"]]), False)
+            # Older logs have no generation or room. Keep their original ID-based comparison.
+            identity = tuple(int(row[col[n]]) for n in ("epoch", "room", "id", "generation", "kind", "pet_bank") if n in col)
+            key = (identity, side == "G" and src == 0)
             tr = tracks[key]
             tr.kind, tr.seat, tr.src = int(row[col["kind"]]), int(row[col["seat"]]), src
             tr.t.append(int(row[col["t_us"]]) / 1000.0)
             tr.x.append(float(row[col["x"]]))
             tr.y.append(float(row[col["y"]]))
-            for n in FIELDS:
+            for n in FIELDS + [n for n in ("weapon", "weapon_sprite") if n in col]:
                 tr.f[n].append(float(row[col[n]]))
     return tracks, events
 
@@ -295,18 +302,20 @@ def compare(host, guest, events):
         if e is not None and e < 6.0:
             lags[k].append(o - off)
         # field match at the body's time
-        for name in COMPARE[k]:
+        render_fields = [n for n in ("engine208", "frame20a", "sw218", "sw21c", "weapon_sprite", "talk27f", "tilt44")
+                         if k in (1, 4) and n in h.f and n in g.f and n not in COMPARE[k]]
+        for name in COMPARE[k] + render_fields:
             cnt = field_eq[k][name]
             for i, t in enumerate(g.t):
                 j = at(h, t - o)
-                if j is None:
+                if j is None or t - o - h.t[j] > 75:
                     continue
                 hv, gv = h.f[name][j], g.f[name][i]
+                if k == 2 and name == "flop239":
+                    hv, gv = int(hv) & 7, int(gv) & 7
                 if name in ANGLES:
-                    if not gv:
-                        continue  # the guest sets the angles only for an armed survivor
                     ok = angle_diff(hv, gv) <= 2.0
-                elif name == "tilt44":
+                elif name in ("tilt44", "sw218", "sw21c"):
                     ok = abs(hv - gv) <= 2.0
                 else:
                     ok = hv == gv
@@ -339,7 +348,7 @@ def compare(host, guest, events):
                 walk[k].append((gchanges / gdur) / (hchanges / hdur))
             start = None
             for i in range(1, len(g.t)):
-                moving = gs[i] >= MOVING_PX_S
+                moving = gs[i] >= MOVING_PX_S and g.t[i] - g.t[i - 1] <= 75
                 if moving and g.f["step152"][i] == g.f["step152"][i - 1]:
                     start = g.t[i - 1] if start is None else start
                     if g.t[i] - start > FROZEN_MS:
@@ -351,11 +360,17 @@ def compare(host, guest, events):
                     start = None
                     frozen[k][1] += moving
         # one-shots: every host start, did the guest draw it, when, how
-        gshots = one_shots(g, k)
+        gshots = list(one_shots(g, k))
         for name, th, hi_ in one_shots(h, k):
             if th < t0 or th > t1:
                 continue
             s = shots[f"{KIND[k]} {name}"]
+            guess = th + o
+            nearest = bisect.bisect_left(g.t, guess)
+            if all(abs(g.t[j] - guess) > 75 for j in (nearest - 1, nearest) if 0 <= j < len(g.t)):
+                s.setdefault("unobserved", 0)
+                s["unobserved"] += 1
+                continue
             s["host"] += 1
             hend, hposes, _ = shot_extent(h, name, hi_, host=True)
             s["native_frames"].append(round((hend - th) / (1000.0 / 60.0)))
@@ -363,6 +378,7 @@ def compare(host, guest, events):
             if not cand:
                 continue
             _, tg, gi = min(cand)
+            gshots.remove((name, tg, gi))
             s["drawn"] += 1
             s["start_vs_body_ms"].append(round((tg - o) - th, 1))
             gend, gposes, held = shot_extent(g, name, gi)
@@ -385,7 +401,7 @@ def compare(host, guest, events):
         rep["frozen"][KIND[k]] = n
     for name, s in sorted(shots.items()):
         rep["one_shots"][name] = {
-            "host": s["host"], "drawn": s["drawn"],
+            "host": s["host"], "drawn": s["drawn"], "unobserved": s.get("unobserved", 0),
             "start_vs_body_ms": summary(s["start_vs_body_ms"]),
             "frames_drawn": summary(s["frames"]), "native_ticks": summary(s["native_frames"]),
             "held_pose": s["held"], "aim_error_deg": summary(s["aim_error_deg"]),
@@ -404,14 +420,26 @@ def own_report(guest, events):
     own = [g for (aid, o), g in guest.items() if o]
     if not own:
         return {}
-    g = own[0]
-    gs = speeds(g)
+    velocities = {g: speeds(g) for g in own}
+
+    def visible_after(t):
+        candidates = []
+        for track in own:
+            i = bisect.bisect_left(track.t, t)
+            if i < len(track.t) and track.t[i] - t <= 75:
+                candidates.append((track.t[i], track))
+        return min(candidates, key=lambda candidate: candidate[0])[1] if candidates else None
     react_walk, react_swing = [], []
     last = (0, 0, 0)
     swings = [t for t, n, _ in events if n == "own_swing"]
     for t, name, v in events:
         if name != "input":
             continue
+        g = visible_after(t)
+        if g is None:
+            last = tuple(v)
+            continue
+        gs = velocities[g]
         if (v[0] or v[1]) and not (last[0] or last[1]):  # the stick leaves the centre
             i = bisect.bisect_left(g.t, t)
             base = g.f["step152"][i - 1] if 0 < i <= len(g.t) else None
@@ -430,10 +458,51 @@ def own_report(guest, events):
         last = tuple(v)
     drawn = 0
     for s in swings:
-        i = bisect.bisect_left(g.t, s)
-        drawn += any(swing_frame(g, j) for j in range(i, len(g.t)) if g.t[j] - s < 300)
+        g = visible_after(s)
+        if g is not None:
+            i, end = bisect.bisect_left(g.t, s), bisect.bisect_left(g.t, s + 300)
+            drawn += any(swing_frame(g, j) for j in range(i, end))
     return {"stick_to_first_moving_frame_ms": summary(react_walk), "press_to_first_swing_frame_ms": summary(react_swing),
             "own_swings_started": len(swings), "own_swings_drawn": drawn}
+
+
+def selected_frames(path, tag):
+    # Keep the set of submitted frames for each use of a slot, including static props.
+    selected = defaultdict(set)
+    with open(path, newline="") as fh:
+        for row in csv.reader(fh):
+            if row and row[0] == tag and len(row) == (7 if tag == "P" else 8):
+                selected[tuple(map(int, row[2:-1]))].add(int(row[-1]))
+    return selected
+
+
+def shared_frames(host_items, guest_items):
+    items = {"observed_on_both": 0, "matched_multiframe": 0, "host_frames_unseen": [], "guest_only_frames": []}
+    for key in sorted(host_items.keys() & guest_items.keys()):
+        native, drawn = host_items[key], guest_items[key]
+        items["observed_on_both"] += 1
+        items["matched_multiframe"] += len(native) > 1 and native == drawn
+        for field, values in (("host_frames_unseen", native - drawn), ("guest_only_frames", drawn - native)):
+            if values:
+                items[field].append({"identity": key, "sprites": sorted(values)})
+    return items
+
+
+def render_coverage(host, guest, host_items, guest_items, host_layers, guest_layers):
+    weapons = []
+    for (identity, own), drawn in guest.items():
+        native = host.get((identity, False))
+        if native is None or "weapon" not in native.f or "weapon" not in drawn.f:
+            continue
+        common = set(native.f["weapon"]) & set(drawn.f["weapon"])
+        for weapon in sorted(common - {0}):
+            frames = []
+            for track in (native, drawn):
+                indices = [i for i, w in enumerate(track.f["weapon"]) if w == weapon]
+                frames.append({"samples": len(indices), "sprites": sorted({int(track.f["weapon_sprite"][i]) for i in indices}),
+                               "engine_samples": sum(bool(track.f["engine208"][i]) for i in indices)})
+            weapons.append({"actor": identity, "own": own, "weapon": int(weapon), "host": frames[0], "guest": frames[1]})
+    return {"items": shared_frames(host_items, guest_items), "pet_layers": shared_frames(host_layers, guest_layers), "weapons": weapons}
 
 
 def summary(v, nd=1):
@@ -452,7 +521,7 @@ def text(rep, label):
     if "error" in rep:
         out.append(rep["error"])
         return "\n".join(out)
-    for sec in ("body_lag_ms", "walk", "frozen", "fields", "missed", "one_shots", "own"):
+    for sec in ("body_lag_ms", "walk", "frozen", "fields", "missed", "one_shots", "own", "render_coverage"):
         out.append(f"-- {sec}")
         val = rep[sec]
         if isinstance(val, dict):
@@ -467,17 +536,37 @@ def main():
     ap.add_argument("guest")
     ap.add_argument("--json")
     ap.add_argument("--label", default="run")
+    ap.add_argument("--expect-weapon", type=int, action="append", default=[],
+                    help="require multiple identical native and guest sprite choices for this weapon ID")
+    ap.add_argument("--expect-item-cycle", action="store_true",
+                    help="require at least one item with the same multiple frame IDs on both copies")
+    ap.add_argument("--expect-pet-cycle", action="store_true",
+                    help="require at least one pet layer with the same multiple sprite IDs on both copies")
     args = ap.parse_args()
     host, _ = load(args.host, "H")
     guest, events = load(args.guest, "G")
     if not host or not guest:
         sys.exit("empty log: run both copies with DRTC_TEST_ANIM_LOG=1")
     rep = compare(host, guest, events)
+    rep["render_coverage"] = render_coverage(host, guest, selected_frames(args.host, "P"), selected_frames(args.guest, "P"),
+                                            selected_frames(args.host, "L"), selected_frames(args.guest, "L"))
     rep["label"] = args.label
     print(text(rep, args.label))
     if args.json:
         with open(args.json, "w") as fh:
             json.dump(rep, fh, indent=1)
+    coverage = rep["render_coverage"]
+    failures = []
+    if args.expect_item_cycle and not coverage["items"]["matched_multiframe"]:
+        failures.append("No shared changing item sprite set")
+    if args.expect_pet_cycle and not coverage["pet_layers"]["matched_multiframe"]:
+        failures.append("No shared changing pet layer")
+    for wid in args.expect_weapon:
+        if not any(w["weapon"] == wid and len(w["host"]["sprites"]) > 1 and
+                   w["host"]["sprites"] == w["guest"]["sprites"] for w in coverage["weapons"]):
+            failures.append(f"No shared changing sprite set for weapon {wid}")
+    if failures:
+        sys.exit("\n".join(failures))
 
 
 if __name__ == "__main__":

@@ -765,9 +765,44 @@ static uint8_t *__cdecl host_report(uint8_t *thing,const char *text,int duration
     }
     return p;
 }
+#ifdef DRTC_ROAD_BENCH
+// Capture the layers actually submitted by _pet_draw. A guest uses a temporary
+// model with a synthetic ID, so its caller supplies the original scene identity.
+struct TestPetDraw { uint32_t epoch=0,generation=0;unsigned room=0,id=0; };
+static TestPetDraw test_guest_pet,test_drawing_pet;
+static void test_pet_draw(uint8_t *t,int index){
+    const auto saved=test_drawing_pet;
+    test_drawing_pet={};
+    if(animlog::enabled()&&active){
+        const unsigned id=field(t,0);
+        if(hosting&&id&&id<=Capacity&&t==thing(id))
+            test_drawing_pet={epoch,life[id]?life[id]:1,t[4],id};
+        else if(!hosting&&id==601)test_drawing_pet=test_guest_pet;
+    }
+    FN(0x489c60,void,uint8_t*,int)(t,index);
+    test_drawing_pet=saved;
+}
+template<unsigned Layer> static void test_pet_plot(void *sprite,int flip,int index){
+    const auto &p=test_drawing_pet;
+    if(p.id){
+        const auto base=*(uintptr_t*)0x86ca3c,addr=reinterpret_cast<uintptr_t>(sprite);
+        if(addr>=base&&(addr-base)%32==0){
+            if(auto *f=animlog::open(save_dir))
+                fprintf(f,"L,%llu,%u,%u,%u,%u,%u,%u\n",(unsigned long long)monotonic_us(),
+                        p.epoch,p.room,p.id,p.generation,Layer,unsigned((addr-base)/32));
+        }
+    }
+    FN(0x47a720,void,void*,int,int)(sprite,flip,index);
+}
+#endif
 static bool hook_sites(){
     struct Call {uintptr_t address,original,replacement;uint8_t opcode=0xe8;};
     Call calls[]={
+#ifdef DRTC_ROAD_BENCH
+        {0x461b0f,0x489c60,(uintptr_t)test_pet_draw},
+        {0x489f14,0x47a720,(uintptr_t)test_pet_plot<0>},{0x489fdb,0x47a720,(uintptr_t)test_pet_plot<1>},
+        {0x48a162,0x47a720,(uintptr_t)test_pet_plot<1>},{0x48a20f,0x47a720,(uintptr_t)test_pet_plot<0>},
+#endif
         {0x4759c5,0x4343a0,(uintptr_t)text_size::cursor_typing}, // Native menu cursors yield to text entry.
         {0x42e9b5,0x475770,(uintptr_t)text_size::console_buttons}, // Only the console widget draw pass.
         {0x4304e9,0x48f9c0,(uintptr_t)submit_console_line}, // Native console submission only.
@@ -1120,6 +1155,11 @@ static int collect(){
 }
 // Tests only (DRTC_TEST_ANIM_LOG, anim_log.h): every survivor, resident, pet and zombie in a player's room, once
 // per native tick (0x7cba40), as the host's game has it.
+static int log_weapon_sprite(unsigned weapon,const uint8_t *model){
+    if(!weapon||weapon>=unsigned(weapon_limit))return 0;
+    const auto *info=FN(0x4be5e0,const uint8_t*,int)(weapon);
+    return info?*(const int*)(info+0x5c)+int(int8_t(model[0x20a])):0;
+}
 static void host_anim_log(){
     if(!animlog::enabled())return;
     static uint32_t last_tick;const uint32_t tick=*(const uint32_t*)0x7cba40;
@@ -1136,8 +1176,28 @@ static void host_anim_log(){
         if(t[2]==1){seat=seat_of(t);kind=seat>=0?1:4;}
         else if(t[2]==2)kind=2;
         else if(id==mission_car)kind=3;
-        else continue;
-        animlog::row(f,'H',now,tick,id,kind,seat,0,*(float*)(t+0x2c),*(float*)(t+0x30),t);
+        else{
+            if(t[2]==3&&t[3]!=2&&!field(t,0x54)&&*(float*)(t+0xcc)>0){
+#ifdef DRTC_ROAD_BENCH
+                // Hold each of two adjacent frames for half a second so both copies
+                // exercise a complete cycle even if a random room has no active animation.
+                static const bool cycle=getenv("DRTC_TEST_ITEM_CYCLE")!=nullptr;
+                if(cycle&&t[0xde]==1&&field(t,0xd8)>0&&field(t,0xd8)+1<sprites())
+                    t[0xdf]=uint8_t((tick/30)&1);
+#endif
+                const int sprite=field(t,0xd8)+int(int8_t(t[0xde]))*int(int8_t(t[0xdf]));
+                if(sprite>0&&sprite<sprites())animlog::item(f,now,epoch,t[4],id,life[id]?life[id]:1,sprite);
+            }
+            continue;
+        }
+        unsigned bank=0,weapon=0;
+        if(t[2]==1){
+            const int ch=*(const int*)(t+0x148);
+            if(ch>0&&ch<=255)bank=field(FN(0x428ae0,uint8_t*,int)(ch),0x96);
+            if(!bank)weapon=actor_equipped_weapon(t);
+        }
+        animlog::row(f,'H',now,tick,id,kind,seat,0,*(float*)(t+0x2c),*(float*)(t+0x30),t,
+                     epoch,t[4],life[id]?life[id]:1,bank,weapon,log_weapon_sprite(weapon,t));
         if(kind==3)animlog::event(f,now,"wheel-tick",tick,tick,car_wheel_frame(*(float*)(t+0x38),*(int*)(t+0x228)));
         if(kind==3)animlog::event(f,now,"car-view",int(std::lround((*(float*)(t+0x2c)-*(float*)0xa10340)*100)),
             int(std::lround((*(float*)(t+0x30)-*(float*)0xa10344)*100)),
@@ -3408,10 +3468,15 @@ static void draw_human_model(uint8_t *model,int id){
 // +0x7c is a random word the host gives each thing; it only staggers the breathing. It isn't sent, so the guest
 // makes a fixed one per body: survivors don't all breathe in step.
 static uint16_t breath_phase(const Actor &a){return uint16_t((a.id*0x9e37u)^(a.generation*0x85ebu)^0x5bd1u);}
-static void guest_anim_row(const Actor &a,DrawPosition xy,const uint8_t *model,bool own,bool preview){
+static void guest_anim_row(const Actor &a,DrawPosition xy,const uint8_t *model,bool own,bool preview,uint32_t scene_epoch){
     if(!animlog::enabled())return;
+#ifdef DRTC_ROAD_BENCH
+    test_guest_pet=!preview&&a.upper?TestPetDraw{scene_epoch,a.generation,a.room,a.id}:TestPetDraw{};
+#endif
     animlog::row(animlog::open(save_dir),'G',monotonic_us(),guest_tick(),a.id,a.kind,a.kind==1?int(a.seat):-1,
-                 own?0:preview?3:a.kind==1?1:2,xy.x,xy.y,model);
+                 preview?3:own?0:a.kind==1?1:2,xy.x,xy.y,model,scene_epoch,a.room,a.generation,
+                 a.kind==1||a.kind==4?a.upper:0,(a.kind==1||a.kind==4)&&!a.upper?a.weapon:0,
+                 (a.kind==1||a.kind==4)&&!a.upper?log_weapon_sprite(a.weapon,model):0);
 }
 // Location rain is cosmetic. Draw locally with the native streak and splash
 // sprites because a replica has tile snapshots instead of the native particle map.
@@ -3717,7 +3782,7 @@ static void render(){
                         animlog::event(animlog::open(save_dir),now_us,"car-view",int(std::lround((xy.x-light_cx)*100)),
                             int(std::lround((xy.y-light_cy)*100)),int(wheel)-1);
                         animlog::event(animlog::open(save_dir),now_us,"wheel-tick",shake_tick,guest_tick(),int(wheel)-1);
-                        guest_anim_row(a,xy,m,false,preview);
+                        guest_anim_row(a,xy,m,false,preview,s.header.epoch);
                     }
                     FN(0x409f60,void,double)(shake.lift);FN(0x409bb0,void,double)(shake.turn);
                     const int base=*(int*)0x86c898;
@@ -3760,7 +3825,10 @@ static void render(){
                             snprintf(l,sizeof(l),"test: guest ember %u generation %u green %u",a.id,a.generation,a.upper);log_line(l);
                         }
                     }
-                }else draw_sprite_placed(a.visual,a.facing);
+                }else{
+                    if(animlog::enabled()&&!preview)animlog::item(animlog::open(save_dir),now_us,s.header.epoch,a.room,a.id,a.generation,a.visual);
+                    draw_sprite_placed(a.visual,a.facing);
+                }
                 continue;
             }
             // Construct only local renderer inputs. Never deserialize native structures.
@@ -3783,7 +3851,7 @@ static void render(){
                     if(!flash&&attack>0&&c.attack.len-attack<5)flash=-5+(c.attack.len-attack);
                     model[0x190]=uint8_t(int8_t(flash));
                 }
-                guest_anim_row(a,xy,model,false,preview);
+                guest_anim_row(a,xy,model,false,preview,s.header.epoch);
                 flash_shake(int8_t(model[0x190]),a.shake_x,a.shake_y);
                 FN(0x4c17f0,void,void*,int)(model,0);++zombies;
             }else{
@@ -3908,7 +3976,7 @@ static void render(){
                     flash_shake(int8_t(model[0x190]),a.shake_x,a.shake_y);
                 }
                 field(model,0x7c)=breath_phase(a);
-                guest_anim_row(a,xy,model,raw.id==hero->id&&!preview,preview);
+                guest_anim_row(a,xy,model,raw.id==hero->id&&!preview,preview,s.header.epoch);
                 if(char_cache_enabled){
                     HumanCacheKey key{};
                     key.epoch=s.header.epoch;key.generation=a.generation;
