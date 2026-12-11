@@ -17,6 +17,28 @@ struct RenderPose {
 };
 // PlayerMotion's animation fields for one seat (anim: facing | step << 1; attack: attack_state bits).
 struct PlayerAnim { uint8_t anim=0; uint16_t weapon=0; uint8_t attack=0; };
+struct CarWheelPlayback {
+    uint32_t epoch=0,generation=0;
+    uint16_t id=0;
+    uint64_t last_arrival=0;
+    int64_t clock_offset=0;
+    CarWheelHistory history{};
+    void push(uint32_t ep,uint32_t gen,const ActorPose &car,const CarWheelHistory &w,uint64_t now){
+        // A lower offset represents a packet with less network queueing. Keep it
+        // for the current arrival, so jitter does not change the wheel cadence.
+        const int64_t offset=int64_t(now)*60-int64_t(w.tick)*1000;
+        if(ep!=epoch||car.id!=id||gen!=generation||now<last_arrival||now-last_arrival>350||w.tick<history.tick)
+            clock_offset=offset;
+        else clock_offset=std::min(clock_offset,offset);
+        epoch=ep;id=car.id;generation=gen;last_arrival=now;history=w;
+    }
+    unsigned frame(const Actor &car,uint32_t ep,uint64_t render_at)const{
+        if(!history.count||ep!=epoch||car.id!=id||car.generation!=generation)return car.step;
+        const int64_t tick=(int64_t(render_at)*60-clock_offset)/1000;
+        const unsigned behind=unsigned(std::clamp<int64_t>(int64_t(history.tick)-tick,0,16));
+        return behind<history.count?1u+((history.bits>>behind)&1u):car.step;
+    }
+};
 template<typename Pose>
 inline void interpolate_pose(Actor &actor,const Pose &a,const Pose &b,double alpha,RenderPose *render){
     const double x=a.x+(b.x-a.x)*alpha,y=a.y+(b.y-a.y)*alpha,z=a.z+(b.z-a.z)*alpha;
@@ -45,6 +67,7 @@ struct RemoteInterpolation {
     };
     Entry entries[Capacity+1]{};
     Entry arrival_camera{};
+    CarWheelPlayback arrival_wheels{};
     uint32_t epoch=0,last_frame=0;
     uint8_t room=255,seat=255,spectator=255;
     uint64_t last_commit_at=0,scene_interval_ms=50,scene_jitter_ms=0;
@@ -54,6 +77,7 @@ struct RemoteInterpolation {
     void reset(){
         memset(entries,0,sizeof(entries));
         arrival_camera={};
+        arrival_wheels={};
         epoch=0;last_frame=0;room=255;seat=255;spectator=255;
         last_commit_at=0;scene_interval_ms=50;scene_jitter_ms=0;
         last_motion_at=0;motion_interval_ms=33;motion_jitter_ms=0;last_now=0;

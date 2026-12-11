@@ -7,6 +7,17 @@ camera-relative lighting. The real two-PC Steam check is deferred for this relea
 
 **Released 2.5.0 (Protocol 43, `p43`), 2026-12-09:** tag `v2.5.0` at 3d204d9 (main through #74), Online-Mod.zip sha256 32e1a960...8859030136 (GitHub lists the digest). Checked before release: build and protocol tests, a 2.4.1 install updated to 2.5.0 with `Update Online.ps1` (update.log ends in "setup done", `--verify-helpers` exits 0), and the release DLL in a two-copy lobby. Not yet checked: a real two-PC session on 2.5.0 (see the "Not checked" lines below). Everyone needs 2.5.0 to play together.
 
+## Guest wheel animation under jitter (Protocol 62)
+
+- The existing arrival motion now repeats up to 16 recent native wheel ticks.
+  The guest plays these ticks on a steady clock and keeps the scene pose as a
+  fallback for missing samples. The arrival camera and car position still
+  share their scene playout time.
+- Rest Stop at 150 ms delay each way with up to 60 ms jitter showed 38 wheel
+  changes on the guest in the first 2.5 seconds, up from 28 with Protocol 60.
+  Both runs showed 44 on the host. The camera still started with the car
+  about 280 game pixels left of center.
+
 ## Siege defeat backdrop (Protocol 61)
 
 - The reliable defeat result carries whether the host still has the native

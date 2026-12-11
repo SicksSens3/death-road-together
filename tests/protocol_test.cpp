@@ -1555,12 +1555,17 @@ int main(int argc,char **argv){
         {
             PlayerMotion arrival=m;
             arrival.arrival_car={1,4,-640,1280,0,5};
+            arrival.arrival_wheels={18,5,3};
             uint8_t bytes[MaxPacketBytes]{},nonce[16]{1};Packet packet{};
             const auto size=encode_unreliable(bytes,Type::PlayerMotion,1,nonce,&arrival,sizeof(arrival));
             CHECK(size&&decode(bytes,size,packet));
             PlayerMotion decoded{};
             if(packet.body)memcpy(&decoded,packet.body,sizeof(decoded));
             CHECK(valid_motion_wire(decoded)&&decoded.arrival_car.x==-640&&decoded.arrival_car.anim==5);
+            CHECK(decoded.arrival_wheels.tick==18&&decoded.arrival_wheels.bits==5&&decoded.arrival_wheels.count==3);
+            decoded.arrival_wheels.count=2;CHECK(!valid_motion_wire(decoded));
+            decoded=arrival;decoded.arrival_wheels.bits=4;CHECK(!valid_motion_wire(decoded));
+            decoded=arrival;
             decoded.arrival_car.anim=1;CHECK(!valid_motion_wire(decoded));
             decoded=arrival;decoded.arrival_car.id=0;CHECK(!valid_motion_wire(decoded));
         }
@@ -1588,7 +1593,7 @@ int main(int argc,char **argv){
         for(float v:{nan,inf,-0.01f,1.01f}){bad=ok;bad.own.damp=v;CHECK(!valid_motion_wire(bad));}
         bad=ok;bad.own.x=8191.99f;bad.own.vx=64.f;bad.own.vy=-64.f;bad.own.gain=4.f;bad.own.damp=1.f;CHECK(valid_motion_wire(bad));
         bad.own.gain=0.1f;bad.own.damp=0.f;bad.own.x=0.f;CHECK(valid_motion_wire(bad));
-        CHECK(UnreliableHeaderBytes+sizeof(PlayerMotion)==135&&sizeof(OwnMotion)==30);
+        CHECK(UnreliableHeaderBytes+sizeof(PlayerMotion)==142&&sizeof(OwnMotion)==30);
     }
     {
         using namespace drmission;
@@ -1628,7 +1633,7 @@ int main(int argc,char **argv){
         m.attack_state[1]=1;CHECK(valid_motion(m,r));
         m.attack_state[0]=1;CHECK(!valid_motion(m,r));m.attack_state[0]=0;
         m.attack_ack[0]=1;CHECK(!valid_motion(m,r));m.attack_ack[0]=0;
-        CHECK(UnreliableHeaderBytes+sizeof(m)==135&&UnreliableHeaderBytes+sizeof(m)<1100);
+        CHECK(UnreliableHeaderBytes+sizeof(m)==142&&UnreliableHeaderBytes+sizeof(m)<1100);
     }
     // Step 4: Unreliable PlayerMotion 64-bit counter, replay/out-of-order rejection, domain-separated nonce, and malformed flood kick.
     {
@@ -1723,6 +1728,16 @@ int main(int argc,char **argv){
         CHECK(!interp.push_motion(1,2,10,car_motion,1016));
         CHECK(interp.push_motion(1,2,10,car_motion,1016,true));
         CHECK(interp.sample(car,1091,75).step==2&&interp.sample(car,1091,75).x==-620);
+        CarWheelHistory wheels{};
+        wheels.record(60,0);wheels.record(61,1);wheels.record(62,0);
+        CHECK(wheels.count==3&&wheels.bits==2);
+        interp.arrival_wheels.push(1,car.generation,car_motion,wheels,1040);
+        CHECK(interp.arrival_wheels.frame(car,1,1008)==1&&interp.arrival_wheels.frame(car,1,1025)==2&&
+              interp.arrival_wheels.frame(car,1,1040)==1);
+        wheels.record(66,1);
+        CHECK(wheels.count==1&&wheels.bits==1); // a missed native tick leaves a gap
+        interp.arrival_wheels.push(1,car.generation,car_motion,wheels,1140);
+        CHECK(interp.arrival_wheels.frame(car,1,1107)==2&&interp.arrival_wheels.frame(car,2,1107)==car.step);
         // Scene 11 at +50 ms (1050): zombie moved +20 qpx in x, +8 qpx in z.
         s.header.number=11;s.actors[1].x=220;s.actors[1].z=8;s.actors[1].facing=0;s.actors[1].step=0;
         s.header.arrival_camera={480,1024};

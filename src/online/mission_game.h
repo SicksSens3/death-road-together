@@ -348,6 +348,19 @@ static void as_player(uint8_t *who,const char *script){
 }
 static uint16_t mission_car; // the location's vehicle: a survivor's .inside_id (word 0x54) this mission
 static uint32_t mission_car_epoch;
+static CarWheelHistory host_wheels;
+static uint32_t host_wheel_epoch,host_wheel_generation;
+static uint16_t host_wheel_car;
+static void capture_car_wheels(){
+    if(!mission_car||mission_car_epoch!=epoch)return;
+    const auto car=thing(mission_car);
+    if(field(car,0)!=mission_car||int8_t(car[0x23a])!=-2){host_wheels={};return;}
+    const uint32_t generation=life[mission_car]?life[mission_car]:1;
+    if(host_wheel_epoch!=epoch||host_wheel_car!=mission_car||host_wheel_generation!=generation){
+        host_wheels={};host_wheel_epoch=epoch;host_wheel_car=mission_car;host_wheel_generation=generation;
+    }
+    host_wheels.record(*(const uint32_t*)0x7cba40,car_wheel_frame(*(const float*)(car+0x38),*(const int*)(car+0x228)));
+}
 static bool car_menu_ready(const uint8_t *car){float vx;memcpy(&vx,car+0x38,4);return std::isfinite(vx)&&std::fabs(vx)<=1.f;}
 static uint8_t car_pose(uint8_t *t){
     const unsigned v=field(t,0x54);if(!v)return 0;
@@ -1173,7 +1186,7 @@ static void send_positions(){
            a.previous.epoch!=epoch || a.previous.room!=published_tiles[seat].room)continue;
         PlayerMotion m=a.previous;m.mask=0;memset(m.anim,0,sizeof(m.anim));
         memset(m.weapon,0,sizeof(m.weapon));memset(m.attack_ack,0,sizeof(m.attack_ack));memset(m.attack_state,0,sizeof(m.attack_state));
-        m.input_ack=p.applied_input;m.own={};m.arrival_car={};
+        m.input_ack=p.applied_input;m.own={};m.arrival_car={};m.arrival_wheels={};
         for(int i=0;i<4;i++){
             auto t=survivor[i];const auto &v=a.players[i];
             if(!v.id||!t||t!=thing(v.id)||field(t,0)!=v.id||t[4]!=m.room||
@@ -1201,10 +1214,12 @@ static void send_positions(){
         if(!m.mask){
             continue;
         }
-        if((m.mask&(1u<<seat))&&mission_car&&mission_car_epoch==epoch&&field(survivor[seat],0x54)==mission_car){
+        if((m.mask&(1u<<seat))&&mission_car&&mission_car_epoch==epoch&&host_wheels.count&&
+           host_wheel_epoch==epoch&&host_wheel_car==mission_car&&field(survivor[seat],0x54)==mission_car){
             const auto car=thing(mission_car);
             if(field(car,0)==mission_car&&car[4]==m.room&&int8_t(car[0x23a])==-2){
-                const unsigned wheel=1+car_wheel_frame(*(float*)(car+0x38),*(int*)(car+0x228));
+                const unsigned wheel=1+(host_wheels.bits&1u);
+                m.arrival_wheels=host_wheels;
                 m.arrival_car={mission_car,uint16_t(life[mission_car]?life[mission_car]:1),
                                coordinate(car,0x2c),coordinate(car,0x30),coordinate(car,0x34),
                                uint8_t((wheel<<1)|(car[8]!=0))};
@@ -3630,6 +3645,8 @@ static void render(){
                             a.pose,lying_angle(a));log_line(l);}
                 }
                 if(a.step){
+                    const unsigned wheel=interp_active&&arrival.active()?
+                        remote_interpolation.arrival_wheels.frame(a,s.header.epoch,uint64_t(std::max(0.,drawn_ms))):a.step;
                     // The car as its draw (0x4bc180) shakes it: up and turned, the wheels under the body, the body
                     // up a little more. The random draw is seeded per tick like the game's; the guest's own tick.
                     const int flash=items[k].live?anim_clock(raw,s.header.epoch).hurt_at(drawn_ms):int(a.flash);
@@ -3646,12 +3663,12 @@ static void render(){
                         alignas(4) uint8_t m[0x304]{};m[8]=a.facing;*(float*)(m+0x44)=shake.turn;
                         m[0x190]=uint8_t(int8_t(flash));*(float*)(m+0x38)=car_speed(a);
                         animlog::event(animlog::open(save_dir),now_us,"car-view",int(std::lround((xy.x-light_cx)*100)),
-                            int(std::lround((xy.y-light_cy)*100)),a.step-1);
+                            int(std::lround((xy.y-light_cy)*100)),int(wheel)-1);
                         guest_anim_row(a,xy,m,false,preview);
                     }
                     FN(0x409f60,void,double)(shake.lift);FN(0x409bb0,void,double)(shake.turn);
                     const int base=*(int*)0x86c898;
-                    if(base>0&&a.visual>=base)draw_sprite_placed(base+(a.visual-base)/6*6+4+(a.step-1),a.facing);
+                    if(base>0&&a.visual>=base)draw_sprite_placed(base+(a.visual-base)/6*6+4+(wheel-1),a.facing);
                     const float s2=car_speed(a)*car_speed(a);
                     FN(0x409f60,void,double)(FN(0x405d20,float,uint32_t*,float,float)(&seed,-.5f,.5f)*(s2/(s2+1.f)));
                     draw_sprite_placed(a.visual,a.facing);continue;
@@ -4408,8 +4425,11 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
             const PlayerAnim anim{m.anim[s],m.weapon[s],m.attack_state[s]};
             remote_player_interp.push(m.epoch,m.room,s,m.positions[s].x,m.positions[s].y,m.positions[s].z,now_ms,(m.own.flags&OwnPresent)?m.own.ticks:0,true,&anim);
         }
-        if(m.arrival_car.id&&replica.shown.header.arrival_camera.active()&&remote_interp_enabled)
-            remote_interpolation.push_motion(m.epoch,m.room,m.frame,m.arrival_car,now_ms,true);
+        if(m.arrival_car.id&&replica.shown.header.arrival_camera.active()&&remote_interp_enabled&&
+           remote_interpolation.push_motion(m.epoch,m.room,m.frame,m.arrival_car,now_ms,true)){
+            const auto generation=remote_interpolation.entries[m.arrival_car.id].generation;
+            remote_interpolation.arrival_wheels.push(m.epoch,generation,m.arrival_car,m.arrival_wheels,now_ms);
+        }
         // The host lists every survivor still in this room. A teammate in the committed scene that this
         // newer motion omits has left (through a door, or is gone): stop drawing it at its last pose.
         for(int i=0;i<replica.shown.header.count;i++){
@@ -4552,7 +4572,7 @@ static void mission_tick(){
         reconcile_team(entering);
         panel::refresh();
         bool frozen=panel::freeze();
-        if(!frozen)host_anim_log();
+        if(!frozen){capture_car_wheels();host_anim_log();}
         if(frozen&&std::none_of(peers,peers+3,[](const Peer &p){return p.session.phase==drnet::Phase::Ready&&!p.has_view;}))return;
         if(!frozen&&panel::native_menu()){
             panel::background=true;
