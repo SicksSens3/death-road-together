@@ -814,7 +814,9 @@ int main(int argc,char **argv){
          Sim sim{};sim.spawn(packet.events[1],[](float,float){return 0.f;},[](float,float,float*,float*){});
          CHECK(sim.count==1&&sim.bits[0].variant==42&&sim.bits[0].spin==2);
          sim.step([](float,float){return Surface{true,false,false};},[]{return 0;},[](int lo,int){return lo;});
-         CHECK(sim.bits[0].x==1&&sim.bits[0].z<0&&sim.bits[0].angle==2);}
+         CHECK(sim.bits[0].x==1&&sim.bits[0].z<0&&sim.bits[0].angle==2);
+         sim.step([](float,float){return Surface{false,false,false};},[]{return 0;},[](int lo,int){return lo;});
+         CHECK(sim.count==1&&sim.bits[0].vx==-1&&sim.bits[0].x==2);}
         const size_t two=EventsHeader+2*sizeof(Event);
         CHECK(valid(e,two)&&!valid(e,two-1)&&!valid(e,two+sizeof(Event)));
         {Events b=e;b.epoch=0;CHECK(!valid(b,two));}

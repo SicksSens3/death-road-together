@@ -176,8 +176,8 @@ struct Sim {
             if(v.casing){
                 v.vz+=.15f;v.z+=v.vz;v.x+=v.vx;v.y+=v.vy;v.angle+=v.spin;
                 const Surface surface=ground(v.x,v.y);
-                if(!surface.exists)continue;
-                if(surface.stops){v.vx=-v.vx;v.vy=-v.vy;}
+                // The native shell reverses on a blocked or out-of-map point (0x447303).
+                if(!surface.exists||surface.stops){v.vx=-v.vx;v.vy=-v.vy;}
                 if(v.z>=0.f&&v.vz>0.f){
                     v.z=0.f;v.vz*=-.5f;v.vx*=.9f;v.vy*=.9f;v.layer=2;
                     if(v.vz<-.15f){Mrand spin_rng{v.spin_seed};v.spin*=spin_rng.frnd(-2.f,2.f);v.spin_seed=spin_rng.seed;v.life=300;v.fade=30;}
