@@ -1,5 +1,11 @@
 # Where we left off
 
+## Road text and combat effects (Protocols 71–72)
+
+Native road text positions and the rainbow palette phase now follow the host. In the Canada credits, the three paired message rows began at x 74, 75 and 75 on both 1024×576 captures, within one pixel vertically. Their individual colour samples may differ with playout time.
+
+The guest submits the host’s selected gun-flash, bullet-trail, swing and scripted blast sprites. The shared-room Yall-Mart fixture exercised all four groups and matched all 12 sprite and layer combinations. The combat snapshots are limited to the host’s displayed room and ride the cosmetic lane. Off-camera rooms and native cropped debris draws need separate coverage.
+
 ## On-foot road travel and the Canada victory screen (Protocol 70)
 
 The host's road HUD now distinguishes an on-foot party from an unknown vehicle, carries the special walker's appearance and records which crew portraits the game actually displayed. The guest uses the native walking draw with the host's crew IDs and trip phase, and keeps the shared road scenery behind the victory panel. The host drives the ending and its timing.

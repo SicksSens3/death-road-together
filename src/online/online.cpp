@@ -428,8 +428,8 @@ static void update_lighting_budget(Peer& p,uint64_t now){
 static bool send_unreliable(Peer &peer,Type type,const void *body,size_t size){
     auto connection=peer.connection;auto &session=peer.session;
     if(!connection||session.phase!=drnet::Phase::Ready||session.utx==UINT64_MAX)return false;
-    if(session.host?(type!=Type::PlayerMotion&&type!=Type::ActorMotion&&type!=Type::RoomPrefetch&&type!=Type::LiveLight&&type!=Type::LiveEmitters&&type!=Type::BloodEvents&&type!=Type::RoadMotion):type!=Type::MissionInput)return false;
-    if(type==Type::BloodEvents && !peer.patch_lane)return false; // cosmetic: only on the low-priority lane
+    if(session.host?(type!=Type::PlayerMotion&&type!=Type::ActorMotion&&type!=Type::RoomPrefetch&&type!=Type::LiveLight&&type!=Type::LiveEmitters&&type!=Type::BloodEvents&&type!=Type::RoadMotion&&type!=Type::CombatFx):type!=Type::MissionInput)return false;
+    if((type==Type::BloodEvents||type==Type::CombatFx) && !peer.patch_lane)return false; // cosmetic: only on the low-priority lane
     if(type==Type::LiveLight || type==Type::LiveEmitters){
         if(!peer.patch_lane)return false;
         const auto now=GetTickCount64();
@@ -446,7 +446,7 @@ static bool send_unreliable(Peer &peer,Type type,const void *body,size_t size){
     memcpy(msg->m_pData,data,n);
     msg->m_conn=connection;
     msg->m_nFlags=type==Type::RoomPrefetch?k_nSteamNetworkingSend_UnreliableNoDelay:k_nSteamNetworkingSend_UnreliableNoNagle;
-    msg->m_idxLane=(type==Type::RoomPrefetch||type==Type::LiveLight||type==Type::LiveEmitters||type==Type::BloodEvents)?2:0;
+    msg->m_idxLane=(type==Type::RoomPrefetch||type==Type::LiveLight||type==Type::LiveEmitters||type==Type::BloodEvents||type==Type::CombatFx)?2:0;
     int64 res=0;
     sockets->SendMessages(1,&msg,&res,true);
     if(res>0){++session.utx;return true;}
@@ -464,7 +464,7 @@ static bool receive_unreliable(Peer &peer,const drnet::Packet &packet,drnet::Unr
     kick=false;
     if(us==drnet::UnreliableStatus::Invalid)return false;
     if(packet.type==Type::RoadMotion)return receive_road_motion(packet,now,us==drnet::UnreliableStatus::Stale);
-    if(packet.type==Type::LiveLight||packet.type==Type::LiveEmitters||packet.type==Type::BloodEvents){
+    if(packet.type==Type::LiveLight||packet.type==Type::LiveEmitters||packet.type==Type::BloodEvents||packet.type==Type::CombatFx){
         if(us==drnet::UnreliableStatus::Stale)return true;
         if(now-peer.light_window>=1000){peer.light_window=now;peer.light_packets=0;}
         return ++peer.light_packets<=4096 && mission_receive(peer,packet);
