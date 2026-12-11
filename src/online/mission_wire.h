@@ -90,6 +90,8 @@ struct Actor {
     //   spread across and up (_flame_base: 0xac and 0xb0, at least half its sprite), whole pixels; 0 unless burning.
     uint8_t fire=0,fire_w=0,fire_h=0;
     uint8_t hit_pause=0; // Protocol 55: remaining native melee freeze ticks for a human at contact.
+    uint8_t pet_pose=0; // bits 0–1 face, 2 back view, 3 suppress alternate pose (native state 11)
+    int8_t pet_tilt=0;  // degrees, including the bite windup
     int8_t draw_layer=0; // Protocol 57: native signed byte 0xb. Higher layers draw first.
 };
 constexpr int FlashLimit=64,FatigueLimit=100;
@@ -470,7 +472,7 @@ static_assert(sizeof(OwnMotion)==30&&sizeof(PlayerMotion)==106);
 static_assert(sizeof(ActorPose)==11&&ActorMotionHeader==10&&sizeof(ActorMotion)==10+56*11);
 // Actors grew to 229 bytes with Protocol 33's flash and fatigue, and to 253 with Protocol 43's fire; a reliable
 // body may be 672 (704 - header).
-static_assert(sizeof(Actor)==33);
+static_assert(sizeof(Actor)==35);
 static_assert(sizeof(TileRow)<=672 && sizeof(TileCol)<=672 && sizeof(Actors)<=672 && sizeof(ActorRemovals)<=224);
 static_assert(sizeof(MenuState)<=224);
 constexpr uint16_t UnknownTileSprite=0xffffu;
@@ -629,6 +631,8 @@ struct Receiver {
             if(!v.id||v.id>Capacity||!v.generation||(index && index!=split && v.id<=(i?a.values[i-1].id:upserted_actors[index-1].id))||
                v.room>=200||!v.kind||v.kind>4||v.facing>1||v.weapon>1025||v.aim_angle>3600||v.swing_ticks>15||
                v.flash<-FlashLimit||v.flash>FlashLimit||!drfire::valid_fire(v.fire,v.fire_w,v.fire_h))return false;
+            const bool pet=(v.kind==1||v.kind==4)&&v.upper;
+            if(v.pet_pose>15||v.pet_tilt==-128||(!pet&&(v.pet_pose||v.pet_tilt)))return false;
             if(v.hit_pause&&(v.hit_pause>5||v.swing_ticks!=4||(v.kind!=1&&v.kind!=4)))return false;
             if(v.kind==1){
                 if(v.seat>3||v.step>2)return false;

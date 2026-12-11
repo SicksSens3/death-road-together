@@ -1,5 +1,9 @@
 # Where we left off
 
+## Pet turns and bite poses (Protocol 63)
+
+The guest draws the host pet's front/back view, expression and bite tilt. In the muted Rest Stop bench with jitter and loss, pet 40 faced away on 439 host ticks and 442 guest draws. Pet 45 faced away on 925 samples on both copies. Both guest pets now changed expression and entered their attack countdown.
+
 **2.6.0 (Protocol 48)** includes the Current Run card, fire smoke and embers, and the guest and road fixes
 below. The shared player-ring baseline is one game pixel higher. The supplied wall screenshots aligned
 after a 16-pixel horizontal and 35-pixel vertical camera shift. Their brightness differs with the

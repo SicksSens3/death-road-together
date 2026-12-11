@@ -968,6 +968,8 @@ static int collect(){
                 if(!bodies)continue;
                 // The native draw indexes the sheet by body modulo its bank count.
                 a.upper=uint8_t(bank);a.visual=uint16_t(field(c,0xbc)%bodies);
+                a.pet_pose=uint8_t(std::min<unsigned>(3,t[0x154])|(t[0x153]?4:0)|(t[0x23a]==11?8:0));
+                a.pet_tilt=int8_t(encode_zombie_tilt(*(const float*)(t+0x44)));
                 a.aim_angle=encode_pet_foot(*(const float*)(c+0x124),*(const float*)(c+0x128)); // Protocol 52 (the draw reads no aim)
             }else if(seat<0){
                 auto look=describe(c);if(!look.name[0]||!engine_valid(look))continue;
@@ -3743,7 +3745,12 @@ static void render(){
                 const auto &look=residents[a.id];
                 if(!appearance_ready(s.header.epoch,a,look.epoch,look.generation))continue;
                 const uint16_t eff_weapon=(!a.upper&&a.weapon&&a.weapon<unsigned(weapon_limit))?a.weapon:0;
-                model[0x23a]=eff_weapon||!a.upper?0:11; // the host's state for a survivor, armed or not
+                if(a.upper){
+                    model[0x153]=(a.pet_pose>>2)&1;model[0x154]=a.pet_pose&3;
+                    model[0x23a]=(a.pet_pose&8)?11:0;
+                    *(float*)(model+0x44)=float(a.pet_tilt);
+                    *(int*)(model+0x22c)=a.swing_ticks;
+                }
                 if(!a.upper){
                     const bool own=!preview&&raw.id==hero->id&&!s.header.spectator;
                     uint16_t aim_enc=a.aim_angle;
