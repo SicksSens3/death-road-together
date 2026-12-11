@@ -1758,7 +1758,7 @@ int main(int argc,char **argv){
         auto held=interp.draw(s.actors[1],s,true,1220);    // never extrapolates past 240
         CHECK(mid0.x==200&&mid1.x>200&&mid1.x<mid2.x&&mid2.x<220);
         CHECK(bridge1.x>220&&bridge1.x<bridge2.x&&bridge2.x<240&&end.x==240&&held.x==240);
-        CHECK(mid1.z>0&&mid1.z<8&&bridge1.z>8&&bridge1.z<16&&end.z==16&&mid1.facing==0&&mid1.step==0&&mid1.pose==2);
+        CHECK(mid1.z>0&&mid1.z<8&&bridge1.z>8&&bridge1.z<16&&end.z==16&&mid1.facing==1&&mid1.step==1&&mid1.pose==2&&bridge1.facing==0&&bridge1.step==0);
         float cx=0,cy=0;
         interp.sample_arrival_camera(1150,cx,cy); // render_at=1075, halfway between the car camera samples
         CHECK(cx==124.f&&cy==254.f);
@@ -1823,6 +1823,11 @@ int main(int argc,char **argv){
         am.poses[0]={9,5,200,300,0,uint8_t(1|(1<<1)|(2<<3))};
         am.poses[1]={12,1,10,20,4,0};
         am.poses[2]={Capacity,7,-4,8,0,uint8_t(2<<1)};
+        Actor zombie{};zombie.kind=2;zombie.step=1;zombie.zombie_gait=zombie_gait(2,7);
+        am.poses[0].anim=actor_anim(zombie);
+        Actor replay{};replay.kind=2;
+        RemoteInterpolation::apply(replay,{0,0,0,am.poses[0].anim,1});
+        CHECK(replay.step==1&&replay.zombie_gait==6);
         const size_t body3=ActorMotionHeader+3*sizeof(ActorPose);
         CHECK(body3==43&&valid_actor_motion(am,body3));
         CHECK(!valid_actor_motion(am,body3+1)&&!valid_actor_motion(am,body3-sizeof(ActorPose))&&!valid_actor_motion(am,sizeof(am)));
@@ -1834,7 +1839,7 @@ int main(int argc,char **argv){
         {auto b=am;b.poses[2].id=Capacity+1;CHECK(!valid_actor_motion(b,body3));}
         {auto b=am;b.poses[1].id=9;CHECK(!valid_actor_motion(b,body3));}  // repeated id
         {auto b=am;b.poses[1].id=8;CHECK(!valid_actor_motion(b,body3));}  // descending id
-        {auto b=am;b.poses[1].anim=32;CHECK(!valid_actor_motion(b,body3));} // unknown anim bit
+        {auto b=am;b.poses[1].anim=96;CHECK(!valid_actor_motion(b,body3));} // invalid zombie leg frame
         {auto b=am;b.poses[1].anim=uint8_t(3<<1);CHECK(!valid_actor_motion(b,body3));} // step 3
         {auto b=am;b.poses[1].anim=31&~uint8_t(2<<1);CHECK(valid_actor_motion(b,body3));}
         {
@@ -2437,7 +2442,7 @@ int main(int argc,char **argv){
              bs.values[1].fire=0;{Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}
              bs.values[1].fire=drfire::FireTwice;bs.values[1].fire_w=bs.values[1].fire_h=0; // bit 7 alone isn't a fire
              {Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}}
-            CHECK(sizeof(Actor)==46&&sizeof(Actors)==373);
+            CHECK(sizeof(Actor)==47&&sizeof(Actors)==381);
             {Frame b2=bf;b2.count=2;Actors bs=batch;bs.number=2;
              auto &pet=bs.values[1];pet.upper=1;pet.pet_pose=7;pet.pet_tilt=-29;
              {Receiver tmp=r;CHECK(tmp.begin(b2,1));CHECK(tmp.actors(bs,33));

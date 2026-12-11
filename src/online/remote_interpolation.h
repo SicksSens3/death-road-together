@@ -114,7 +114,7 @@ struct RemoteInterpolation {
         if(!e.count||(e.generation&0xffffu)!=p.generation||e.room!=rm){++motion_ignored;return false;}
         const Pose &last=e.poses[e.count-1];
         if(arrival!=(e.kind==3)||(arrival&&last.anim==NoAnim)){++motion_ignored;return false;}
-        if(now<last.at)return false;
+        if((e.kind!=2&&(p.anim>>5))||(e.kind==2&&((p.anim>>1)&3u)>1)||now<last.at)return false;
         // A jump of more than 32 px is a teleport: restart the history at the new pose.
         if(std::abs(p.x-last.x)>128||std::abs(p.y-last.y)>128||std::abs(p.z-last.z)>128)e.count=0;
         add_pose(e,{p.x,p.y,p.z,p.anim,now});
@@ -138,7 +138,7 @@ struct RemoteInterpolation {
         for(int i=0;i<h.count;i++){
             const Actor &a=scene.actors[i];
             if(a.kind==1||!a.id||a.id>Capacity||a.room!=h.room)continue;
-            const uint8_t anim=a.kind==3&&a.step?actor_anim(a):NoAnim;
+            const uint8_t anim=a.kind==2||(a.kind==3&&a.step)?actor_anim(a):NoAnim;
             seen[a.id]=true;
             auto &e=entries[a.id];
             if(!discontinuous&&e.count>0&&e.generation==a.generation&&e.room==a.room&&e.kind==a.kind){
@@ -163,7 +163,10 @@ struct RemoteInterpolation {
         shown.x=p.x;shown.y=p.y;shown.z=p.z;
         if(p.anim!=NoAnim){
             shown.facing=p.anim&1u;shown.step=(p.anim>>1)&3u;
-            if(shown.kind==2)shown.pose=uint8_t((shown.pose&~3u)|((p.anim>>3)&3u)); // (the other bits: the scene's)
+            if(shown.kind==2){
+                shown.pose=uint8_t((shown.pose&~3u)|((p.anim>>3)&3u));
+                shown.zombie_gait=p.anim>>5;
+            }
         }
     }
     struct PoseSpan { const Pose &from,&to; float alpha; };
@@ -173,7 +176,7 @@ struct RemoteInterpolation {
         if(at>=last.at)return {last,last,0.f};
         for(unsigned i=1;i<e.count;++i){
             const Pose &a=e.poses[i-1],&b=e.poses[i];
-            if(at<=b.at)return {a,b,float(at-a.at)/float(b.at-a.at)};
+            if(at<b.at)return {a,b,float(at-a.at)/float(b.at-a.at)};
         }
         return {last,last,0.f};
     }
