@@ -2603,6 +2603,31 @@ static void draw_shop_sign(const drtile::Sign& sign,uint8_t layer_bits){
 // game's update, so that counter stands still there (one value for a whole bench run): the frame counter
 // 0x530320 advances instead.
 static uint32_t guest_tick(){return *(const uint32_t*)0x530320;}
+// Use the same font and anchoring as the native world reports.
+static void draw_context_hint(const char *label,float x,float y,float scale){
+    set_position(x,y,scale);
+    FN(0x474b80,void,const char*,int)(label,1);
+}
+static void draw_mission_car_hint(const Actor *actors,unsigned n,const Actor &hero,
+                                  DrawPosition center,DrawPosition position,float ox,float oy,float scale){
+    const auto *car=std::find_if(actors,actors+n,[&](const Actor &a){
+        return a.room==hero.room&&a.kind==3&&a.step;
+    });
+    if(car==actors+n)return;
+    const float x=position.x,y=position.y;
+    const float dx=center.x-x,dy=center.y-y;
+    const bool riding=in_vehicle(hero);
+    if(!riding&&dx*dx+dy*dy>=40.f*40.f)return;
+    unsigned boarded=0,total=0;
+    for(unsigned i=0;i<n;i++)if(actors[i].room==hero.room&&in_vehicle(actors[i]))++boarded;
+    for(const auto &entry:crew)if(entry.id&&entry.fielded&&entry.health)++total;
+    if(total){
+        char label[32];snprintf(label,sizeof(label),"%u/%u IN CAR",boarded,std::max(total,boarded));
+        draw_context_hint(label,ox+x*scale,oy+(y-30.f)*scale,scale);
+    }
+    if(!riding&&car_speed(*car)<=1.f)
+        draw_context_hint("USE TO GET IN",ox+x*scale,oy+(y-38.f)*scale,scale);
+}
 static void draw_room_exit(const Frame& frame,DrawPosition hero,float ox,float oy,float scale){
     if(terrain_cache.epoch!=frame.epoch||!terrain_cache.ready(frame.room))return;
     const auto& room=terrain_cache.rooms[frame.room];
@@ -2630,6 +2655,7 @@ static void draw_room_exit(const Frame& frame,DrawPosition hero,float ox,float o
     FN(0x406460,void,void*,int,int)(arrow_sprite,0,0);
     set_position(ox+m.x*scale,oy+m.y*scale,scale);
     FN(0x406460,void,void*,int,int)(text_sprite,0,0);
+    if(!frame.spectator&&!vote_showing())draw_context_hint("LEAVE AREA",ox+m.x*scale,oy+(m.y+11.f)*scale,scale);
 }
 #include "tile_render.h"
 static unsigned rendered_frames,rendered_tiles,rendered_zombies;
@@ -3782,6 +3808,7 @@ static void render(){
     const bool blood=!cover && !preview;
     if(blood)blood_advance(s.header,lightroom);
     fire_source_count=0;
+    DrawPosition car_hint_position{};bool car_drawn=false;
     for(int layer:{0,1,-1,2,-2,-3,3,4}){
         if(blood&&layer>=1&&layer<=3)fx::draw_layer(unsigned(layer),ox,oy,scale,s.header);
         if(layer==2 && blood)draw_blood(2,ox,oy,scale);
@@ -3920,6 +3947,7 @@ static void render(){
                             a.pose,lying_angle(a));log_line(l);}
                 }
                 if(a.step){
+                    car_hint_position=xy;car_drawn=true;
                     uint32_t shake_tick=0;
                     const unsigned wheel=interp_active&&arrival.active()?
                         remote_interpolation.arrival_wheels.frame(a,s.header.epoch,uint64_t(std::max(0.,drawn_ms)),guest_tick(),shake_tick):a.step;
@@ -4171,6 +4199,7 @@ static void render(){
     draw_location_rain(s,cover?nullptr:tint,ox,oy,scale,w,h);
     if(blood)pickup::draw(ox,oy,scale);     // the pickup prompt: particles too
     if(blood)floats::draw(s.header.epoch,hero->room,ox,oy,scale); // the host's lines over things (Protocol 42)
+    if(blood&&car_drawn&&!s.header.spectator&&!vote_showing())draw_mission_car_hint(actors,actor_count,*hero,center,car_hint_position,ox,oy,scale);
     if(!cover)draw_room_exit(s.header,center,ox,oy,scale); // over the lines, as the host draws it
     if(cover){
         // Flush native world sprites before clearing. The clock and network overlay draw above the cover.
