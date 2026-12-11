@@ -3405,7 +3405,7 @@ static void receive(const drfloat::Text &t){
     if(!slot){slot=&labels[0];for(auto &l:labels)if(l.start<slot->start)slot=&l;}
     *slot={t,now_tick(),true};
 }
-// Where each thing is drawn this frame (its feet less its height), from the render's actor list.
+// The sprite origin and ground position for each actor on this frame.
 static void place(uint32_t epoch,const Actor &a,float x,float y,float feet){
     if(a.id&&a.id<=drfloat::Capacity)where[a.id]={epoch,a.generation,now_tick(),a.room,x,y,feet};
 }
@@ -3682,7 +3682,7 @@ static void render(){
         }
         if(layer!=3)continue;
         FN(0x47c7d0,void,void)();
-        struct DrawItem {const Actor *raw;Actor a;DrawPosition xy;float height;RenderPose remote;bool live;};
+        struct DrawItem {const Actor *raw;Actor a;DrawPosition xy;float z;RenderPose remote;bool live;};
         static DrawItem items[Capacity+1];unsigned item_count=0;
         // Animation clocks read the committed scene: note when each scene first reaches the renderer.
         if(!preview&&(s.header.number!=anim_scene_frame||s.header.epoch!=anim_scene_epoch)){
@@ -3731,10 +3731,11 @@ static void render(){
         for(unsigned k=0;k<item_count;k++){
             const auto &a=items[k].a;
             if(a.kind==3)pickup::add_weapon(a,items[k].xy.x,items[k].xy.y,a.z*.25f);
-            if(!preview)floats::place(s.header.epoch,a,items[k].xy.x,items[k].xy.y-items[k].height,items[k].xy.y);
+            const float visual_y=projected_y(items[k].xy.y,items[k].z);
+            if(!preview)floats::place(s.header.epoch,a,items[k].xy.x,visual_y,items[k].xy.y);
             if(blood&&!in_vehicle(*items[k].raw)){ // Protocol 43: its flames start where its body is drawn
                 Actor burning=*items[k].raw;burning.id=a.id;burning.generation=a.generation;
-                fire_source(s.header.epoch,burning,items[k].xy.x,items[k].xy.y-items[k].height);
+                fire_source(s.header.epoch,burning,items[k].xy.x,visual_y);
             }
             if(a.kind!=1||a.seat>3||in_vehicle(a)||(remote_living>=0&&!(remote_living&(1<<a.seat))))continue;
             pickup::add_survivor(a.seat,items[k].xy.x,items[k].xy.y);
@@ -3743,8 +3744,11 @@ static void render(){
         }
         for(unsigned k=0;k<item_count;k++){
             const auto &raw=*items[k].raw;const auto &a=items[k].a;
-            const DrawPosition xy=items[k].xy;const float height=items[k].height;
-            set_position(ox+xy.x*scale,oy+(xy.y-height)*scale,scale);
+            const DrawPosition xy=items[k].xy;
+            const float visual_y=projected_y(xy.y,items[k].z);
+            set_position(ox+xy.x*scale,oy+visual_y*scale,scale);
+            if(animlog::enabled()&&!preview&&a.kind==3&&a.item_turn&&items[k].z!=0.f)
+                animlog::event(animlog::open(save_dir),now_us,"item-height",a.id,a.z,int(std::lround((visual_y-xy.y)*4.f)));
             if(tint){
                 float rgb[3];drlight::ambient_rgb(*tint,xy.x-light_cx,xy.y-light_cy,true,rgb);
                 FN(0x409d20,void,float,float,float,float)(rgb[0],rgb[1],rgb[2],1.f);
