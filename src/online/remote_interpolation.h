@@ -21,22 +21,31 @@ struct CarWheelPlayback {
     uint32_t epoch=0,generation=0;
     uint16_t id=0;
     uint64_t last_arrival=0;
-    int64_t clock_offset=0;
+    int64_t clock_offset=0,played_tick=-1;
+    uint32_t display_tick=0;
     CarWheelHistory history{};
     void push(uint32_t ep,uint32_t gen,const ActorPose &car,const CarWheelHistory &w,uint64_t now){
         // A lower offset represents a packet with less network queueing. Keep it
         // for the current arrival, so jitter does not change the wheel cadence.
         const int64_t offset=int64_t(now)*60-int64_t(w.tick)*1000;
-        if(ep!=epoch||car.id!=id||gen!=generation||now<last_arrival||now-last_arrival>350||w.tick<history.tick)
-            clock_offset=offset;
-        else clock_offset=std::min(clock_offset,offset);
+        if(ep!=epoch||car.id!=id||gen!=generation||now<last_arrival||now-last_arrival>350||w.tick<history.tick){
+            clock_offset=offset;played_tick=-1;
+        }else clock_offset=std::min(clock_offset,offset);
         epoch=ep;id=car.id;generation=gen;last_arrival=now;history=w;
     }
-    unsigned frame(const Actor &car,uint32_t ep,uint64_t render_at)const{
+    unsigned frame(const Actor &car,uint32_t ep,uint64_t render_at,uint32_t local_tick,uint32_t &native_tick){
+        native_tick=0;
         if(!history.count||ep!=epoch||car.id!=id||car.generation!=generation)return car.step;
-        const int64_t tick=(int64_t(render_at)*60-clock_offset)/1000;
-        const unsigned behind=unsigned(std::clamp<int64_t>(int64_t(history.tick)-tick,0,16));
-        return behind<history.count?1u+((history.bits>>behind)&1u):car.step;
+        const int64_t target=(int64_t(render_at)*60-clock_offset)/1000;
+        const int64_t oldest=int64_t(history.tick)-history.count+1;
+        if(target<oldest||target>int64_t(history.tick)+3){played_tick=-1;return car.step;}
+        // The position delay can change a few milliseconds between renders. Within that
+        // buffer, play one native tick per game tick so a short wheel frame is not skipped.
+        const int64_t next=played_tick+uint32_t(local_tick-display_tick);
+        const bool continuous=played_tick>=0&&next>=oldest&&std::abs(next-target)<=3;
+        played_tick=std::clamp<int64_t>(continuous?next:target,oldest,history.tick);
+        display_tick=local_tick;native_tick=uint32_t(played_tick);
+        return 1u+((history.bits>>(history.tick-native_tick))&1u);
     }
 };
 template<typename Pose>
