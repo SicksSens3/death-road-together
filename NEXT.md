@@ -9,6 +9,18 @@ camera-relative lighting. The real two-PC Steam check is deferred for this relea
 
 ## Protocol 62 playtest handoff
 
+- The released `2.6.0` direct install upgraded to `2.6.1-moki1` through
+  the normal updater in a disposable copy. The update was served over
+  loopback with Windows PowerShell's stock modules. Setup completed,
+  the installed DLL matched the candidate hash, the launcher accepted
+  its helpers, and the test settings and profile marker were preserved.
+  A separate run rejected a wrong SHA-256 before any installed files
+  were replaced.
+- Four muted copies entered Rest Stop with 150 ms base delay, up to
+  60 ms jitter, and 10% simulated loss on unreliable sends. One guest
+  crossed a door 71 times with zero flip-backs while the other seats
+  stayed outdoors. Cached tiles and zombies appeared on the first
+  guest render in 0–2 ms. Host confirmations took 425–641 ms.
 - Gas Station Siege ran through its stock timer. The muted bench protected
   the survivors, positioned them by an exit and operated the native
   confirmation buttons. Both copies saw `PHEW!`, the escape vote, the
