@@ -203,6 +203,24 @@ static bool weapon_is_ranged_def(uint16_t wid){
     auto *wdef=FN(0x4be5e0,const uint8_t*,int)(wid);
     return wdef&&FN(0x4c0250,int,const uint8_t*)(wdef)!=0; // _weapon_is_ranged
 }
+static int16_t pose_tenths(float value){
+    return std::isfinite(value)?int16_t(std::lround(std::clamp(value,-3276.f,3276.f)*10.f)):0;
+}
+// The native update callback is the first entry of the definition's action triplet.
+static bool chainsaw_definition(const uint8_t *info){
+    return info&&*(const uint32_t*)(info+0x1b8)==0x4bdbd0u;
+}
+static WeaponPose native_weapon_pose(uint8_t *t,uint16_t weapon){
+    WeaponPose p{};
+    if(!weapon)return p;
+    const auto *info=FN(0x4be5e0,const uint8_t*,int)(weapon);
+    if(!info||(!FN(0x4c0250,int,const uint8_t*)(info)&&!chainsaw_definition(info)))return p;
+    p.arm=pose_tenths(std::remainder(*(float*)(t+0x15c)-*(float*)(t+0x164),360.f));
+    p.angle=pose_tenths(*(float*)(t+0x218));p.recoil=pose_tenths(*(float*)(t+0x21c));
+    p.tilt=int8_t(encode_zombie_tilt(*(float*)(t+0x44)));
+    p.flags=uint8_t(1|(t[0x208]?2:0)|(t[0x20a]==1?4:0)|(std::clamp(*(int*)(t+0x22c),0,15)<<4));
+    return p;
+}
 static unsigned weapon_cooldown_ms(uint16_t wid){
     if(!wid||wid>=unsigned(weapon_limit))return 250u;
     auto *wdef=FN(0x4be5e0,const uint8_t*,int)(wid);
@@ -971,7 +989,10 @@ static int collect(){
                 a.pet_pose=uint8_t(std::min<unsigned>(3,t[0x154])|(t[0x153]?4:0)|(t[0x23a]==11?8:0));
                 a.pet_tilt=int8_t(encode_zombie_tilt(*(const float*)(t+0x44)));
                 a.aim_angle=encode_pet_foot(*(const float*)(c+0x124),*(const float*)(c+0x128)); // Protocol 52 (the draw reads no aim)
-            }else if(seat<0){
+            }else{
+                a.wield=native_weapon_pose(t,a.weapon);
+            }
+            if(!a.upper&&seat<0){
                 auto look=describe(c);if(!look.name[0]||!engine_valid(look))continue;
                 auto &r=residents[id];
                 if(r.epoch!=epoch||r.generation!=a.generation||memcmp(&look,&r.look,sizeof(look))){
@@ -1168,11 +1189,11 @@ static OwnMotion own_motion(uint8_t *t){
     if(t[0xe])o.flags|=OwnFrozen;
     if((t[0xc]&1)||field(t,0x54)||*(int*)0x7cba34)o.flags|=OwnNoCollide; // _thing_move / _game_no_collision
     if(field(t,0x25e))o.flags|=OwnInputBlocked;
-    // _chainsaw_anim (weapon_info+0x1bc) sets word 0x22c = 2 each tick while Attack (t[0x260] bit 0) is held, the
+    // _chainsaw_anim (weapon_info+0x1b8) sets word 0x22c = 2 each tick while Attack (t[0x260] bit 0) is held, the
     // engine runs (t[0x208], started by its random pull) and fuel remains (_human_loot_count(t,2) > 0), unless
     // _human_is_use_filtered(t,0x1000). The guest knows its own Attack button; the rest comes from here.
     if(const uint8_t *info=FN(0x463540,uint8_t*,uint8_t*)(t))                    // _human_weapon_info
-        if(*(uint32_t*)(info+0x1bc)==0x4bdbd0u && t[0x208] && FN(0x45c530,int,uint8_t*,int)(t,2)>0 &&
+        if(chainsaw_definition(info) && t[0x208] && FN(0x45c530,int,uint8_t*,int)(t,2)>0 &&
            !FN(0x45f870,int,uint8_t*,int)(t,0x1000))o.flags|=OwnChainsaw;
     if(unsupported)o.flags|=OwnUnsupported;
     return o;
@@ -1188,6 +1209,7 @@ static void send_positions(){
            a.previous.epoch!=epoch || a.previous.room!=published_tiles[seat].room)continue;
         PlayerMotion m=a.previous;m.mask=0;memset(m.anim,0,sizeof(m.anim));
         memset(m.weapon,0,sizeof(m.weapon));memset(m.attack_ack,0,sizeof(m.attack_ack));memset(m.attack_state,0,sizeof(m.attack_state));
+        std::fill_n(m.wield,4,WeaponPose{});
         m.input_ack=p.applied_input;m.own={};m.arrival_car={};m.arrival_wheels={};
         for(int i=0;i<4;i++){
             auto t=survivor[i];const auto &v=a.players[i];
@@ -1197,6 +1219,7 @@ static void send_positions(){
             m.positions[i]={coordinate(t,0x2c),coordinate(t,0x30),coordinate(t,0x34)};
             m.anim[i]=uint8_t((t[8]!=0?1u:0u)|(std::min<unsigned>(2,t[0x152])<<1));
             m.weapon[i]=actor_equipped_weapon(t);
+            if(!v.upper)m.wield[i]=native_weapon_pose(t,m.weapon[i]);
             if(i>0)m.attack_ack[i]=peers[i-1].last_attack_ack;
             m.attack_state[i]=host_survivor_attack_bits(t,i);
             if(i==seat){
@@ -1431,7 +1454,7 @@ static Actor display_actor(const Actor &a){
        visible_motion.room==a.room&&(visible_motion.mask&(1u<<a.seat))){
         const auto &p=visible_motion.positions[a.seat];v.x=p.x;v.y=p.y;v.z=p.z;
         v.facing=visible_motion.anim[a.seat]&1u;v.step=visible_motion.anim[a.seat]>>1;
-        v.weapon=visible_motion.weapon[a.seat];
+        v.weapon=visible_motion.weapon[a.seat];v.wield=visible_motion.wield[a.seat];
         if(visible_motion.attack_state[a.seat]&2u)v.swing_ticks=std::max<uint8_t>(v.swing_ticks,8);
         else v.swing_ticks=0;
     }
@@ -2888,7 +2911,7 @@ static float follow_display_motion(SpeculativeDisplay &d,const PlayerMotion &m,b
         if(&d==&speculative)speculation_event("proof",0,d.proof_mismatch?"mismatch":"match");
     }
     auto &actor=d.scene.actors[0];
-    actor.step=m.anim[seat]>>1;actor.facing=m.anim[seat]&1;actor.weapon=m.weapon[seat];
+    actor.step=m.anim[seat]>>1;actor.facing=m.anim[seat]&1;actor.weapon=m.weapon[seat];actor.wield=m.wield[seat];
     actor.x=m.positions[seat].x;actor.y=m.positions[seat].y;actor.z=m.positions[seat].z;
     d.scene.header.number=m.frame;
     const auto &host=m.own;
@@ -3773,7 +3796,7 @@ static void render(){
                             ranged=(m.attack_state[a.seat]&8u)!=0;
                     }
                     double swing_e=-1;
-                    if(own&&!ranged){
+                    if(own&&!ranged&&!a.wield.flags){
                         auto &pa=predicted_attack;
                         if(pa.started_ms&&pa.epoch==s.header.epoch&&pa.room==a.room&&now_ms>=pa.started_ms){
                             swing_e=double(now_ms-pa.started_ms)/guestanim::TickMs;
@@ -3816,14 +3839,19 @@ static void render(){
                     }else if(a.swing_ticks>0)swing_e=14-std::min<int>(14,a.swing_ticks);
                     // Recoil follows the confirmed shot, including presses whose local prediction
                     // was skipped because its last motion sample still showed a cooldown.
-                    if(ranged){
-                        *(float*)(model+0x15c)=deg;
-                        if(swing_e>=0&&swing_e<15){
-                            const float kick=1.f-float(swing_e/15.);
-                            *(float*)(model+0x21c)=-3.5f*kick;
-                            *(float*)(model+0x218)=(a.facing?10.f:-10.f)*kick;
-                            *(int*)(model+0x22c)=std::max(0,14-int(swing_e));
+                    if(eff_weapon&&a.wield.flags){
+                        const auto &p=a.wield;
+                        *(float*)(model+0x15c)=deg+p.arm*.1f;
+                        *(float*)(model+0x218)=p.angle*.1f;*(float*)(model+0x21c)=p.recoil*.1f;
+                        *(float*)(model+0x44)=float(p.tilt);*(int*)(model+0x22c)=p.flags>>4;
+                        model[0x208]=(p.flags>>1)&1;
+                        const auto *info=FN(0x4be5e0,const uint8_t*,int)(eff_weapon);
+                        if((p.flags&4)&&info){
+                            const int base=*(const int*)(info+0x5c);
+                            if(base>=0&&base<sprites()-1)model[0x20a]=1;
                         }
+                    }else if(ranged){
+                        *(float*)(model+0x15c)=deg;
                     }else{
                         // The game's melee swing (fists when unarmed): _human_do_swing_anim's pose, then the
                         // arm's ease back to rest. Never the hit check, lunge movement, particles or sounds.
@@ -4429,7 +4457,7 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
             }
         }
         for(unsigned s=0;s<4;s++)if((m.mask&(1u<<s))&&s!=replica.shown.header.seat){
-            const PlayerAnim anim{m.anim[s],m.weapon[s],m.attack_state[s]};
+            const PlayerAnim anim{m.anim[s],m.weapon[s],m.attack_state[s],m.wield[s]};
             remote_player_interp.push(m.epoch,m.room,s,m.positions[s].x,m.positions[s].y,m.positions[s].z,now_ms,(m.own.flags&OwnPresent)?m.own.ticks:0,true,&anim);
         }
         if(m.arrival_car.id&&replica.shown.header.arrival_camera.active()&&remote_interp_enabled&&
@@ -4488,7 +4516,7 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
             for(int i=0;i<sh.header.count;i++){
                 const auto &act=sh.actors[i];
                 if(act.kind==1&&act.room==sh.header.room&&act.seat!=sh.header.seat){
-                    const PlayerAnim anim{uint8_t((act.facing?1u:0u)|(std::min<unsigned>(act.step,2)<<1)),act.weapon,uint8_t((act.swing_ticks?AttackSwinging:0)|(act.hit_pause?AttackHitPause:0))};
+                    const PlayerAnim anim{uint8_t((act.facing?1u:0u)|(std::min<unsigned>(act.step,2)<<1)),act.weapon,uint8_t((act.swing_ticks?AttackSwinging:0)|(act.hit_pause?AttackHitPause:0)),act.wield};
                     remote_player_interp.push(sh.header.epoch,sh.header.room,act.seat,act.x,act.y,act.z,now_ms,0,false,&anim);
                 }
             }

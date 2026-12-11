@@ -1556,6 +1556,7 @@ int main(int argc,char **argv){
             PlayerMotion arrival=m;
             arrival.arrival_car={1,4,-640,1280,0,5};
             arrival.arrival_wheels={18,5,3};
+            arrival.weapon[1]=23;arrival.wield[1]={-15,0,-40,0,0xe7};
             uint8_t bytes[MaxPacketBytes]{},nonce[16]{1};Packet packet{};
             const auto size=encode_unreliable(bytes,Type::PlayerMotion,1,nonce,&arrival,sizeof(arrival));
             CHECK(size&&decode(bytes,size,packet));
@@ -1563,6 +1564,8 @@ int main(int argc,char **argv){
             if(packet.body)memcpy(&decoded,packet.body,sizeof(decoded));
             CHECK(valid_motion_wire(decoded)&&decoded.arrival_car.x==-640&&decoded.arrival_car.anim==5);
             CHECK(decoded.arrival_wheels.tick==18&&decoded.arrival_wheels.bits==5&&decoded.arrival_wheels.count==3);
+            CHECK(decoded.wield[1].flags==0xe7&&decoded.wield[1].recoil==-40);
+            decoded.wield[1].flags|=8;CHECK(!valid_motion_wire(decoded));decoded=arrival;
             decoded.arrival_wheels.count=2;CHECK(!valid_motion_wire(decoded));
             decoded=arrival;decoded.arrival_wheels.bits=4;CHECK(!valid_motion_wire(decoded));
             decoded=arrival;
@@ -1593,7 +1596,7 @@ int main(int argc,char **argv){
         for(float v:{nan,inf,-0.01f,1.01f}){bad=ok;bad.own.damp=v;CHECK(!valid_motion_wire(bad));}
         bad=ok;bad.own.x=8191.99f;bad.own.vx=64.f;bad.own.vy=-64.f;bad.own.gain=4.f;bad.own.damp=1.f;CHECK(valid_motion_wire(bad));
         bad.own.gain=0.1f;bad.own.damp=0.f;bad.own.x=0.f;CHECK(valid_motion_wire(bad));
-        CHECK(UnreliableHeaderBytes+sizeof(PlayerMotion)==142&&sizeof(OwnMotion)==30);
+        CHECK(UnreliableHeaderBytes+sizeof(PlayerMotion)==174&&sizeof(OwnMotion)==30);
     }
     {
         using namespace drmission;
@@ -1633,7 +1636,7 @@ int main(int argc,char **argv){
         m.attack_state[1]=1;CHECK(valid_motion(m,r));
         m.attack_state[0]=1;CHECK(!valid_motion(m,r));m.attack_state[0]=0;
         m.attack_ack[0]=1;CHECK(!valid_motion(m,r));m.attack_ack[0]=0;
-        CHECK(UnreliableHeaderBytes+sizeof(m)==142&&UnreliableHeaderBytes+sizeof(m)<1100);
+        CHECK(UnreliableHeaderBytes+sizeof(m)==174&&UnreliableHeaderBytes+sizeof(m)<1100);
     }
     // Step 4: Unreliable PlayerMotion 64-bit counter, replay/out-of-order rejection, domain-separated nonce, and malformed flood kick.
     {
@@ -2431,7 +2434,7 @@ int main(int argc,char **argv){
              bs.values[1].fire=0;{Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}
              bs.values[1].fire=drfire::FireTwice;bs.values[1].fire_w=bs.values[1].fire_h=0; // bit 7 alone isn't a fire
              {Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}}
-            CHECK(sizeof(Actor)==35&&sizeof(Actors)==285);
+            CHECK(sizeof(Actor)==43&&sizeof(Actors)==349);
             {Frame b2=bf;b2.count=2;Actors bs=batch;bs.number=2;
              auto &pet=bs.values[1];pet.upper=1;pet.pet_pose=7;pet.pet_tilt=-29;
              {Receiver tmp=r;CHECK(tmp.begin(b2,1));CHECK(tmp.actors(bs,33));

@@ -16,7 +16,7 @@ struct RenderPose {
     double swing_ms=-1; // since the newest swing that started at or before the drawn time; -1: none seen
 };
 // PlayerMotion's animation fields for one seat (anim: facing | step << 1; attack: attack_state bits).
-struct PlayerAnim { uint8_t anim=0; uint16_t weapon=0; uint8_t attack=0; };
+struct PlayerAnim { uint8_t anim=0; uint16_t weapon=0; uint8_t attack=0; WeaponPose wield{}; };
 struct CarWheelPlayback {
     uint32_t epoch=0,generation=0;
     uint16_t id=0;
@@ -213,7 +213,7 @@ struct RemotePlayerInterp {
     static constexpr unsigned History=12;
     static constexpr uint8_t NoAnim=0xff;
     // anim/weapon/attack: that pose's animation, so it plays on the body's delayed timeline.
-    struct Pose {int16_t x,y,z; double at; uint8_t anim=NoAnim,attack=0; uint16_t weapon=0;};
+    struct Pose {int16_t x,y,z; double at; uint8_t anim=NoAnim,attack=0; uint16_t weapon=0;WeaponPose wield{};};
     struct Slot {
         uint32_t epoch=0,tick=0,base_tick=0;
         uint8_t room=255,count=0;
@@ -286,7 +286,7 @@ struct RemotePlayerInterp {
         }
         Pose pose{x,y,z,at};
         if(anim){
-            pose.anim=anim->anim;pose.attack=anim->attack;pose.weapon=anim->weapon;
+            pose.anim=anim->anim;pose.attack=anim->attack;pose.weapon=anim->weapon;pose.wield=anim->wield;
             const bool was=last&&last->anim!=NoAnim&&(last->attack&2u);
             const bool paused=(anim->attack&AttackHitPause)!=0;
             if((anim->attack&AttackSwinging)&&!was){
@@ -295,7 +295,7 @@ struct RemotePlayerInterp {
                 s.swing_held[0]=false;
             }
             if(paused)s.swing_held[0]=true;
-        }else if(last){pose.anim=last->anim;pose.attack=last->attack;pose.weapon=last->weapon;}
+        }else if(last){pose.anim=last->anim;pose.attack=last->attack;pose.weapon=last->weapon;pose.wield=last->wield;}
         if(s.count==History){
             std::move(s.poses+1,s.poses+History,s.poses);--s.count;
         }
@@ -316,7 +316,7 @@ struct RemotePlayerInterp {
         interpolate_pose(out,a,b,alpha,render);
         // The animation of the pose at or before the drawn time, not the newest motion's.
         if(a.anim!=NoAnim){
-            out.facing=a.anim&1u;out.step=a.anim>>1;out.weapon=a.weapon;
+            out.facing=a.anim&1u;out.step=a.anim>>1;out.weapon=a.weapon;out.wield=a.wield;
             out.swing_ticks=(a.attack&2u)?8:0;
             if(render){
                 render->anim=true;
