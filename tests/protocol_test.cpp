@@ -2419,11 +2419,14 @@ int main(int argc,char **argv){
             {Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(tmp2.actors(bz,33));}
             bz.values[2].flash=3;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
             bz.values[2].flash=0;bz.values[2].fatigue=3;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
-            // Survivors: the hurt flash 0..64 (never the swing's negative one), fatigue 0..100.
+            // Survivor shudder, head motion and fatigue survive a scene round trip.
             {Frame b2=bf;b2.count=2;Actors bs=batch;bs.number=2;bs.values[1].flash=30;bs.values[1].fatigue=62;
              {Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(tmp2.actors(bs,33));
               CHECK(tmp2.shown.header.number==2&&tmp2.shown.actors[1].flash==30&&tmp2.shown.actors[1].fatigue==62);}
-             bs.values[1].flash=-8;{Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}
+             bs.values[1].flash=-8;bs.values[1].head_ticks=35;bs.values[1].shake_x=-16;
+             {Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(tmp2.actors(bs,33));CHECK(tmp2.shown.actors[1].head_ticks==35&&tmp2.shown.actors[1].shake_x==-16);}
+             bs.values[1].shake_x=65;{Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}
+             bs.values[1].shake_x=0;
              bs.values[1].flash=65;{Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}
              bs.values[1].flash=64;bs.values[1].fatigue=101;{Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}
              bs.values[1].fatigue=100;{Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(tmp2.actors(bs,33));}
@@ -2434,7 +2437,7 @@ int main(int argc,char **argv){
              bs.values[1].fire=0;{Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}
              bs.values[1].fire=drfire::FireTwice;bs.values[1].fire_w=bs.values[1].fire_h=0; // bit 7 alone isn't a fire
              {Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}}
-            CHECK(sizeof(Actor)==43&&sizeof(Actors)==349);
+            CHECK(sizeof(Actor)==46&&sizeof(Actors)==373);
             {Frame b2=bf;b2.count=2;Actors bs=batch;bs.number=2;
              auto &pet=bs.values[1];pet.upper=1;pet.pet_pose=7;pet.pet_tilt=-29;
              {Receiver tmp=r;CHECK(tmp.begin(b2,1));CHECK(tmp.actors(bs,33));
@@ -2467,6 +2470,7 @@ int main(int argc,char **argv){
             CHECK(car_wheel_frame(0.f,0)==1&&car_wheel_frame(0.f,1)==1&&car_wheel_frame(.1f,0)==0&&car_wheel_frame(NAN,3)==0);
             CHECK(item_sprite(10848,1,1,12000)==10849&&item_sprite(10848,-2,3,12000)==10842);
             CHECK(item_sprite(1,-2,1,12000)==0&&item_sprite(10848,1,2,10850)==0);
+            CHECK(shake_coefficient(.125f)==8&&shake_coefficient(-.25f)==-16&&shake_coefficient(8.f)==64);
             CHECK(encode_zombie_tilt(500.f)==127&&int8_t(encode_zombie_tilt(-500.f))==-127&&encode_zombie_tilt(NAN)==0);
             CHECK(encode_zombie_arm(0.f)==1&&encode_zombie_arm(-90.f)==2701&&encode_zombie_arm(359.99f)==1&&encode_zombie_arm(NAN)==0);
         }

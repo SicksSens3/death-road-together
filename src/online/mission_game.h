@@ -954,7 +954,12 @@ static int collect(){
         Actor a{};a.id=id;a.generation=life[id]?life[id]:1;a.room=t[4];
         a.x=coordinate(t,0x2c);a.y=coordinate(t,0x30);a.z=coordinate(t,0x34);
         a.facing=t[8]!=0;a.draw_layer=int8_t(t[0xb]);
+        if(t[2]==1||t[2]==2){
+            a.shake_x=shake_coefficient(*(float*)(t+0x194));
+            a.shake_y=shake_coefficient(*(float*)(t+0x198));
+        }
         if(t[2]==1){
+            a.head_ticks=t[0x27f];
             int seat=seat_of(t);int ch=*(int*)(t+0x148);if(ch<1||ch>255)continue;
             if(seat<0)seat=dead_seat(t); // a dead player a view still follows (the death fade)
             auto c=FN(0x428ae0,uint8_t*,int)(ch);
@@ -978,8 +983,8 @@ static int collect(){
             a.pose=car_pose(t);
             // Protocol 51: knocked down, dead or falling (see encode_body): its tilt, and Lying while state 0x23a is 10.
             if(!a.pose)a.pose=encode_body(*(const float*)(t+0x44),int8_t(t[0x23a])==10); // in the car: the game doesn't draw them; the car's state for the guest's menu
-            // The hurt flash (positive 0x190; negative is the swing's, which the guest plays itself) and fatigue.
-            a.flash=int8_t(std::clamp(int(int8_t(t[0x190])),0,FlashLimit));
+            // Signed native shudder countdown and fatigue.
+            a.flash=int8_t(std::clamp(int(int8_t(t[0x190])),-FlashLimit,FlashLimit));
             a.fatigue=uint8_t(std::min<int>(t[0x278]<0x80?t[0x278]:0,FatigueLimit));
             if(field(c,0x96)){
                 const unsigned bank=field(c,0x96),bodies=pet_bank_bodies(bank);
@@ -1469,6 +1474,11 @@ struct ActorAnimClock {
     // Protocol 33: a survivor's hurt flash, or the car's shake (negative on the host: hurt_sign), counted down
     // locally one per tick, as every thing's update does (0x456a5d).
     guestanim::Countdown hurt;int hurt_sign=1;
+    double head_at=0;uint8_t head_ticks=0;
+    uint8_t head_at_time(double at)const{
+        const int elapsed=int(std::clamp((at-head_at)/guestanim::TickMs,0.,255.));
+        return uint8_t(std::max(0,int(head_ticks)-elapsed));
+    }
     int hurt_at(double t)const{return hurt_sign*hurt.value(t);}
     // A zombie's tilt (seat) and arm (aim_angle) per scene, read back at its drawn time.
     struct Held {double at;uint8_t seat;uint16_t aim;};
@@ -1512,8 +1522,13 @@ static ActorAnimClock &anim_clock(const Actor &raw,uint32_t scene_epoch){
             if(c.held_count==8){std::move(c.held+1,c.held+8,c.held);--c.held_count;}
             c.held[c.held_count++]={at,raw.seat,raw.aim_angle};
         }else{
-            if(raw.kind!=3)c.swing.observe(raw.swing_ticks,raw.hit_pause,at);
-            if(raw.flash)c.hurt_sign=raw.flash<0?-1:1;
+            if(raw.kind!=3){
+                c.swing.observe(raw.swing_ticks,raw.hit_pause,at);
+                c.head_at=at;c.head_ticks=raw.head_ticks;
+            }
+            if(raw.flash&&(raw.flash<0?-1:1)!=c.hurt_sign){
+                c.hurt.reset();c.hurt_sign=raw.flash<0?-1:1;
+            }
             c.hurt.follow(std::abs(int(raw.flash)),at);
         }
     }
@@ -3205,15 +3220,16 @@ static void draw_fire(float ox,float oy,float scale){
 // by the game's own float text draw (0x44a520) on a local particle: shadow, outline and the name in 6x8.
 // _game_draw_things (0x44b030) moves every thing by its int8 0x190 before drawing it (Death Road Together):
 // - above 0 (a hurt survivor, resident or zombie): across by 2 sin(60 * 0x190 degrees), a shake every tick;
-// - below 0: by 2 sin(60 * 0x190) along its vector (0x194, 0x198), or along its heading (up) when that is (0, 0).
-//   The car's shudder is negative (-30 on a crash, and its engine sets it while it runs: the idle bounce).
-// The guest applies the first for every kind and the second for the car, whose vector is zero; a survivor's swing
-// flash (-8) and a zombie's attack opening (-5..-1) move along a vector the guest doesn't get, so not those.
-static void flash_shake(int flash){
+// - below 0: scale each axis by the native coefficients, or move along the heading when both are zero.
+static void flash_shake(int flash,int8_t x=0,int8_t y=0){
     if(!flash)return;
     const float d=2.f*guestanim::native_sin(float(flash*60));
     if(flash>0)FN(0x409f10,void,double,double)(d,0.);
-    else FN(0x409f60,void,double)(d);
+    else if(x||y){
+        const double phase=(1.+d*.5)/64.;
+        *(double*)0x4d10d8*=1.+x*phase;
+        *(double*)0x4d10e0*=1.+y*phase;
+    }else FN(0x409f60,void,double)(d);
 }
 // The game's float text draw (0x44a520) on a local particle: its shadow, outline and 6x8 font, centred over (x, y)
 // in world px, the first `shown` letters of `text` (a typed line grows).
@@ -3761,7 +3777,7 @@ static void render(){
                     model[0x152]=c.legs.step;model[0x239]=c.legs.flop;
                 }
                 guest_anim_row(a,xy,model,false,preview);
-                if(int8_t(model[0x190])>0)flash_shake(int8_t(model[0x190]));
+                flash_shake(int8_t(model[0x190]),a.shake_x,a.shake_y);
                 FN(0x4c17f0,void,void*,int)(model,0);++zombies;
             }else{
                 if(in_vehicle(raw))continue; // inside the car, hidden like the host's game hides them
@@ -3878,9 +3894,11 @@ static void render(){
                 // fatigue, which the draw reads for the tired look (above 59).
                 {
                     const int hurt=items[k].live?anim_clock(raw,s.header.epoch).hurt_at(a.kind==1?double(now_ms):drawn_ms):raw.flash;
-                    if(hurt>0)model[0x190]=uint8_t(hurt);
+                    if(hurt>0||(hurt<0&&!model[0x190]))model[0x190]=uint8_t(hurt);
                     model[0x278]=raw.fatigue;
-                    if(hurt>0)flash_shake(hurt); // the swing's own negative flash: not yet (see flash_shake)
+                    const double at=a.kind==1?double(now_ms):drawn_ms;
+                    model[0x27f]=items[k].live?anim_clock(raw,s.header.epoch).head_at_time(at):raw.head_ticks;
+                    flash_shake(int8_t(model[0x190]),a.shake_x,a.shake_y);
                 }
                 field(model,0x7c)=breath_phase(a);
                 guest_anim_row(a,xy,model,raw.id==hero->id&&!preview,preview);
