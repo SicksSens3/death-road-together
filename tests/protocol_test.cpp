@@ -2465,6 +2465,8 @@ int main(int argc,char **argv){
             bz.values[2].aim_angle=0;
             {Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
             CHECK(car_wheel_frame(0.f,0)==1&&car_wheel_frame(0.f,1)==1&&car_wheel_frame(.1f,0)==0&&car_wheel_frame(NAN,3)==0);
+            CHECK(item_sprite(10848,1,1,12000)==10849&&item_sprite(10848,-2,3,12000)==10842);
+            CHECK(item_sprite(1,-2,1,12000)==0&&item_sprite(10848,1,2,10850)==0);
             CHECK(encode_zombie_tilt(500.f)==127&&int8_t(encode_zombie_tilt(-500.f))==-127&&encode_zombie_tilt(NAN)==0);
             CHECK(encode_zombie_arm(0.f)==1&&encode_zombie_arm(-90.f)==2701&&encode_zombie_arm(359.99f)==1&&encode_zombie_arm(NAN)==0);
         }

@@ -182,6 +182,11 @@ inline int car_wheel_frame(float vx,int odometer){ // as the game's car draw com
     return int(v)%20<=9?1:0;
 }
 inline float zombie_tilt(const Actor &a){return float(int8_t(a.seat));}
+// _item_draw indexes a sprite by its signed frame stride and phase.
+inline uint16_t item_sprite(uint16_t base,int8_t stride,int8_t phase,int limit){
+    const int selected=int(base)+int(stride)*int(phase);
+    return selected>0&&selected<limit&&selected<=0x3fff?uint16_t(selected):0;
+}
 inline uint8_t encode_zombie_tilt(float degrees){
     if(!(degrees==degrees))return 0;
     return uint8_t(int8_t(std::clamp(int(std::lround(degrees)),-127,127)));

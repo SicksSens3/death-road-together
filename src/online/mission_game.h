@@ -1060,6 +1060,7 @@ static int collect(){
                 // would offer it: not held (byte 0x11), not taken (byte 0xe0), word 0x25e clear.
                 if(info&&w<=1025&&!t[0x11]&&!t[0xe0]&&!field(t,0x25e))a.weapon=uint16_t(w);
             }else if(!(id==mission_car&&mission_car_epoch==epoch)){
+                if(t[2]==3)a.visual=item_sprite(a.visual,int8_t(t[0xde]),int8_t(t[0xdf]),limit);
                 // _item_draw (0x46eae0) moves an item by (+0x24c times _flipx, +0x250 up) before plotting it:
                 // wrecked cars sit 3.5-6.5 px up that way. Sent in x and z (a guest draws z as that lift), or the
                 // guest drew them that far low.
