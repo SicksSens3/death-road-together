@@ -649,6 +649,9 @@ int main(int argc,char **argv){
         CHECK(std::abs(exact.swing_ms-10*guestanim::TickMs)<.001);
         r.draw(p2,7,true,1326,&exact);
         CHECK(exact.swing_ms>11*guestanim::TickMs);
+        r.reset();
+        for(unsigned k=0;k<12;++k)r.push(5,3,1,int16_t(4*k),0,0,4000+17*k,100+k,true);
+        CHECK(r.draw(p2,5,true,4187).x>=37); // stable motion is drawn about 25 ms behind
         guestanim::HumanSwing npc;
         constexpr double tick=guestanim::TickMs;
         npc.observe(14,0,1000);
@@ -1969,7 +1972,7 @@ int main(int argc,char **argv){
         // Delay clamps: a very fast stream stays at 40 ms, a jittery one at most 150 ms.
         RemoteInterpolation fast{};fast.commit(s,5000);
         for(uint64_t k=1;k<=20;k++)fast.note_motion_packet(5000+10*k);
-        CHECK(fast.current_delay_ms(5200)==40);
+        CHECK(fast.current_delay_ms(5200)==25);
         RemoteInterpolation slow{};slow.commit(s,5000);
         for(uint64_t k=1,at=5000;k<=20;k++){at+=(k%2)?20:200;slow.note_motion_packet(at);}
         CHECK(slow.current_delay_ms(slow.last_motion_at)<=150&&slow.current_delay_ms(slow.last_motion_at)>=100);

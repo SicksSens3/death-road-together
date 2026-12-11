@@ -55,7 +55,7 @@ inline void interpolate_pose(Actor &actor,const Pose &a,const Pose &b,double alp
     if(render)*render={float(x*.25),float(y*.25),float(z*.25),true};
 }
 // Local presentation only. Blends remote non-player actors (zombies, residents, props) across a pose
-// history with an adaptive playout delay, clamped to [40, 150] ms:
+// history with an adaptive playout delay, clamped to [25, 150] ms:
 //   ActorMotion stream live (a packet in the last 250 ms): the smaller of 1.5 x interval + jitter and 1.25 x interval + 2 x jitter;
 //   otherwise (reliable scenes only):                      1.5 x scene interval + scene jitter.
 // Poses come from committed reliable scenes and from the unreliable ActorMotion stream. A stream pose is
@@ -65,7 +65,7 @@ inline void interpolate_pose(Actor &actor,const Pose &a,const Pose &b,double alp
 // always come from the scene. Never extrapolates.
 struct RemoteInterpolation {
     static constexpr int History=8;
-    static constexpr uint64_t MinDelayMs=40,MaxDelayMs=150,StreamLiveMs=250;
+    static constexpr uint64_t MinDelayMs=25,MaxDelayMs=150,StreamLiveMs=250;
     static constexpr uint8_t NoAnim=0xff;
     struct Pose { int16_t x=0,y=0,z=0; uint8_t anim=NoAnim; uint64_t at=0; };
     struct Entry {
@@ -230,7 +230,8 @@ struct RemotePlayerInterp {
         uint32_t epoch=0,tick=0,base_tick=0;
         uint8_t room=255,count=0;
         uint64_t received=0,base_at=0,motion_at=0;
-        double period=1000./60.;
+        double period=1000./60.,arrival_jitter=0.;
+        unsigned arrival_samples=0;
         Pose poses[History]{};
         double swing_at[2]{-1e18,-1e18}; // the newest swing starts (attack bit 1 rising), newest first
         bool swing_held[2]{};
@@ -274,6 +275,11 @@ struct RemotePlayerInterp {
             const uint32_t delta=tick-s.tick;
             if(delta==0 && motion && x==last->x && y==last->y && z==last->z)return;
             if(delta>0 && delta<=12){
+                if(motion&&s.motion_at&&now>=s.motion_at){
+                    ++s.arrival_samples;
+                    const double deviation=std::abs(double(now-s.motion_at)-delta*s.period);
+                    s.arrival_jitter=(3.*s.arrival_jitter+std::min(deviation,75.))/4.;
+                }
                 const double expected=last->at+delta*s.period;
                 at=expected+std::clamp((at-expected)*.04,-1.,1.);
             }
@@ -319,7 +325,12 @@ struct RemotePlayerInterp {
         if(!enabled||raw.kind!=1||raw.seat>=4)return raw;
         const auto &s=slots[raw.seat];
         if(!s.count||s.epoch!=epoch||s.room!=raw.room)return raw;
-        const double play=double(now)-std::clamp(s.period*3.,45.,90.);
+        // On a steady stream, one sample interval plus half a tick is enough.
+        // Recent arrival variation adds buffering and stale motion keeps the old fallback.
+        const bool fresh=s.motion_at&&now>=s.motion_at&&now-s.motion_at<150;
+        const double delay=fresh&&s.arrival_samples>=8?std::clamp(s.period*1.5+2.*s.arrival_jitter,25.,100.):
+            std::clamp(s.period*3.,45.,90.);
+        const double play=double(now)-delay;
         unsigned k=0;
         while(k+1<s.count && s.poses[k+1].at<=play)++k;
         const auto &a=s.poses[k],&b=s.poses[std::min<unsigned>(k+1,s.count-1)];
