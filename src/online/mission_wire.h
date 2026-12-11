@@ -250,12 +250,23 @@ enum OwnFlag:uint8_t {
 struct OwnMotion { float x=0,y=0,vx=0,vy=0,gain=0,damp=0; uint8_t flags=0; uint32_t ticks=0; uint8_t radius=0; };
 constexpr float MaxOwnSpeed=64.f,MinOwnGain=0.1f,MaxOwnGain=4.f;
 struct ActorPose { uint16_t id, generation; int16_t x,y,z; uint8_t anim; };
+struct CarWheelHistory {
+    uint32_t tick=0; // Newest native game tick. Bit 0 is its wheel frame.
+    uint16_t bits=0;
+    uint8_t count=0;
+    void record(uint32_t next,unsigned frame){
+        if(count&&next==tick)return;
+        if(count&&next-tick!=1){bits=0;count=0;}
+        tick=next;bits=uint16_t((bits<<1)|(frame&1));count=uint8_t(std::min(16,int(count)+1));
+    }
+};
 struct PlayerMotion {
     uint32_t epoch,frame; uint8_t room,mask;
     Position positions[4]; uint8_t anim[4]={}; uint32_t input_ack=0; // input_ack: newest applied MissionInput counter
     uint16_t weapon[4]={}; uint8_t attack_ack[4]={}; uint8_t attack_state[4]={};
     OwnMotion own{};
     ActorPose arrival_car{}; // Shares the per-tick send while the guest is in the arriving car.
+    CarWheelHistory arrival_wheels{};
 };
 // Protocol 24 host->guest ActorMotion: unreliable, newest-wins positions of the moving non-player actors
 // (zombies, residents) near the recipient, ~30 Hz. Only actors that moved in the last 250 ms are listed,
@@ -455,7 +466,7 @@ inline void select_motion_candidates(MotionCandidate *p,unsigned n){
         return a.sent_us!=b.sent_us?a.sent_us<b.sent_us:closer(a,b);
     });
 }
-static_assert(sizeof(OwnMotion)==30&&sizeof(PlayerMotion)==99);
+static_assert(sizeof(OwnMotion)==30&&sizeof(PlayerMotion)==106);
 static_assert(sizeof(ActorPose)==11&&ActorMotionHeader==10&&sizeof(ActorMotion)==10+56*11);
 // Actors grew to 229 bytes with Protocol 33's flash and fatigue, and to 253 with Protocol 43's fire; a reliable
 // body may be 672 (704 - header).
@@ -696,6 +707,10 @@ inline bool valid_motion_wire(const PlayerMotion &m){
     if(!valid_own_motion(m.own))return false;
     const auto &car=m.arrival_car;
     if(car.id?(car.id>Capacity||car.anim<2||car.anim>5):(car.generation||car.x||car.y||car.z||car.anim))return false;
+    const auto &w=m.arrival_wheels;
+    if(car.id){
+        if(!w.count||w.count>16||(w.bits>>w.count)||((car.anim>>1)-1)!=(w.bits&1))return false;
+    }else if(w.tick||w.bits||w.count)return false;
     for(int i=0;i<4;i++){
         if(m.mask&(1u<<i)){
             if((m.anim[i]&~7u)||(m.anim[i]>>1)>2)return false;
