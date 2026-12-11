@@ -74,11 +74,13 @@ struct TileCol { uint32_t number; uint8_t col; uint16_t sprite[Rows][5]; uint64_
 struct WeaponPose {
     int16_t arm=0,angle=0,recoil=0;
     int8_t tilt=0;
-    uint8_t flags=0; // present, running, alternate sprite, reserved, countdown in high nibble
+    uint8_t flags=0; // native arm pose, running, two reserved bits, countdown in high nibble
+    uint8_t sprite_frame=0; // unsigned offset from the equipped weapon's base sprite
 };
 inline bool valid_weapon_pose(const WeaponPose &p,unsigned weapon){
-    if(!p.flags)return !p.arm&&!p.angle&&!p.recoil&&!p.tilt;
-    return weapon&&(p.flags&1)&&!(p.flags&8)&&p.arm>=-1800&&p.arm<=1800;
+    if(!weapon)return !p.flags&&!p.sprite_frame&&!p.arm&&!p.angle&&!p.recoil&&!p.tilt;
+    if(!(p.flags&1))return !(p.flags&~2u)&&!p.arm&&!p.angle&&!p.recoil&&!p.tilt;
+    return !(p.flags&12)&&p.arm>=-1800&&p.arm<=1800;
 }
 struct Actor {
     uint16_t id;
@@ -498,11 +500,11 @@ inline void select_motion_candidates(MotionCandidate *p,unsigned n){
         return a.sent_us!=b.sent_us?a.sent_us<b.sent_us:closer(a,b);
     });
 }
-static_assert(sizeof(OwnMotion)==30&&sizeof(PlayerMotion)==138);
+static_assert(sizeof(OwnMotion)==30&&sizeof(PlayerMotion)==142);
 static_assert(sizeof(ActorPose)==11&&ActorMotionHeader==10&&sizeof(ActorMotion)==10+56*11);
 // Actors grew to 229 bytes with Protocol 33's flash and fatigue, and to 253 with Protocol 43's fire; a reliable
 // body may be 672 (704 - header).
-static_assert(sizeof(Actor)==52);
+static_assert(sizeof(Actor)==53);
 static_assert(sizeof(TileRow)<=672 && sizeof(TileCol)<=672 && sizeof(Actors)<=672 && sizeof(ActorRemovals)<=224);
 static_assert(sizeof(MenuState)<=224);
 constexpr uint16_t UnknownTileSprite=0xffffu;

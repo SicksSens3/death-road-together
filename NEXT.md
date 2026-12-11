@@ -1,5 +1,14 @@
 # Where we left off
 
+## Host and guest animation audit follow-up (Protocol 69)
+
+- Protocols 63–69 bring native pet poses, firearm and chainsaw poses, animated item frames, hit shudder, head motion, zombie steps and car arrival wheels onto the guest view. Equipped items also carry their original unsigned sprite-frame offset, including script-driven frames on thrown weapons before release. Guessing that offset from a weapon's type produced the wrong held grenade and Molotov.
+- In the paired Rest Stop and Yall-Mart captures, all four changing props used the same sprite sets, and both dogs turned away and attacked. Across 15 moving zombies, leg-frame agreement rose from 33.8% to 93.4%. All 10 fall starts matched. The arrival car changed wheel frame 38 times on each copy in 2.5 seconds. All 147 guest draws with a comparable native tick chose the same wheel. Short visibility gaps still affect frame counts.
+- Two launched chairs retained their rotation. At the Canada border, 80 airborne guest draws put furniture above its ground point; 79 matched the transmitted quarter-pixel altitude exactly. The host spectated while the guest remained in the battle. The fixtures used muted local game copies and disposable saves with 150 ms delay each way, up to 60 ms jitter and 10% simulated unreliable loss.
+- Pistol and shotgun firing previously showed the same two equipped sprite IDs on both seats while the guest omitted their brass. The guest now renders native casing variants, velocities and spin. A shared-room replay received and drew all 14 pistol casings exactly once. A separate mixed-weapon run exercised shotgun brass. The comparator's `--expect-casings` flag checks emission, receipt and first draw by sequence, variant and room.
+- `tools/anim_compare.py` groups measurements by mission, room, actor slot, generation and pet bank. It can require changing pet/item frames, weapon cycles or a specific held weapon sprite. The original Protocol 68 logs fail both held-sprite checks for grenade (weapon 76, sprite 5807) and Molotov (weapon 88, sprite 5881).
+- The two-PC Steam invite and mission remains open. The older `2.6.1-moki1` package uses Protocol 62. Presence of held weapon sprites does not establish parity for every projectile, muzzle flash, explosion or melee trail. The native particle dump can distinguish casings, swooshes, gun effects and shatter debris; it samples only particles near players.
+
 ## Pet turns and bite poses (Protocol 63)
 
 The guest draws the host pet's front/back view, expression and bite tilt. In the muted Rest Stop bench with jitter and loss, pet 40 faced away on 439 host ticks and 442 guest draws. Pet 45 faced away on 925 samples on both copies. Both guest pets now changed expression and entered their attack countdown.
