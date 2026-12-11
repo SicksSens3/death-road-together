@@ -16,7 +16,7 @@ static const char *const Header=
     "side,t_us,tick,id,kind,seat,src,x,y,"
     "facing,tilt44,step152,turn153,face154,arm158,aim15c,aim164,flash190,ranged200,w202,engine208,frame20a,"
     "sw218,sw21c,sw220,sw224,attack22c,wobble234,top238,flop239,state23a,mouth23d,hp254,tired278,talk27f,phase7c,glow70,"
-    "vx38,vy3c,odo228\n";
+    "vx38,vy3c,odo228,epoch,room,generation,pet_bank,weapon,weapon_sprite\n";
 // kind 3: the location's car (velocity 0x38/0x3c and odometer 0x228 drive its wheels and shake).
 inline bool enabled(){static const bool on=getenv("DRTC_TEST_ANIM_LOG")!=nullptr;return on;}
 inline FILE *open(const char *dir){
@@ -34,18 +34,23 @@ inline void flush(FILE *f,uint64_t now_us){
     if(f&&now_us-at>=500000ull){at=now_us;fflush(f);}
 }
 template<typename T> inline T rd(const uint8_t *p,unsigned off){T v;memcpy(&v,p+off,sizeof(v));return v;}
-inline void row(FILE *f,char side,uint64_t t_us,uint32_t tick,int id,int kind,int seat,int src,float x,float y,const uint8_t *p){
+inline void row(FILE *f,char side,uint64_t t_us,uint32_t tick,int id,int kind,int seat,int src,float x,float y,const uint8_t *p,
+                uint32_t epoch,unsigned room,uint32_t generation,unsigned bank,unsigned weapon,int sprite){
     if(!f)return;
     fprintf(f,"%c,%llu,%u,%d,%d,%d,%d,%.2f,%.2f,"
               "%d,%.2f,%d,%d,%d,%.1f,%.1f,%.1f,%d,%d,%d,%d,%d,"
-              "%.2f,%.2f,%.2f,%.2f,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%.3f,%.3f,%d\n",
+              "%.2f,%.2f,%.2f,%.2f,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%.3f,%.3f,%d,%u,%u,%u,%u,%u,%d\n",
             side,(unsigned long long)t_us,tick,id,kind,seat,src,x,y,
             p[8],rd<float>(p,0x44),int(int8_t(p[0x152])),p[0x153],p[0x154],
             rd<float>(p,0x158),rd<float>(p,0x15c),rd<float>(p,0x164),int(int8_t(p[0x190])),p[0x200],rd<uint16_t>(p,0x202),
             p[0x208],p[0x20a],
             rd<float>(p,0x218),rd<float>(p,0x21c),rd<float>(p,0x220),rd<float>(p,0x224),rd<int32_t>(p,0x22c),
             rd<int32_t>(p,0x234),p[0x238],p[0x239],int(int8_t(p[0x23a])),p[0x23d],rd<int32_t>(p,0x254),p[0x278],p[0x27f],
-            rd<int32_t>(p,0x7c),p[0x70],rd<float>(p,0x38),rd<float>(p,0x3c),rd<int32_t>(p,0x228));
+            rd<int32_t>(p,0x7c),p[0x70],rd<float>(p,0x38),rd<float>(p,0x3c),rd<int32_t>(p,0x228),epoch,room,generation,bank,weapon,sprite);
+}
+// Item sprite submitted to the guest draw, or selected by the host's native item model.
+inline void item(FILE *f,uint64_t now,uint32_t epoch,unsigned room,unsigned id,uint32_t gen,unsigned sprite){
+    if(f)fprintf(f,"P,%llu,%u,%u,%u,%u,%u\n",(unsigned long long)now,epoch,room,id,gen,sprite);
 }
 // An event row: E,t_us,name,a,b,c (the guest's input changes, its own predicted swings, and "breath": each survivor's
 // idle breathing in thousandths as its draw uses it, with the host's tick or the counter the guest's draw replaced).
