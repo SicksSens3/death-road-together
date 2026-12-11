@@ -213,12 +213,13 @@ static bool chainsaw_definition(const uint8_t *info){
 static WeaponPose native_weapon_pose(uint8_t *t,uint16_t weapon){
     WeaponPose p{};
     if(!weapon)return p;
+    p.sprite_frame=t[0x20a];p.flags=t[0x208]?2:0;
     const auto *info=FN(0x4be5e0,const uint8_t*,int)(weapon);
     if(!info||(!FN(0x4c0250,int,const uint8_t*)(info)&&!chainsaw_definition(info)))return p;
     p.arm=pose_tenths(std::remainder(*(float*)(t+0x15c)-*(float*)(t+0x164),360.f));
     p.angle=pose_tenths(*(float*)(t+0x218));p.recoil=pose_tenths(*(float*)(t+0x21c));
     p.tilt=int8_t(encode_zombie_tilt(*(float*)(t+0x44)));
-    p.flags=uint8_t(1|(t[0x208]?2:0)|(t[0x20a]==1?4:0)|(std::clamp(*(int*)(t+0x22c),0,15)<<4));
+    p.flags|=uint8_t(1|(std::clamp(*(int*)(t+0x22c),0,15)<<4));
     return p;
 }
 static unsigned weapon_cooldown_ms(uint16_t wid){
@@ -1181,7 +1182,7 @@ static int collect(){
 static int log_weapon_sprite(unsigned weapon,const uint8_t *model){
     if(!weapon||weapon>=unsigned(weapon_limit))return 0;
     const auto *info=FN(0x4be5e0,const uint8_t*,int)(weapon);
-    return info?*(const int*)(info+0x5c)+int(int8_t(model[0x20a])):0;
+    return info?*(const int*)(info+0x5c)+int(model[0x20a]):0;
 }
 static void host_anim_log(){
     if(!animlog::enabled())return;
@@ -3927,7 +3928,7 @@ static void render(){
                             ranged=(m.attack_state[a.seat]&8u)!=0;
                     }
                     double swing_e=-1;
-                    if(own&&!ranged&&!a.wield.flags){
+                    if(own&&!ranged&&!(a.wield.flags&1)){
                         auto &pa=predicted_attack;
                         if(pa.started_ms&&pa.epoch==s.header.epoch&&pa.room==a.room&&now_ms>=pa.started_ms){
                             swing_e=double(now_ms-pa.started_ms)/guestanim::TickMs;
@@ -3970,17 +3971,19 @@ static void render(){
                     }else if(a.swing_ticks>0)swing_e=14-std::min<int>(14,a.swing_ticks);
                     // Recoil follows the confirmed shot, including presses whose local prediction
                     // was skipped because its last motion sample still showed a cooldown.
-                    if(eff_weapon&&a.wield.flags){
+                    if(eff_weapon){
+                        model[0x208]=(a.wield.flags>>1)&1;
+                        if(a.wield.sprite_frame){
+                            const auto *info=FN(0x4be5e0,const uint8_t*,int)(eff_weapon);
+                            const int base=info?*(const int*)(info+0x5c):-1,limit=sprites();
+                            if(base>=0&&base<limit&&a.wield.sprite_frame<limit-base)model[0x20a]=a.wield.sprite_frame;
+                        }
+                    }
+                    if(eff_weapon&&(a.wield.flags&1)){
                         const auto &p=a.wield;
                         *(float*)(model+0x15c)=deg+p.arm*.1f;
                         *(float*)(model+0x218)=p.angle*.1f;*(float*)(model+0x21c)=p.recoil*.1f;
                         *(float*)(model+0x44)=float(p.tilt);*(int*)(model+0x22c)=p.flags>>4;
-                        model[0x208]=(p.flags>>1)&1;
-                        const auto *info=FN(0x4be5e0,const uint8_t*,int)(eff_weapon);
-                        if((p.flags&4)&&info){
-                            const int base=*(const int*)(info+0x5c);
-                            if(base>=0&&base<sprites()-1)model[0x20a]=1;
-                        }
                     }else if(ranged){
                         *(float*)(model+0x15c)=deg;
                     }else{

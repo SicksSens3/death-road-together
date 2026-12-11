@@ -554,6 +554,8 @@ def main():
                     help="require at least one item with the same multiple frame IDs on both copies")
     ap.add_argument("--expect-pet-cycle", action="store_true",
                     help="require at least one pet layer with the same multiple sprite IDs on both copies")
+    ap.add_argument("--expect-held-sprite", type=int, nargs=2, action="append", default=[], metavar=("WEAPON", "SPRITE"),
+                    help="require the specified sprite in identical host and guest frame sets for the same actor and weapon")
     ap.add_argument("--expect-casings", action="store_true",
                     help="in a shared-room gun fixture, require every ejected casing to reach the guest draw pass once")
     args = ap.parse_args()
@@ -580,6 +582,10 @@ def main():
         failures.append("No shared changing item sprite set")
     if args.expect_pet_cycle and not coverage["pet_layers"]["matched_multiframe"]:
         failures.append("No shared changing pet layer")
+    for wid, sprite in args.expect_held_sprite:
+        if not any(w["weapon"] == wid and sprite in w["host"]["sprites"] and
+                   w["host"]["sprites"] == w["guest"]["sprites"] for w in coverage["weapons"]):
+            failures.append(f"No matching held sprite {sprite} for weapon {wid}")
     for wid in args.expect_weapon:
         if not any(w["weapon"] == wid and len(w["host"]["sprites"]) > 1 and
                    w["host"]["sprites"] == w["guest"]["sprites"] for w in coverage["weapons"]):
