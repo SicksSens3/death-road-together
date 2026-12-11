@@ -70,6 +70,16 @@ inline void set_clock(Frame &frame,int seconds,int day,bool hidden){
 }
 struct TileRow { uint32_t number; uint8_t row; uint16_t sprite[Columns][5]; uint64_t solid=0; };
 struct TileCol { uint32_t number; uint8_t col; uint16_t sprite[Rows][5]; uint64_t solid=0; };
+// Sampled together with the equipped weapon and position. Angles use tenths of a degree.
+struct WeaponPose {
+    int16_t arm=0,angle=0,recoil=0;
+    int8_t tilt=0;
+    uint8_t flags=0; // present, running, alternate sprite, reserved, countdown in high nibble
+};
+inline bool valid_weapon_pose(const WeaponPose &p,unsigned weapon){
+    if(!p.flags)return !p.arm&&!p.angle&&!p.recoil&&!p.tilt;
+    return weapon&&(p.flags&1)&&!(p.flags&8)&&p.arm>=-1800&&p.arm<=1800;
+}
 struct Actor {
     uint16_t id;
     uint32_t generation;
@@ -93,6 +103,7 @@ struct Actor {
     uint8_t pet_pose=0; // bits 0–1 face, 2 back view, 3 suppress alternate pose (native state 11)
     int8_t pet_tilt=0;  // degrees, including the bite windup
     int8_t draw_layer=0; // Protocol 57: native signed byte 0xb. Higher layers draw first.
+    WeaponPose wield{};
 };
 constexpr int FlashLimit=64,FatigueLimit=100;
 // A survivor's pose (kind 1 or 4): bit 0 = inside a vehicle (native word 0x54, the vehicle's id). The game
@@ -269,6 +280,7 @@ struct PlayerMotion {
     OwnMotion own{};
     ActorPose arrival_car{}; // Shares the per-tick send while the guest is in the arriving car.
     CarWheelHistory arrival_wheels{};
+    WeaponPose wield[4]{};
 };
 // Protocol 24 host->guest ActorMotion: unreliable, newest-wins positions of the moving non-player actors
 // (zombies, residents) near the recipient, ~30 Hz. Only actors that moved in the last 250 ms are listed,
@@ -468,11 +480,11 @@ inline void select_motion_candidates(MotionCandidate *p,unsigned n){
         return a.sent_us!=b.sent_us?a.sent_us<b.sent_us:closer(a,b);
     });
 }
-static_assert(sizeof(OwnMotion)==30&&sizeof(PlayerMotion)==106);
+static_assert(sizeof(OwnMotion)==30&&sizeof(PlayerMotion)==138);
 static_assert(sizeof(ActorPose)==11&&ActorMotionHeader==10&&sizeof(ActorMotion)==10+56*11);
 // Actors grew to 229 bytes with Protocol 33's flash and fatigue, and to 253 with Protocol 43's fire; a reliable
 // body may be 672 (704 - header).
-static_assert(sizeof(Actor)==35);
+static_assert(sizeof(Actor)==43);
 static_assert(sizeof(TileRow)<=672 && sizeof(TileCol)<=672 && sizeof(Actors)<=672 && sizeof(ActorRemovals)<=224);
 static_assert(sizeof(MenuState)<=224);
 constexpr uint16_t UnknownTileSprite=0xffffu;
@@ -631,6 +643,7 @@ struct Receiver {
             if(!v.id||v.id>Capacity||!v.generation||(index && index!=split && v.id<=(i?a.values[i-1].id:upserted_actors[index-1].id))||
                v.room>=200||!v.kind||v.kind>4||v.facing>1||v.weapon>1025||v.aim_angle>3600||v.swing_ticks>15||
                v.flash<-FlashLimit||v.flash>FlashLimit||!drfire::valid_fire(v.fire,v.fire_w,v.fire_h))return false;
+            if(!valid_weapon_pose(v.wield,((v.kind==1||v.kind==4)&&!v.upper)?v.weapon:0))return false;
             const bool pet=(v.kind==1||v.kind==4)&&v.upper;
             if(v.pet_pose>15||v.pet_tilt==-128||(!pet&&(v.pet_pose||v.pet_tilt)))return false;
             if(v.hit_pause&&(v.hit_pause>5||v.swing_ticks!=4||(v.kind!=1&&v.kind!=4)))return false;
@@ -716,6 +729,7 @@ inline bool valid_motion_wire(const PlayerMotion &m){
         if(!w.count||w.count>16||(w.bits>>w.count)||((car.anim>>1)-1)!=(w.bits&1))return false;
     }else if(w.tick||w.bits||w.count)return false;
     for(int i=0;i<4;i++){
+        if(!valid_weapon_pose(m.wield[i],m.weapon[i]))return false;
         if(m.mask&(1u<<i)){
             if((m.anim[i]&~7u)||(m.anim[i]>>1)>2)return false;
             if(m.weapon[i]>1025||(m.attack_state[i]&~AttackStateMask)||(!m.attack_ack[i]&&(m.attack_state[i]&4u))||
