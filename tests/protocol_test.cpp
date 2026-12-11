@@ -3195,7 +3195,7 @@ int main(int argc,char **argv){
             auto bad=hud;bad.seq=0;CHECK(!drroad::valid(bad));
             bad=hud;bad.count=6;CHECK(!drroad::valid(bad));
             bad=hud;bad.lines[0].kind=4;CHECK(!drroad::valid(bad));
-        good=hud;good.lines[0].kind=drroad::Face;good.lines[0].icon=200;good.lines[0].chara=7;good.lines[0].flags=drroad::TypesIn;good.line_h=40;CHECK(drroad::valid(good));
+        good=hud;good.lines[0].kind=drroad::Face;good.lines[0].icon=200;good.lines[0].chara=7;good.lines[0].rgb[1]=240;good.colour_phase=359;CHECK(drroad::valid(good));
         {auto walk=good;walk.car=0;walk.on_foot=1;walk.walkers[0]=1;walk.special_id=7;walk.special_look[0]=1;CHECK(drroad::valid(walk));
          walk.gauges=4;CHECK(!drroad::valid(walk));walk.gauges=0;
          walk.car=1;CHECK(!drroad::valid(walk));walk.car=0;walk.special_id=0;CHECK(!drroad::valid(walk));}
@@ -3204,8 +3204,8 @@ int main(int argc,char **argv){
         good.backdrop=1;CHECK(drroad::valid(good));bad=good;bad.backdrop=2;CHECK(!drroad::valid(bad));
         good.theme=15;CHECK(drroad::valid(good));bad=good;bad.theme=16;CHECK(!drroad::valid(bad));
         good.weather=-10000;CHECK(drroad::valid(good));good.weather=10000;CHECK(drroad::valid(good));bad=good;bad.weather=10001;CHECK(!drroad::valid(bad));bad.weather=-10001;CHECK(!drroad::valid(bad));
-        good.away=1;CHECK(drroad::valid(good));bad=good;bad.away=2;CHECK(!drroad::valid(bad));
-        bad=good;bad.lines[0].flags=2;CHECK(!drroad::valid(bad));bad=good;bad.line_h=301;CHECK(!drroad::valid(bad));bad=good;bad.line_h=-1;CHECK(!drroad::valid(bad));
+        good.away=1;CHECK(drroad::valid(good));bad=good;bad.colour_phase=360;CHECK(!drroad::valid(bad));bad=good;bad.away=2;CHECK(!drroad::valid(bad));
+        bad=good;bad.lines[0].picture_x=2001;CHECK(!drroad::valid(bad));bad=good;bad.colour_phase=360;CHECK(!drroad::valid(bad));
             bad=hud;bad.lines[1].text[2]='\x07';CHECK(!drroad::valid(bad));
             bad=hud;memset(bad.lines[0].text,'a',sizeof(bad.lines[0].text));CHECK(!drroad::valid(bad)); // unterminated
             bad=hud;bad.lines[3].y=5;CHECK(!drroad::valid(bad)); // an unused line must be empty
