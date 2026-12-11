@@ -28,7 +28,7 @@ fixture misses its changing sprites. These checks compare sampled sets. They do 
 assert frame-exact timing. The per-field report measures alignment on shared tracks.
 """
 import argparse, bisect, csv, json, math, statistics, sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 FIELDS = ["facing", "tilt44", "step152", "turn153", "face154", "arm158", "aim15c", "aim164", "flash190",
           "ranged200", "w202", "engine208", "frame20a", "sw218", "sw21c", "sw220", "sw224", "attack22c",
@@ -505,6 +505,18 @@ def render_coverage(host, guest, host_items, guest_items, host_layers, guest_lay
     return {"items": shared_frames(host_items, guest_items), "pet_layers": shared_frames(host_layers, guest_layers), "weapons": weapons}
 
 
+def casing_coverage(host_events, guest_events):
+    def counts(events, name):
+        return Counter(tuple(fields) for _, tag, fields in events if tag == name)
+
+    emitted = counts(host_events, "casing")
+    received = counts(guest_events, "casing")
+    drawn = counts(guest_events, "casing-draw")
+    return {"host": sum(emitted.values()), "received": sum(received.values()), "drawn": sum(drawn.values()),
+            "missing_receipts": sorted((emitted - received).elements()), "missing_draws": sorted((received - drawn).elements()),
+            "extra_receipts": sorted((received - emitted).elements()), "extra_draws": sorted((drawn - received).elements())}
+
+
 def summary(v, nd=1):
     if not v:
         return None
@@ -542,14 +554,17 @@ def main():
                     help="require at least one item with the same multiple frame IDs on both copies")
     ap.add_argument("--expect-pet-cycle", action="store_true",
                     help="require at least one pet layer with the same multiple sprite IDs on both copies")
+    ap.add_argument("--expect-casings", action="store_true",
+                    help="in a shared-room gun fixture, require every ejected casing to reach the guest draw pass once")
     args = ap.parse_args()
-    host, _ = load(args.host, "H")
+    host, host_events = load(args.host, "H")
     guest, events = load(args.guest, "G")
     if not host or not guest:
         sys.exit("empty log: run both copies with DRTC_TEST_ANIM_LOG=1")
     rep = compare(host, guest, events)
     rep["render_coverage"] = render_coverage(host, guest, selected_frames(args.host, "P"), selected_frames(args.guest, "P"),
                                             selected_frames(args.host, "L"), selected_frames(args.guest, "L"))
+    rep["render_coverage"]["casings"] = casing_coverage(host_events, events)
     rep["label"] = args.label
     print(text(rep, args.label))
     if args.json:
@@ -557,6 +572,10 @@ def main():
             json.dump(rep, fh, indent=1)
     coverage = rep["render_coverage"]
     failures = []
+    casings = coverage["casings"]
+    if args.expect_casings and (not casings["host"] or any(casings[field] for field in
+            ("missing_receipts", "missing_draws", "extra_receipts", "extra_draws"))):
+        failures.append("Casing emissions, receipts and first draws differ or no casings were emitted")
     if args.expect_item_cycle and not coverage["items"]["matched_multiframe"]:
         failures.append("No shared changing item sprite set")
     if args.expect_pet_cycle and not coverage["pet_layers"]["matched_multiframe"]:

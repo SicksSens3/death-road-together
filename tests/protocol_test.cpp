@@ -792,15 +792,16 @@ int main(int argc,char **argv){
     {
         // Part D blood: event validation, host log, guest dedup, native RNG replay and the bit simulation.
         using namespace drblood;
-        CHECK(sizeof(Event)==32&&EventsHeader==8&&sizeof(Events)==8+32*EventCap);
+        CHECK(sizeof(Event)==36&&EventsHeader==8&&sizeof(Events)==8+36*EventCap);
         Event v{};v.seq=1;v.rng=0x12345678;v.x=100;v.y=200;v.z=-4;v.vx=2;v.vy=-1;v.kind=Spray;v.count=5;v.red=1;
         CHECK(valid(v));
         {Event b=v;b.seq=0;CHECK(!valid(b));}
-        {Event b=v;b.kind=3;CHECK(!valid(b));b.count=1;CHECK(!valid(b));b.kind=255;CHECK(!valid(b));}
+        {Event b=v;b.kind=Casing;CHECK(!valid(b));b.count=1;b.casing_vz=-768;b.casing_spin=512;CHECK(valid(b));
+         b.variant=3;CHECK(!valid(b));b.variant=2;b.casing_spin=2561;CHECK(!valid(b));b.kind=255;CHECK(!valid(b));}
         // Sweat (Protocol 33): one drop, red holds the facing.
         {Event b=v;b.kind=Sweat;CHECK(!valid(b));b.count=1;CHECK(valid(b));b.red=0;CHECK(valid(b));b.red=2;CHECK(!valid(b));}
         {Event b=v;b.red=2;CHECK(!valid(b));}
-        {Event b=v;b.reserved=1;CHECK(!valid(b));}
+        {Event b=v;b.variant=1;CHECK(!valid(b));}
         {Event b=v;b.count=0;CHECK(!valid(b));b.count=SprayMax;CHECK(valid(b));b.count=SprayMax+1;CHECK(!valid(b));}
         {Event b=v;b.kind=Drop;CHECK(!valid(b));b.count=1;CHECK(valid(b));}
         {Event b=v;b.x=std::nanf("");CHECK(!valid(b));b.x=8705;CHECK(!valid(b));b.x=-513;CHECK(!valid(b));b.x=8704;CHECK(valid(b));}
@@ -808,6 +809,14 @@ int main(int argc,char **argv){
         {Event b=v;b.z=1025;CHECK(!valid(b));b.z=-1024;CHECK(valid(b));}
         {Event b=v;b.vx=64.5f;CHECK(!valid(b));b.vx=0;b.vy=-65;CHECK(!valid(b));}
         Events e{};e.epoch=7;e.room=3;e.count=2;e.events[0]=v;e.events[1]=v;e.events[1].seq=2;
+        {Event shell{};shell.seq=2;shell.kind=Casing;shell.count=1;shell.variant=2;shell.vx=1;shell.casing_vz=-256;shell.casing_spin=512;
+         Events packet=e;packet.events[1]=shell;CHECK(valid(packet,EventsHeader+2*sizeof(Event)));
+         Sim sim{};sim.spawn(packet.events[1],[](float,float){return 0.f;},[](float,float,float*,float*){});
+         CHECK(sim.count==1&&sim.bits[0].variant==42&&sim.bits[0].spin==2);
+         sim.step([](float,float){return Surface{true,false,false};},[]{return 0;},[](int lo,int){return lo;});
+         CHECK(sim.bits[0].x==1&&sim.bits[0].z<0&&sim.bits[0].angle==2);
+         sim.step([](float,float){return Surface{false,false,false};},[]{return 0;},[](int lo,int){return lo;});
+         CHECK(sim.count==1&&sim.bits[0].vx==-1&&sim.bits[0].x==2);}
         const size_t two=EventsHeader+2*sizeof(Event);
         CHECK(valid(e,two)&&!valid(e,two-1)&&!valid(e,two+sizeof(Event)));
         {Events b=e;b.epoch=0;CHECK(!valid(b,two));}
@@ -825,7 +834,7 @@ int main(int argc,char **argv){
         }
         {Events b=e;b.events[1].seq=1;CHECK(!valid(b,two));b.events[1].seq=0;CHECK(!valid(b,two));}
         {Events b=e;b.events[0].seq=0xffffffffu;b.events[1].seq=1;CHECK(valid(b,two));}
-        {Events b=e;b.events[1].kind=3;CHECK(!valid(b,two));}
+        {Events b=e;b.events[1].kind=4;CHECK(!valid(b,two));}
         // Wire: unreliable, host to guest only, whole events only, a replayed counter is stale.
         CHECK(drnet::type_valid(drnet::Type::BloodEvents)&&drnet::unreliable_type(drnet::Type::BloodEvents));
         CHECK(drnet::body_size_ok(drnet::Type::BloodEvents,two)&&drnet::body_size_ok(drnet::Type::BloodEvents,sizeof(Events)));
@@ -3593,7 +3602,7 @@ int main(int argc,char **argv){
             drblood::Mrand land{3};
             for(int s=0;s<400&&hsim.count;s++)hsim.step([](float,float){return drblood::Surface{true,false,false};},
                 [&]{return land.coin();},[&](int lo,int hi){return land.rnd(lo,hi);});
-            for(unsigned i=0;i<hsim.count;i++)ok[0]=ok[0]&&std::isfinite(hsim.bits[i].x)&&std::isfinite(hsim.bits[i].z)&&hsim.bits[i].variant<0x20;
+            for(unsigned i=0;i<hsim.count;i++)ok[0]=ok[0]&&std::isfinite(hsim.bits[i].x)&&std::isfinite(hsim.bits[i].z)&&(hsim.bits[i].casing?(hsim.bits[i].variant>=drblood::CasingBase&&hsim.bits[i].variant<drblood::CasingBase+drblood::CasingVariants):hsim.bits[i].variant<0x20);
         }
         drlight::RoomTint tb{};tb.epoch=3;tb.room=1;tb.second=43200;tb.size=4000;tb.gloom=1;
         for(float* c:{tb.tile_near,tb.tile_far,tb.actor_near,tb.actor_far,tb.water})for(int i=0;i<3;i++)c[i]=.5f;

@@ -634,6 +634,28 @@ static void blood_record(uint8_t *thing,drblood::Kind kind,int count,int red){
     const uint32_t seq=blood_log.record(epoch,thing[4],v,GetTickCount64());
     (void)seq;
 }
+// The gun calls _human_drop_shell once when it ejects brass. Capture the particle
+// after native initialization, including the velocity and spin selected by the game.
+static uint8_t *last_casing;
+static uint8_t *allocate_casing(float x,float y,int layer){
+    return last_casing=FN(0x44f6c0,uint8_t*,float,float,int)(x,y,layer);
+}
+static void host_drop_shell(uint8_t *actor){
+    last_casing=nullptr;
+    FN(0x4606e0,void,uint8_t*)(actor);
+    const uint8_t *p=last_casing;
+    if(!hosting||!active||!epoch||!p||!actor||actor[4]>=200||*(const uint32_t*)(p+0xd4)!=0x45a140u)return;
+    const int variant=*(const int*)(p+0x78)-*(const int*)0x86c88c-drblood::CasingBase;
+    const float vz=*(const float*)(p+0x28),spin=*(const float*)(p+0x3c);
+    if(variant<0||variant>=drblood::CasingVariants||!drblood::finite_in(vz,-64.f,64.f)||!drblood::finite_in(spin,-10.f,10.f))return;
+    drblood::Event v{};v.kind=drblood::Casing;v.count=1;v.seq=1;v.red=p[0x5c]!=0;v.variant=uint8_t(variant);
+    v.x=*(const float*)(p+0x14);v.y=*(const float*)(p+0x18);v.z=*(const float*)(p+0x1c);
+    v.vx=*(const float*)(p+0x20);v.vy=*(const float*)(p+0x24);v.rng=*(const uint32_t*)0x567f60;
+    v.casing_vz=int16_t(std::lround(vz*256));v.casing_spin=int16_t(std::lround(spin*256));
+    if(!drblood::valid(v))return;
+    const auto seq=blood_log.record(epoch,actor[4],v,GetTickCount64());
+    if(animlog::enabled())animlog::event(animlog::open(save_dir),monotonic_us(),"casing",seq,variant,actor[4]);
+}
 static void host_blood_spray(uint8_t *thing,int count,int kind){
     blood_record(thing,drblood::Spray,count,kind);
     FN(0x4c30e0,void,uint8_t*,int,int)(thing,count,kind);
@@ -810,6 +832,7 @@ static bool hook_sites(){
         {0x432b00,0x47ad50,(uintptr_t)text_size::wrap},{0x432d29,0x47ad50,(uintptr_t)text_size::wrap},
         {0x474b31,0x4038b0,(uintptr_t)text_size::label},{0x474b76,0x4038b0,(uintptr_t)text_size::label,0xe9},
         {0x41bf58,0x403630,(uintptr_t)text_size::span},{0x41c0b7,0x4038b0,(uintptr_t)text_size::label},
+        {0x4bf986,0x4606e0,(uintptr_t)host_drop_shell},{0x46073a,0x44f6c0,(uintptr_t)allocate_casing},
         {0x4571eb,0x4525f0,(uintptr_t)thing_timer},
         {0x457481,0x45be10,(uintptr_t)host_angst},{0x45d869,0x45be10,(uintptr_t)host_angst},{0x45f915,0x45be10,(uintptr_t)host_angst},
         {0x456ee2,0x44e080,(uintptr_t)smoke_particle_stub}, // Protocol 46: a fire's hurt smoked
@@ -3147,7 +3170,10 @@ static void blood_play(const drblood::Events &e){
         drblood::Mrand r{v.rng};
         blood_sim.spawn(v,[&](float lo,float hi){return r.frnd(lo,hi);},
             [](float angle,float speed,float *x,float *y){FN(0x41d2f0,void,float,float,float*,float*)(angle,speed,x,y);});
-        blood_land.seed=r.seed;++played;
+        if(v.kind==drblood::Casing&&animlog::enabled())
+            animlog::event(animlog::open(save_dir),monotonic_us(),"casing",v.seq,v.variant,e.room);
+        if(v.kind!=drblood::Casing)blood_land.seed=r.seed;
+        ++played;
     }
     (void)played;
 }
@@ -3164,18 +3190,26 @@ static void blood_advance(const Frame &h,const TerrainRoom *room){
             return drblood::Surface{c!=nullptr,c&&c->solid,false};
         },[]{return blood_land.coin();},[](int lo,int hi){return blood_land.rnd(lo,hi);});
 }
-static void draw_blood(bool landed,float ox,float oy,float scale){
+static void draw_blood(unsigned layer,float ox,float oy,float scale){
     auto *const atlas=*(uint8_t**)0x6e3dc4;
     const int base=*(const int*)0x86c88c;
     if(!blood_sim.count||!atlas)return;
     for(unsigned i=0;i<blood_sim.count;i++){
         const auto &b=blood_sim.bits[i];
-        if((b.layer==3)!=landed)continue;
+        if(b.layer!=layer)continue;
         const int id=(b.sweat_sprite?*(const int*)0x86c938:base)+b.variant;
         if(id<=0||id>=sprites())continue;
         auto *sprite=atlas+32*id;
         if(!*(void**)(sprite+0x1c))continue;
         set_position(ox+b.x*scale,oy+(b.y+b.z)*scale,scale*b.scale);
+        if(b.casing){
+            FN(0x409bb0,void,double)(b.angle);
+            if(animlog::enabled()){
+                static drblood::Seen drawn;
+                if(drawn.fresh(blood_sim.epoch,b.event_seq))
+                    animlog::event(animlog::open(save_dir),monotonic_us(),"casing-draw",b.event_seq,b.variant-drblood::CasingBase,blood_sim.room);
+            }
+        }
         float light[3];tile_lights.point_colour_at(b.x,b.y,light);
         FN(0x409d20,void,float,float,float,float)(b.r*light[0],b.g*light[1],b.b*light[2],drblood::Sim::alpha(b));
         FN(0x406460,void,void*,int,int)(sprite,b.flip,0);
@@ -3630,7 +3664,8 @@ static void render(){
     if(blood)blood_advance(s.header,lightroom);
     fire_source_count=0;
     for(int layer:{0,1,-1,2,-2,-3,3,4}){
-        if(layer==1 && blood)draw_blood(true,ox,oy,scale); // landed splats: native particle layer 3 after map layer 0
+        if(layer==2 && blood)draw_blood(2,ox,oy,scale);
+        if(layer==1 && blood)draw_blood(3,ox,oy,scale); // landed splats: native particle layer 3 after map layer 0
         if(layer<0 && (!lightroom||!lightroom->has_debris) && changed_tile_art.empty())continue;
         const bool prefix_only=near_rows&&!fill_preview;
         const int begin=prefix_only?std::max(y0,int(s.header.near_start)):y0;
@@ -4003,7 +4038,7 @@ static void render(){
             }
         }
     }
-    if(blood)draw_blood(false,ox,oy,scale); // bits in the air: native particle layer 0 after map layer 4
+    if(blood)draw_blood(0,ox,oy,scale); // bits in the air: native particle layer 0 after map layer 4
     if(blood){ // Flames and fire damage smoke use particle layer 0.
         fire_advance(s.header);
         floats::place_smoke_sources(s.header.epoch,hero->room);

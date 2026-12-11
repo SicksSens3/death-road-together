@@ -10,6 +10,7 @@
 #include <algorithm>
 
 namespace drblood {
+constexpr int CasingBase=40,CasingVariants=3;
 constexpr unsigned EventCap=8;      // events per packet
 constexpr unsigned SprayMax=32;     // bits per spray event
 constexpr unsigned BitCap=384;      // guest bits alive at once
@@ -19,19 +20,22 @@ constexpr uint64_t RepeatMs=100;    // the host repeats an event in each send fo
 // _game_blood_drop the game then turns white, raises 4, moves 4 to the facing side, throws up 0.5 more, gives the
 // sweat sprite (*0x86c938 + 0x9b), state -1 and flip = facing left. It lands as a faint cyan splat for 30 ticks
 // (0x4c0970) and leaves no stain.
-enum Kind:uint8_t {Spray=0,Drop=1,Sweat=2};
+enum Kind:uint8_t {Spray=0,Drop=1,Sweat=2,Casing=3};
 #pragma pack(push,1)
 // x,y,z: the thing's position (+0x2c/+0x30/+0x34); vx,vy: its velocity (+0x38/+0x3c); red: the native kind
 // argument was non-zero (red blood), else dark; for Sweat, the survivor's facing (byte 8 != 0) instead.
-// rng: the native draw-RNG word (0x567f60) before the call.
-struct Event { uint32_t seq,rng; float x,y,z,vx,vy; uint8_t kind,count,red,reserved; };
+// rng: the native draw-RNG word. Casings use variant 0..2, red for flip and signed Q8 vertical velocity and spin.
+struct Event { uint32_t seq,rng; float x,y,z,vx,vy; uint8_t kind,count,red,variant; int16_t casing_vz=0,casing_spin=0; };
 struct Events { uint32_t epoch; uint8_t room,count; uint16_t reserved; Event events[EventCap]; };
 #pragma pack(pop)
-static_assert(sizeof(Event)==32 && sizeof(Events)==8+32*EventCap);
+static_assert(sizeof(Event)==36 && sizeof(Events)==8+36*EventCap);
 constexpr size_t EventsHeader=offsetof(Events,events);
 inline bool finite_in(float v,float lo,float hi){return std::isfinite(v)&&v>=lo&&v<=hi;}
 inline bool valid(const Event& e){
-    if(!e.seq||e.kind>Sweat||e.red>1||e.reserved)return false;
+    if(!e.seq||e.kind>Casing||e.red>1)return false;
+    if(e.kind==Casing){
+        if(e.variant>=CasingVariants||std::abs(int(e.casing_vz))>16384||std::abs(int(e.casing_spin))>2560)return false;
+    }else if(e.variant||e.casing_vz||e.casing_spin)return false;
     if(e.kind==Spray?(!e.count||e.count>SprayMax):e.count!=1)return false;
     return finite_in(e.x,-512.f,8704.f)&&finite_in(e.y,-512.f,8704.f)&&finite_in(e.z,-1024.f,1024.f)&&
            finite_in(e.vx,-64.f,64.f)&&finite_in(e.vy,-64.f,64.f);
@@ -116,6 +120,8 @@ struct Bit {
     int life,start,fade;           // +0xbc, +0xc4, +0xcc (fade as an integer: 45, 180 or 30)
     int state;                     // +0xe0: 1 drop and 2 spray in the air, 0 landed; sweat -1 in the air, -2 landed
     uint8_t flip,variant,layer;    // +0x5c, sprite offset from the particle base, +0xe4
+    float angle=0,spin=0;uint32_t spin_seed=0,event_seq=0;
+    bool casing=false;
     uint8_t sweat_sprite;          // 1: variant counts from the sweat base (*0x86c938), not the particle base
 };
 // What a landing bit needs from the room: whether the tile exists, whether its type stops a bit in the air
@@ -131,6 +137,12 @@ struct Sim {
         return &bits[count++];
     }
     template<class Frnd,class Xy> void spawn(const Event& e,Frnd frnd,Xy calc_xy){
+        if(e.kind==Casing){
+            Bit v{};v.casing=true;v.event_seq=e.seq;v.x=e.x;v.y=e.y;v.z=e.z;v.vx=e.vx;v.vy=e.vy;
+            v.vz=e.casing_vz/256.f;v.spin=e.casing_spin/256.f;v.spin_seed=e.rng;v.variant=uint8_t(CasingBase+e.variant);
+            v.flip=e.red;v.r=v.g=v.b=v.scale=v.grow=1.f;v.life=90;
+            *add()=v;return;
+        }
         const float r=e.red?.894f:.1f,g=e.red?.109f:.1f,b=e.red?.149f:.1f;
         const unsigned n=e.kind==Spray?std::min<unsigned>(e.count,SprayMax):1;
         for(unsigned i=0;i<n;i++){
@@ -161,6 +173,18 @@ struct Sim {
             if(v.life<=0)continue;
             if(!v.start)v.start=v.life;
             --v.life;
+            if(v.casing){
+                v.vz+=.15f;v.z+=v.vz;v.x+=v.vx;v.y+=v.vy;v.angle+=v.spin;
+                const Surface surface=ground(v.x,v.y);
+                // The native shell reverses on a blocked or out-of-map point (0x447303).
+                if(!surface.exists||surface.stops){v.vx=-v.vx;v.vy=-v.vy;}
+                if(v.z>=0.f&&v.vz>0.f){
+                    v.z=0.f;v.vz*=-.5f;v.vx*=.9f;v.vy*=.9f;v.layer=2;
+                    if(v.vz<-.15f){Mrand spin_rng{v.spin_seed};v.spin*=spin_rng.frnd(-2.f,2.f);v.spin_seed=spin_rng.seed;v.life=300;v.fade=30;}
+                    else v.spin=0.f;
+                }
+                bits[kept++]=v;continue;
+            }
             const bool flying=((v.state+2)&~2)!=0;
             if(flying){v.vz+=.15f;v.z+=v.vz;v.x+=v.vx;v.y+=v.vy;}
             v.scale*=v.grow;
