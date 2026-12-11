@@ -1066,22 +1066,27 @@ static int collect(){
                 // would offer it: not held (byte 0x11), not taken (byte 0xe0), word 0x25e clear.
                 if(info&&w<=1025&&!t[0x11]&&!t[0xe0]&&!field(t,0x25e))a.weapon=uint16_t(w);
             }else if(!(id==mission_car&&mission_car_epoch==epoch)){
-                if(t[2]==3)a.visual=item_sprite(a.visual,int8_t(t[0xde]),int8_t(t[0xdf]),limit);
-                // _item_draw (0x46eae0) moves an item by (+0x24c times _flipx, +0x250 up) before plotting it:
-                // wrecked cars sit 3.5-6.5 px up that way. Sent in x and z (a guest draws z as that lift), or the
-                // guest drew them that far low.
-                auto add=[](int16_t v,float d){return std::isfinite(d)?int16_t(std::clamp(v+d*4.f,-32768.f,32767.f)):v;};
-                const int16_t physical_x=a.x;
-                a.x=add(a.x,(t[8]?1.f:-1.f)**(const float*)(t+0x24c));a.z=add(a.z,*(const float*)(t+0x250));
+                const int base=a.visual;
+                if(t[2]==3)a.visual=item_sprite(base,int8_t(t[0xde]),int8_t(t[0xdf]),limit);
+                // Native _item_draw rotates about the physical origin, then takes its first
+                // sprite offset from the base frame. The plot applies the selected frame's offset.
+                float dx=*(const float*)(t+0x24c),dy=*(const float*)(t+0x250);
+                if(!t[0xda]&&base>0&&base<limit){
+                    const auto *sprite=*(uint8_t**)0x86ca3c+32*base;
+                    dx+=*(const int16_t*)(sprite+0x14);dy+=*(const int16_t*)(sprite+0x16);
+                }
+                a.item_dx=item_offset((t[8]?1.f:-1.f)*dx);a.item_dy=item_offset(dy);
+                a.item_turn=encode_lying_angle(*(const float*)(t+0x44));
+                if(animlog::enabled()&&a.item_turn)
+                    animlog::event(animlog::open(save_dir),monotonic_us(),"item-turn",id,a.item_turn,a.z);
                 // Protocol 50: its hit box when a melee swing's sweep would take it (the sweep's callback 0x459d90:
                 // layer byte 0xb, words 0xa and 0x202, bytes 0x279 and 0x27a all clear; word 0x54 is above).
                 const bool melee=!t[0xb]&&!field(t,0xa)&&!field(t,0x202)&&!t[0x279]&&!t[0x27a];
                 const float hw=*(const float*)(t+0xac),hh=*(const float*)(t+0xb0),z=*(const float*)(t+0x34);
-                const int origin_delta=int(physical_x)-a.x;
                 const bool blocks=t[3]!=3&&t[3]!=4&&!t[9]&&!t[0xd]&&!(t[0xc]&1)&&!t[0x10]&&!t[0x1a5]&&
-                    !field(t,0x202)&&std::abs(z)<=.25f&&origin_delta>=-128&&origin_delta<=127&&hw>0.f&&hw<=127.5f&&hh>=.05f&&hh<=360.f;
+                    !field(t,0x202)&&std::abs(z)<=.25f&&hw>0.f&&hw<=127.5f&&hh>=.05f&&hh<=360.f;
                 if(melee||blocks)encode_hit_box(a,hw,hh);
-                if(blocks){a.pose=PropBlocker|(melee?0:PropNotMelee);a.upper=uint8_t(origin_delta);}
+                if(blocks)a.pose=PropBlocker|(melee?0:PropNotMelee);
             }
             if(id==mission_car&&mission_car_epoch==epoch){
                 a.step=uint8_t(1+car_wheel_frame(*(float*)(t+0x38),*(int*)(t+0x228)));
@@ -3735,12 +3740,12 @@ static void render(){
                     }else FN(0x47a720,void,void*,int,int)(sprite,a.facing,0);
                     continue;
                 }
-                // Every other prop the host sends is an item. _item_draw (0x46eae0, byte 0xda zero as every logged
-                // prop has it) first moves the turtle by the sprite's own offset (+0x14 times _flipx, which is -1
-                // facing right, and +0x16; plus +0x24c/+0x250, which the host adds to x and z), then plots it with
-                // _thing_shaded_sprite_plot, which applies that offset again. Drawn centred, they were 3-6 px off
-                // (8,12 for sprite 11221). Weapons lying on the floor (sub 2) are drawn above (LyingWeapon).
-                if(a.visual>0&&a.visual<sprites()){
+                if(!dropped_ember(a)){
+                    if(animlog::enabled()&&a.item_turn&&!preview)
+                        animlog::event(animlog::open(save_dir),now_us,"item-turn",a.id,a.item_turn,a.z);
+                    FN(0x409bb0,void,double)(a.item_turn*360./256.);
+                    FN(0x409f10,void,double,double)(a.item_dx*.25,a.item_dy*.25);
+                }else if(a.visual>0&&a.visual<sprites()){
                     auto sprite=*(uint8_t**)0x86ca3c+32*a.visual;
                     FN(0x409f10,void,double,double)((a.facing?1:-1)*double(*(int16_t*)(sprite+0x14)),double(*(int16_t*)(sprite+0x16)));
                 }
