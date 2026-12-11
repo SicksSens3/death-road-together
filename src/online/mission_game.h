@@ -206,11 +206,15 @@ static bool weapon_is_ranged_def(uint16_t wid){
 static int16_t pose_tenths(float value){
     return std::isfinite(value)?int16_t(std::lround(std::clamp(value,-3276.f,3276.f)*10.f)):0;
 }
+// The native update callback is the first entry of the definition's action triplet.
+static bool chainsaw_definition(const uint8_t *info){
+    return info&&*(const uint32_t*)(info+0x1b8)==0x4bdbd0u;
+}
 static WeaponPose native_weapon_pose(uint8_t *t,uint16_t weapon){
     WeaponPose p{};
     if(!weapon)return p;
     const auto *info=FN(0x4be5e0,const uint8_t*,int)(weapon);
-    if(!info||(!FN(0x4c0250,int,const uint8_t*)(info)&&*(const uint32_t*)(info+0x1bc)!=0x4bdbd0u))return p;
+    if(!info||(!FN(0x4c0250,int,const uint8_t*)(info)&&!chainsaw_definition(info)))return p;
     p.arm=pose_tenths(std::remainder(*(float*)(t+0x15c)-*(float*)(t+0x164),360.f));
     p.angle=pose_tenths(*(float*)(t+0x218));p.recoil=pose_tenths(*(float*)(t+0x21c));
     p.tilt=int8_t(encode_zombie_tilt(*(float*)(t+0x44)));
@@ -1185,11 +1189,11 @@ static OwnMotion own_motion(uint8_t *t){
     if(t[0xe])o.flags|=OwnFrozen;
     if((t[0xc]&1)||field(t,0x54)||*(int*)0x7cba34)o.flags|=OwnNoCollide; // _thing_move / _game_no_collision
     if(field(t,0x25e))o.flags|=OwnInputBlocked;
-    // _chainsaw_anim (weapon_info+0x1bc) sets word 0x22c = 2 each tick while Attack (t[0x260] bit 0) is held, the
+    // _chainsaw_anim (weapon_info+0x1b8) sets word 0x22c = 2 each tick while Attack (t[0x260] bit 0) is held, the
     // engine runs (t[0x208], started by its random pull) and fuel remains (_human_loot_count(t,2) > 0), unless
     // _human_is_use_filtered(t,0x1000). The guest knows its own Attack button; the rest comes from here.
     if(const uint8_t *info=FN(0x463540,uint8_t*,uint8_t*)(t))                    // _human_weapon_info
-        if(*(uint32_t*)(info+0x1bc)==0x4bdbd0u && t[0x208] && FN(0x45c530,int,uint8_t*,int)(t,2)>0 &&
+        if(chainsaw_definition(info) && t[0x208] && FN(0x45c530,int,uint8_t*,int)(t,2)>0 &&
            !FN(0x45f870,int,uint8_t*,int)(t,0x1000))o.flags|=OwnChainsaw;
     if(unsupported)o.flags|=OwnUnsupported;
     return o;
