@@ -2,6 +2,8 @@
 // Death Road Together (Protocol 32): the host's driving HUD for guests on the road, who draw it themselves (a guest
 // on the road stays on the title; the game's road screen needs the run's own data). The host sends it about ten
 // times a second while driving, only when it changed.
+#include "party.h"
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 namespace drroad {
@@ -48,10 +50,13 @@ struct Hud {
     // and fade before a location. A guest keeps its own panel up after a vote closes until the host is back on its
     // road, the next page replaces it, or the location starts.
     uint8_t away=0;
+    uint8_t walkers[4]{},portraits=0,special_id=0,on_foot=0,gauges=0;
+    // The extra road character (the Mountie at the border) is outside the crew.
+    uint8_t special_look[offsetof(drnet::Character,rare)-offsetof(drnet::Character,female)]{};
 };
 #pragma pack(pop)
 constexpr uint8_t MaxCar=30,MaxTheme=15;constexpr uint16_t MaxTint=4000;constexpr int16_t MaxWeather=10000;
-static_assert(sizeof(Line)==87&&sizeof(Hud)==4*4+2+2+1+SupplyBytes+MaxLines*87+16+2+18+2+2+1);
+static_assert(sizeof(Line)==87&&sizeof(Hud)==4*4+2+2+1+SupplyBytes+MaxLines*87+16+2+18+2+2+1+8+sizeof(Hud::special_look));
 
 // The eight native parallax layers contain sixteen cells each. Only fields read
 // by the renderer go on the wire. The guest constructs its own native block.
@@ -101,6 +106,13 @@ inline bool valid(const Hud &h){
     if(!h.seq||h.count>MaxLines||h.supplies_y<0||h.supplies_y>1000||h.line_h<0||h.line_h>300||!text_ok(h.supplies,SupplyBytes))return false;
     for(auto k:h.morale_known)if(k>1)return false;
     if(h.car>MaxCar||h.car_variant>3||h.backdrop>1||h.away>1||h.theme>MaxTheme||h.weather<-MaxWeather||h.weather>MaxWeather)return false;
+    if(h.gauges>3)return false;
+    if(h.on_foot>1||(h.on_foot&&h.car))return false;
+    if(!h.on_foot){
+        if(h.special_id)return false;
+        for(auto id:h.walkers)if(id)return false;
+    }
+    if(!h.special_id){for(auto v:h.special_look)if(v)return false;}
     for(auto t:h.tint)if(t>MaxTint)return false;
     for(unsigned i=0;i<MaxLines;i++){
         const auto &l=h.lines[i];

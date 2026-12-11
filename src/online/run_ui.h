@@ -196,6 +196,12 @@ static void host_road_hud(){
         auto b=btn(i);if(b[0xbd])continue;
         const uint32_t handler=*(uint32_t*)(b+0xe4);const char *label=*(char**)(b+0xc8);
         const float y=*(float*)(b+0x14),wide=*(float*)(b+0x20);
+        if(handler==0x4b15b0)hud.gauges|=1;
+        if(handler==0x4b13d0)hud.gauges|=2;
+        if(handler==0x4b1bb0){
+            const int id=*(int*)(b+4);
+            for(int slot=0;slot<8;slot++)if(id&&mission::road_team[slot]==id)hud.portraits|=uint8_t(1u<<slot);
+        }
         if(handler==0x4b6c00&&hud.count<drroad::MaxLines&&label&&label[0]){
             auto &l=hud.lines[hud.count++];
             l.y=int16_t(std::clamp(int(y/h*1000.f),-200,1200));
@@ -222,6 +228,18 @@ static void host_road_hud(){
     }
     const uint32_t car=*(uint32_t*)0xa102f8;
     if(car>=1&&car<=drroad::MaxCar){hud.car=uint8_t(car);hud.car_variant=uint8_t(*(uint32_t*)0xa102fc&3);}
+    if(!car){
+        hud.on_foot=1;
+        for(int i=0;i<4;i++){
+            const int id=((const int*)0x9e2250)[i];
+            if(id>0&&id<=255)hud.walkers[i]=uint8_t(id);
+        }
+        const int id=*(const int*)0x79db78;
+        if(id>0&&id<=255){
+            const auto look=describe(FN(0x428ae0,uint8_t*,int)(id));
+            if(look.name[0]&&engine_valid(look)){hud.special_id=uint8_t(id);memcpy(hud.special_look,&look.female,sizeof(hud.special_look));}
+        }
+    }
     // The road screen applies the scales only while 0x9d62b4 is set (0x434893); otherwise its colours are plain.
     const bool lit=*(uint32_t*)0x9d62b4!=0;
     for(int i=0;i<9;i++){const float t=((float*)0x9d62d0)[i];hud.tint[i]=!lit?1000:t>0.f&&t<4.f?uint16_t(t*1000.f+.5f):t>=4.f?drroad::MaxTint:0;}
@@ -263,10 +281,16 @@ static void track_lines(const drroad::Hud &hud){
     memcpy(line_tracks,next,sizeof(next));
     if(fresh){scroll_start=game_ticks();scroll_seen=true;}
 }
+static Character road_special_look(const drroad::Hud &hud){
+    Character look{};
+    memcpy(look.name,"Road",5);
+    memcpy(&look.female,hud.special_look,sizeof(hud.special_look));
+    return look;
+}
 static bool receive_road_hud(const drnet::Packet &p){
     if(hosting||p.size!=sizeof(drroad::Hud))return false;
     drroad::Hud hud;memcpy(&hud,p.body,sizeof(hud));
-    if(!drroad::valid(hud))return false;
+    if(!drroad::valid(hud)||(hud.special_id&&!engine_valid(road_special_look(hud))))return false;
     if(party_active&&guest_on_road){road_hud=hud;track_lines(hud);eventvote::host_away=hud.away!=0;}
     return true;
 }
@@ -343,8 +367,8 @@ static void guest_road_hud(){
             // The gauges read these native words; on a guest's title they're unused, so they carry the host's.
             *(uint32_t*)0x9e2268=road_hud.gas;*(uint32_t*)0xa10310=road_hud.gas_max;*(uint32_t*)0xa10308=road_hud.speed;
             if(road_hud.gas_max){
-                hud_gauge(0x4b15b0,"fuel",w*.094f,h*.907f,w*.1625f,h*.044f,native);
-                hud_gauge(0x4b13d0,"speed",w*.906f,h*.907f,w*.1625f,h*.044f,native);
+                if(road_hud.gauges&1)hud_gauge(0x4b15b0,"fuel",w*.094f,h*.907f,w*.1625f,h*.044f,native);
+                if(road_hud.gauges&2)hud_gauge(0x4b13d0,"speed",w*.906f,h*.907f,w*.1625f,h*.044f,native);
             }
             if(road_hud.supplies[0]){
                 mission::set_position(w*.5f,h*road_hud.supplies_y*.001f,native);FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
@@ -375,7 +399,7 @@ static void guest_road_hud(){
     }
     const float w=FN(0x404e00,float,void)(),h=FN(0x404e20,float,void)(),native=*(float*)0x4d14ac;
     int members[8],n=0;
-    for(int i=0;i<8;i++)if(mission::crew[i].id)members[n++]=i;
+    for(int i=0;i<8;i++)if(mission::crew[i].id&&(road_hud.portraits&(1u<<i)))members[n++]=i;
     if(!n)return;
     // Each member is drawn by the game's own road portrait (0x4b1bb0: face, health heart, morale face, name), as
     // the host's widget draws it, from the spare character slot 255 filled with that member's look, health and
@@ -502,14 +526,56 @@ static bool title_theme_fits(unsigned theme){
     }
     return true;
 }
+// Install the cast only for the on-foot draw. The native walker phase includes
+// the character ID, so keep the host's IDs and restore each local record in reverse.
+static void draw_road_cast(void (*draw)()){
+    if(!road_hud.on_foot){draw();return;}
+    auto *team=(int*)0x9e2250;
+    auto &special=*(int*)0x79db78;
+    int saved_team[4],saved_special=special;
+    memcpy(saved_team,team,sizeof(saved_team));
+    struct Backup{uint8_t *slot;uint8_t bytes[0x2e0];} saved[5];
+    unsigned used=0;
+    auto install=[&](unsigned id,const Character &look,unsigned pet,unsigned body){
+        if(!id||!engine_valid(look)||(!pet&&!look.name[0]))return 0;
+        auto &b=saved[used++];
+        b.slot=FN(0x428ae0,uint8_t*,int)(id);
+        memcpy(b.bytes,b.slot,sizeof(b.bytes));memset(b.slot,0,sizeof(b.bytes));
+        if(pet){field(b.slot,0x96)=pet;field(b.slot,0xbc)=body;}
+        else apply_character(b.slot,look,false);
+        for(int off=268;off<=280;off+=4)*(float*)(b.slot+off)=1.f;
+        b.slot[15]=2;*(int*)(b.slot+320)=6;
+        return int(id);
+    };
+    for(unsigned i=0;i<4;i++){
+        team[i]=0;
+        const auto &e=mission::crew[i];
+        if(e.id&&e.id==road_hud.walkers[i])team[i]=install(e.id,mission::crew_look(e),e.pet,e.pet_body);
+    }
+    special=road_hud.special_id?install(road_hud.special_id,road_special_look(road_hud),0,0):0;
+#ifdef DRTC_ROAD_BENCH
+    if(getenv("DRTC_TEST_ROAD_SCENERY")){
+        static uint32_t last;static uint8_t last_id;static unsigned last_used=6;
+        if(last!=guest_road_generation||last_id!=special||last_used!=used){
+            last=guest_road_generation;last_id=uint8_t(special);last_used=used;
+            char msg[140];snprintf(msg,sizeof(msg),"test: on-foot road team %d,%d,%d,%d special %d (host %u), portraits %u",
+                                   team[0],team[1],team[2],team[3],special,road_hud.special_id,road_hud.portraits);log_line(msg);
+        }
+    }
+#endif
+    draw();
+    while(used){const auto &b=saved[--used];memcpy(b.slot,b.bytes,sizeof(b.bytes));}
+    memcpy(team,saved_team,sizeof(saved_team));special=saved_special;
+}
 static bool draw_remote_road;
 static void __cdecl title_road_frame(){
     const auto draw=FN(0xab1d10,void,void);
     if(!draw_remote_road||guest_road_layers_ready!=0xff||guest_road_motion.generation!=guest_road_generation){
-        draw();return;
+        if(draw_remote_road)draw_road_cast(draw);else draw();
+        return;
     }
     const uint32_t theme=guest_road_layers[0].theme;
-    for(const auto &layer:guest_road_layers)if(layer.theme!=theme){draw();return;}
+    for(const auto &layer:guest_road_layers)if(layer.theme!=theme){draw_road_cast(draw);return;}
     auto &parallax=*reinterpret_cast<const void**>(0x79db80);
     auto &trip=*reinterpret_cast<float*>(0x79db70);
     auto &theme_pick=*reinterpret_cast<uint32_t*>(0x9d62ac);
@@ -527,13 +593,13 @@ static void __cdecl title_road_frame(){
         static uint64_t logged;const uint64_t now=GetTickCount64();
         if(now-logged>=1000){logged=now;char line[116];snprintf(line,sizeof(line),"test: remote road scene %u trip %.2f layout %08x",guest_road_generation,trip,road_scene_digest(guest_road_layers));log_line(line);}
     }
-    draw();
+    draw_road_cast(draw);
     parallax=saved_parallax;trip=saved_trip;theme_pick=saved_theme;
 }
 static void title_road_draw(){
     const auto &hud=road_hud;
     auto *pick=(uint32_t*)0xab0c80;const uint32_t row=pick[3];
-    const bool car=hud.car&&row<64;
+    const bool car=(hud.car||hud.on_foot)&&row<64;
     float *light=(float*)(0xab1ca0+(car?row:0)*0x24);
     uint32_t saved[3]={pick[0],pick[1],pick[2]};float saved_light[9];memcpy(saved_light,light,sizeof(saved_light));
     if(car){
@@ -587,12 +653,13 @@ static void guest_rain(){
 // screen is black behind its panel.
 #include "title_run.h"
 static void __cdecl title_scenery(){
-    if(!guest_road_view()){
+    const bool victory_road=!hosting&&party_active&&run_ending==3&&road_hud.seq;
+    if(!guest_road_view()&&!victory_road){
         FN(0x4512c0,void,void)();
         title_run::draw();
         return;
     }
-    if(eventvote::panel_up()&&!road_hud.backdrop)return;
+    if(!victory_road&&eventvote::panel_up()&&!road_hud.backdrop)return;
     if(title_road_known()){
         guest_rain(); // Road-backed events advance weather just as the driving screen does.
         title_road_draw();return;
@@ -607,7 +674,7 @@ static void __cdecl title_scenery(){
 }
 static void __cdecl title_car_position(double x,double y){
     FN(0x409c70,void,double,double)(x,y);
-    if(at_title()&&!guest_road_view()){
+    if(at_title()&&!guest_road_view()&&run_ending!=3){
         // Shift the car's screen-space origin within the gap beside the left menu.
         const double shift=.0125*FN(0x404e00,float,void)();
         *reinterpret_cast<double*>(0x4d10c0)+=shift;

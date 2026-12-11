@@ -1,5 +1,11 @@
 # Where we left off
 
+## On-foot road travel and the Canada victory screen (Protocol 70)
+
+The host's road HUD now distinguishes an on-foot party from an unknown vehicle, carries the special walker's appearance and records which crew portraits the game actually displayed. The guest uses the native walking draw with the host's crew IDs and trip phase, and keeps the shared road scenery behind the victory panel. The host drives the ending and its timing.
+
+The Protocol 69 Canada capture showed a Mountie walking on snow on the host while the guest still drew its title car. The guest also reverted to its title backdrop at victory. The fixture enters the stock Canada border, simulates a guest reconnect, and advances the native epilogue and ending. Remaining endurance coverage includes a complete unassisted campaign and a real two-PC Steam mission.
+
 ## Guest reconnect and Canada epilogue coverage
 
 The fake-Steam bench can interrupt P2 with `-HostEval "60000:!disconnect-p2"`. The game's own reserved-seat recovery restored the same mission. In the Canada border fixture the guest's scene checksum matched frame 422 with 96 actors in room 0. Both copies showed the victory panel after the fixture advanced from the border through the native epilogue. The pre-victory screenshots exposed an additional difference: the host showed the Mountie walking on snow while the guest showed a vehicle. This check skipped the full length of the border fight and epilogue.

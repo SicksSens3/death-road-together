@@ -3196,6 +3196,9 @@ int main(int argc,char **argv){
             bad=hud;bad.count=6;CHECK(!drroad::valid(bad));
             bad=hud;bad.lines[0].kind=4;CHECK(!drroad::valid(bad));
         good=hud;good.lines[0].kind=drroad::Face;good.lines[0].icon=200;good.lines[0].chara=7;good.lines[0].flags=drroad::TypesIn;good.line_h=40;CHECK(drroad::valid(good));
+        {auto walk=good;walk.car=0;walk.on_foot=1;walk.walkers[0]=1;walk.special_id=7;walk.special_look[0]=1;CHECK(drroad::valid(walk));
+         walk.gauges=4;CHECK(!drroad::valid(walk));walk.gauges=0;
+         walk.car=1;CHECK(!drroad::valid(walk));walk.car=0;walk.special_id=0;CHECK(!drroad::valid(walk));}
         good.car=30;good.car_variant=3;good.tint[0]=1500;good.tint[8]=4000;CHECK(drroad::valid(good));
         bad=good;bad.car=31;CHECK(!drroad::valid(bad));bad=good;bad.car_variant=4;CHECK(!drroad::valid(bad));bad=good;bad.tint[4]=4001;CHECK(!drroad::valid(bad));
         good.backdrop=1;CHECK(drroad::valid(good));bad=good;bad.backdrop=2;CHECK(!drroad::valid(bad));
