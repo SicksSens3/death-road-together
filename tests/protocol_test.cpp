@@ -3182,6 +3182,18 @@ int main(int argc,char **argv){
             CHECK(n&&drnet::decode(wire,n,packet)&&guest.accept_unreliable(packet)==drnet::UnreliableStatus::Accepted);
             CHECK(guest.accept_unreliable(packet)==drnet::UnreliableStatus::Stale);
         }
+        {
+            drfx::Frame f{};f.epoch=8;f.room=4;f.count=1;
+            auto &s=f.sprites[0];s.id=5800;s.kind=drfx::Swoosh;s.sx=256;s.sy=256;
+            const auto bytes=drfx::Header+sizeof(drfx::Sprite);
+            CHECK(drfx::valid(f,bytes,16000));
+            CHECK(!drfx::valid(f,bytes-1,16000));
+            s.layer=4;CHECK(!drfx::valid(f,bytes,16000));s.layer=1;
+            s.id=16000;CHECK(!drfx::valid(f,bytes,16000));s.id=5800;
+            s.blend=2;CHECK(!drfx::valid(f,bytes,16000));s.blend=1;
+            s.sx=0;CHECK(!drfx::valid(f,bytes,16000));
+            f.count=drfx::Cap+1;CHECK(!drfx::valid(f,sizeof(f),16000));
+        }
         // The host's road HUD for guests (Protocol 32): round trip, then the rejections.
         {
             drroad::Hud good{};drroad::Hud hud{};hud.seq=7;hud.gas=73;hud.gas_max=100;hud.speed=0x42480000u;hud.supplies_y=866;hud.count=2;

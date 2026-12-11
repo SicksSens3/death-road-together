@@ -10,18 +10,19 @@
 #include "vote.h"
 #include "blood.h"
 #include "road_hud.h"
+#include "combat_fx.h"
 #include "float_text.h"
 #include "fire.h"
 
 namespace drnet {
 constexpr uint32_t Magic = 0x4f325244;
 #define DRTC_PROTOCOL_VERSION(value) constexpr uint16_t Version = value; constexpr char VersionText[] = #value
-DRTC_PROTOCOL_VERSION(71);
+DRTC_PROTOCOL_VERSION(72);
 #undef DRTC_PROTOCOL_VERSION
 constexpr uint8_t DefeatWithSiegeCaption=8; // Activity 4 with the native siege message on the ending backdrop.
 constexpr size_t HeaderBytes = 32, UnreliableHeaderBytes = 36, FingerprintBytes = 32, MaxPacketBytes = 704;
 // Closed set of fixed game records. No file, URL, path, script or blob message.
-enum class Type : uint8_t { Challenge=1, Hello=2, Ready=3, Ping=4, Pong=5, Pick=6, SeatUpdate=7, Activity=8, Award=9, Collect=10, MissionFrame, MissionTiles, MissionActors, MissionInput, MissionEnd, Appearance, Resident, MenuCommand, MenuState, CrewEntry, VoteOpen, VoteText, VotePick, VoteMarks, VoteClose, LobbyRules, StatGain, LivingSeats, ReturnLobby, RoadPause, Recovery, VoteRoll, PlayerMotion, MissionTileCol, MissionActorRemovals, ActorMotion, RoomPrefetch, TerrainHead, TerrainDict, TerrainRuns, TerrainLinks, StaticLight, LiveLight, LiveEmitters, RoomTint, BloodEvents, RoomSigns, RoadHud, ReservedReadyUp, StartCountdown, VoteIcon, FloatText, PainGlyph, FireSmoke, RoadScenery, RoadMotion };
+enum class Type : uint8_t { Challenge=1, Hello=2, Ready=3, Ping=4, Pong=5, Pick=6, SeatUpdate=7, Activity=8, Award=9, Collect=10, MissionFrame, MissionTiles, MissionActors, MissionInput, MissionEnd, Appearance, Resident, MenuCommand, MenuState, CrewEntry, VoteOpen, VoteText, VotePick, VoteMarks, VoteClose, LobbyRules, StatGain, LivingSeats, ReturnLobby, RoadPause, Recovery, VoteRoll, PlayerMotion, MissionTileCol, MissionActorRemovals, ActorMotion, RoomPrefetch, TerrainHead, TerrainDict, TerrainRuns, TerrainLinks, StaticLight, LiveLight, LiveEmitters, RoomTint, BloodEvents, RoomSigns, RoadHud, ReservedReadyUp, StartCountdown, VoteIcon, FloatText, PainGlyph, FireSmoke, RoadScenery, RoadMotion, CombatFx };
 enum class Phase { AwaitChallenge, AwaitHello, AwaitReady, Ready, Closed };
 enum class UnreliableStatus : uint8_t { Accepted, Stale, Invalid };
 // stream 2: the host's location terrain (Protocol 27), its own ordered reliable stream on the lowest-priority lane.
@@ -46,7 +47,7 @@ inline bool expired(uint64_t start,unsigned seconds,uint64_t now){
 }
 // Keep the retired guest-ready packet number reserved so later packet IDs stay fixed.
 constexpr uint8_t StartCountdownSeconds=5;
-inline bool type_valid(Type t){return t>=Type::Challenge&&t<=Type::RoadMotion&&t!=Type::ReservedReadyUp;}
+inline bool type_valid(Type t){return t>=Type::Challenge&&t<=Type::CombatFx&&t!=Type::ReservedReadyUp;}
 inline bool terrain_type(Type t){return t==Type::TerrainHead||t==Type::TerrainDict||t==Type::TerrainRuns||t==Type::TerrainLinks||t==Type::StaticLight||t==Type::RoomTint||t==Type::RoomSigns;}
 // PlayerMotion may carry a door proof (Protocol 27): the confirmed patch's ticket (0 for none), then the published
 // destination frame, its window origin and window_digest, for the guest's cached room.
@@ -65,6 +66,7 @@ inline size_t body_bytes(Type t){
     case Type::RoomPrefetch:return sizeof(drmission::RoomPatch);
     case Type::RoomTint:return sizeof(drlight::RoomTint);
     case Type::RoomSigns:return sizeof(drtile::Sign);
+    case Type::CombatFx:return sizeof(drfx::Frame);
     case Type::RoadHud:return sizeof(drroad::Hud);
     case Type::RoadScenery:return sizeof(drroad::SceneryLayer);
     case Type::RoadMotion:return sizeof(drroad::Motion);
@@ -104,7 +106,7 @@ inline size_t body_bytes(Type t){
 }
 // Newest-wins state that may be lost: host->guest PlayerMotion and ActorMotion, guest->host MissionInput.
 // Each travels only in its own direction (Session::accept_unreliable) and never on the reliable lane.
-inline bool unreliable_type(Type t){return t==Type::RoadMotion||t==Type::LiveLight||t==Type::LiveEmitters||t==Type::BloodEvents||t==Type::RoomPrefetch||t==Type::PlayerMotion||t==Type::ActorMotion||t==Type::MissionInput;}
+inline bool unreliable_type(Type t){return t==Type::CombatFx||t==Type::RoadMotion||t==Type::LiveLight||t==Type::LiveEmitters||t==Type::BloodEvents||t==Type::RoomPrefetch||t==Type::PlayerMotion||t==Type::ActorMotion||t==Type::MissionInput;}
 // Body size check. ActorMotion carries only its used poses: header plus whole poses, up to the full record.
 inline bool body_size_ok(Type t,size_t n){
     if(t==Type::MissionFrame)return n>=sizeof(drmission::Frame) && n<=sizeof(drmission::ArtFrame) &&
@@ -112,6 +114,7 @@ inline bool body_size_ok(Type t,size_t n){
     if(t==Type::PlayerMotion)return n==sizeof(drmission::PlayerMotion)||n==sizeof(drmission::PlayerMotion)+sizeof(DoorProof);
     if(t==Type::LiveLight)return n>=offsetof(drlight::Fragment,cells)&&n<=body_bytes(t)&&(n- offsetof(drlight::Fragment,cells))%sizeof(drlight::Cell)==0;
     if(t==Type::LiveEmitters)return n>=offsetof(drlight::Emitters,lights)&&n<=body_bytes(t)&&(n- offsetof(drlight::Emitters,lights))%sizeof(drlight::Emitter)==0;
+    if(t==Type::CombatFx)return n>=drfx::Header&&n<=sizeof(drfx::Frame)&&(n-drfx::Header)%sizeof(drfx::Sprite)==0;
     if(t==Type::BloodEvents)return n>drblood::EventsHeader&&n<=body_bytes(t)&&(n-drblood::EventsHeader)%sizeof(drblood::Event)==0;
     if(t==Type::ActorMotion)return n>=drmission::ActorMotionHeader+sizeof(drmission::ActorPose)&&n<=body_bytes(t)&&
                                    (n-drmission::ActorMotionHeader)%sizeof(drmission::ActorPose)==0;
@@ -153,7 +156,7 @@ inline size_t encode_unreliable(uint8_t *dst,Type type,uint64_t useq,const uint8
 }
 struct Session {
     drlight::ReplayWindow light_fragments,light_emitters,blood_events;
-    bool host=false;Phase phase=Phase::Closed;uint32_t tx=0,rx=0,tx2=0,rx2=0;uint64_t utx=0,urx=0,urx_actors=0,urx_patch=0,urx_road=0;uint8_t nonce[16]={};
+    bool host=false;Phase phase=Phase::Closed;uint32_t tx=0,rx=0,tx2=0,rx2=0;uint64_t utx=0,urx=0,urx_actors=0,urx_patch=0,urx_road=0,urx_fx=0;uint8_t nonce[16]={};
     uint8_t fingerprint[FingerprintBytes]={};
     static void derive_unreliable_nonce(const uint8_t base[16],bool host_to_guest,uint8_t out[16]){
         static constexpr uint8_t H2G[16]={0x55,0x4d,0x48,0x32,0x47,0xa5,0x5a,0xc3,0x3c,0x96,0x69,0x0f,0xf0,0x1e,0xe1,0x7b};
@@ -163,7 +166,7 @@ struct Session {
     }
     void begin(bool is_host,const uint8_t fp[32],const uint8_t seed[16]){
         light_fragments={};light_emitters={};blood_events={};
-        host=is_host;phase=host?Phase::AwaitHello:Phase::AwaitChallenge;tx=rx=tx2=rx2=0;utx=urx=urx_actors=urx_patch=urx_road=0;
+        host=is_host;phase=host?Phase::AwaitHello:Phase::AwaitChallenge;tx=rx=tx2=rx2=0;utx=urx=urx_actors=urx_patch=urx_road=urx_fx=0;
         memcpy(fingerprint,fp,32);memset(nonce,0,16);if(host)memcpy(nonce,seed,16);
     }
     // A guest receives only PlayerMotion and ActorMotion, a host only MissionInput, each under its own
@@ -171,8 +174,8 @@ struct Session {
     // a newest-wins counter per type (urx, urx_actors), so a reordered packet of one type never discards the
     // other. Older or repeated counters are Stale.
     UnreliableStatus accept_unreliable(const Packet &p){
-        const bool type_ok=host?p.type==Type::MissionInput:(p.type==Type::PlayerMotion||p.type==Type::ActorMotion||p.type==Type::RoomPrefetch||p.type==Type::LiveLight||p.type==Type::LiveEmitters||p.type==Type::BloodEvents||p.type==Type::RoadMotion);
-        uint64_t &newest=p.type==Type::ActorMotion?urx_actors:p.type==Type::RoomPrefetch?urx_patch:p.type==Type::RoadMotion?urx_road:urx;
+        const bool type_ok=host?p.type==Type::MissionInput:(p.type==Type::PlayerMotion||p.type==Type::ActorMotion||p.type==Type::RoomPrefetch||p.type==Type::LiveLight||p.type==Type::LiveEmitters||p.type==Type::BloodEvents||p.type==Type::RoadMotion||p.type==Type::CombatFx);
+        uint64_t &newest=p.type==Type::ActorMotion?urx_actors:p.type==Type::RoomPrefetch?urx_patch:p.type==Type::RoadMotion?urx_road:p.type==Type::CombatFx?urx_fx:urx;
         if(!p.unreliable||phase!=Phase::Ready||!type_ok||!p.useq||newest==UINT64_MAX)
             return UnreliableStatus::Invalid;
         uint8_t expected[16];derive_unreliable_nonce(nonce,!host,expected);

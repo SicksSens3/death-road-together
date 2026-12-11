@@ -612,8 +612,86 @@ static uint8_t *host_xy_message(const char *text,float x,float y,int ticks){
 static void (*native_mission_render)();
 static void draw_net_debug_overlay();
 static void draw_ping_indicator(bool field);
+// Capture only the sprite submissions of the native combat callbacks. The
+// guest receives render values and never runs a particle or weapon update.
+static void set_position(double x,double y,double scale);
+namespace fx {
+static drfx::Frame captured,received;
+static uint64_t received_at;
+static unsigned kind,layer;
+static bool capturing;
+static void draw_particle(uint8_t *p){
+    const auto draw=*(const uintptr_t*)(p+0xd8),update=*(const uintptr_t*)(p+0xd4);
+    layer=p[0xe4];kind=0;
+    if(capturing&&layer<=3){
+        if(draw==0x45a000)kind=drfx::Swoosh;
+        else if(draw==0x41f860&&update==0x4bd2e0)kind=drfx::Gun;
+        else if((draw==0x41f860||draw==0x41f810)&&(update==0x4bd340||update==0x4bd3a0))kind=drfx::Trail;
+        else if((draw==0x4a0440||draw==0x4a04e0)&&update==0x41eec0)kind=drfx::Burst;
+    }
+    FN(draw,void,uint8_t*)(p);kind=0;
+}
+template<uintptr_t Native> static void plot(void *sprite,int flip,int blend){
+    if(kind&&captured.count<drfx::Cap&&flip>=0&&flip<=1&&blend>=0&&blend<=1){
+        const auto address=reinterpret_cast<uintptr_t>(sprite);
+        const auto atlas=*(const uintptr_t*)(Native==0x406460?0x6e3dc4:0x86ca3c);
+        const auto *t=(const double*)0x4d10c0;
+        const double scale=*(const float*)0x4d14ac;
+        const double x=(t[0]-.5*FN(0x404e00,float,void)())/scale+*(const float*)0xa10340;
+        const double y=(.5*FN(0x404e20,float,void)()-t[1])/scale+*(const float*)0xa10344;
+        if(atlas&&address>atlas&&(address-atlas)%32==0&&(address-atlas)/32<unsigned(sprites())&&
+           x>=-8191.&&x<=8191.&&y>=-8191.&&y<=8191.&&std::isfinite(t[5])&&
+           std::abs(t[3]/scale)<=32.&&std::abs(t[4]/scale)<=32.){
+            auto &s=captured.sprites[captured.count];
+            s.id=uint16_t((address-atlas)/32);s.x=int16_t(std::lround(x*4));s.y=int16_t(std::lround(y*4));
+            s.angle=int16_t(std::lround(std::remainder(t[5],360.)*10));
+            s.sx=int16_t(std::lround(t[3]/scale*256));s.sy=int16_t(std::lround(t[4]/scale*256));
+            if(s.sx&&s.sy){
+                s.kind=uint8_t(kind);s.layer=uint8_t(layer);s.flip=uint8_t(flip);s.blend=uint8_t(blend);
+                const auto *rgb=(const float*)0x4d1110;
+                for(unsigned i=0;i<4;i++)s.rgba[i]=std::isfinite(rgb[i])?uint8_t(std::clamp(rgb[i],0.f,1.f)*255.f+.5f):0;
+                ++captured.count;
+            }
+        }
+    }
+    FN(Native,void,void*,int,int)(sprite,flip,blend);
+}
+static bool hook_dispatch(){
+    auto *site=(uint8_t*)0x41f41b;
+    const uint8_t expected[]={0xff,0x96,0xb8,0x3e,0x6e,0x00};
+    if(memcmp(site,expected,sizeof(expected)))return false;
+    DWORD old;
+    if(!VirtualProtect(site,sizeof(expected),PAGE_EXECUTE_READWRITE,&old))return false;
+    const auto rel=uint32_t(uintptr_t(draw_particle)-uintptr_t(site)-5);
+    site[0]=0xe8;memcpy(site+1,&rel,4);site[5]=0x90;
+    FlushInstructionCache(GetCurrentProcess(),site,sizeof(expected));
+    DWORD ignored;VirtualProtect(site,sizeof(expected),old,&ignored);
+    return true;
+}
+static void draw_layer(unsigned layer,float ox,float oy,float scale,const Frame &view){
+    if(received.epoch!=view.epoch||received.room!=view.room||GetTickCount64()-received_at>125)return;
+    for(unsigned i=0;i<received.count;i++){
+        const auto &s=received.sprites[i];if(s.layer!=layer)continue;
+        auto *sprite=FN(0x406930,uint8_t*,int)(s.id);
+        if(!sprite||!*(void**)(sprite+0x1c))continue;
+        set_position(ox+s.x*.25f*scale,oy+s.y*.25f*scale,scale);
+        FN(0x409c60,void,double)(s.angle*.1);
+        FN(0x409d00,void,double)(scale*s.sx/256.);
+        FN(0x409d10,void,double)(scale*s.sy/256.);
+        FN(0x409d20,void,float,float,float,float)(s.rgba[0]/255.f,s.rgba[1]/255.f,s.rgba[2]/255.f,s.rgba[3]/255.f);
+        FN(0x406460,void,void*,int,int)(sprite,s.flip,s.blend);
+        if(animlog::enabled())animlog::event(animlog::open(save_dir),monotonic_us(),"combat-fx-draw",s.kind,s.id,s.layer);
+    }
+    set_position(ox,oy,scale);
+}
+}
 static void host_mission_render(){
+    const int room=*(const int*)0x9d6294;
+    fx::captured.count=0;
+    fx::captured.epoch=epoch;fx::captured.room=uint8_t(room);
+    fx::capturing=hosting&&active&&epoch&&room>=0&&room<200;
     if(native_mission_render)native_mission_render();
+    fx::capturing=false;
     if(lobby_id && (net_debug_overlay || ping_enabled)){
         uint8_t turtle[96];memcpy(turtle,(void*)0x4d10c0,96);
         if(net_debug_overlay)draw_net_debug_overlay();
@@ -819,8 +897,12 @@ template<unsigned Layer> static void test_pet_plot(void *sprite,int flip,int ind
 }
 #endif
 static bool hook_sites(){
+    if(!fx::hook_dispatch())log_line("Combat particle draw hook unavailable.");
     struct Call {uintptr_t address,original,replacement;uint8_t opcode=0xe8;};
     Call calls[]={
+        {0x41f84a,0x406460,(uintptr_t)fx::plot<0x406460>},{0x41f8b6,0x406460,(uintptr_t)fx::plot<0x406460>},
+        {0x45a0ab,0x47a720,(uintptr_t)fx::plot<0x47a720>},{0x45a0f9,0x47a720,(uintptr_t)fx::plot<0x47a720>},
+        {0x4a04d1,0x47a720,(uintptr_t)fx::plot<0x47a720>},{0x4a057d,0x47a720,(uintptr_t)fx::plot<0x47a720>},
 #ifdef DRTC_ROAD_BENCH
         {0x461b0f,0x489c60,(uintptr_t)test_pet_draw},
         {0x489f14,0x47a720,(uintptr_t)test_pet_plot<0>},{0x489fdb,0x47a720,(uintptr_t)test_pet_plot<1>},
@@ -1443,7 +1525,35 @@ static void send_actor_motion(uint64_t now_us){
 // plays each sequence number once.
 struct BloodStream {uint32_t epoch,newest;uint8_t room;};
 static BloodStream blood_stream[4];
+static void send_fx(){
+    static uint64_t last;
+    const uint64_t now=GetTickCount64();
+    if(now-last<25)return;
+    last=now;
+    const auto &f=fx::captured;
+    if(!f.epoch||f.epoch!=epoch)return;
+    static bool sent[4];
+    if(animlog::enabled()&&f.count){
+        auto *log=animlog::open(save_dir);
+        const auto at=monotonic_us();
+        for(unsigned i=0;i<f.count;i++){
+            const auto &s=f.sprites[i];
+            animlog::event(log,at,"combat-fx-host",s.kind,s.id,s.layer);
+        }
+    }
+    for(int seat=1;seat<4;seat++){
+        auto &p=peers[seat-1];
+        const auto &view=published_actors[seat];
+        if(p.session.phase!=drnet::Phase::Ready||!p.has_view||view.epoch!=epoch||view.room!=f.room){
+            sent[seat]=false;continue;
+        }
+        if(f.count||sent[seat]){
+            if(send_unreliable(p,Type::CombatFx,&f,drfx::Header+f.count*sizeof(drfx::Sprite)))sent[seat]=f.count!=0;
+        }
+    }
+}
 static void send_blood(){
+    send_fx();
     const uint64_t now_ms=GetTickCount64();
     for(int seat=1;seat<4;seat++){
         auto &p=peers[seat-1];auto &st=blood_stream[seat];
@@ -3665,6 +3775,7 @@ static void render(){
     if(blood)blood_advance(s.header,lightroom);
     fire_source_count=0;
     for(int layer:{0,1,-1,2,-2,-3,3,4}){
+        if(blood&&layer>=1&&layer<=3)fx::draw_layer(unsigned(layer),ox,oy,scale,s.header);
         if(layer==2 && blood)draw_blood(2,ox,oy,scale);
         if(layer==1 && blood)draw_blood(3,ox,oy,scale); // landed splats: native particle layer 3 after map layer 0
         if(layer<0 && (!lightroom||!lightroom->has_debris) && changed_tile_art.empty())continue;
@@ -4041,6 +4152,7 @@ static void render(){
             }
         }
     }
+    if(blood)fx::draw_layer(0,ox,oy,scale,s.header);
     if(blood)draw_blood(0,ox,oy,scale); // bits in the air: native particle layer 0 after map layer 4
     if(blood){ // Flames and fire damage smoke use particle layer 0.
         fire_advance(s.header);
@@ -4333,7 +4445,7 @@ static bool mission_cycle_key(){
 template<typename T> static T mission_value(const drnet::Packet &p){T v;memcpy(&v,p.body,sizeof(v));return v;}
 static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_dropped){
     using namespace mission;
-    if((packet.type==Type::RoomPrefetch||packet.type==Type::LiveLight||packet.type==Type::LiveEmitters||packet.type==Type::BloodEvents) && (!game_mode || !installed || !party_active ||
+    if((packet.type==Type::CombatFx||packet.type==Type::RoomPrefetch||packet.type==Type::LiveLight||packet.type==Type::LiveEmitters||packet.type==Type::BloodEvents) && (!game_mode || !installed || !party_active ||
        (!guest_on_road && !town_session)))return true; // Optional traffic may overtake the end of a mission.
     if(!game_mode||!installed)return false;
     if(packet.type==Type::LivingSeats){
@@ -4438,6 +4550,15 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
         const unsigned before=terrain_cache.completed;
         if(!terrain_cache.runs(u))return false;
         (void)before;
+        return true;
+    }
+    if(packet.type==Type::CombatFx){
+        drfx::Frame f{};
+        if(packet.size>sizeof(f))return false;
+        memcpy(&f,packet.body,packet.size);
+        if(!drfx::valid(f,packet.size,sprites()))return false;
+        const auto &view=replica.shown.header;
+        if(f.epoch==view.epoch&&f.room==view.room){fx::received=f;fx::received_at=GetTickCount64();}
         return true;
     }
     if(packet.type==Type::BloodEvents){
