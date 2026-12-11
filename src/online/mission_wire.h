@@ -104,6 +104,8 @@ struct Actor {
     int8_t pet_tilt=0;  // degrees, including the bite windup
     int8_t draw_layer=0; // Protocol 57: native signed byte 0xb. Higher layers draw first.
     WeaponPose wield{};
+    int16_t item_dx=0,item_dy=0; // local translation before the selected item sprite is plotted, quarter pixels
+    uint8_t item_turn=0;
     uint8_t zombie_gait=0; // bits 0–1 native leg step, bit 2 alternate head frame
     int8_t shake_x=0,shake_y=0; // native scale coefficients, in sixty-fourths
     uint8_t head_ticks=0;
@@ -186,6 +188,9 @@ inline int car_wheel_frame(float vx,int odometer){ // as the game's car draw com
 }
 inline float zombie_tilt(const Actor &a){return float(int8_t(a.seat));}
 // _item_draw indexes a sprite by its signed frame stride and phase.
+inline int16_t item_offset(float px){
+    return std::isfinite(px)?int16_t(std::lround(std::clamp(px,-8192.f,8191.75f)*4.f)):0;
+}
 inline uint16_t item_sprite(uint16_t base,int8_t stride,int8_t phase,int limit){
     const int selected=int(base)+int(stride)*int(phase);
     return selected>0&&selected<limit&&selected<=0x3fff?uint16_t(selected):0;
@@ -495,7 +500,7 @@ static_assert(sizeof(OwnMotion)==30&&sizeof(PlayerMotion)==138);
 static_assert(sizeof(ActorPose)==11&&ActorMotionHeader==10&&sizeof(ActorMotion)==10+56*11);
 // Actors grew to 229 bytes with Protocol 33's flash and fatigue, and to 253 with Protocol 43's fire; a reliable
 // body may be 672 (704 - header).
-static_assert(sizeof(Actor)==47);
+static_assert(sizeof(Actor)==52);
 static_assert(sizeof(TileRow)<=672 && sizeof(TileCol)<=672 && sizeof(Actors)<=672 && sizeof(ActorRemovals)<=224);
 static_assert(sizeof(MenuState)<=224);
 constexpr uint16_t UnknownTileSprite=0xffffu;
@@ -654,6 +659,7 @@ struct Receiver {
             if(!v.id||v.id>Capacity||!v.generation||(index && index!=split && v.id<=(i?a.values[i-1].id:upserted_actors[index-1].id))||
                v.room>=200||!v.kind||v.kind>4||v.facing>1||v.weapon>1025||v.aim_angle>3600||v.swing_ticks>15||
                v.flash<-FlashLimit||v.flash>FlashLimit||!drfire::valid_fire(v.fire,v.fire_w,v.fire_h))return false;
+            if((v.item_dx||v.item_dy||v.item_turn)&&(v.kind!=3||v.step||fire_only(v)||dropped_ember(v)||(v.pose&LyingWeapon)))return false;
             if(!valid_weapon_pose(v.wield,((v.kind==1||v.kind==4)&&!v.upper)?v.weapon:0))return false;
             if(std::abs(int(v.shake_x))>64||std::abs(int(v.shake_y))>64||
                (v.kind==3&&(v.shake_x||v.shake_y))||((v.kind!=1&&v.kind!=4)&&v.head_ticks))return false;

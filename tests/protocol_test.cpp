@@ -2444,7 +2444,7 @@ int main(int argc,char **argv){
              bs.values[1].fire=0;{Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}
              bs.values[1].fire=drfire::FireTwice;bs.values[1].fire_w=bs.values[1].fire_h=0; // bit 7 alone isn't a fire
              {Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}}
-            CHECK(sizeof(Actor)==47&&sizeof(Actors)==381);
+            CHECK(sizeof(Actor)==52&&sizeof(Actors)==421);
             {Frame b2=bf;b2.count=2;Actors bs=batch;bs.number=2;
              auto &pet=bs.values[1];pet.upper=1;pet.pet_pose=7;pet.pet_tilt=-29;
              {Receiver tmp=r;CHECK(tmp.begin(b2,1));CHECK(tmp.actors(bs,33));
@@ -2472,9 +2472,14 @@ int main(int argc,char **argv){
             bz.values[2].pose=PropBlocker|PropNotMelee;bz.values[2].upper=uint8_t(-6);encode_hit_box(bz.values[2],16,8);
             {Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(tmp2.actors(bz,33));
              CHECK(prop_blocks(tmp2.shown.actors[2])&&!has_hit_box(tmp2.shown.actors[2]));}
+            bz.values[2].item_dx=-21;bz.values[2].item_dy=15;bz.values[2].item_turn=64;
+            {Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(tmp2.actors(bz,33));const auto &item=tmp2.shown.actors[2];
+             CHECK(item.item_dx==-21&&item.item_dy==15&&item.item_turn==64);}
+            {auto wrong=bz;wrong.values[1].item_turn=1;Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(wrong,33));}
             bz.values[2].aim_angle=0;
             {Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
             CHECK(car_wheel_frame(0.f,0)==1&&car_wheel_frame(0.f,1)==1&&car_wheel_frame(.1f,0)==0&&car_wheel_frame(NAN,3)==0);
+            CHECK(item_offset(-3.5f)==-14&&item_offset(99999.f)==32767&&item_offset(-99999.f)==-32768);
             CHECK(item_sprite(10848,1,1,12000)==10849&&item_sprite(10848,-2,3,12000)==10842);
             CHECK(item_sprite(1,-2,1,12000)==0&&item_sprite(10848,1,2,10850)==0);
             CHECK(shake_coefficient(.125f)==8&&shake_coefficient(-.25f)==-16&&shake_coefficient(8.f)==64);
