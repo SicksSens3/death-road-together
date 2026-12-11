@@ -196,6 +196,8 @@ static void host_road_hud(){
         auto b=btn(i);if(b[0xbd])continue;
         const uint32_t handler=*(uint32_t*)(b+0xe4);const char *label=*(char**)(b+0xc8);
         const float y=*(float*)(b+0x14),wide=*(float*)(b+0x20);
+        if(handler==0x4b15b0)hud.gauges|=1;
+        if(handler==0x4b13d0)hud.gauges|=2;
         if(handler==0x4b1bb0){
             const int id=*(int*)(b+4);
             for(int slot=0;slot<8;slot++)if(id&&mission::road_team[slot]==id)hud.portraits|=uint8_t(1u<<slot);
@@ -365,8 +367,8 @@ static void guest_road_hud(){
             // The gauges read these native words; on a guest's title they're unused, so they carry the host's.
             *(uint32_t*)0x9e2268=road_hud.gas;*(uint32_t*)0xa10310=road_hud.gas_max;*(uint32_t*)0xa10308=road_hud.speed;
             if(road_hud.gas_max){
-                hud_gauge(0x4b15b0,"fuel",w*.094f,h*.907f,w*.1625f,h*.044f,native);
-                hud_gauge(0x4b13d0,"speed",w*.906f,h*.907f,w*.1625f,h*.044f,native);
+                if(road_hud.gauges&1)hud_gauge(0x4b15b0,"fuel",w*.094f,h*.907f,w*.1625f,h*.044f,native);
+                if(road_hud.gauges&2)hud_gauge(0x4b13d0,"speed",w*.906f,h*.907f,w*.1625f,h*.044f,native);
             }
             if(road_hud.supplies[0]){
                 mission::set_position(w*.5f,h*road_hud.supplies_y*.001f,native);FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
@@ -541,6 +543,8 @@ static void draw_road_cast(void (*draw)()){
         memcpy(b.bytes,b.slot,sizeof(b.bytes));memset(b.slot,0,sizeof(b.bytes));
         if(pet){field(b.slot,0x96)=pet;field(b.slot,0xbc)=body;}
         else apply_character(b.slot,look,false);
+        for(int off=268;off<=280;off+=4)*(float*)(b.slot+off)=1.f;
+        b.slot[15]=2;*(int*)(b.slot+320)=6;
         return int(id);
     };
     for(unsigned i=0;i<4;i++){
@@ -549,6 +553,16 @@ static void draw_road_cast(void (*draw)()){
         if(e.id&&e.id==road_hud.walkers[i])team[i]=install(e.id,mission::crew_look(e),e.pet,e.pet_body);
     }
     special=road_hud.special_id?install(road_hud.special_id,road_special_look(road_hud),0,0):0;
+#ifdef DRTC_ROAD_BENCH
+    if(getenv("DRTC_TEST_ROAD_SCENERY")){
+        static uint32_t last;static uint8_t last_id;static unsigned last_used=6;
+        if(last!=guest_road_generation||last_id!=special||last_used!=used){
+            last=guest_road_generation;last_id=uint8_t(special);last_used=used;
+            char msg[140];snprintf(msg,sizeof(msg),"test: on-foot road team %d,%d,%d,%d special %d (host %u), portraits %u",
+                                   team[0],team[1],team[2],team[3],special,road_hud.special_id,road_hud.portraits);log_line(msg);
+        }
+    }
+#endif
     draw();
     while(used){const auto &b=saved[--used];memcpy(b.slot,b.bytes,sizeof(b.bytes));}
     memcpy(team,saved_team,sizeof(saved_team));special=saved_special;
