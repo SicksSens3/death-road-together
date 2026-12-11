@@ -618,16 +618,22 @@ static void set_position(double x,double y,double scale);
 namespace fx {
 static drfx::Frame captured,received;
 static uint64_t received_at;
-static unsigned kind,layer;
+static unsigned kind,layer,source_sprite;
+static double root_x,root_y,world_x,world_y;
 static bool capturing;
 static void draw_particle(uint8_t *p){
     const auto draw=*(const uintptr_t*)(p+0xd8),update=*(const uintptr_t*)(p+0xd4);
-    layer=p[0xe4];kind=0;
+    layer=p[0xe4]==255?0:p[0xe4];kind=0;
     if(capturing&&layer<=3){
         if(draw==0x45a000)kind=drfx::Swoosh;
         else if(draw==0x41f860&&update==0x4bd2e0)kind=drfx::Gun;
         else if((draw==0x41f860||draw==0x41f810)&&(update==0x4bd340||update==0x4bd3a0))kind=drfx::Trail;
         else if((draw==0x4a0440||draw==0x4a04e0)&&update==0x41eec0)kind=drfx::Burst;
+    }
+    if(kind){
+        source_sprite=*(const unsigned*)(p+0x78);
+        root_x=*(const double*)0x4d10c0;root_y=*(const double*)0x4d10c8;
+        world_x=*(const float*)(p+0x14);world_y=*(const float*)(p+0x18);
     }
     FN(draw,void,uint8_t*)(p);kind=0;
 }
@@ -637,13 +643,15 @@ template<uintptr_t Native> static void plot(void *sprite,int flip,int blend){
         const auto atlas=*(const uintptr_t*)(Native==0x406460?0x6e3dc4:0x86ca3c);
         const auto *t=(const double*)0x4d10c0;
         const double scale=*(const float*)0x4d14ac;
-        const double x=(t[0]-.5*FN(0x404e00,float,void)())/scale+*(const float*)0xa10340;
-        const double y=(.5*FN(0x404e20,float,void)()-t[1])/scale+*(const float*)0xa10344;
-        if(atlas&&address>atlas&&(address-atlas)%32==0&&(address-atlas)/32<unsigned(sprites())&&
+        const double x=world_x+(t[0]-root_x)/scale,y=world_y+(root_y-t[1])/scale;
+        // The scripted 3-D draws pass a stack copy of their atlas entry.
+        const unsigned id=kind==drfx::Burst?source_sprite:atlas&&address>=atlas&&(address-atlas)%32==0?
+            unsigned((address-atlas)/32):0;
+        if(id&&id<unsigned(sprites())&&
            x>=-8191.&&x<=8191.&&y>=-8191.&&y<=8191.&&std::isfinite(t[5])&&
            std::abs(t[3]/scale)<=32.&&std::abs(t[4]/scale)<=32.){
             auto &s=captured.sprites[captured.count];
-            s.id=uint16_t((address-atlas)/32);s.x=int16_t(std::lround(x*4));s.y=int16_t(std::lround(y*4));
+            s.id=uint16_t(id);s.x=int16_t(std::lround(x*4));s.y=int16_t(std::lround(y*4));
             s.angle=int16_t(std::lround(std::remainder(t[5],360.)*10));
             s.sx=int16_t(std::lround(t[3]/scale*256));s.sy=int16_t(std::lround(t[4]/scale*256));
             if(s.sx&&s.sy){
