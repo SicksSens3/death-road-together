@@ -172,6 +172,8 @@ inline uint16_t encode_car_speed(float vx,float vy){
     if(!(v==v))return 0;
     return uint16_t(std::min(v,3600.f)+.5f);
 }
+// Native _game_draw_things translates by -(world Y + signed Z) on the upward turtle axis.
+inline float projected_y(float y,float z){return y+z;}
 inline float car_speed(const Actor &a){return a.aim_angle*.01f;}
 // The car draw's shake (0x4bc180): k = s/(s+1) with s the squared speed, h = flash/2, r in [0,1) from the draw's
 // seeded random; the wheels go up 8 + 3|a|k with a = r*k - 0.5, everything turns by angle + 3*a*k*h, and the body
