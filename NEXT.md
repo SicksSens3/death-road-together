@@ -7,6 +7,20 @@ camera-relative lighting. The real two-PC Steam check is deferred for this relea
 
 **Released 2.5.0 (Protocol 43, `p43`), 2026-12-09:** tag `v2.5.0` at 3d204d9 (main through #74), Online-Mod.zip sha256 32e1a960...8859030136 (GitHub lists the digest). Checked before release: build and protocol tests, a 2.4.1 install updated to 2.5.0 with `Update Online.ps1` (update.log ends in "setup done", `--verify-helpers` exits 0), and the release DLL in a two-copy lobby. Not yet checked: a real two-PC session on 2.5.0 (see the "Not checked" lines below). Everyone needs 2.5.0 to play together.
 
+## Siege defeat backdrop (Protocol 61)
+
+- The reliable defeat result carries whether the host still has the native
+  siege caption. This also covers a frozen guest view whose last scene has
+  an earlier caption state.
+- Verified both defeat paths at 150 ms simulated delay in each direction.
+  The guest drew the caption when the host kept it and left it off when
+  the native particle had expired.
+- In the Gas Station bench the stock slippery-ice effect knocked down a
+  moving P2 twice while still alive. The host held native state 10 for 60
+  ticks per fall. The guest drew the same state and recovered after both.
+  The fixture triggered ice and supplied input. The fall came from the
+  game's speed check.
+
 ## Guest location car arrival (Protocol 60)
 
 - Issue #99 reproduced at Rest Stop. The native camera framed the parking lot
@@ -27,7 +41,7 @@ camera-relative lighting. The real two-PC Steam check is deferred for this relea
   siege message. The Gas Station Siege bench showed the label on both copies
   with 150 ms of simulated delay each way. Both copies showed `PHEW!` after the
   scripted end. A follow-up run with the stock siege timer reached defeat on
-  both copies. The guest may still omit the label on the frozen defeat screen.
+  both copies. Protocol 61 also mirrors the caption on the frozen defeat screen.
   An escape after surviving a full siege remains unchecked.
 
 ## Protocol 58 playtest follow-up
@@ -43,8 +57,8 @@ camera-relative lighting. The real two-PC Steam check is deferred for this relea
 - The guest's own survivor reached native lying state 10 at 90 degrees on both
   copies after two explicit P2 stun and lie-down commands. One run of the stock
   team-filter script also knocked P2 down. The original equality-filter script
-  did not produce a knockdown in that fixture. These scripted results establish
-  that P2 can be knocked down. A naturally triggered gameplay case remains unchecked.
+  did not produce a knockdown in that fixture. Protocol 61 also verifies
+  knockdowns caused by the stock ice movement hazard.
 - The older Rest Stop fixture had 129 distinct car positions on the host and
   128 on the guest across 2.4 seconds. Protocol 60 fixes the camera mismatch
   found with screen-relative measurements.
@@ -180,7 +194,7 @@ beside the car on both. A teammate resident knocked down at the same time fell (
 **Guest-controlled survivor knockdown, retested on Protocol 58.** Two explicit P2 stun
 and lie-down actions produced state 10 on both copies, as did one attempt through the game's
 `team-stack-except` helper. The earlier script using `=` did not reliably trigger the state
-in the fixture. Natural knockdowns remain part of the real two-PC check.
+in the fixture. The Protocol 61 ice bench also verified a gameplay-triggered fall.
 
 ## Hit pause on the guest's own swing (Protocol 50)
 

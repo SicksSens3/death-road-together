@@ -42,7 +42,9 @@ static bool receive_return(unsigned action){
     return true;
 }
 static bool receive_activity(unsigned activity){
-    if(hosting||activity>7)return false;
+    if(hosting||activity>drnet::DefeatWithSiegeCaption)return false;
+    const bool siege_defeat=activity==drnet::DefeatWithSiegeCaption;
+    if(siege_defeat)activity=4;
     if(activity==6){host_setting_up=!party_active;return true;} // the host is in the start menus
     // Protocol 44: the whole team is dead and the host's death fade began (0x9d62a4 from 300); the guest dims its view
     // the same way until the game-over screen (Activity 4).
@@ -54,7 +56,10 @@ static bool receive_activity(unsigned activity){
         if(!party_active||!guest_on_road)return false;
         eventvote::clear_prompt();run_ending=activity;
         // A loss over a location keeps the view for the game-over screen (run tick), as the host's game does.
-        if(activity==4&&mission::ending_view_live())mission::ending.hold=true;
+        if(activity==4&&mission::ending_view_live()){
+            mission::ending.hold=true;
+            mission::defeat_siege_caption=siege_defeat;
+        }
         else mission::clear_view();
         return true;
     }
@@ -826,7 +831,9 @@ static void update_online_ui(){
             eventvote::close_host();
             // The result before the views end (both on the ordered reliable stream): a guest keeps its view
             // for the game-over screen instead of dropping it first.
-            uint8_t result=uint8_t(run_ending);broadcast(Type::Activity,&result,1);
+            uint8_t result=run_ending==4&&mission::native_siege_caption_live()?
+                drnet::DefeatWithSiegeCaption:uint8_t(run_ending);
+            broadcast(Type::Activity,&result,1);
             for(auto &p:peers)if(p.connection)mission::end_view(p);
             mission::active=false;mission::panel::reset();
         }
