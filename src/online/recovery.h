@@ -86,6 +86,9 @@ static void begin_hold(){
 static void end_hold(){
     if(hold_since&&hosting&&eventvote::ballot.id)eventvote::ballot.deadline+=GetTickCount64()-hold_since;
     if(hold_since&&eventvote::dice::roll.id)eventvote::dice::started+=GetTickCount64()-hold_since;
+#ifdef DRTC_ROAD_BENCH
+    if(hold_since&&animlog::enabled())log_line("test: recovery hold ended");
+#endif
     recovery::unfreeze();hold_since=0;waiting_seats=0;skip_wait=false;
     recovery::confirmed=0;
     mission::invalidate_char_cache();
@@ -104,8 +107,14 @@ static void hold_peer(int seat){
     }
     recovery::confirmed&=~bit;
 }
+#ifdef DRTC_ROAD_BENCH
+static bool trace_recovered_scene;
+#endif
 static void lose_host(){
     if(!host_missing){
+#ifdef DRTC_ROAD_BENCH
+        trace_recovered_scene=animlog::enabled();
+#endif
         host_missing=true;retry_after=GetTickCount64()+1000;present_guests=0;
         for(int i=1;i<4;i++)if(seats[i].id&&seats[i].id!=self_id)present_guests|=1u<<i;
     }
@@ -137,7 +146,16 @@ static bool recovery_record(Peer &p,const drnet::Packet &packet){
     switch(packet.body[0]){
     case SceneCheck:{
         const auto &s=mission::replica.shown;
-        return send(p,scene_digest(s.header,s.tiles,s.actors)==value?SceneOK:SceneMismatch,value);
+        const bool match=scene_digest(s.header,s.tiles,s.actors)==value;
+#ifdef DRTC_ROAD_BENCH
+        if(trace_recovered_scene){
+            if(match)trace_recovered_scene=false;
+            char line[128];snprintf(line,sizeof(line),"test: recovery scene %s frame %u room %u actors %u",
+                                    match?"matched":"differed",s.header.number,s.header.room,s.header.count);
+            log_line(line);
+        }
+#endif
+        return send(p,match?SceneOK:SceneMismatch,value);
     }
     case SceneOK:case SceneMismatch:{
         if(!p.scene_probe||p.scene_probe!=value)return true; // Superseded check.
