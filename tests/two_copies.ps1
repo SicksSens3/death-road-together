@@ -9,6 +9,7 @@
 # Env: extra variables per copy, "n:NAME=value;n:NAME=value".
 # Autoplay: the host votes for the first choice and closes road panels by itself (DRTC_TEST_AUTOPLAY).
 # HostEval / GuestEval: DRTC_TEST_EVAL for copy 1 / the others: "ms:script words|ms:script words".
+# A road-bench HostEval such as "60000:!disconnect-p2" exercises reserved-seat recovery on fake Steam.
 # SkipTutorial: each fresh profile starts with the tutorial counted as done.
 # Keys: presses sent to a copy's window, "player:key@second,..." (keys: enter esc space up down left right a-z),
 # e.g. "1:enter@20,1:down@22" presses Enter in copy 1 at 20 s and Down at 22 s.

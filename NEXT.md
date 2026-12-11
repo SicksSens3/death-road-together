@@ -1,5 +1,9 @@
 # Where we left off
 
+## Guest reconnect and Canada epilogue coverage
+
+The fake-Steam bench can interrupt P2 with `-HostEval "60000:!disconnect-p2"`. The game's own reserved-seat recovery restored the same mission. In the Canada border fixture the guest's scene checksum matched frame 422 with 96 actors in room 0. Both copies showed the victory panel after the fixture advanced from the border through the native epilogue. The pre-victory screenshots exposed an additional difference: the host showed the Mountie walking on snow while the guest showed a vehicle. This check skipped the full length of the border fight and epilogue.
+
 ## Host and guest animation audit follow-up (Protocol 69)
 
 - Protocols 63–69 bring native pet poses, firearm and chainsaw poses, animated item frames, hit shudder, head motion, zombie steps and car arrival wheels onto the guest view. Equipped items also carry their original unsigned sprite-frame offset, including script-driven frames on thrown weapons before release. Guessing that offset from a weapon's type produced the wrong held grenade and Molotov.
@@ -7,6 +11,8 @@
 - Two launched chairs retained their rotation. At the Canada border, 80 airborne guest draws put furniture above its ground point; 79 matched the transmitted quarter-pixel altitude exactly. The host spectated while the guest remained in the battle. The fixtures used muted local game copies and disposable saves with 150 ms delay each way, up to 60 ms jitter and 10% simulated unreliable loss.
 - Pistol and shotgun firing previously showed the same two equipped sprite IDs on both seats while the guest omitted their brass. The guest now renders native casing variants, velocities and spin. A shared-room replay received and drew all 14 pistol casings exactly once. A separate mixed-weapon run exercised shotgun brass. The comparator's `--expect-casings` flag checks emission, receipt and first draw by sequence, variant and room.
 - `tools/anim_compare.py` groups measurements by mission, room, actor slot, generation and pet bank. It can require changing pet/item frames, weapon cycles or a specific held weapon sprite. The original Protocol 68 logs fail both held-sprite checks for grenade (weapon 76, sprite 5807) and Molotov (weapon 88, sprite 5881).
+- On Protocol 69 both copies selected grenade sprite 5807, Molotov sprite 5881, pistol sprites 6153/6154 and shotgun sprites 6151/6152. All 12 ejections (nine pistol and three shotgun) had exactly one matching first draw on the guest. The comparison aligned moving actors within a median 0.23 game pixels. The fixture set the two throwable frames explicitly after the Protocol 68 captures reproduced the error during normal use.
+- The native sampler recorded 24 melee swoosh particle observations, 31 gun-particle observations and 311 shatter/debris observations near P2. These counts include repeat observations. They identify separate effects for a future paired render check. On the first live Rest Stop interior draw, the host and guest logged the same four zombies and survivor.
 - The two-PC Steam invite and mission remains open. The older `2.6.1-moki1` package uses Protocol 62. Presence of held weapon sprites does not establish parity for every projectile, muzzle flash, explosion or melee trail. The native particle dump can distinguish casings, swooshes, gun effects and shatter debris; it samples only particles near players.
 
 ## Pet turns and bite poses (Protocol 63)

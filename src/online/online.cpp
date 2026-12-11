@@ -801,6 +801,16 @@ static void bench_eval(){
         char *colon=strchr(item,':');
         if(colon&&i>=done&&GetTickCount64()-start>=strtoull(item,nullptr,10)){
             done=i+1;log_line("test: eval");
+#ifdef DRTC_ROAD_BENCH
+            if(!strcmp(colon+1,"!disconnect-p2")){
+                if(hosting&&party_active&&getenv("DRTC_FAKE_STEAM")&&peers[0].session.phase==drnet::Phase::Ready){
+                    log_line("test: disconnecting P2 for reserved-seat recovery");
+                    close_connection(peers[0],"Simulated connection loss");
+                    push_roster();
+                }
+                return;
+            }
+#endif
             if(!strcmp(colon+1,"!close"))((void (__cdecl *)())(uintptr_t)0x4749f0)(); // close the open panel, as its BACK would
             else ((void (__cdecl *)(const char*))(uintptr_t)0x48fb60)(colon+1);
             return;}
