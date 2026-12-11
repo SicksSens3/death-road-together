@@ -90,7 +90,7 @@ struct Actor {
     uint16_t weapon=0, aim_angle=0; // 0 = unarmed/default; aim_angle 1..3600 tenths of a degree
     uint8_t swing_ticks=0; // 0..15 host swing/recoil countdown
     // Protocol 33. flash: the native int8 0x190, which every thing's update moves one tick toward 0 (0x456a5d).
-    //   Survivors and residents (kind 1, 4): the hurt flash when > 0 (30 on a hit), else 0. The car (a kind 3 with
+    //   Survivors and residents (kind 1, 4): positive hurt flash or negative shudder. The car (a kind 3 with
     //   a wheel step): its damage shake, negative (-30 on a crash). Zombies keep theirs in swing_ticks: 0 here.
     // fatigue: a survivor's 0x278 (0..65; above 59 tired: the tired look and sweat). 0 for other kinds.
     int8_t flash=0;
@@ -104,6 +104,8 @@ struct Actor {
     int8_t pet_tilt=0;  // degrees, including the bite windup
     int8_t draw_layer=0; // Protocol 57: native signed byte 0xb. Higher layers draw first.
     WeaponPose wield{};
+    int8_t shake_x=0,shake_y=0; // native scale coefficients, in sixty-fourths
+    uint8_t head_ticks=0;
 };
 constexpr int FlashLimit=64,FatigueLimit=100;
 // A survivor's pose (kind 1 or 4): bit 0 = inside a vehicle (native word 0x54, the vehicle's id). The game
@@ -186,6 +188,9 @@ inline float zombie_tilt(const Actor &a){return float(int8_t(a.seat));}
 inline uint16_t item_sprite(uint16_t base,int8_t stride,int8_t phase,int limit){
     const int selected=int(base)+int(stride)*int(phase);
     return selected>0&&selected<limit&&selected<=0x3fff?uint16_t(selected):0;
+}
+inline int8_t shake_coefficient(float value){
+    return std::isfinite(value)?int8_t(std::lround(std::clamp(value,-1.f,1.f)*64.f)):0;
 }
 inline uint8_t encode_zombie_tilt(float degrees){
     if(!(degrees==degrees))return 0;
@@ -489,7 +494,7 @@ static_assert(sizeof(OwnMotion)==30&&sizeof(PlayerMotion)==138);
 static_assert(sizeof(ActorPose)==11&&ActorMotionHeader==10&&sizeof(ActorMotion)==10+56*11);
 // Actors grew to 229 bytes with Protocol 33's flash and fatigue, and to 253 with Protocol 43's fire; a reliable
 // body may be 672 (704 - header).
-static_assert(sizeof(Actor)==43);
+static_assert(sizeof(Actor)==46);
 static_assert(sizeof(TileRow)<=672 && sizeof(TileCol)<=672 && sizeof(Actors)<=672 && sizeof(ActorRemovals)<=224);
 static_assert(sizeof(MenuState)<=224);
 constexpr uint16_t UnknownTileSprite=0xffffu;
@@ -649,6 +654,8 @@ struct Receiver {
                v.room>=200||!v.kind||v.kind>4||v.facing>1||v.weapon>1025||v.aim_angle>3600||v.swing_ticks>15||
                v.flash<-FlashLimit||v.flash>FlashLimit||!drfire::valid_fire(v.fire,v.fire_w,v.fire_h))return false;
             if(!valid_weapon_pose(v.wield,((v.kind==1||v.kind==4)&&!v.upper)?v.weapon:0))return false;
+            if(std::abs(int(v.shake_x))>64||std::abs(int(v.shake_y))>64||
+               (v.kind==3&&(v.shake_x||v.shake_y))||((v.kind!=1&&v.kind!=4)&&v.head_ticks))return false;
             const bool pet=(v.kind==1||v.kind==4)&&v.upper;
             if(v.pet_pose>15||v.pet_tilt==-128||(!pet&&(v.pet_pose||v.pet_tilt)))return false;
             if(v.hit_pause&&(v.hit_pause>5||v.swing_ticks!=4||(v.kind!=1&&v.kind!=4)))return false;
@@ -671,7 +678,7 @@ struct Receiver {
             }else if(v.kind==3&&(!v.visual||v.visual>=sprites||(v.weapon&&!(v.pose&LyingWeapon))||v.swing_ticks||v.step>2||v.fatigue||
                                  (!v.step&&(v.flash||((v.seat||v.aim_angle)&&(v.pose||!v.seat))))||v.pose>(LyingWeapon|WeaponCentred)||
                                  ((v.step||!(v.pose&LyingWeapon))&&(v.pose||v.upper))))return false;
-            if((v.kind==1||v.kind==4)&&(v.upper>drnet::MaxPetBank||v.step>2||!survivor_pose_ok(v.pose)||v.flash<0||v.fatigue>FatigueLimit||
+            if((v.kind==1||v.kind==4)&&(v.upper>drnet::MaxPetBank||v.step>2||!survivor_pose_ok(v.pose)||v.fatigue>FatigueLimit||
                                         (v.upper&&v.aim_angle>PetFootMax)))return false;
             if(prefix){
                 if(!near_position(staging.header,v))return false;
