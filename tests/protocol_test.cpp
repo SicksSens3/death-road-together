@@ -2431,7 +2431,13 @@ int main(int argc,char **argv){
              bs.values[1].fire=0;{Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}
              bs.values[1].fire=drfire::FireTwice;bs.values[1].fire_w=bs.values[1].fire_h=0; // bit 7 alone isn't a fire
              {Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}}
-            CHECK(sizeof(Actor)==33&&sizeof(Actors)==269);
+            CHECK(sizeof(Actor)==35&&sizeof(Actors)==285);
+            {Frame b2=bf;b2.count=2;Actors bs=batch;bs.number=2;
+             auto &pet=bs.values[1];pet.upper=1;pet.pet_pose=7;pet.pet_tilt=-29;
+             {Receiver tmp=r;CHECK(tmp.begin(b2,1));CHECK(tmp.actors(bs,33));
+              CHECK(tmp.shown.actors[1].pet_pose==7&&tmp.shown.actors[1].pet_tilt==-29);}
+             pet.pet_pose=16;{Receiver tmp=r;CHECK(tmp.begin(b2,1));CHECK(!tmp.actors(bs,33));}
+             pet.pet_pose=0;pet.upper=0;{Receiver tmp=r;CHECK(tmp.begin(b2,1));CHECK(!tmp.actors(bs,33));}}
             {Frame b2=bf;b2.count=2;Actors bs=batch;bs.number=2;
              bs.values[1].swing_ticks=4;bs.values[1].hit_pause=5;bs.values[1].draw_layer=-4;
              {Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(tmp2.actors(bs,33));
