@@ -1,5 +1,11 @@
 # Where we left off
 
+## Guest motion latency and location prompts
+
+Steady teammate motion now targets about 25 ms of local playout buffering after eight arrival observations, with more buffering when packets arrive unevenly. The non-player minimum is also 25 ms. A no-added-delay Yall-Mart fixture aligned moving zombies at a median 61.5 ms host-to-guest offset, and all 42 local swings submitted a frame. With 150 ms of simulated delay each way, up to 60 ms jitter and 10 percent unreliable loss, the final local fixture measured a 264 ms median moving-zombie offset. The sessions used different scripted paths and random seeds.
+
+Guests see the deployed-party count over a nearby car, the boarding hint by a stopped car, and an exit hint by the exit marker. The Yall-Mart fixture captured `2/2 IN CAR`, `USE TO GET IN` after disembarking, and `LEAVE AREA` at the left edge. The fixture used the bench exit-marker override and moved P2 to a separate position to exercise the exit hint. A real two-PC Steam session remains open.
+
 ## Road text and combat effects (Protocols 71–72)
 
 Native road text positions and the rainbow palette phase now follow the host. In the Canada credits, the three paired message rows began at x 74, 75 and 75 on both 1024×576 captures, within one pixel vertically. Their individual colour samples may differ with playout time.
