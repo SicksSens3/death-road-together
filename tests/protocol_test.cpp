@@ -9,6 +9,7 @@
 #include "../src/online/remote_interpolation.h"
 #include "../src/online/hiccup.h"
 #include "../src/online/line_vary.h"
+#include "../src/online/invite_code_format.h"
 #include <limits>
 #define DRTC_RESIDENT_TILE_UNIT_TEST 1
 #include "../src/online/resident_room_study.h"
@@ -3681,6 +3682,51 @@ int main(int argc,char **argv){
         }
         for(int i=0;i<5;i++)CHECK(ok[i]);
         CHECK(accepted[0]&&accepted[1]&&accepted[2]&&accepted[3]&&accepted[4]); // the mutations reach the consumers
+    }
+    { // Friend codes (invite_code_format.h): strict bounded formatting, parsing, overflow guards, secret comparison.
+        char code[48]{};
+        const uint64_t sample_lobby=109775241000000001ULL;
+        CHECK(drinvite::format_code(sample_lobby,"ABCDEF",code,sizeof(code)));
+        uint64_t parsed_lobby=0;char parsed_secret[9]{};
+        CHECK(drinvite::parse_code(code,parsed_lobby,parsed_secret));
+        CHECK(parsed_lobby==sample_lobby&&!strcmp(parsed_secret,"ABCDEF"));
+        // Lowercase and surrounding whitespace are accepted and normalized to uppercase.
+        char padded[64]{};snprintf(padded,sizeof(padded),"  \t%s\r\n ",code);
+        for(char *c=padded;*c;++c)if(*c>='A'&&*c<='Z')*c=char(*c-'A'+'a');
+        CHECK(drinvite::parse_code(padded,parsed_lobby,parsed_secret));
+        CHECK(parsed_lobby==sample_lobby&&!strcmp(parsed_secret,"ABCDEF"));
+        // Max uint64_t round-trip.
+        CHECK(drinvite::format_code(UINT64_MAX,"23456789",code,sizeof(code)));
+        CHECK(drinvite::parse_code(code,parsed_lobby,parsed_secret));
+        CHECK(parsed_lobby==UINT64_MAX&&!strcmp(parsed_secret,"23456789"));
+        // Reject malformed, empty, overflow, extra dashes, bad lengths, punctuation, oversized strings.
+        CHECK(!drinvite::parse_code(nullptr,parsed_lobby,parsed_secret));
+        CHECK(!drinvite::parse_code("",parsed_lobby,parsed_secret));
+        CHECK(!drinvite::parse_code("DRT-0-ABCDEF",parsed_lobby,parsed_secret));       // zero lobby ID
+        CHECK(!drinvite::parse_code("XYZ-1234-ABCDEF",parsed_lobby,parsed_secret));    // wrong prefix
+        CHECK(!drinvite::parse_code("DRT-1234-ABC",parsed_lobby,parsed_secret));       // secret too short (<4)
+        CHECK(!drinvite::parse_code("DRT-1234-ABCDEFGHI",parsed_lobby,parsed_secret)); // secret too long (>8)
+        CHECK(!drinvite::parse_code("DRT--ABCDEF",parsed_lobby,parsed_secret));        // empty lobby
+        CHECK(!drinvite::parse_code("DRT-1234-AB-CDEF",parsed_lobby,parsed_secret));   // extra dash
+        CHECK(!drinvite::parse_code("DRT-1234-ABC!EF",parsed_lobby,parsed_secret));    // punctuation
+        CHECK(!drinvite::parse_code("DRT-ZZZZZZZZZZZZZZ-ABCDEF",parsed_lobby,parsed_secret)); // uint64 overflow
+        std::string huge(300,'A');
+        CHECK(!drinvite::parse_code(huge.c_str(),parsed_lobby,parsed_secret));
+        CHECK(!drinvite::format_code(0,"ABCDEF",code,sizeof(code)));
+        CHECK(!drinvite::format_code(sample_lobby,"ABC",code,sizeof(code)));
+        CHECK(!drinvite::format_code(sample_lobby,"abcdef",code,sizeof(code)));
+        // Constant-time secret equality.
+        CHECK(drinvite::secrets_equal("ABCDEF","ABCDEF"));
+        CHECK(!drinvite::secrets_equal("ABCDEF","ABCDEG"));
+        CHECK(!drinvite::secrets_equal("ABCDEF","ABCDE"));
+        CHECK(!drinvite::secrets_equal("",""));
+        CHECK(!drinvite::secrets_equal(nullptr,"ABCDEF"));
+        // Steam refusal reasons.
+        CHECK(strcmp(drinvite::join_refusal_reason(2),"it no longer exists")==0);
+        CHECK(strcmp(drinvite::join_refusal_reason(3),"not allowed (needs an invite or friend)")==0);
+        CHECK(strcmp(drinvite::join_refusal_reason(4),"it's full")==0);
+        CHECK(strcmp(drinvite::join_refusal_reason(-1),"no answer")==0);
+        CHECK(strcmp(drinvite::join_refusal_reason(99),"error")==0);
     }
     printf("PASS: %d protocol/access/content/mission/vote checks; 100000 malformed packets; %u structured hostile payloads\n",
            checks,10000u+p29_hostile);return 0;

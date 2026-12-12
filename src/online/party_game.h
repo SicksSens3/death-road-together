@@ -288,8 +288,15 @@ static void pump_invite(){
     auto invite=queued_invite;queued_invite={};
     ReleaseSRWLockExclusive(&invite_lock);
     if(!invite.lobby)return;
+    // In your own lobby with nobody else: leave it for the friend's (with others there, say so).
+    if(lobby_id&&!pending_call&&!party_active&&invite.deadline>=GetTickCount64()){
+        bool alone=hosting;for(int i=1;i<4;i++)if(seats[i].id)alone=false;
+        if(!alone){show_invite_status("A friend invited you, but you're in a lobby with others. Leave it to join them.");return;}
+        log_line("Invite accepted: leaving our own empty lobby for the friend's.");leave();
+    }
     if(invite.deadline<GetTickCount64()||lobby_id||pending_call||preview_busy()){
-        log_line("Steam invite expired or another lobby action is active.");return;
+        log_line("Steam invite expired or another lobby action is active.");
+        show_invite_status("Couldn't accept the Steam invite (it expired or another lobby action was busy). Ask for a new one.");return;
     }
     if(invite.sender&&!friend_and_allowed(invite.sender)){show_invite_status("The inviting player is not a Steam friend.");return;}
     approved_host=invite.sender;accepted_lobby=owner_from_invite=invite.lobby;command=2;
@@ -345,6 +352,10 @@ static void party_number(void *vm){
     if(op==51){FN(0x424b00,void,void*,int)(vm,arg>=0&&arg<16?guest_rule(9+arg):0);return;}
     if(op==60){FN(0x424b00,void,void*,int)(vm,pick_game_mode(arg));return;} // START GAME: pick mode arg
     if(op==61){FN(0x424b00,void,void*,int)(vm,game_mode_count());return;}    // GAME MODE: how many modes
+    if(op>=100&&op<=103){ // inviting: Steam's overlay, copy / refresh friend code, join with a code (kept outside 64..97 stat counters)
+        int r=op==100?invite_code::overlay():op==101?invite_code::copy(false):op==102?invite_code::copy(true):invite_code::join();
+        FN(0x424b00,void,void*,int)(vm,r);return;
+    }
     if(op>=35){FN(0x424b00,void,void*,int)(vm,progress_action(op,arg));return;}
     switch(op){
     case 0: result=local_slot();break;

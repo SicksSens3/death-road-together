@@ -51,7 +51,23 @@ last to dr-party-picker
 last to dr-online-self-picker
  : dr-invite-one cyoa-chosen-num dr-joining-friend if 24 else 16 then dr-party-action drop dr-friends ;
 : dr-join-friend 1 to dr-joining-friend 0 to dr-friend-offset dr-friends ;
-: dr-invite-friends 0 to dr-joining-friend 0 to dr-friend-offset dr-friends ;
+: dr-invite-list 0 to dr-joining-friend 0 to dr-friend-offset dr-friends ;
+defer dr-invite-screen
+: dr-invite-overlay 0 100 dr-party-action if dr-invite-screen else dr-invite-list then ;
+: dr-copy-code 0 101 dr-party-action drop dr-invite-screen ;
+: dr-new-code 0 102 dr-party-action drop dr-invite-screen ;
+: dr-join-code 0 103 dr-party-action drop dr-close dr-online-status topmsg ;
+: dr-invite-screen-native
+ dr-panel "INVITE FRIENDS" cyoa-title!
+ dr-online-status text!
+ "To join a friend: copy their friend code (DRT-...), then choose JOIN WITH FRIEND CODE here." +crtext
+ choice( "INVITE" )choice: dr-invite-overlay
+ choice( "COPY FRIEND CODE" )choice: dr-copy-code
+ choice( "REFRESH FRIEND CODE" )choice: dr-new-code
+ choice( "JOIN WITH FRIEND CODE" )choice: dr-join-code
+ choice( "BACK" )choice back-esc ;
+' dr-invite-screen-native to dr-invite-screen
+: dr-invite-friends dr-invite-screen ;
 : dr-friends-prev dr-friend-offset 1- 0 max to dr-friend-offset dr-friends ;
 : dr-friends-next dr-friend-offset 1+ to dr-friend-offset dr-friends ;
 : dr-friends-screen
@@ -60,6 +76,7 @@ last to dr-online-self-picker
  5 for 5 i - dup 4 dr-party-label dup $len if
   cyoa-add-choice cyoa-choice-text! cyoa-choice-num! ' dr-invite-one cyoa-choice-handler!
  else 2drop then next
+ dr-joining-friend if choice( "JOIN WITH FRIEND CODE" )choice: dr-join-code then
  dr-friend-offset if choice( "PREVIOUS" )choice: dr-friends-prev then
  dr-friend-offset 1+ 5 * <- total < if choice( "NEXT" )choice: dr-friends-next then
  choice( "BACK" )choice back-esc ;
@@ -118,7 +135,7 @@ last to dr-recovery-options
  0 10 dr-party-action 2 = if "The host controls these settings." +crtext
   0 34 dr-party-action 1 34 dr-party-action or 2 34 dr-party-action or 3 34 dr-party-action or 4 34 dr-party-action or if "Host cheats are active." +crtext then
   choice( "VIEW HOST RULES" )choice: dr-peer-cheat-page then
- 0 10 dr-party-action 0= 0 15 dr-party-action 0= and if choice( "JOIN A FRIEND" )choice: dr-join-friend then
+ 0 10 dr-party-action 0= 0 15 dr-party-action 0= and if choice( "JOIN A FRIEND" )choice: dr-join-friend choice( "JOIN WITH FRIEND CODE" )choice: dr-join-code then
  0 10 dr-party-action 2 <> 0 15 dr-party-action 0= and if
    choice( "LOBBY OPTIONS" )choice: dr-recovery-options
  else choice( 0 6 dr-party-label )choice: dr-toggle-join-warning then

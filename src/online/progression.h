@@ -36,7 +36,7 @@ static void join(){
     if(!target||lobby_id||pending_call)return;
     stage=Joining;
     pending_kind=2;pending_call=p_SteamAPI_ISteamMatchmaking_JoinLobby(matchmaking,target);
-    if(!pending_call){clear_preview();set_status("Steam could not start the join.");}
+    if(!pending_call){clear_preview();invite_code::clear_joining();set_status("Steam could not start the join.");}
 }
 static void compare(const Shop &remote){
     Shop own=local_shop();offer=remote;
@@ -64,19 +64,19 @@ static bool publish_shop(){
 static void preview_join(uint64_t id){
     using namespace progression;
     clear_preview();
-    if(!p_SteamAPI_ISteamMatchmaking_RequestLobbyData(matchmaking,id)){show_invite_status("Cannot read this lobby's upgrades.");return;}
+    if(!p_SteamAPI_ISteamMatchmaking_RequestLobbyData(matchmaking,id)){invite_code::clear_joining();show_invite_status("Cannot read this lobby's upgrades.");return;}
     target=id;deadline=GetTickCount64()+12000;stage=Reading;
     set_status("Checking lobby upgrades before joining...");
 }
 static void preview_tick(){
     using namespace progression;
     if(stage!=Reading)return;
-    if(GetTickCount64()>deadline){clear_preview();show_invite_status("Cannot verify lobby upgrades. Check the host's online version.");return;}
+    if(GetTickCount64()>deadline){clear_preview();invite_code::clear_joining();show_invite_status("Cannot verify lobby upgrades. Check the host's online version.");return;}
     auto data=[&](const char *key){return p_SteamAPI_ISteamMatchmaking_GetLobbyData(matchmaking,target,key);};
     auto version=data("drtc-online-protocol");auto pack=data("drtc-online-pack");
     if(!version||!*version||!pack||!*pack)return;
     if(strcmp(version,drnet::VersionText)||strcmp(pack,dr_content_fingerprint_hex)){
-        clear_preview();show_invite_status("Different online version or installed mod pack.");return;
+        clear_preview();invite_code::clear_joining();show_invite_status("Different online version or installed mod pack.");return;
     }
     Shop remote{};if(decode_shop(data(metadata),remote))compare(remote);
 }
@@ -118,7 +118,7 @@ static int progress_action(int op,int arg){
     if(op==35&&arg>=0&&arg/128<int(sizeof(Shop))&&arg%128<=99)sampled.level[arg/128]=arg%128;
     if(op==36&&stage==Joining&&arg>=0&&arg<int(sizeof(Shop)))return offer.level[arg];
     if(op==37&&stage==Confirming){
-        if(!arg){clear_preview();set_status("Join cancelled.");}
+        if(!arg){clear_preview();invite_code::clear_joining();set_status("Join cancelled.");}
         else if(arg==1||arg==2){remember_off=arg==2;join();}
     }
     if(op==38)return warning(!warnings());

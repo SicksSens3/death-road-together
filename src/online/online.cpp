@@ -277,9 +277,16 @@ static bool granted(uint64_t id){for(auto g:guests)if(g&&g==id)return true;retur
 static bool friend_and_allowed(uint64_t id){
     return p_SteamAPI_ISteamFriends_GetFriendRelationship(friends_api,id)==k_EFriendRelationshipFriend;
 }
+static bool preview_busy();
+static void leave(bool explicit_leave);
+#include "invite_code.h"
+static void invite_code::leave_for_code(){leave(false);}
+static bool invite_code::preview_is_busy(){return preview_busy();}
 static bool allowed(uint64_t id,bool authenticated){
-    return !removed(id) && access_valid && authenticated && drnet::individual_steam_id(id) && id!=self_id && member(id) && friend_and_allowed(id)
-        && (access.contains(id)||(hosting&&(open_lobby||granted(id)))||(!hosting&&id==approved_host));
+    bool by_code=hosting&&(invite_code::holds_code(id)||invite_code::was_admitted(id));
+    return !removed(id) && access_valid && authenticated && drnet::individual_steam_id(id) && id!=self_id && member(id)
+        && (friend_and_allowed(id)||by_code||(!hosting&&invite_code::joining[0]&&id==approved_host))
+        && (access.contains(id)||(hosting&&(open_lobby||granted(id)||by_code||invite_code::overlay_used))||(!hosting&&id==approved_host));
 }
 static bool recovery_expired();
 static bool recovery_lobby;
@@ -333,7 +340,7 @@ static void leave(bool explicit_leave=false){
     memset(guests,0,sizeof(guests));clear_party();owner_from_invite=0;want_open=open_lobby=invite_after_create=false;approved_host=accepted_lobby=0;
     if(listener){sockets->CloseListenSocket(listener);listener=0;}
     if(lobby_id&&matchmaking)p_SteamAPI_ISteamMatchmaking_LeaveLobby(matchmaking,lobby_id);
-    lobby_id=host_id=0;hosting=false;set_status("Lobby closed.");
+    lobby_id=host_id=0;hosting=false;invite_code::reset();set_status("Lobby closed.");
 }
 static bool connection_authorized(const SteamNetConnectionInfo_t &info){
     uint64_t id=info.m_identityRemote.GetSteamID64();
@@ -520,6 +527,7 @@ static void on_connection(SteamNetConnectionStatusChangedCallback_t *event){
         if(authority_lost||info.m_hListenSocket!=listener||by_id(id)||!allowed(id,true)||!(p=admission_slot(id))){
             sockets->CloseConnection(handle,1002,"Peer not permitted",false);return;
         }
+        if(invite_code::holds_code(id))invite_code::remember_admitted(id);
         p->connection=handle;p->peer_id=id;p->connected_at=GetTickCount64();
         if(sockets->AcceptConnection(handle)!=k_EResultOK)close_connection(*p,"Accept failed");
     }else if(info.m_eState==k_ESteamNetworkingConnectionState_Connected){
@@ -543,7 +551,7 @@ static void on_connection(SteamNetConnectionStatusChangedCallback_t *event){
                     session_abandoned=true;
                 push_roster();
             }else if(party_active&&(host_missing||info.m_eEndReason!=1002)&&info.m_eEndReason!=1003&&info.m_eEndReason!=1004&&info.m_eEndReason!=1005)lose_host();
-            else {leave();if(info.m_eEndReason==1003)set_status("The host removed you from the lobby.");else if(info.m_eEndReason==1005)set_status("Disconnected by host: packet rate limit exceeded.");}}
+            else {bool via_code=invite_code::joining[0]!=0;leave();if(info.m_eEndReason==1003)set_status("The host removed you from the lobby.");else if(info.m_eEndReason==1005)set_status("Disconnected by host: packet rate limit exceeded.");else if(via_code&&info.m_eEndReason==1002)show_invite_status("That friend code is no longer valid. Ask your friend for a new code.");}}
         else sockets->CloseConnection(handle,1001,"Closed",false);
     }
 }
@@ -557,7 +565,7 @@ static void poll_lobby(){
     if(!pending_call)return;bool failed=false;
     if(!p_SteamAPI_ISteamUtils_IsAPICallCompleted(utils,pending_call,&failed))return;
     uint64_t call=pending_call;int kind=pending_kind;pending_call=0;pending_kind=0;
-    if(failed){clear_preview();approved_host=accepted_lobby=0;show_invite_status("Steam lobby request failed.");return;}
+    if(failed){clear_preview();if(kind!=1)invite_code::clear_joining();approved_host=accepted_lobby=0;show_invite_status("Steam lobby request failed.");return;}
     if(kind==1){
         LobbyCreated_t r{};
         if(!p_SteamAPI_ISteamUtils_GetAPICallResult(utils,call,&r,sizeof(r),LobbyCreated_t::k_iCallback,&failed)||failed||r.m_eResult!=k_EResultOK){set_status("Private lobby creation failed.");return;}
@@ -575,7 +583,10 @@ static void poll_lobby(){
         if(invite_after_create&&game_mode)open_friend_picker();
     }else{
         LobbyEnter_t r{};
-        if(!p_SteamAPI_ISteamUtils_GetAPICallResult(utils,call,&r,sizeof(r),LobbyEnter_t::k_iCallback,&failed)||failed||r.m_EChatRoomEnterResponse!=k_EChatRoomEnterResponseSuccess){clear_preview();approved_host=accepted_lobby=0;show_invite_status("Joining the private lobby failed. An invite may be required.");return;}
+        if(!p_SteamAPI_ISteamUtils_GetAPICallResult(utils,call,&r,sizeof(r),LobbyEnter_t::k_iCallback,&failed)||failed||r.m_EChatRoomEnterResponse!=k_EChatRoomEnterResponseSuccess){
+            int why=failed?-1:int(r.m_EChatRoomEnterResponse);char t[160];
+            snprintf(t,sizeof(t),"Couldn't join the lobby (Steam: %s). Ask your friend for a new invite or code.",drinvite::join_refusal_reason(why));
+            log_line(t);clear_preview();invite_code::clear_joining();approved_host=accepted_lobby=0;show_invite_status(t);return;}
         if(game_mode)dismiss_local_panel();
         lobby_id=r.m_ulSteamIDLobby;hosting=false;host_id=p_SteamAPI_ISteamMatchmaking_GetLobbyOwner(matchmaking,lobby_id);
         if(game_mode&&!preview_matches(lobby_id)){leave();show_invite_status("The host upgrades changed. Join again to review them.");return;}
@@ -583,10 +594,13 @@ static void poll_lobby(){
             leave();set_status("Mod pack ID differs. Install the same mods and online version. No files will be downloaded.");return;
         }
         if(owner_from_invite==lobby_id&&!approved_host&&friend_and_allowed(host_id))approved_host=host_id;
+        if(invite_code::joining[0]&&!approved_host)approved_host=host_id;
         owner_from_invite=0;
         if((approved_host&&host_id!=approved_host)||!member(self_id)||!allowed(host_id,true)){
             leave();show_invite_status("Host is not allowed.");return;
         }
+        // With a friend code: publish our secret in lobby member data first, then connect once visible to the host.
+        if(invite_code::joining[0]){invite_code::announce();invite_code::connect_at=GetTickCount64()+1500;set_status("Joining with the friend code...");return;}
         reconnect_owner();
     }
 }
@@ -828,6 +842,7 @@ extern "C" __declspec(dllexport) void __cdecl dr_online_tick(){
     uint64_t now=GetTickCount64();
     if(available){
         p_SteamAPI_RunCallbacks();sockets->RunCallbacks();poll_lobby();bench_host();bench_eval();
+        if(invite_code::connect_at&&now>=invite_code::connect_at){invite_code::connect_at=0;if(lobby_id&&!hosting&&!peers[0].connection)reconnect_owner();}
         if(game_mode){pump_invite();preview_tick();}
         SteamNetAuthenticationStatus_t auth{};SteamRelayNetworkStatus_t relay{};
         auth_status=sockets->GetAuthenticationStatus(&auth);relay_status=netutils->GetRelayNetworkStatus(&relay);
