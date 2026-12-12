@@ -186,6 +186,23 @@ static bool vote_receive(Peer &,const drnet::Packet &);
 static void vote_reset();
 static void dismiss_local_panel();
 static bool vote_showing();
+namespace npcdlg {
+static void reset();
+static void close_all();
+static void clear_guest_ui();
+static void tick();
+static void capture();
+static bool receive(Peer &,const drnet::Packet &);
+static bool escape_key();
+static bool host_viewing();
+static bool guest_viewing();
+static bool local_viewing();
+static bool seat_viewing(int);
+static bool has_session(uint32_t,uint16_t,uint32_t);
+static bool is_safe_area();
+static bool interact_safe(int,uint8_t *,uint8_t *);
+static void on_disconnect(int);
+}
 static bool mission_cycle_key();
 static void received_award(unsigned key,unsigned amount);
 static void clear_party(){start_countdown::reset();memset(seats,0,sizeof(seats));seats[0].id=self_id;guest_on_road=in_shared_run=left_title=host_setting_up=setup_announced=false;guest_draft={};party_active=town_session=false;selected_seat=0;}
@@ -733,6 +750,7 @@ static void poll_messages(Peer &peer,uint64_t now){
             else if(packet.type>=Type::VoteOpen&&packet.type<=Type::VoteRoll)valid=vote_receive(peer,packet);
             else if(packet.type==Type::StartCountdown)start_countdown::receive(packet.body[0]);
             else if(packet.type==Type::VoteIcon)valid=vote_receive(peer,packet);
+            else if(packet.type>=Type::NpcOpen&&packet.type<=Type::NpcAction)valid=npcdlg::receive(peer,packet);
             else if(packet.type>=Type::MissionFrame)valid=mission_receive(peer,packet);
         }
         message->Release();
@@ -796,6 +814,9 @@ static void bench_host(){
     }
 }
 static void enter_run();static void enter_town();static bool at_title();
+#ifdef DRTC_ROAD_BENCH
+namespace npcdlg { static bool bench_cmd(const char *cmd); }
+#endif
 static void bench_eval(){
     if(static const char *ht=getenv("DRTC_TEST_HOST_TOWN");ht&&game_mode&&hosting&&lobby_id){ // tests only: UNLOCKS after <ms>
         static uint64_t at;static bool pressed;if(!at)at=GetTickCount64();
@@ -824,6 +845,7 @@ static void bench_eval(){
                 }
                 return;
             }
+            if(!strncmp(colon+1,"!npc-",5)&&npcdlg::bench_cmd(colon+1))return;
 #endif
             if(!strcmp(colon+1,"!close"))((void (__cdecl *)())(uintptr_t)0x4749f0)(); // close the open panel, as its BACK would
             else ((void (__cdecl *)(const char*))(uintptr_t)0x48fb60)(colon+1);
@@ -895,7 +917,7 @@ extern "C" __declspec(dllexport) void __cdecl dr_online_tick(){
     }else command=0;
     if(game_mode&&available){checkpoint_notice_tick();recovery_tick();}
     if(game_mode&&hold_since)return;
-    if(game_mode){update_online_ui();seat_tick();progression_tick();vote_tick();mission_tick();update_tick();start_countdown::tick();party_frame();text_size::menu_button_gaps();}
+    if(game_mode){update_online_ui();seat_tick();progression_tick();npcdlg::tick();vote_tick();mission_tick();update_tick();start_countdown::tick();party_frame();text_size::menu_button_gaps();}
     if(available&&sockets){for(auto &p:peers)if(p.connection)sockets->FlushMessagesOnConnection(p.connection);}
     static uint64_t last_report;if(now-last_report>1000){report();last_report=now;}
 }
@@ -1034,6 +1056,7 @@ static void update_tick(){update::tick();}
 #include "party_game.h"
 #include "mission_game.h"
 #include "vote_game.h"
+#include "npc_dialogue_game.h"
 #include "start_countdown.h"
 
 #include "progression.h"
@@ -1043,6 +1066,7 @@ static void reserve_disconnect(int seat){
     mission::panel::view.opened&=~(1u<<seat);
     mission::panel::sent[seat]={};
     mission::panel::view.notice[seat]=0;
+    npcdlg::on_disconnect(seat);
     if(open_lobby&&!recovery_lobby&&!p_SteamAPI_ISteamMatchmaking_SetLobbyType(matchmaking,lobby_id,k_ELobbyTypePrivate))return;
     recovery_lobby=true;
     auto id=seats[seat].id;
@@ -1230,8 +1254,10 @@ extern "C" __declspec(dllexport) int __cdecl dr_online_key(uint8_t *event){
         memcpy(&lobby_mouse_x,event+20,4);memcpy(&lobby_mouse_y,event+24,4);
     }
     if(((type==0x300&&!event[13]&&(scan==41||scan==44))||(type==0x651&&event[12]==6))&&road_pause_key())return 1;
+    if(type==0x651&&event[12]==6&&npcdlg::escape_key())return 1;
     if(type==0x651&&event[12]==6&&mission::panel::key(41))return 1;
     if(type!=0x300||event[13])return 0;
+    if(scan==41&&npcdlg::escape_key())return 1;
     if(mission::panel::key(scan))return 1;
     if(scan==43&&mission_cycle_key())return 1;
     if(scan!=41)return 0;

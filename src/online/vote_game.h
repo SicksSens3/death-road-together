@@ -422,6 +422,7 @@ static void send_icon(){
     broadcast(Type::VoteIcon,(uint8_t*)&host_icon,sizeof(host_icon));
 }
 static void open_host(){
+    npcdlg::close_all();
     int scripted=num(0x13fc);if(scripted<0||scripted>8)return;
     // Native CYOA draws choice zero (OK) when a script supplies no choices.
     int count=std::max(1,scripted);
@@ -495,6 +496,7 @@ static void reopen_choices(){
     }
 }
 static void capture(){
+    if(npcdlg::local_viewing())return;
     if(!modal()||resolving||!num(0x17a0))return;
     int choice=num(0x179c);
     if(hosting&&ballot.id){
@@ -511,7 +513,7 @@ static void capture(){
 }
 }
 static int mission::vote_buttons(int mode){
-    int result=FN(0x4794d0,int,int)(mode);eventvote::capture();return result;
+    int result=FN(0x4794d0,int,int)(mode);eventvote::capture();npcdlg::capture();return result;
 }
 static bool vote_showing(){return eventvote::ballot.id||eventvote::prompt.id;}
 static void dismiss_local_panel(){
@@ -601,6 +603,7 @@ static bool vote_receive(Peer &peer,const drnet::Packet &p){
         auto o=mission_value<Open>(p);
         if(prompt.id||!o.id||o.id<=last_remote||!o.count||o.count>8||!o.seconds||o.seconds>60||
             o.members>15||o.mode>First||o.lines>26||!plain(o.title))return false;
+        npcdlg::clear_guest_ui();
         prompt=o;last_remote=o.id;prompt_since=GetTickCount64();return true;
     }
     if(p.type==Type::VoteClose){
@@ -699,6 +702,7 @@ static void vote_tick(){
     if(!mission::installed)return;
     sound_impacts();
     if(!hosting){
+        if(npcdlg::guest_viewing())return;
         // (The host's loadout screen before a location waits on its player, so the last resort is a minute.)
         if(lingering&&(!modal()||!host_away||!guest_on_road||GetTickCount64()-linger_since>=60000))end_linger();
         if(displayed&&modal())decorate_choices();
@@ -710,6 +714,7 @@ static void vote_tick(){
         }
         return;
     }
+    if(npcdlg::host_viewing())return;
     if(!modal()){mission::dialogue_seat=-1;local_menu=administrative=false;close_host();return;}
     if((!in_shared_run&&!town_session)||!party_active||local_menu){close_host();return;}
     if(resolving){

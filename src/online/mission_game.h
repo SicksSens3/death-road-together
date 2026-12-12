@@ -43,7 +43,7 @@ static int world_key(int key){return background?0:FN(0x477a90,int,int)(key);}
 static void swap_buttons(void*,void*);
 static void options_return(int original);
 static void open_menu(int);
-static bool in_mission(){return state()==0x4d1400||native_menu();}
+static bool in_mission(){return state()==0x4d1400||native_menu()||npcdlg::host_viewing();}
 static bool receive(Peer&,const drnet::Packet&);
 static bool key(int);
 static bool install();
@@ -288,7 +288,7 @@ static uint8_t *new_actor(int kind){
 }
 static int input_poll(int pad,int mode,float *axes){
     if(!polling_seat){
-        if(active&&hosting&&(panel::opened||!survivor[0])){axes[0]=axes[1]=0;return 0;}
+        if(active&&hosting&&(panel::opened||npcdlg::host_viewing()||!survivor[0])){axes[0]=axes[1]=0;return 0;}
         return FN(0x44c9e0,int,int,int,float*)(pad,mode,axes);
     }
     auto &p=peers[polling_seat-1];
@@ -333,9 +333,19 @@ template<class Action> static int with_owner(uint8_t *t,Action action){
 static int dialogue_seat=-1,dialogue_character;
 static uint32_t dialogue_epoch;
 static void open_dialogue(uint8_t *target,uint8_t *hero){
+    const int seat=seat_of(hero);
+    if(hosting&&active&&seat>=0&&target&&target[2]==1&&seat_of(target)<0&&npcdlg::is_safe_area()){
+        if(npcdlg::interact_safe(seat,target,hero))return;
+    }
     with_owner(hero,[&]{FN(0x4555a0,void,uint8_t*,uint8_t*)(target,hero);return 0;});
-    dialogue_seat=seat_of(hero);dialogue_epoch=epoch;
+    dialogue_seat=seat;dialogue_epoch=epoch;
     dialogue_character=*(int*)(hero+0x148);
+}
+static void host_interact_cyoa(uint8_t *target,uint8_t *hero){
+    if(hosting&&active&&target&&hero&&target[2]==1&&seat_of(target)<0&&seat_of(hero)==0&&npcdlg::is_safe_area()){
+        if(npcdlg::interact_safe(0,target,hero))return;
+    }
+    FN(0x4555a0,void,uint8_t*,uint8_t*)(target,hero);
 }
 static void dialogue_choice(void *handler){
     auto execute=[&]{FN(0x48fa50,void,void*)(handler);return 0;};
@@ -477,7 +487,9 @@ static uint8_t *dialogue_target(uint8_t *hero){
     target=nullptr;
     for(int id=1;id<=Capacity;id++){
         auto npc=thing(id);
-        if(field(npc,0)!=id||npc[2]!=1||npc[4]!=hero[4]||seat_of(npc)>=0||!*(void**)(npc+0x94))continue;
+        const uint32_t gen=life[id]?life[id]:1u;
+        const bool has_cyoa=*(void**)(npc+0x94)!=nullptr||npcdlg::has_session(epoch,uint16_t(id),gen);
+        if(field(npc,0)!=id||npc[2]!=1||npc[4]!=hero[4]||seat_of(npc)>=0||!has_cyoa)continue;
         float dx=*(float*)(npc+0x2c)-*(float*)(hero+0x2c),dy=*(float*)(npc+0x30)-*(float*)(hero+0x30);
         float distance=dx*dx+dy*dy;
         bool touching=distance<=100.f&&
@@ -500,7 +512,7 @@ static void read_human_input(uint8_t *t){
     // reach never crossed when the next packet reversed. The next packet replaces it; permits() ages it out.
     DoorIntent door=p.pending_door;uint32_t door_ack=p.door_ack;
     ++p.input_ticks; // one native input tick for this guest's survivor (sent in PlayerMotion.own.ticks)
-    if(!(panel::view.opened&(1u<<seat))&&p.input.epoch==epoch&&GetTickCount64()-p.input_at<350){
+    if(!(panel::view.opened&(1u<<seat))&&!npcdlg::seat_viewing(seat)&&p.input.epoch==epoch&&GetTickCount64()-p.input_at<350){
         v=p.input;
         v.buttons=p.latch.poll_tick_buttons();
         if(uint8_t aseq=p.latch.consume_attack_seq()){
@@ -1181,6 +1193,7 @@ static bool hook_sites(){
         {0x456ee2,0x44e080,(uintptr_t)smoke_particle_stub}, // Protocol 46: a fire's hurt smoked
         {0x456bda,0x4468a0,(uintptr_t)actor_event},{0x456da6,0x4468a0,(uintptr_t)actor_event},
         {0x45ed74,0x44c9e0,(uintptr_t)input_poll},
+        {0x4646c8,0x4555a0,(uintptr_t)host_interact_cyoa},
         {0x46716a,0x45ea80,(uintptr_t)read_human_input},
         {0x49833a,0x44f810,(uintptr_t)host_xy_message},
         {0x46b63f,0x4694a0,(uintptr_t)follow_car_stub},{0x46be44,0x4694a0,(uintptr_t)follow_car_stub},
@@ -4565,14 +4578,14 @@ static bool own_body_dead(){
 }
 static bool replica_control(){
     return !hosting&&party_active&&replica.shown.header.number&&!replica.shown.header.spectator&&!own_body_dead()&&
-           !panel::opened&&!vote_showing()&&state()==(int)(uintptr_t)guest_state;
+           !panel::opened&&!npcdlg::guest_viewing()&&!vote_showing()&&state()==(int)(uintptr_t)guest_state;
 }
 // The guest predicts its own survivor only while it controls it and the host world is running.
 static bool own_predicting(){
     return prediction_enabled&&replica_control()&&!hold_since&&!peers[0].repairing_scene&&!panel::freeze();
 }
 static bool local_weapon_control(){
-    return (!lobby_id||(hosting&&active&&survivor[0]&&!panel::opened&&!vote_showing()&&!run_ending))&&
+    return (!lobby_id||(hosting&&active&&survivor[0]&&!panel::opened&&!npcdlg::host_viewing()&&!vote_showing()&&!run_ending))&&
            state()==0x4d1400;
 }
 static void cycle_weapon(uint8_t *actor,int steps){
@@ -4623,6 +4636,7 @@ static void clear_view(){
     bool exit_replica=game_mode&&!hosting&&
         (state()==(int)(uintptr_t)guest_state||panel::native_menu());
     panel::reset();
+    npcdlg::reset();
     if(exit_replica){FN(0x474760,void,void)();FN(0x474780,void,int)(0x4d147c);}
     memset(&replica,0,sizeof(replica));
 }
@@ -4812,7 +4826,7 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
         const bool stale=late_ms>StaleInputMs||after_gap;
         const DoorIntent previous_door=p.pending_door;const uint32_t previous_ack=p.door_ack;
         p.pending_door={};
-        if(active&&alive_on_team(character[seat])&&p.has_view&&v.epoch==epoch&&!vote_showing()&&panel::in_mission()&&!(panel::view.opened&(1u<<seat))){
+        if(active&&alive_on_team(character[seat])&&p.has_view&&v.epoch==epoch&&!vote_showing()&&panel::in_mission()&&!(panel::view.opened&(1u<<seat))&&!npcdlg::seat_viewing(seat)){
             // During a hold or a reconnect barrier presses are discarded (the baselines still advance).
             const bool held_back=hold_since||p.input_barrier;
             uint8_t drop_mask=held_back?uint8_t((1u<<PressKinds)-1):0;
@@ -5186,11 +5200,12 @@ static void mission_tick(){
         bool frozen=panel::freeze();
         if(!frozen){capture_car_wheels();host_anim_log();}
         if(frozen&&std::none_of(peers,peers+3,[](const Peer &p){return p.session.phase==drnet::Phase::Ready&&!p.has_view;}))return;
-        if(!frozen&&panel::native_menu()){
+        if(!frozen&&(panel::native_menu()||npcdlg::host_viewing())){
+            if(npcdlg::host_viewing()&&!*(const int*)0x86c830)++*(uint32_t*)0x7cba40;
             panel::background=true;
             FN(0x457500,void,void)();
             panel::background=false;
-            if(!panel::native_menu())return;
+            if(!panel::native_menu()&&!npcdlg::host_viewing())return;
         }
         // Finalize host attack evaluations from the previous native human_update tick.
         for(int i=0;i<3;i++){
@@ -5216,7 +5231,7 @@ static void mission_tick(){
         const uint64_t now_us=monotonic_us();
         if(!frozen){
             const uint64_t now_ms=now_us/1000ull;
-            for(int i=0;i<3;i++)if(peers[i].session.phase==drnet::Phase::Ready&&peers[i].has_view&&!(panel::view.opened&(1u<<(i+1)))){
+            for(int i=0;i<3;i++)if(peers[i].session.phase==drnet::Phase::Ready&&peers[i].has_view&&!(panel::view.opened&(1u<<(i+1)))&&!npcdlg::seat_viewing(i+1)){
                 auto &p=peers[i];
                 // One queued Tab press per 250 ms; the rest wait instead of being lost.
                 if(p.latch.queued[PressTab]&&(!p.last_switch_at||now_ms>=p.last_switch_at+250)&&p.latch.consume_tab()){
@@ -5285,7 +5300,7 @@ static void mission_tick(){
         if(motion_due&&!frozen){last_motion_us=now_us;send_positions();send_actor_motion(now_us);send_blood();send_floats();send_patches();send_location_terrain();}
     }else if(replica.shown.header.number&&party_active&&(guest_on_road||town_session)){
         panel::refresh_menu();
-        if(!console_captures()&&!panel::native_menu()&&state()!=(int)(uintptr_t)guest_state)FN(0x474780,void,void*)(guest_state);
+        if(!console_captures()&&!panel::native_menu()&&!npcdlg::guest_viewing()&&state()!=(int)(uintptr_t)guest_state)FN(0x474780,void,void*)(guest_state);
         if(replica.shown.header.spectator){switch_requested=false;return;}
         float axes[2]{};
         int buttons=FN(0x44c9e0,int,int,int,float*)(0,2,axes);
@@ -5309,8 +5324,8 @@ static void mission_tick(){
         auto &gi=peers[0].guest_input;
         gi.sync_epoch(v.epoch);
         const bool typed=local_console.neutral(console_captures(),v.x||v.y||v.buttons||pending_weapon_steps||switch_requested);
-        if(car_menu_input(replica.shown,v,typed||panel::opened||vote_showing())){pending_weapon_steps=0;switch_requested=false;}
-        if(typed||panel::opened||vote_showing()){
+        if(car_menu_input(replica.shown,v,typed||panel::opened||npcdlg::guest_viewing()||vote_showing())){pending_weapon_steps=0;switch_requested=false;}
+        if(typed||panel::opened||npcdlg::guest_viewing()||vote_showing()){
             v.x=v.y=0;v.buttons=0;v.aim=0;
             prev_raw_buttons=0;pending_weapon_steps=0;switch_requested=false;
             predicted_attack.pending_wire_seq=0;predicted_attack.active_seq=0;

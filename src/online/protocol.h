@@ -13,6 +13,7 @@
 #include "combat_fx.h"
 #include "float_text.h"
 #include "fire.h"
+#include "npc_dialogue.h"
 
 namespace drnet {
 constexpr uint32_t Magic = 0x4f325244;
@@ -22,8 +23,11 @@ DRTC_PROTOCOL_VERSION(73);
 constexpr uint8_t DefeatWithSiegeCaption=8; // Activity 4 with the native siege message on the ending backdrop.
 constexpr size_t HeaderBytes = 32, UnreliableHeaderBytes = 36, FingerprintBytes = 32, MaxPacketBytes = 704;
 static_assert(UnreliableHeaderBytes+sizeof(drfx::Frame)<=MaxPacketBytes);
+static_assert(HeaderBytes+sizeof(drnpc::Open)<=MaxPacketBytes && HeaderBytes+sizeof(drnpc::Text)<=MaxPacketBytes &&
+              HeaderBytes+sizeof(drnpc::Icon)<=MaxPacketBytes && HeaderBytes+sizeof(drnpc::Close)<=MaxPacketBytes &&
+              HeaderBytes+sizeof(drnpc::Action)<=MaxPacketBytes);
 // Closed set of fixed game records. No file, URL, path, script or blob message.
-enum class Type : uint8_t { Challenge=1, Hello=2, Ready=3, Ping=4, Pong=5, Pick=6, SeatUpdate=7, Activity=8, Award=9, Collect=10, MissionFrame, MissionTiles, MissionActors, MissionInput, MissionEnd, Appearance, Resident, MenuCommand, MenuState, CrewEntry, VoteOpen, VoteText, VotePick, VoteMarks, VoteClose, LobbyRules, StatGain, LivingSeats, ReturnLobby, RoadPause, Recovery, VoteRoll, PlayerMotion, MissionTileCol, MissionActorRemovals, ActorMotion, RoomPrefetch, TerrainHead, TerrainDict, TerrainRuns, TerrainLinks, StaticLight, LiveLight, LiveEmitters, RoomTint, BloodEvents, RoomSigns, RoadHud, ReservedReadyUp, StartCountdown, VoteIcon, FloatText, PainGlyph, FireSmoke, RoadScenery, RoadMotion, CombatFx };
+enum class Type : uint8_t { Challenge=1, Hello=2, Ready=3, Ping=4, Pong=5, Pick=6, SeatUpdate=7, Activity=8, Award=9, Collect=10, MissionFrame, MissionTiles, MissionActors, MissionInput, MissionEnd, Appearance, Resident, MenuCommand, MenuState, CrewEntry, VoteOpen, VoteText, VotePick, VoteMarks, VoteClose, LobbyRules, StatGain, LivingSeats, ReturnLobby, RoadPause, Recovery, VoteRoll, PlayerMotion, MissionTileCol, MissionActorRemovals, ActorMotion, RoomPrefetch, TerrainHead, TerrainDict, TerrainRuns, TerrainLinks, StaticLight, LiveLight, LiveEmitters, RoomTint, BloodEvents, RoomSigns, RoadHud, ReservedReadyUp, StartCountdown, VoteIcon, FloatText, PainGlyph, FireSmoke, RoadScenery, RoadMotion, CombatFx, NpcOpen, NpcText, NpcIcon, NpcClose, NpcAction };
 enum class Phase { AwaitChallenge, AwaitHello, AwaitReady, Ready, Closed };
 enum class UnreliableStatus : uint8_t { Accepted, Stale, Invalid };
 // stream 2: the host's location terrain (Protocol 27), its own ordered reliable stream on the lowest-priority lane.
@@ -48,7 +52,7 @@ inline bool expired(uint64_t start,unsigned seconds,uint64_t now){
 }
 // Keep the retired guest-ready packet number reserved so later packet IDs stay fixed.
 constexpr uint8_t StartCountdownSeconds=5;
-inline bool type_valid(Type t){return t>=Type::Challenge&&t<=Type::CombatFx&&t!=Type::ReservedReadyUp;}
+inline bool type_valid(Type t){return t>=Type::Challenge&&t<=Type::NpcAction&&t!=Type::ReservedReadyUp;}
 inline bool terrain_type(Type t){return t==Type::TerrainHead||t==Type::TerrainDict||t==Type::TerrainRuns||t==Type::TerrainLinks||t==Type::StaticLight||t==Type::RoomTint||t==Type::RoomSigns;}
 // PlayerMotion may carry a door proof (Protocol 27): the confirmed patch's ticket (0 for none), then the published
 // destination frame, its window origin and window_digest, for the guest's cached room.
@@ -68,6 +72,11 @@ inline size_t body_bytes(Type t){
     case Type::RoomTint:return sizeof(drlight::RoomTint);
     case Type::RoomSigns:return sizeof(drtile::Sign);
     case Type::CombatFx:return sizeof(drfx::Frame);
+    case Type::NpcOpen:return sizeof(drnpc::Open);
+    case Type::NpcText:return sizeof(drnpc::Text);
+    case Type::NpcIcon:return sizeof(drnpc::Icon);
+    case Type::NpcClose:return sizeof(drnpc::Close);
+    case Type::NpcAction:return sizeof(drnpc::Action);
     case Type::RoadHud:return sizeof(drroad::Hud);
     case Type::RoadScenery:return sizeof(drroad::SceneryLayer);
     case Type::RoadMotion:return sizeof(drroad::Motion);
@@ -214,10 +223,10 @@ struct Session {
                 if(p.type!=Type::Ready||memcmp(p.body,fingerprint,32))return false;
                 phase=Phase::Ready;
             }else if(p.type!=Type::Ping&&p.type!=Type::Pong&&p.type!=Type::Recovery&&p.type!=Type::RoadPause){
-                if(host ? (p.type!=Type::Pick&&p.type!=Type::VotePick&&p.type!=Type::MenuCommand&&p.type!=Type::ReturnLobby) :
+                if(host ? (p.type!=Type::Pick&&p.type!=Type::VotePick&&p.type!=Type::MenuCommand&&p.type!=Type::ReturnLobby&&p.type!=Type::NpcAction) :
                    (p.type!=Type::SeatUpdate&&p.type!=Type::Activity&&p.type!=Type::Award&&p.type!=Type::Collect&&
                     p.type!=Type::MissionActorRemovals&&p.type!=Type::MissionTileCol&&p.type!=Type::MissionFrame&&p.type!=Type::MissionTiles&&p.type!=Type::MissionActors&&p.type!=Type::MissionEnd&&
-                    p.type!=Type::Appearance&&p.type!=Type::Resident&&p.type!=Type::CrewEntry&&p.type!=Type::VoteOpen&&p.type!=Type::VoteText&&p.type!=Type::MenuState&&p.type!=Type::VoteRoll&&p.type!=Type::VoteMarks&&p.type!=Type::VoteClose&&p.type!=Type::LobbyRules&&p.type!=Type::StatGain&&p.type!=Type::LivingSeats&&p.type!=Type::RoadHud&&p.type!=Type::StartCountdown&&p.type!=Type::VoteIcon&&p.type!=Type::FloatText&&p.type!=Type::PainGlyph&&p.type!=Type::FireSmoke&&p.type!=Type::RoadScenery))return false;
+                    p.type!=Type::Appearance&&p.type!=Type::Resident&&p.type!=Type::CrewEntry&&p.type!=Type::VoteOpen&&p.type!=Type::VoteText&&p.type!=Type::MenuState&&p.type!=Type::VoteRoll&&p.type!=Type::VoteMarks&&p.type!=Type::VoteClose&&p.type!=Type::LobbyRules&&p.type!=Type::StatGain&&p.type!=Type::LivingSeats&&p.type!=Type::RoadHud&&p.type!=Type::StartCountdown&&p.type!=Type::VoteIcon&&p.type!=Type::FloatText&&p.type!=Type::PainGlyph&&p.type!=Type::FireSmoke&&p.type!=Type::RoadScenery&&p.type!=Type::NpcOpen&&p.type!=Type::NpcText&&p.type!=Type::NpcIcon&&p.type!=Type::NpcClose))return false;
             }
         }
         rx=p.seq;return true;

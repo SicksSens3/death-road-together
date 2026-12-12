@@ -3843,6 +3843,118 @@ int main(int argc,char **argv){
         for(int32_t k=0;k<drpaint::SplatSfxFrames;k++)peak_pcm=std::max(peak_pcm,std::abs(int(drpaint::SplatSfxPcm[k])));
         CHECK(peak_pcm>10000&&std::abs(int(drpaint::SplatSfxPcm[0]))<200);
     }
+    {
+        // Protocol 73: safe-area unpaused per-NPC dialogue wire round-trips, directional enforcement,
+        // boundary/hostile rejections, and drnpc::Table session-routing invariants.
+        drnpc::Open o{};o.epoch=4;o.session=7;o.rev=2;o.npc_id=42;o.npc_gen=9;o.count=3;o.lines=2;o.flags=0;
+        strcpy(o.title,"GAS TRADER");
+        CHECK(drnpc::valid_open(o));
+        {auto b=o;b.epoch=0;CHECK(!drnpc::valid_open(b));}
+        {auto b=o;b.session=0;CHECK(!drnpc::valid_open(b));}
+        {auto b=o;b.rev=0;CHECK(!drnpc::valid_open(b));}
+        {auto b=o;b.npc_id=0;CHECK(!drnpc::valid_open(b));}
+        {auto b=o;b.npc_id=600;CHECK(!drnpc::valid_open(b));}
+        {auto b=o;b.npc_gen=0;CHECK(!drnpc::valid_open(b));}
+        {auto b=o;b.count=0;CHECK(!drnpc::valid_open(b));}
+        {auto b=o;b.count=9;CHECK(!drnpc::valid_open(b));}
+        {auto b=o;b.lines=27;CHECK(!drnpc::valid_open(b));}
+        {auto b=o;b.flags=2;CHECK(!drnpc::valid_open(b));}
+        {auto b=o;b.flags=drnpc::FlagTerminal;CHECK(drnpc::valid_open(b));}
+        {auto b=o;b.title[0]='\t';CHECK(!drnpc::valid_open(b));}
+        drnpc::Text t{};t.session=7;t.rev=2;t.index=0;strcpy(t.text,"Trade 10 food for 50 gas?");
+        CHECK(drnpc::valid_text(t));
+        {auto b=t;b.session=0;CHECK(!drnpc::valid_text(b));}
+        {auto b=t;b.rev=0;CHECK(!drnpc::valid_text(b));}
+        {auto b=t;b.index=drnpc::MaxLines+drnpc::MaxChoices;CHECK(!drnpc::valid_text(b));}
+        {auto b=t;b.text[3]='\x07';CHECK(!drnpc::valid_text(b));}
+        drnpc::Icon ic{};ic.session=7;ic.rev=2;ic.icon.id=7;ic.icon.kind=drvote::CardIcon;ic.icon.image=55;
+        CHECK(drnpc::valid_icon(ic,200));
+        {auto b=ic;b.session=0;CHECK(!drnpc::valid_icon(b,200));}
+        {auto b=ic;b.rev=0;CHECK(!drnpc::valid_icon(b,200));}
+        {auto b=ic;b.icon.image=200;CHECK(!drnpc::valid_icon(b,200));}
+        drnpc::Close cl{};cl.epoch=4;cl.session=7;CHECK(drnpc::valid_close(cl));
+        {auto b=cl;b.session=0;CHECK(drnpc::valid_close(b));b.epoch=0;CHECK(!drnpc::valid_close(b));}
+        drnpc::Action act{};act.epoch=4;act.session=7;act.rev=2;act.kind=drnpc::Pick;act.choice=1;
+        CHECK(drnpc::valid_action(act));
+        {auto b=act;b.epoch=0;CHECK(!drnpc::valid_action(b));}
+        {auto b=act;b.session=0;CHECK(!drnpc::valid_action(b));}
+        {auto b=act;b.rev=0;CHECK(!drnpc::valid_action(b));}
+        {auto b=act;b.choice=drnpc::MaxChoices;CHECK(!drnpc::valid_action(b));}
+        {auto b=act;b.kind=0;CHECK(!drnpc::valid_action(b));b.kind=3;CHECK(!drnpc::valid_action(b));}
+        {auto b=act;b.kind=drnpc::Leave;b.rev=0;b.choice=0;CHECK(drnpc::valid_action(b));b.choice=1;CHECK(!drnpc::valid_action(b));}
+        // Directional Session::accept checks: NpcOpen/Text/Icon/Close host->guest only; NpcAction guest->host only.
+        Session host{},guest{};uint8_t nonce[16]={7},fp[32]{},wire[MaxPacketBytes];Packet p{};
+        host.begin(true,fp,nonce);host.phase=Phase::Ready;memcpy(host.nonce,nonce,16);
+        guest.begin(false,fp,nonce);guest.phase=Phase::Ready;memcpy(guest.nonce,nonce,16);
+        auto send_ok=[&](Session &dst,Type ty,const void *body,size_t len,uint32_t seq){
+            size_t n=encode(wire,ty,seq,nonce,body,len);
+            return n&&decode(wire,n,p)&&dst.accept(p)&&p.type==ty&&p.size==len&&!memcmp(p.body,body,len);
+        };
+        auto send_bad=[&](Session &dst,Type ty,const void *body,size_t len,uint32_t seq){
+            size_t n=encode(wire,ty,seq,nonce,body,len);
+            return n&&decode(wire,n,p)&&!dst.accept(p);
+        };
+        CHECK(send_ok(guest,Type::NpcOpen,&o,sizeof(o),1));
+        CHECK(send_ok(guest,Type::NpcText,&t,sizeof(t),2));
+        CHECK(send_ok(guest,Type::NpcIcon,&ic,sizeof(ic),3));
+        CHECK(send_ok(guest,Type::NpcClose,&cl,sizeof(cl),4));
+        CHECK(send_bad(guest,Type::NpcAction,&act,sizeof(act),5));
+        CHECK(send_ok(host,Type::NpcAction,&act,sizeof(act),1));
+        CHECK(send_bad(host,Type::NpcOpen,&o,sizeof(o),2));
+        CHECK(send_bad(host,Type::NpcText,&t,sizeof(t),2));
+        CHECK(send_bad(host,Type::NpcIcon,&ic,sizeof(ic),2));
+        CHECK(send_bad(host,Type::NpcClose,&cl,sizeof(cl),2));
+        // drnpc::Table per-NPC routing, latecomer state retention, Esc leave, and OK finish.
+        drnpc::Table tbl{};
+        int sA=tbl.allocate(1,10,100),sB=tbl.allocate(1,20,200);
+        CHECK(sA>=0&&sB>=0&&sA!=sB);
+        tbl.slots[sA].count=3;tbl.slots[sB].count=2;
+        CHECK(tbl.join_seat(1,sA)&&tbl.join_seat(2,sB));
+        CHECK(tbl.seat_viewing(1)&&tbl.seat_viewing(2)&&!tbl.seat_viewing(0));
+        CHECK(tbl.slots[sA].viewers==2&&tbl.slots[sB].viewers==4);
+        // Seat 1 picks on NPC A, advancing it to rev=2.
+        CHECK(tbl.validate_pick(1,1,tbl.slots[sA].session,1,2)==sA);
+        CHECK(tbl.validate_pick(2,1,tbl.slots[sA].session,1,0)<0); // seat 2 is watching NPC B, not A
+        tbl.slots[sA].rev=2;tbl.slots[sA].count=2;
+        CHECK(tbl.validate_pick(1,1,tbl.slots[sA].session,1,0)<0); // stale rev rejected
+        CHECK(tbl.validate_pick(1,1,tbl.slots[sA].session,2,1)==sA);
+        // Seat 1 presses Esc: NPC A has rev>=2 so its screen stays saved!
+        CHECK(tbl.leave_seat(1)&&!tbl.seat_viewing(1)&&tbl.slots[sA].active&&tbl.slots[sA].viewers==0&&tbl.slots[sA].rev==2);
+        // Seat 2 presses Esc on untouched NPC B (rev==1): slot clears cleanly so dynamic state refreshes next time.
+        CHECK(tbl.leave_seat(2)&&!tbl.seat_viewing(2)&&!tbl.slots[sB].active);
+        // Latecomer seat 0 approaches NPC A -> gets the exact saved rev==2 session!
+        int foundA=tbl.allocate(1,10,100);
+        CHECK(foundA==sA&&tbl.slots[foundA].rev==2&&tbl.join_seat(0,foundA)&&tbl.join_seat(1,foundA));
+        CHECK(tbl.slots[sA].viewers==3);
+        // Terminal OK finishes NPC A for both viewers (seats 0 and 1).
+        CHECK(tbl.finish_session(sA)==3&&!tbl.slots[sA].active&&!tbl.seat_viewing(0)&&!tbl.seat_viewing(1));
+        // Eviction: fill all 16 slots with idle saved rev=2 sessions except slot 0 (active viewer); 17th evicts oldest idle, never slot 0.
+        tbl.reset();
+        for(unsigned i=0;i<drnpc::MaxSessions;i++){
+            int idx=tbl.allocate(2,uint16_t(100+i),1);CHECK(idx==int(i));
+            tbl.slots[idx].rev=2;tbl.slots[idx].count=2;
+        }
+        CHECK(tbl.join_seat(0,0));
+        int ev=tbl.allocate(2,250,1);
+        CHECK(ev==1&&tbl.slots[0].active&&tbl.slots[0].npc_id==100&&tbl.slots[ev].npc_id==250);
+        // Hostile mutations across drnpc wire structs.
+        uint64_t rng=0x9e3779b97f4a7c15ull;
+        auto next64=[&]{rng^=rng>>12;rng^=rng<<25;rng^=rng>>27;return rng*0x2545f4914f6cdd1dull;};
+        auto mut=[&](void *buf,size_t n){
+            uint8_t *p=static_cast<uint8_t*>(buf);
+            for(unsigned k=1+unsigned(next64()%4);k--;)p[next64()%n]^=uint8_t(1u<<(next64()&7));
+        };
+        for(int k=0;k<500;k++){
+            auto bo=o;mut(&bo,sizeof(bo));
+            if(drnpc::valid_open(bo))CHECK(bo.epoch&&bo.session&&bo.rev&&bo.npc_id>=1&&bo.npc_id<=599&&bo.count>=1&&bo.count<=8&&bo.lines<=26);
+            auto bt=t;mut(&bt,sizeof(bt));
+            if(drnpc::valid_text(bt))CHECK(bt.session&&bt.rev&&bt.index<drnpc::MaxLines+drnpc::MaxChoices);
+            auto bi=ic;mut(&bi,sizeof(bi));
+            if(drnpc::valid_icon(bi,200))CHECK(bi.session&&bi.rev);
+            auto ba=act;mut(&ba,sizeof(ba));
+            if(drnpc::valid_action(ba))CHECK(ba.epoch&&ba.session&&((ba.kind==drnpc::Pick&&ba.rev&&ba.choice<8)||(ba.kind==drnpc::Leave&&ba.choice==0)));
+        }
+    }
     printf("PASS: %d protocol/access/content/mission/vote checks; 100000 malformed packets; %u structured hostile payloads\n",
            checks,10000u+p29_hostile);return 0;
 }
