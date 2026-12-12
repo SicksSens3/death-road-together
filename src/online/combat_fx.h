@@ -122,6 +122,11 @@ struct Buffer {
             }
             if(i>=3)break; // only merge among the most recent few frames
         }
+        if(size){
+            const auto &newest=entries[(head+BufferCap-1)%BufferCap];
+            const uint16_t ahead=uint16_t(f.seq-newest.seq);
+            if(!ahead||ahead>=0x8000)return;
+        }
         auto &dst=entries[head];
         dst={};
         dst.epoch=f.epoch;dst.seq=f.seq;dst.room=f.room;dst.parts=f.parts;

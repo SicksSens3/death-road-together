@@ -165,8 +165,8 @@ inline size_t encode_unreliable(uint8_t *dst,Type type,uint64_t useq,const uint8
     return UnreliableHeaderBytes+size;
 }
 struct Session {
-    drlight::ReplayWindow light_fragments,light_emitters,blood_events;
-    bool host=false;Phase phase=Phase::Closed;uint32_t tx=0,rx=0,tx2=0,rx2=0;uint64_t utx=0,urx=0,urx_actors=0,urx_patch=0,urx_road=0,urx_fx=0;uint8_t nonce[16]={};
+    drlight::ReplayWindow light_fragments,light_emitters,blood_events,combat_fx;
+    bool host=false;Phase phase=Phase::Closed;uint32_t tx=0,rx=0,tx2=0,rx2=0;uint64_t utx=0,urx=0,urx_actors=0,urx_patch=0,urx_road=0;uint8_t nonce[16]={};
     uint8_t fingerprint[FingerprintBytes]={};
     static void derive_unreliable_nonce(const uint8_t base[16],bool host_to_guest,uint8_t out[16]){
         static constexpr uint8_t H2G[16]={0x55,0x4d,0x48,0x32,0x47,0xa5,0x5a,0xc3,0x3c,0x96,0x69,0x0f,0xf0,0x1e,0xe1,0x7b};
@@ -175,8 +175,8 @@ struct Session {
         for(int i=0;i<16;i++)out[i]=uint8_t(base[i]^mask[i]);
     }
     void begin(bool is_host,const uint8_t fp[32],const uint8_t seed[16]){
-        light_fragments={};light_emitters={};blood_events={};
-        host=is_host;phase=host?Phase::AwaitHello:Phase::AwaitChallenge;tx=rx=tx2=rx2=0;utx=urx=urx_actors=urx_patch=urx_road=urx_fx=0;
+        light_fragments={};light_emitters={};blood_events={};combat_fx={};
+        host=is_host;phase=host?Phase::AwaitHello:Phase::AwaitChallenge;tx=rx=tx2=rx2=0;utx=urx=urx_actors=urx_patch=urx_road=0;
         memcpy(fingerprint,fp,32);memset(nonce,0,16);if(host)memcpy(nonce,seed,16);
     }
     // A guest receives only PlayerMotion and ActorMotion, a host only MissionInput, each under its own
@@ -185,11 +185,13 @@ struct Session {
     // other. Older or repeated counters are Stale.
     UnreliableStatus accept_unreliable(const Packet &p){
         const bool type_ok=host?p.type==Type::MissionInput:(p.type==Type::PlayerMotion||p.type==Type::ActorMotion||p.type==Type::RoomPrefetch||p.type==Type::LiveLight||p.type==Type::LiveEmitters||p.type==Type::BloodEvents||p.type==Type::RoadMotion||p.type==Type::CombatFx);
-        uint64_t &newest=p.type==Type::ActorMotion?urx_actors:p.type==Type::RoomPrefetch?urx_patch:p.type==Type::RoadMotion?urx_road:p.type==Type::CombatFx?urx_fx:urx;
+        uint64_t &newest=p.type==Type::ActorMotion?urx_actors:p.type==Type::RoomPrefetch?urx_patch:p.type==Type::RoadMotion?urx_road:urx;
         if(!p.unreliable||phase!=Phase::Ready||!type_ok||!p.useq||newest==UINT64_MAX)
             return UnreliableStatus::Invalid;
         uint8_t expected[16];derive_unreliable_nonce(nonce,!host,expected);
         if(memcmp(p.nonce,expected,16))return UnreliableStatus::Invalid;
+        if(p.type==Type::CombatFx)
+            return combat_fx.take(p.useq)?UnreliableStatus::Accepted:UnreliableStatus::Stale;
         if(p.type==Type::LiveLight||p.type==Type::LiveEmitters||p.type==Type::BloodEvents){
             auto& window=p.type==Type::LiveLight?light_fragments:p.type==Type::LiveEmitters?light_emitters:blood_events;
             return window.take(p.useq)?UnreliableStatus::Accepted:UnreliableStatus::Stale;

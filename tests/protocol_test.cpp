@@ -3229,7 +3229,28 @@ int main(int argc,char **argv){
                 CHECK(n&&drnet::decode(wire,n,pkt)&&guest.accept_unreliable(pkt)==drnet::UnreliableStatus::Accepted);
                 CHECK(guest.accept_unreliable(pkt)==drnet::UnreliableStatus::Stale);
                 drfx::Frame back{};memcpy(&back,pkt.body,pkt.size);
+                const size_t earlier=drnet::encode_unreliable(wire,drnet::Type::CombatFx,4,domain,&f,bytes);
+                CHECK(earlier&&drnet::decode(wire,earlier,pkt));
+                CHECK(guest.accept_unreliable(pkt)==drnet::UnreliableStatus::Accepted);
+                CHECK(guest.accept_unreliable(pkt)==drnet::UnreliableStatus::Stale);
                 CHECK(drfx::valid(back,pkt.size,16000)&&back.sprites[0].cropped()&&back.sprites[0].cw==8&&back.sprites[0].layer()==2);
+            }
+            // Late chunks can complete a queued frame but cannot resurrect a superseded frame.
+            {
+                drfx::Buffer queue{};
+                drfx::Frame chunk{};
+                chunk.epoch=10;chunk.room=2;chunk.seq=0xffff;chunk.part=1;chunk.parts=2;chunk.count=1;
+                queue.push(chunk,100);
+                chunk.seq=0;chunk.part=0;
+                queue.push(chunk,116);
+                chunk.seq=0xffff;
+                queue.push(chunk,117);
+                chunk.seq=0xfffe;
+                queue.push(chunk,118);
+                const auto *old=queue.sample(10,2,110,118);
+                CHECK(old&&old->seq==0xffff&&old->count==2);
+                const auto *latest=queue.sample(10,2,118,118);
+                CHECK(latest&&latest->seq==0&&queue.size==2);
             }
             // Playout ring: delayed alignment, drop bridging, multi-chunk assembly, clear frame, expiry, room reset.
             {
