@@ -12,11 +12,44 @@ constexpr int IconSlot=236;
 static uint8_t icon_slot_saved[0x2e0];static bool icon_slot_held;
 static Marks marks{};
 #include "vote_paint.h"
+#include "vote_splat_sfx.h"
 static int particles;
-static constexpr unsigned flight_ms=110,impact_ms=85;
+static constexpr unsigned flight_ms=drpaint::FlightMs,impact_ms=drpaint::ImpactMs;
 static uint64_t launched[4];
 static bool sounded[4];
 static int pending_choice=-1;
+static void *splat_wav;
+static bool splat_wav_checked;
+struct NativeWave {
+    int32_t channels,sample_rate,bits,frames;
+    const int16_t *data;
+};
+static NativeWave embedded_splat_wav{1,drpaint::SplatSfxRate,16,drpaint::SplatSfxFrames,drpaint::SplatSfxPcm};
+static void play_splat_sfx(int seat){
+    (void)seat;
+    if(!splat_wav_checked){
+        splat_wav_checked=true;
+        const char *dirs[]={game_dir,save_dir};
+        const char *rels[]={"sfx\\vote-splat.wav","vote-splat.wav"};
+        for(const char *dir:dirs){
+            if(!dir||!*dir)continue;
+            for(const char *rel:rels){
+                char path[MAX_PATH];
+                if(snprintf(path,sizeof(path),"%s\\%s",dir,rel)<int(sizeof(path))){
+                    if(void *w=FN(0x40b010,void*,const char*)(path)){splat_wav=w;break;}
+                }
+            }
+            if(splat_wav)break;
+        }
+    }
+    const float sfx_vol=std::clamp(*(const float*)0x4d14b8,0.f,1.f);
+    if(sfx_vol<=.001f)return;
+    void *wav=splat_wav?splat_wav:(*(const int*)0x4d1120==16?(void*)&embedded_splat_wav:nullptr);
+    if(wav&&*(const int*)0x6a9b00!=0){
+        if(FN(0x40b5d0,int,void*,float,float,float,int)(wav,sfx_vol*.85f,1.f,0.f,0)>=0)return;
+    }
+    eval_local("sfx{ crunch 450 filt! 0.5 q! 0.4 scale! 0.7 pitch! }");
+}
 static void load_paint(){
     if(particles)return;
     eval_local("particles_base_id");
@@ -32,21 +65,11 @@ static void accept_marks(const Marks &next){
     marks=next;
 }
 static void sound_impacts(bool closing=false){
-    bool play=false;
+    int landed=-1;
     for(int i=0;i<4;i++)if(marks.id&&launched[i]&&!sounded[i]&&(closing||GetTickCount64()-launched[i]>=flight_ms)){
-        sounded[i]=true;play=true;
+        sounded[i]=true;landed=i;
     }
-    if(play){
-        eval_local("sfx{ crunch 450 filt! 0.5 q! 0.4 scale! 0.7 pitch! }");
-    }
-}
-static void paint_sprite(int id,int seat,float x,float y,float scale){
-    const auto &color=paint::inks[seat];
-    FN(0x409ca0,void,double,double)(x,y);
-    FN(0x409ce0,void,double)(scale);
-    FN(0x409c60,void,double)(0.);
-    FN(0x409d20,void,float,float,float,float)(color[0],color[1],color[2],1.f);
-    mission::draw_sprite(id,0);
+    if(landed>=0)play_splat_sfx(landed);
 }
 #include "vote_dice.h"
 static bool local_voter(unsigned mask){
@@ -144,15 +167,20 @@ static int choice_button(void *ptr,int event){
         const auto &ink=paint::extents[i];
         float dest=right-(ink.right-paint::width*.5f)*pixel;
         right-=(ink.right-ink.left)*pixel+gap;
-        float t=std::min(1.f,float(now-launched[i])/flight_ms);
+        const uint64_t elapsed=now>=launched[i]?now-launched[i]:0;
+        const uint64_t seed=uint64_t(i+1)*1000003u+uint64_t(marks.id)*7919u+uint64_t(choice)*31u;
         float y=*(float*)(b+20);
-        if(t<1.f){
-            float radius=8*size/23.f;
-            float start=std::max(left+radius,dest-size*2);
-            float rise=std::clamp(height*.5f-border-gap-radius,0.f,size*.65f);
-            paint_sprite(particles+148,i,start+(dest-start)*t,y-4*t*(1-t)*rise,size/23.f);
+        if(elapsed<flight_ms){
+            const float t=float(elapsed)/float(flight_ms);
+            const float travel=std::max(size*6.5f,width*.48f);
+            const float start_x=std::max(left-size*1.5f,dest-travel);
+            const float start_y=y+(i%2==0?1.f:-1.f)*height*.35f;
+            const float rise=std::max(height*.95f,size*2.2f);
+            paint::flight(particles+63,i,start_x,start_y,dest,y,rise,pixel,t,seed);
         }else{
-            paint::tag(particles+63,i,dest,y,pixel,uint64_t(i+1)*1000003u+uint64_t(marks.id)*7919u+uint64_t(choice)*31u);
+            const auto st=drpaint::sample_impact(elapsed-flight_ms);
+            paint::tag(particles+63,i,dest,y,pixel,seed,1.f,st.sx,st.sy,st.flash,st.drip);
+            if(st.burst<1.f)paint::burst(particles+63,i,dest,y,pixel,st.burst,seed^0x517cc1b727220a95ull);
         }
     }
     memcpy((void*)0x4d10c0,saved,sizeof(saved));

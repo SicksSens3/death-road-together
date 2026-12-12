@@ -716,6 +716,44 @@ static void __cdecl title_car_position(double x,double y){
         *reinterpret_cast<double*>(0x4d10c0)+=shift;
     }
 }
+// Runs right before _draw_road_layer draws the foreground bush silhouette (layer 2)
+// inside the title road renderer (0xab2396), so the restored green EXIT signpost
+// sits behind the scrolling bushes on the bottom right.
+__attribute__((regparm(2))) static void title_bushes_with_exit_sign(int layer,int y_off){
+    if(layer==2&&at_title()&&!guest_road_view()&&!draw_remote_road&&run_ending!=3&&
+       title_exit_button&&!title_exit_button[0xbd]&&*(const float*)(title_exit_button+24)>=-100.f){
+        const int id=*(const int*)(title_exit_button+0xfc);
+        const auto *atlas=*(const uint8_t**)0x86ca3c;
+        const float road_scale=*(const float*)0x4d14ac;
+        if(atlas&&id>0&&id<mission::sprites()&&road_scale>0.f){
+            uint8_t saved_turtle[96];memcpy(saved_turtle,(void*)0x4d10c0,sizeof(saved_turtle));
+            float saved_color[4];memcpy(saved_color,(void*)0x4d1110,sizeof(saved_color));
+            const float sw=FN(0x404e00,float,void)(),sh=FN(0x404e20,float,void)();
+            const auto g=drexit::layout(sw,sh,road_scale/1.05f,float(y_off));
+            const bool hovered=FN(0x478f80,int,void*)(title_exit_button)!=0;
+            const float scale=road_scale*g.sign_scale*(hovered?1.07f:1.f);
+            const float lift=hovered?1.5f*road_scale:0.f;
+            auto *t=(double*)0x4d10c0;
+            t[0]=g.scene_x*road_scale;
+            t[1]=g.scene_y*road_scale-lift;
+            t[3]=t[4]=scale;
+            FN(0x409c60,void,double)(0.);
+            const auto *amb=(const float*)0x9d62d0;
+            if(hovered){
+                FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
+            }else{
+                FN(0x409d20,void,float,float,float,float)(
+                    std::clamp(.55f+.45f*amb[0],0.f,1.f),
+                    std::clamp(.55f+.45f*amb[1],0.f,1.f),
+                    std::clamp(.55f+.45f*amb[2],0.f,1.f),1.f);
+            }
+            FN(0x47a720,void,void*,int,int)((void*)(atlas+id*32),0,0);
+            memcpy((void*)0x4d10c0,saved_turtle,sizeof(saved_turtle));
+            memcpy((void*)0x4d1110,saved_color,sizeof(saved_color));
+        }
+    }
+    reinterpret_cast<void(__attribute__((regparm(2))) *)(int,int)>(0x434430)(layer,y_off);
+}
 static bool replace_title_call(uintptr_t call,uintptr_t original,uintptr_t replacement){
     auto *site=reinterpret_cast<uint8_t*>(call);
     constexpr size_t call_size=5;
@@ -735,6 +773,7 @@ static bool install_title_scenery(){
     // The runtime's title renderer also backs the guest's road. The position hook checks both screens.
     if(title_road_known()){
         replace_title_call(0xab205e,0x409c70,reinterpret_cast<uintptr_t>(title_car_position));
+        title_exit_behind_bushes=replace_title_call(0xab2396,0x434430,reinterpret_cast<uintptr_t>(title_bushes_with_exit_sign));
         if(!replace_title_call(0xab2ef8,0xab1d10,reinterpret_cast<uintptr_t>(title_road_frame)))
             log_line("Guest road layer hook unavailable.");
     }

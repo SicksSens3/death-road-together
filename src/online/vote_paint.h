@@ -1,3 +1,4 @@
+#include "vote_paint_math.h"
 // Local pixel art. Each mask includes its own droplets and highlight (+).
 // Lettering shares the paint's pixel grid so it stays inside even at small sizes.
 namespace paint {
@@ -94,19 +95,23 @@ static void splat(int solid_sprite,int seat,float center_x,float center_y,float 
 // and 2-4 drips of random lengths ending in a bead, in the voter's colour. Every tag is shaped by its own
 // seed (player, vote, choice): they all differ, but each stays still while it's up. 14x12 game pixels
 // plus the drips, centred on (center_x, center_y).
-static void tag(int solid_sprite,int seat,float center_x,float center_y,float pixel,uint64_t seed,float fade=1.f){
+static void tag(int solid_sprite,int seat,float center_x,float center_y,float pixel,uint64_t seed,
+                float fade=1.f,float sx=1.f,float sy=1.f,float flash=0.f,float drip_frac=1.f){
     uint64_t r=seed*0x9E3779B97F4A7C15ull|1;
     auto next=[&]{r^=r<<13;r^=r>>7;r^=r<<17;return r;};
-    const float *c=inks[seat];
-    const float dark[3]={c[0]*.55f,c[1]*.55f,c[2]*.55f},rim[3]={c[0]*.3f,c[1]*.3f,c[2]*.3f};
-    const float light[3]={(c[0]+1)*.5f,(c[1]+1)*.5f,(c[2]+1)*.5f};
-    const float x0=std::round(center_x/pixel)-7.f,y0=std::round(center_y/pixel)-6.f;
+    const float *base=inks[seat];
+    const float fmix=std::clamp(flash,0.f,1.f)*.75f;
+    const float c[3]={base[0]+(1.f-base[0])*fmix,base[1]+(1.f-base[1])*fmix,base[2]+(1.f-base[2])*fmix};
+    const float dark[3]={c[0]*.55f,c[1]*.55f,c[2]*.55f},rim[3]={base[0]*.3f,base[1]*.3f,base[2]*.3f};
+    const float light[3]={(c[0]+1.f)*.5f,(c[1]+1.f)*.5f,(c[2]+1.f)*.5f};
+    const float px_w=pixel*sx,px_h=pixel*sy;
+    const float sw=std::max(1.f,std::ceil(px_w)),sh=std::max(1.f,std::ceil(px_h));
     FN(0x409c60,void,double)(0.);
     auto px=[&](float gx,float gy,const float *col,float a){
-        float x=std::round((x0+gx)*pixel),y=std::round((y0+gy)*pixel),s=std::ceil(pixel);
+        float x=std::round(center_x+(gx-6.5f)*px_w),y=std::round(center_y+(gy-5.5f)*px_h);
         FN(0x409d20,void,float,float,float,float)(col[0],col[1],col[2],a*fade);
-        FN(0x409ca0,void,double,double)(x+s*.5f,y+s*.5f);
-        FN(0x409d00,void,double)(s/16.);FN(0x409d10,void,double)(s/16.);
+        FN(0x409ca0,void,double,double)(x,y);
+        FN(0x409d00,void,double)(sw/16.);FN(0x409d10,void,double)(sh/16.);
         mission::draw_sprite(solid_sprite,0);
     };
     // the blob: a 14x12 ellipse with a bumpy edge
@@ -120,11 +125,13 @@ static void tag(int solid_sprite,int seat,float center_x,float center_y,float pi
     // drips: from the lower half of the blob, down 3-9 pixels, 1-2 wide, a bead at the end
     struct Drip{int x,from,len;};Drip drips[4];int count=0;
     int want=2+int(next()%3);
+    const float df=std::clamp(drip_frac,0.f,1.f);
     for(int i=0;i<want;i++){
         int x=2+int(next()%10),bottom=0;
         for(int gy=0;gy<12;gy++)if(inside[gy][x])bottom=gy;
-        int len=3+int(next()%7);
-        if(bottom)drips[count++]={x,bottom,len};
+        int full_len=3+int(next()%7);
+        int cur_len=int(std::lround(full_len*df));
+        if(bottom&&cur_len>0)drips[count++]={x,bottom,cur_len};
     }
     auto paint=[&](int gx,int gy){
         if(gy>=0&&gy<12&&gx>=0&&gx<14&&inside[gy][gx])return true;
@@ -148,6 +155,112 @@ static void tag(int solid_sprite,int seat,float center_x,float center_y,float pi
     for(int i=0;i<5;i++){
         float a=float(next()%628)/100.f,d=7.5f+float(next()%30)/10.f;
         px(std::round(6.5f+std::cos(a)*d),std::round(5.5f+std::sin(a)*d*.8f),c,.85f);
+    }
+}
+// High-visibility arcing paint lob with a crisp pixel-art teardrop glob, dark-rimmed
+// tapering paint trail, and loose trailing droplets so every vote landing pops cleanly.
+static void flight(int solid_sprite,int seat,float start_x,float start_y,float dest_x,float dest_y,
+                   float rise,float pixel,float t,uint64_t seed){
+    const float *c=inks[seat];
+    const float dark[3]={c[0]*.55f,c[1]*.55f,c[2]*.55f};
+    const float rim[3]={c[0]*.25f,c[1]*.25f,c[2]*.25f};
+    const float light[3]={(c[0]+1.f)*.55f,(c[1]+1.f)*.55f,(c[2]+1.f)*.55f};
+    const float u=drpaint::flight_u(t);
+    FN(0x409c60,void,double)(0.);
+    auto box=[&](float cx,float cy,float rw,float rh,const float *col,float a){
+        if(rw<=0.f||rh<=0.f||a<=0.01f)return;
+        FN(0x409d20,void,float,float,float,float)(col[0],col[1],col[2],a);
+        FN(0x409ca0,void,double,double)(std::round(cx),std::round(cy));
+        FN(0x409d00,void,double)(rw/16.);FN(0x409d10,void,double)(rh/16.);
+        mission::draw_sprite(solid_sprite,0);
+    };
+    // Crisp axis-aligned pixel-art rounded blob (cross of two rectangles + 1px dark rim).
+    auto blob=[&](float cx,float cy,float r,const float *col,float a,bool shine){
+        const float d=std::max(1.5f,std::round(r*2.f));
+        const float s=std::max(1.f,std::round(r*1.35f));
+        const float o=std::max(1.f,std::round(pixel*1.2f));
+        box(cx,cy,d+2*o,s+2*o,rim,a*.92f);
+        box(cx,cy,s+2*o,d+2*o,rim,a*.92f);
+        box(cx,cy,d,s,col,a);
+        box(cx,cy,s,d,col,a);
+        if(shine&&r>=pixel*2.5f){
+            box(cx+r*.25f,cy+r*.28f,s*.75f,s*.55f,dark,a*.85f);
+            box(cx-r*.32f,cy-r*.32f,std::max(1.5f,r*.55f),std::max(1.5f,r*.45f),light,a);
+        }
+    };
+    // Tapering paint trail stretching back along the arc from the very first frames.
+    constexpr int TrailSteps=10;
+    const float span=std::min(.42f,std::max(.16f,t*.65f));
+    for(int k=TrailSteps;k>=1;k--){
+        const float tk=t-span*(float(k)/float(TrailSteps));
+        if(tk<=0.f)continue;
+        const auto s=drpaint::sample_flight(start_x,start_y,dest_x,dest_y,rise,drpaint::flight_u(tk));
+        const float kfrac=1.f-float(k)/float(TrailSteps+1);
+        const float rad=pixel*(1.3f+3.6f*kfrac);
+        blob(s.x,s.y,rad,c,.20f+.72f*kfrac,false);
+    }
+    // 4 loose pixel paint droplets peeling off the arc.
+    uint64_t r=seed*0x9E3779B97F4A7C15ull|1;
+    auto next=[&]{r^=r<<13;r^=r>>7;r^=r<<17;return r;};
+    for(int b=0;b<4;b++){
+        const float tb=t-span*(.25f+float(b)*.20f);
+        if(tb<=0.f)continue;
+        const auto s=drpaint::sample_flight(start_x,start_y,dest_x,dest_y,rise,drpaint::flight_u(tb));
+        const float ox=(float(int(next()%100)-50)/50.f)*pixel*5.5f;
+        const float oy=(float(int(next()%100)-50)/50.f)*pixel*5.0f+pixel*3.f*t;
+        const float rad=pixel*(1.1f+float((b+1)&1)*.55f);
+        blob(s.x+ox,s.y+oy,rad,b==0?light:c,.9f-.15f*float(b),false);
+    }
+    // Main pixel-art teardrop head: trailing neck blob + glossy round lead blob.
+    const auto head=drpaint::sample_flight(start_x,start_y,dest_x,dest_y,rise,u);
+    const float vlen=std::max(1.f,std::sqrt(head.vx*head.vx+head.vy*head.vy));
+    const float nx=head.vx/vlen,ny=head.vy/vlen;
+    const float head_r=pixel*(5.2f+.8f*t);
+    blob(head.x-nx*pixel*4.2f,head.y-ny*pixel*4.2f,head_r*.74f,c,.98f,false);
+    blob(head.x,head.y,head_r,c,1.f,true);
+}
+// Juicy radial splash ring and flying paint droplets bursting outward on impact.
+static void burst(int solid_sprite,int seat,float dest_x,float dest_y,float pixel,float p,uint64_t seed){
+    if(p>=1.f)return;
+    const float *c=inks[seat];
+    const float rim[3]={c[0]*.25f,c[1]*.25f,c[2]*.25f};
+    const float bright[3]={c[0]+(1.f-c[0])*.55f,c[1]+(1.f-c[1])*.55f,c[2]+(1.f-c[2])*.55f};
+    FN(0x409c60,void,double)(0.);
+    auto dot=[&](float cx,float cy,float sz,const float *col,float a){
+        if(sz<=0.5f||a<=0.02f)return;
+        FN(0x409d20,void,float,float,float,float)(col[0],col[1],col[2],a);
+        FN(0x409ca0,void,double,double)(cx,cy);
+        FN(0x409d00,void,double)(sz/16.);FN(0x409d10,void,double)(sz/16.);
+        mission::draw_sprite(solid_sprite,0);
+    };
+    // Expanding splash ring during the first half of impact.
+    if(p<.55f){
+        const float rp=p/.55f;
+        const float ease=1.f-(1.f-rp)*(1.f-rp);
+        const float rad=pixel*(6.f+15.f*ease);
+        const float alpha=(1.f-rp)*.9f;
+        const float sz=std::max(1.5f,pixel*(3.2f-1.8f*rp));
+        for(int k=0;k<8;k++){
+            const float a=float(k)*.78539816f+rp*.25f;
+            const float rx=dest_x+std::cos(a)*rad,ry=dest_y+std::sin(a)*rad*.88f;
+            dot(rx,ry,sz+pixel*1.2f,rim,alpha*.8f);
+            dot(rx,ry,sz,bright,alpha);
+        }
+    }
+    // 12 seeded radial paint droplets decelerating outward with subtle gravity.
+    uint64_t r=seed*0x9E3779B97F4A7C15ull|1;
+    auto next=[&]{r^=r<<13;r^=r>>7;r^=r<<17;return r;};
+    const float ease=1.f-(1.f-p)*(1.f-p);
+    const float alpha=std::clamp(1.f-p*p,0.f,1.f);
+    for(int d=0;d<12;d++){
+        const float ang=(float(d)/12.f)*6.2831853f+(float(int(next()%100)-50)/220.f);
+        const float dist=pixel*(11.f+float(next()%17))*ease;
+        const float grav=pixel*11.f*p*p;
+        const float dx=dest_x+std::cos(ang)*dist;
+        const float dy=dest_y+std::sin(ang)*dist*.88f+grav;
+        const float sz=std::max(1.5f,pixel*(1.8f+float(next()%3))*(1.f-.55f*p));
+        dot(dx,dy,sz+pixel*1.3f,rim,alpha*.85f);
+        dot(dx,dy,sz,d%3==0?bright:c,alpha);
     }
 }
 

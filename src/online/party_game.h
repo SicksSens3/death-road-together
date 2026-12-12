@@ -623,11 +623,55 @@ static bool place_extra_in_menu(uint8_t *button){
     for(int j=0;j<3;j++)position(rows[j],x,y+(j-1)*step,w,h);
     position(button,x,y+2*step,w,h);return true;
 }
+#include "title_exit.h"
+static uint8_t *title_exit_button;
+static bool title_exit_behind_bushes;
+static int title_exit_sign_button(void *ptr,int event){
+    if(event==6)return 1; // no framed button box around the roadside sign
+    if(event==7){
+        if(title_exit_behind_bushes)return 1; // drawn behind foreground bushes in title_bushes_with_exit_sign
+        auto *b=static_cast<uint8_t*>(ptr);
+        const int id=*(const int*)(b+0xfc);
+        const auto *atlas=*(const uint8_t**)0x86ca3c;
+        if(!atlas||id<=0)return 1;
+        uint8_t saved[96];memcpy(saved,(void*)0x4d10c0,sizeof(saved));
+        const float native=*(const float*)0x4d14ac;
+        const bool hovered=FN(0x478f80,int,void*)(b)!=0;
+        const float scale=native*1.05f*1.25f*(hovered?1.07f:1.f);
+        auto *t=(double*)0x4d10c0;
+        t[0]=*(const float*)(b+16);
+        t[1]=*(const float*)(b+20)+4.f*1.25f*native*1.05f-(hovered?1.5f*native:0.f);
+        t[3]=t[4]=scale;
+        FN(0x409c60,void,double)(0.);
+        FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
+        FN(0x47a720,void,void*,int,int)((void*)(atlas+id*32),0,0);
+        memcpy((void*)0x4d10c0,saved,sizeof(saved));
+        return 1;
+    }
+    return FN(0x47c050,int,void*,int)(ptr,event);
+}
+static uint8_t *find_title_exit_button(){
+    const int n=*(int*)0x6ca2e0;
+    for(int i=0;i<n;i++){
+        auto *b=btn(i);
+        if(*(const uintptr_t*)(b+0xe0)==0x4d146c)return b;
+    }
+    return nullptr;
+}
+static void configure_title_exit_button(uint8_t *b){
+    if(!b)return;
+    title_exit_button=b;
+    const int base=*(const int*)0x86c888;
+    if(base>0)*(int*)(b+0xfc)=base+0x18;
+    *(int*)(b+8)=0;
+    *(void**)(b+0xe4)=(void*)title_exit_sign_button;
+}
 static bool place_lower_title_menu(uint8_t *extra){
     if(!extra)return false;
     constexpr float x=.201f,w=.267f,old_y=.541f,old_step=.05225f,old_h=.042f;
     // Lower the stock column by a small amount, keeping the stock row spacing and height.
-    constexpr float top_offset=.06775f,y=old_y+top_offset,last_y=y+5*old_step;
+    // EXIT moves out of the left column to the restored roadside sign on the bottom right.
+    constexpr float top_offset=.06775f,y=old_y+top_offset,last_y=y+4*old_step;
     const char *labels[]={"START GAME","CUSTOM CHARACTERS","UNLOCKS","EXTRA","OPTIONS","EXIT"};
     uint8_t *rows[6]={nullptr,nullptr,nullptr,extra,nullptr,nullptr};
     const int n=*(int*)0x6ca2e0;
@@ -646,7 +690,8 @@ static bool place_lower_title_menu(uint8_t *extra){
         if(std::abs(*(const float*)(b+16)-sw*x)<(*(const float*)(b+32)+sw*w)*.5f&&
            std::abs(*(const float*)(b+20)-sh*center)<(*(const float*)(b+36)+sh*height)*.5f)return false;
     }
-    for(int j=0;j<6;j++)position(rows[j],x,y+j*old_step,w,old_h);
+    for(int j=0;j<5;j++)position(rows[j],x,y+j*old_step,w,old_h);
+    configure_title_exit_button(rows[5]);
     return true;
 }
 static int (*native_title_logo)(void*,int);
@@ -787,6 +832,14 @@ static void title_layout(){
         else place_free(actions[i]);
     }
     if(!extra_in_menu&&!guest_setup)place_free(extra);
+    if(auto *exit_btn=find_title_exit_button()){
+        configure_title_exit_button(exit_btn);
+        if(!guest_setup){
+            const float sw=FN(0x404e00,float,void)(),sh=FN(0x404e20,float,void)();
+            const auto g=drexit::layout(sw,sh,*(const float*)0x4d14ac);
+            if(g.box_w>0.f&&g.box_h>0.f)show(exit_btn,g.box_x,g.box_y,g.box_w,g.box_h);
+        }
+    }else title_exit_button=nullptr;
     if(row_fits)place_title_logo(action_y+action_height*.5f);
     layout_kick(full,offset);
 }

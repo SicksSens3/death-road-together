@@ -10,6 +10,9 @@
 #include "../src/online/hiccup.h"
 #include "../src/online/line_vary.h"
 #include "../src/online/invite_code_format.h"
+#include "../src/online/title_exit.h"
+#include "../src/online/vote_paint_math.h"
+#include "../src/online/vote_splat_sfx.h"
 #include <limits>
 #define DRTC_RESIDENT_TILE_UNIT_TEST 1
 #include "../src/online/resident_room_study.h"
@@ -3727,6 +3730,33 @@ int main(int argc,char **argv){
         CHECK(strcmp(drinvite::join_refusal_reason(4),"it's full")==0);
         CHECK(strcmp(drinvite::join_refusal_reason(-1),"no answer")==0);
         CHECK(strcmp(drinvite::join_refusal_reason(99),"error")==0);
+    }
+    { // Title EXIT sign roadside placement and vote paint splat animation curves.
+        const auto bad=drexit::layout(0.f,427.f,2.f);
+        CHECK(bad.box_w==0.f&&bad.box_h==0.f);
+        const auto g640=drexit::layout(640.f,427.f,2.f);
+        CHECK(g640.sign_scale==1.25f&&g640.box_x>.80f&&g640.box_x<.98f&&g640.box_y>.58f&&g640.box_y<.82f);
+        CHECK(g640.box_w>.08f&&g640.box_w<.25f&&g640.box_h>.06f&&g640.box_h<.20f);
+        const auto g1080=drexit::layout(1920.f,1080.f,4.f);
+        CHECK(g1080.box_x>.85f&&g1080.box_x<.98f&&g1080.box_y>.665f&&g1080.box_y<.85f);
+        const auto g_ovr=drexit::layout(640.f,427.f,2.f,110.f);
+        CHECK(g_ovr.scene_y==146.f);
+        CHECK(drpaint::flight_u(0.f)==0.f&&drpaint::flight_u(1.f)==1.f&&drpaint::flight_u(.5f)<.5f);
+        const auto s0=drpaint::sample_flight(100.f,200.f,300.f,200.f,40.f,0.f);
+        const auto sm=drpaint::sample_flight(100.f,200.f,300.f,200.f,40.f,.5f);
+        const auto s1=drpaint::sample_flight(100.f,200.f,300.f,200.f,40.f,1.f);
+        CHECK(s0.x==100.f&&s0.y==200.f&&sm.x==200.f&&sm.y==160.f&&s1.x==300.f&&s1.y==200.f&&s0.vy<0.f&&s1.vy>0.f);
+        const auto i0=drpaint::sample_impact(0);
+        const auto im=drpaint::sample_impact(drpaint::ImpactMs/2);
+        const auto i1=drpaint::sample_impact(drpaint::ImpactMs);
+        const auto id=drpaint::sample_impact(drpaint::DripMs);
+        CHECK(i0.sx>1.4f&&i0.sy<.8f&&i0.flash==1.f&&i0.burst==0.f&&i0.drip==0.f);
+        CHECK(im.burst>.45f&&im.burst<.55f&&im.drip>0.f&&im.drip<1.f);
+        CHECK(i1.sx==1.f&&i1.sy==1.f&&i1.flash==0.f&&i1.burst==1.f&&id.drip==1.f);
+        CHECK(drpaint::SplatSfxRate==22050&&drpaint::SplatSfxFrames>10000);
+        int peak_pcm=0;
+        for(int32_t k=0;k<drpaint::SplatSfxFrames;k++)peak_pcm=std::max(peak_pcm,std::abs(int(drpaint::SplatSfxPcm[k])));
+        CHECK(peak_pcm>10000&&std::abs(int(drpaint::SplatSfxPcm[0]))<200);
     }
     printf("PASS: %d protocol/access/content/mission/vote checks; 100000 malformed packets; %u structured hostile payloads\n",
            checks,10000u+p29_hostile);return 0;
