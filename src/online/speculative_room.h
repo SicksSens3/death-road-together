@@ -33,6 +33,7 @@ struct SpeculativeRoom {
     uint8_t destination=0,facing=0;
     uint64_t started_us=0,limit_us=MinLimitUs;
     float dx=0,dy=0;
+    bool extended=false;
 
     bool active()const{return seq!=0;}
     bool waiting()const{return active()&&!confirmed_frame;}
@@ -67,13 +68,22 @@ struct SpeculativeRoom {
         return false;
     }
     bool expired(uint64_t now_us)const{return waiting() && now_us>=started_us && now_us-started_us>=limit_us;}
+    // The peer may still be walking into the door after applying our input.
+    // Allow one last reply only with recent source-room evidence at the door.
+    // Never prolong a silent link, a reversal, or the one-second hard limit.
+    void allow_door_reply(const PlayerMotion &motion,uint64_t now_us,bool heading){
+        if(extended||!heading||motion.input_ack<seq||limit_us<=MinLimitUs||
+           now_us<started_us||now_us-started_us<limit_us-100000||!at_door(motion))return;
+        extended=true;
+        limit_us=std::min(MaxLimitUs,limit_us+std::min<uint64_t>(200000,limit_us-ApplyAndReplyUs));
+    }
     bool refused(const PlayerMotion &motion,uint64_t now_us,bool heading)const{
         if(motion.input_ack<seq||motion.input_ack-seq<AckGrace)return false;
         if(!heading)return true;
         // On a delayed link, one early source-room pose can show the host still
         // approaching. Leave time for its destination confirmation to overtake that pose.
         constexpr uint64_t RefusalWindowUs=100000;
-        if(limit_us>MinLimitUs&&(now_us<started_us||now_us-started_us<limit_us-RefusalWindowUs))return false;
+        if(!extended&&limit_us>MinLimitUs&&(now_us<started_us||now_us-started_us<limit_us-RefusalWindowUs))return false;
         return !at_door(motion);
     }
     // heading: the input the host applied last (motion.input_ack), which drives its ticks until a newer one
@@ -89,6 +99,7 @@ struct SpeculativeRoom {
             confirmed_frame=motion.frame;
             return DoorDecision::Confirm;
         }
+        allow_door_reply(motion,now_us,heading);
         if(refused(motion,now_us,heading))
             return DoorDecision::Refused;
         return DoorDecision::Wait;
@@ -121,6 +132,7 @@ struct SpeculativeRoom {
             return DoorDecision::Wait;
         }
         if(motion.room!=intent.room)return forward_confirmed?DoorDecision::OtherRoom:DoorDecision::Wait;
+        allow_door_reply(motion,now_us,heading);
         if(refused(motion,now_us,heading))
             return DoorDecision::Refused;
         return DoorDecision::Wait;

@@ -84,7 +84,7 @@ def load(path, side):
                     "kind": int(row[5]), "sprite": int(row[6]), "layer": int(row[7]), "pass_layer": int(row[8]),
                     "x": float(row[9]), "y": float(row[10]), "angle": int(row[11]) * 0.1,
                     "sx": int(row[12]), "sy": int(row[13]), "upd": row[14], "draw": row[15],
-                    "captured": int(row[16]),
+                    "captured": int(row[16]), "seq": int(row[17]) if len(row) > 17 else None,
                 })
                 continue
             if tag != side or len(row) != len(head):
@@ -536,9 +536,20 @@ def fx_audit(host_fx, guest_fx, host_events, guest_events, guest_cams, off):
                                   "kind": FX_KIND.get(gf["kind"], gf["kind"]), "sprite": gf["sprite"]})
 
     # Host -> Guest pairing on captured FX inside guest's comparable view (bisect-indexed for O(N log M))
+    exact = bool(captured_h and guest_fx) and all(
+        f.get("seq") is not None for rows in (captured_h, guest_fx) for f in rows)
+
+    def fx_key(f):
+        key = (f["epoch"], f["room"], f["kind"], f["sprite"])
+        # Old logs lack frame identity. Never call a nearby reuse of the
+        # same sprite a match when both ends have a capture sequence.
+        if exact:
+            key += (f["seq"], f["layer"], f["x"], f["y"], f["angle"], f["sx"], f["sy"])
+        return key
+
     by_key_g = defaultdict(list)
     for gf in guest_fx:
-        by_key_g[(gf["epoch"], gf["room"], gf["kind"], gf["sprite"])].append(gf)
+        by_key_g[fx_key(gf)].append(gf)
     by_key_g_ts = {}
     for key, lst in by_key_g.items():
         lst.sort(key=lambda x: x["t"])
@@ -562,7 +573,7 @@ def fx_audit(host_fx, guest_fx, host_events, guest_events, guest_cams, off):
             eligible_h += 1
             kname = FX_KIND.get(hf["kind"], str(hf["kind"]))
             by_kind[kname]["host_eligible"] += 1
-            key = (hf["epoch"], hf["room"], hf["kind"], hf["sprite"])
+            key = fx_key(hf)
             cands = by_key_g.get(key)
             best = None
             if cands:
@@ -587,14 +598,17 @@ def fx_audit(host_fx, guest_fx, host_events, guest_events, guest_cams, off):
                                          "sprite": hf["sprite"], "layer": hf["layer"], "x": hf["x"], "y": hf["y"]})
 
     guest_only_fx = []
+    draw_offsets = []
+    draw_age = []
+    unpaired_draws = 0
     if off is not None:
         by_key_h = defaultdict(list)
         for hf in captured_h:
-            by_key_h[(hf["epoch"], hf["room"], hf["kind"], hf["sprite"])].append(hf["t"])
+            by_key_h[fx_key(hf)].append(hf["t"])
         for lst in by_key_h.values():
             lst.sort()
         for gf in guest_fx:
-            key = (gf["epoch"], gf["room"], gf["kind"], gf["sprite"])
+            key = fx_key(gf)
             ts_arr = by_key_h.get(key)
             th_exp = gf["t"] - off
             found = False
@@ -602,12 +616,27 @@ def fx_audit(host_fx, guest_fx, host_events, guest_events, guest_cams, off):
                 idx = bisect.bisect_left(ts_arr, th_exp)
                 if (idx < len(ts_arr) and abs(ts_arr[idx] - th_exp) <= 350.0) or (idx > 0 and abs(ts_arr[idx - 1] - th_exp) <= 350.0):
                     found = True
+            if exact and ts_arr:
+                # Include every displayed repeat, even when the host frame was
+                # outside the interpolated camera or beyond the legacy time window.
+                nearest = min(ts_arr, key=lambda t: abs(t - th_exp))
+                draw_offsets.append(round(th_exp - nearest, 1))
+                draw_age.append(round(gf["t"] - nearest, 1))
+                found = True
             if not found:
+                unpaired_draws += 1
                 if len(guest_only_fx) < 30:
                     guest_only_fx.append({"t_ms": round(gf["t"], 1), "room": gf["room"],
                                           "kind": FX_KIND.get(gf["kind"], gf["kind"]), "sprite": gf["sprite"]})
 
     return {
+        "identity": "sequence and sprite" if exact else "legacy time estimate",
+        "all_draw_offsets_ms": summary(draw_offsets, 1),
+        "draws_over_200ms": sum(abs(dt) > 200 for dt in draw_offsets) if exact and off is not None else None,
+        # Requires both processes to share the same monotonic clock.
+        "same_clock_draw_age_ms": summary(draw_age, 1),
+        "same_clock_over_200ms": sum(dt > 200 for dt in draw_age) if exact and off is not None else None,
+        "unpaired_draws": unpaired_draws,
         "pipeline": {"host_captured": len(captured_h), "host_sent_sprites": h_sent,
                      "guest_recv_accepted": g_recv_ok, "guest_recv_dropped_room": g_recv_drop,
                      "guest_drawn": len(guest_fx)},

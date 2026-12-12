@@ -4,7 +4,7 @@ Use --watch for live profiles, or --pair for archived _p1 and _p2 bench logs.
 Each computer has an independent clock. Never infer one-way lag by subtracting them.
 """
 import argparse
-from collections import Counter
+from collections import Counter, OrderedDict
 import json
 import math
 from pathlib import Path
@@ -15,10 +15,12 @@ class Metrics:
     def __init__(self):
         self.counts = Counter()
         self.errors = Counter()
+        self.damage_keys = OrderedDict()
 
     def consume(self, name, line):
         if name == "online":
             for token, key in (
+                (b"DEATH ERROR", "native_error_panels"),
                 (b"test: recovery hold ended", "recoveries"),
                 (b"test: door prediction confirmed", "door_confirmations"),
                 (b"test: door prediction rollback", "door_rollbacks"),
@@ -28,6 +30,31 @@ class Metrics:
             ):
                 if token in line:
                     self.counts[key] += 1
+            return
+        if line.startswith(b"D,"):
+            # D,time,epoch,tick,room,seat,shot,source,serial,target,generation,amount,before,after,valid
+            fields = list(map(int, line.strip().split(b",")[1:]))
+            if len(fields) != 14:
+                raise ValueError("damage field count")
+            _, epoch, _, room, seat, shot, source, serial, target, gen, _, before, after, valid = fields
+            if not valid or not serial or seat not in range(1, 5) or shot not in (0, 1):
+                self.counts["damage_unresolved"] += 1
+                return
+            key = (epoch, room, seat, shot, source, serial, target, gen)
+            tag = f"p{seat}_" + ("shot" if shot else "melee")
+            self.counts[tag + "_calls"] += 1
+            if key in self.damage_keys:
+                self.counts[tag + "_repeat_calls"] += 1
+            lost = max(before, 0) - max(after, 0)
+            if lost > 0:
+                self.counts[tag + "_damage"] += 1
+                self.counts[tag + "_hp_lost"] += lost
+                if self.damage_keys.get(key):
+                    self.counts[tag + "_duplicate_damage"] += 1
+            self.damage_keys[key] = lost > 0 or self.damage_keys.get(key, False)
+            self.damage_keys.move_to_end(key)
+            if len(self.damage_keys) > 4096:
+                self.damage_keys.popitem(last=False)
             return
         if not line.startswith((b"E,", b"T,", b"S,")):
             return

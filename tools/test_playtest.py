@@ -1,0 +1,55 @@
+"""Regression checks for Protocol 74 playtest logs. Run with python -m unittest tools.test_playtest."""
+import unittest
+
+from tools.anim_compare import fx_audit
+from tools.session_monitor import Metrics
+
+
+class Playtest(unittest.TestCase):
+    def test_native_error_panel(self):
+        m = Metrics()
+        m.consume("online", b"test: panel modal 1 title DEATH ERROR x1")
+        self.assertEqual(m.summary()["native_error_panels"], 1)
+
+    def test_damage_identity(self):
+        m = Metrics()
+
+        def hit(serial=3, target=4, generation=1, hp=2, valid=1, shot=0, seat=2):
+            line = f"D,100,2,55,0,{seat},{shot},12,{serial},{target},{generation},3,5,{hp},{valid}"
+            m.consume("anim", line.encode())
+
+        hit(hp=5)
+        hit()
+        self.assertEqual(m.counts["p2_melee_duplicate_damage"], 0)
+        hit()
+        hit(target=7)
+        hit(generation=2)
+        hit(serial=4)
+        hit(seat=1)
+        hit(shot=1, hp=-2)
+        hit(shot=1, serial=4)
+        hit(serial=0)
+        hit(valid=0)
+        self.assertEqual(m.counts["damage_unresolved"], 2)
+        self.assertEqual(m.counts["p2_melee_repeat_calls"], 2)
+        self.assertEqual(m.counts["p2_melee_duplicate_damage"], 1)
+        self.assertEqual(m.counts["p2_shot_hp_lost"], 8)
+        self.assertEqual(m.counts["p2_shot_duplicate_damage"], 0)
+        self.assertEqual(m.counts["p1_melee_damage"], 1)
+        for i in range(5, 5000):
+            hit(serial=i)
+        self.assertEqual(len(m.damage_keys), 4096)
+
+    def test_effects(self):
+        frame = dict(epoch=1, room=1, kind=1, sprite=7, layer=0, pass_layer=0,
+                     x=50, y=10, angle=0, sx=256, sy=256, seq=42, captured=1, t=100)
+        host = [frame, dict(frame, t=500, seq=43)]
+        guest = [dict(frame, t=140), dict(frame, t=540), dict(frame, x=51, t=140)]
+        result = fx_audit(host, guest, [], [], [], 40)
+        self.assertEqual(result["unpaired_draws"], 1)
+        self.assertEqual(result["draws_over_200ms"], 1)
+        self.assertEqual(result["all_draw_offsets_ms"]["max"], 400)
+        self.assertEqual(result["same_clock_draw_age_ms"]["max"], 440)
+        legacy = fx_audit(host, [dict(frame, t=120, seq=None)], [], [], [], 40)
+        self.assertIsNone(legacy["draws_over_200ms"])
+        self.assertEqual(legacy["identity"], "legacy time estimate")

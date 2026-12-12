@@ -145,15 +145,24 @@ struct Countdown {
 // A reliable scene can span many packets. Timestamp the attack at the first packet,
 // before assembling the room. Motion sent just before it has a jitter-filtered time.
 // Limit its influence to one tick and never let it date a scene in the future.
-inline double attack_sample_ms(double arrival,double motion){
-    return motion>0. && motion<=arrival && arrival-motion<=TickMs ? motion : arrival;
+inline double attack_sample_ms(double arrival,double motion,bool delayed=true){
+    // A missed motion packet used to move the clock a whole tick later the
+    // instant its age crossed TickMs. Keep the one-tick cap, then taper
+    // back to arrival time as the motion stream goes stale.
+    const double age=arrival-motion;
+    if(!(motion>0. && age>=0. && age<2.*TickMs))return arrival;
+    // On a local connection the preceding tick can be a complete tick
+    // old without any transit jitter. Preserve the direct arrival sample.
+    if(!delayed&&age>TickMs)return arrival;
+    return arrival-std::min(age,2.*TickMs-age);
 }
 
 struct ZombieAttack {
     Countdown current,previous;
     double observed=-1e18;
     int last=0;
-    void observe(int v,double at){
+    uint16_t arm=0,previous_arm=0;
+    void observe(int v,double at,uint16_t angle=0){
         if(at<observed)return;
         if(at-observed>250.){current.reset();previous.reset();last=0;}
         observed=at;
@@ -165,7 +174,7 @@ struct ZombieAttack {
             const double start=at-(len-v)*TickMs;
             if(!last||v>last||len!=current.len||std::fabs(start-current.start)>3*TickMs){
                 // A second attack may arrive before the delayed body finishes the first.
-                previous=current;
+                previous=current;previous_arm=arm;
                 previous.stop=std::min(previous.stop,start);
                 current={start,1e18,len};
             }else{
@@ -174,7 +183,11 @@ struct ZombieAttack {
                 current.start+=std::clamp((start-current.start)*.25,-TickMs*.5,TickMs*.5);
             }
         }
+        if(v)arm=angle;
         last=v;
+    }
+    uint16_t aim_at(double t)const{
+        return at(t).running(t)?(t<current.start?previous_arm:arm):0;
     }
     const Countdown &at(double t)const{return t<current.start?previous:current;}
     int value(double t)const{

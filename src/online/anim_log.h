@@ -56,9 +56,9 @@ inline void camera(FILE *f,char side,uint64_t t_us,uint32_t epoch,unsigned room,
 }
 // Particle / combat FX draw submission (captured=1 replicated via CombatFx, captured=0 uncaptured native callback).
 inline void fx_row(FILE *f,char side,uint64_t t_us,uint32_t epoch,unsigned room,unsigned kind,unsigned sprite,
-                   unsigned layer,unsigned pass_layer,float x,float y,int angle10,int sx,int sy,uint32_t upd,uint32_t draw_fn,int captured){
-    if(f)fprintf(f,"F,%c,%llu,%u,%u,%u,%u,%u,%u,%.2f,%.2f,%d,%d,%d,%06x,%06x,%d\n",
-                 side,(unsigned long long)t_us,epoch,room,kind,sprite,layer,pass_layer,x,y,angle10,sx,sy,upd,draw_fn,captured);
+                   unsigned layer,unsigned pass_layer,float x,float y,int angle10,int sx,int sy,uint32_t upd,uint32_t draw_fn,int captured,unsigned seq=0){
+    if(f)fprintf(f,"F,%c,%llu,%u,%u,%u,%u,%u,%u,%.2f,%.2f,%d,%d,%d,%06x,%06x,%d,%u\n",
+                 side,(unsigned long long)t_us,epoch,room,kind,sprite,layer,pass_layer,x,y,angle10,sx,sy,upd,draw_fn,captured,seq);
 }
 // Item sprite submitted to the guest draw, or selected by the host's native item model.
 inline void item(FILE *f,uint64_t now,uint32_t epoch,unsigned room,unsigned id,uint32_t gen,unsigned sprite){

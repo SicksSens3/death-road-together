@@ -12,8 +12,17 @@ constexpr unsigned Cap=29;           // max sprites per packet: 10 + 29*22 = 648
 constexpr unsigned MaxParts=3;       // up to 3 chunks per host frame
 constexpr unsigned FrameCap=Cap*MaxParts; // 87 sprites per assembled frame
 constexpr unsigned BufferCap=32;     // ~533 ms at 60 Hz for remote playout alignment
-constexpr uint64_t MaxPlaybackAgeMs=250;
-constexpr uint64_t MaxArrivalAgeMs=500;
+// Bridge short losses only. A stale flash must not hang around through an
+// interpolation stall or reappear when the adaptive target moves backwards.
+constexpr uint64_t MaxPlaybackAgeMs=34;
+constexpr uint64_t MaxArrivalAgeMs=40;
+// FX come from a completed native render. Unlike actor motion they are
+// captured before the next send and sampled at or before the target.
+// Reserve one 60 Hz frame for that work, without holding a transient
+// through a long increase in the body buffer.
+constexpr uint64_t playback_delay(uint64_t body_ms){
+    return body_ms<=17?0:body_ms>=34?17:body_ms-17;
+}
 #pragma pack(push,1)
 struct Sprite {
     uint16_t id=0;
@@ -150,7 +159,7 @@ struct Buffer {
             const auto &e=entries[idx];
             if(e.at_ms<=target_ms){chosen=&e;break;}
         }
-        if(!chosen)return nullptr;
+        if(!chosen||now_ms<chosen->at_ms||now_ms-chosen->at_ms>max_arrival_age_ms)return nullptr;
         if(target_ms>chosen->at_ms&&target_ms-chosen->at_ms>max_playback_age_ms)return nullptr;
         return chosen;
     }

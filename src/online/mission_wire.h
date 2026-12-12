@@ -347,6 +347,27 @@ struct CrewEntry {
     uint16_t weapons[3],stacks[3],carried[8];
 };
 static_assert(sizeof(CrewEntry)<=224);
+// Bystanders can board too. Count player seats against fielded crew owners,
+// and limit unseated riders to the number of fielded companions.
+struct CarOccupancy {unsigned boarded=0,total=0;};
+inline CarOccupancy car_occupancy(const Actor *actors,unsigned n,uint8_t room,const CrewEntry (&roster)[8]){
+    unsigned owners=0,riders=0,companions=0,others=0;
+    CarOccupancy result;
+    for(const auto &c:roster)if(c.id&&c.fielded&&c.health){
+        ++result.total;
+        if(!c.owner)++companions;
+        else if(c.owner<=4)owners|=1u<<(c.owner-1);
+    }
+    for(unsigned i=0;i<n;++i){
+        const auto &a=actors[i];
+        if(a.room!=room||!in_vehicle(a))continue;
+        if(a.kind==4)++others;
+        else if(a.seat<4)riders|=1u<<a.seat;
+    }
+    result.boarded=std::min(companions,others);
+    for(unsigned i=0;i<4;++i)if(owners&riders&(1u<<i))++result.boarded;
+    return result;
+}
 struct MenuState {
     uint32_t epoch,revision;uint8_t deployed,opened,nearby[4],slots[4],notice[4],health[4];
     uint16_t weapons[4][3];

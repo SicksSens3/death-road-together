@@ -670,7 +670,21 @@ int main(int argc,char **argv){
             using guestanim::attack_sample_ms;
             CHECK(attack_sample_ms(1000,993)==993);
             CHECK(attack_sample_ms(1000,1001)==1000);
-            CHECK(attack_sample_ms(1000,980)==1000);
+            CHECK(std::fabs(attack_sample_ms(1000,980)-(1020-2*guestanim::TickMs))<.001);
+            CHECK(attack_sample_ms(1000,960)==1000);
+            CHECK(attack_sample_ms(1000,980,false)==1000);
+            CHECK(attack_sample_ms(1000,990,false)==990);
+            CHECK(attack_sample_ms(1000,940)==1000);
+            guestanim::ZombieAttack arm;
+            arm.observe(60,1000,123);
+            arm.observe(49,1183,123);
+            arm.observe(37,1383,123);
+            arm.observe(60,1500,456);
+            CHECK(arm.aim_at(999)==0&&arm.aim_at(1499)==123&&arm.aim_at(1500)==456);
+            arm.observe(0,1580);
+            CHECK(arm.aim_at(1579)==456&&arm.aim_at(1580)==0);
+            arm.observe(60,1900,321);
+            CHECK(arm.aim_at(1579)==0&&arm.aim_at(1900)==321);
             CHECK(attack_sample_ms(1000,0)==1000);
             guestanim::ZombieAttack z;
             const auto value=[&](double t){return z.value(t);};
@@ -2468,6 +2482,21 @@ int main(int argc,char **argv){
              CHECK(!strcmp(label[0],"LET'S BOOGIE")&&!strcmp(label[3],"GET OUT"));
              CHECK(car_menu_items(InVehicle|CarStopped|CarReady,word,label)==3&&word[0]==1&&word[1]==3&&word[2]==0);
              CHECK(car_menu_items(InVehicle|CarReady,word,label)==3&&word[0]==2&&!strcmp(label[0],"FLOOR IT!"));}
+            {CrewEntry members[8]{};Actor riders[4]{};
+             for(unsigned i=0;i<2;++i){
+                 members[i].id=members[i].owner=uint8_t(i+1);
+                 members[i].fielded=members[i].health=1;
+                 riders[i].kind=1;riders[i].seat=uint8_t(i);riders[i].pose=InVehicle;
+             }
+             riders[2].kind=4;riders[2].pose=InVehicle;
+             auto count=[&]{return car_occupancy(riders,4,0,members);};
+             CHECK(count().boarded==2&&count().total==2);
+             riders[1].room=1;riders[3]=riders[0];
+             CHECK(count().boarded==1&&count().total==2);
+             members[2].id=3;members[2].fielded=members[2].health=1;
+             CHECK(count().boarded==2&&count().total==3);
+             members[2].health=0;members[0].fielded=0;
+             CHECK(count().boarded==0&&count().total==1);}
             {MenuCommand c{5,0,CarMenu,3,0,0};CHECK(valid_menu_command(c));
              c.target=4;CHECK(!valid_menu_command(c));c.target=0;c.revision=1;CHECK(!valid_menu_command(c));
              c.revision=0;c.from=1;CHECK(!valid_menu_command(c));c.from=0;c.target_id=2;CHECK(!valid_menu_command(c));
@@ -3379,20 +3408,31 @@ int main(int argc,char **argv){
                 buf.push(p0,1000);
                 // Delayed playout: target_ms=940 < 1000 does not draw early; target_ms=1000 draws chunk 0 provisionally.
                 CHECK(buf.sample(10,2,940,1000)==nullptr);
-                const auto *v0=buf.sample(10,2,1000,1060);
+                const auto *v0=buf.sample(10,2,1000,1040);
                 CHECK(v0&&v0->count==1);
                 // Chunk 1 merges in place into seq=1.
                 buf.push(p1,1002);
-                const auto *v1=buf.sample(10,2,1016,1076);
+                CHECK(drfx::playback_delay(0)==0&&drfx::playback_delay(17)==0);
+                CHECK(drfx::playback_delay(25)==8&&drfx::playback_delay(50)==17);
+                CHECK(drfx::playback_delay(150)==17);
+                const auto *v1=buf.sample(10,2,1016,1040);
                 CHECK(v1&&v1->count==2);
-                // Bridging a lost packet (target_ms=1200, age 200 <= 250) still holds seq=1.
-                CHECK(buf.sample(10,2,1200,1260)==v1);
+                CHECK(buf.sample(10,2,1034,1040)==v1);
+                CHECK(!buf.sample(10,2,1030,1041));
+                CHECK(!buf.sample(10,2,1035,1040));
+                CHECK(!buf.sample(10,2,1200,1260));
+                CHECK(!buf.sample(10,2,1000,999));
                 // Stale room never returns room 2's FX.
                 CHECK(buf.sample(10,3,1016,1076)==nullptr);
+                // A new arrival must not make the old frame young again.
+                clr.epoch=10;clr.seq=2;clr.room=2;clr.parts=1;
+                auto stalled=buf;
+                stalled.push(clr,1170);
+                CHECK(!stalled.sample(10,2,1030,1176));
                 // Clear frame stops cleanly on schedule.
                 clr.epoch=10;clr.seq=2;clr.room=2;clr.part=0;clr.parts=1;clr.count=0;
                 buf.push(clr,1050);
-                const auto *vc=buf.sample(10,2,1050,1110);
+                const auto *vc=buf.sample(10,2,1050,1090);
                 CHECK(vc&&vc->count==0);
                 // Expiry past MaxPlaybackAgeMs returns nullptr.
                 CHECK(buf.sample(10,2,1400,1460)==nullptr);
@@ -3584,6 +3624,18 @@ int main(int argc,char **argv){
         m.room=1;m.input_ack=87;
         CHECK(no_reply.observe(m,1,400000,false)==DoorDecision::Refused);
 
+        SpeculativeRoom late{};
+        CHECK(late.start(f,door,links.entries[0],84,10000,127,0,203));
+        auto silent=late;
+        m.own.x=145;m.own.y=198;
+        CHECK(late.observe(m,1,380000)==DoorDecision::Wait);
+        CHECK(late.limit_us==653000&&silent.expired(463000));
+        CHECK(late.observe(m,1,590000)==DoorDecision::Wait&&late.limit_us==653000);
+        auto turn=late;
+        CHECK(turn.observe(m,1,595000,false)==DoorDecision::Refused);
+        m.room=2;
+        CHECK(late.observe(m,1,600000)==DoorDecision::Confirm);
+        m.room=1;
         SpeculativeRoom approaching{};
         CHECK(approaching.start(f,door,links.entries[0],84,10000,127,0,422));
         m.own.x=100;

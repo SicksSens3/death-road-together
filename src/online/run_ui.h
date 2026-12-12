@@ -93,6 +93,7 @@ struct NativeRoadLayer {
     float parallax;
 };
 static_assert(sizeof(NativeRoadTile)==0x18&&sizeof(NativeRoadLayer)==0x190);
+static_assert(offsetof(NativeRoadLayer,parallax)==0x18c);
 static drroad::SceneryLayer road_layers[drroad::Layers],guest_road_layers[drroad::Layers];
 static uint64_t road_layer_revision[drroad::Layers],next_road_revision;
 static uint32_t road_generation,guest_road_generation;
@@ -313,6 +314,9 @@ static void host_road_hud(){
     hud.backdrop=1;hud.away=host_away();
     if(const uint32_t theme=*(uint32_t*)0x9d62ac;theme<=drroad::MaxTheme)hud.theme=uint8_t(theme);
     hud.weather=mission::native_weather();
+#ifdef DRTC_ROAD_BENCH
+    if(getenv("DRTC_TEST_ROAD_RAIN"))hud.weather=1000;
+#endif
     hud.colour_phase=road_hud_sent.colour_phase;
     hud.seq=road_hud_sent.seq;
     if(!memcmp(&hud,&road_hud_sent,sizeof(hud)))return;
@@ -671,6 +675,23 @@ static void guest_rain(){
     const float w=road_hud.weather*.001f;
     dry_frames=w?0:dry_frames+frames;
     if(!frames||dry_frames>180||!road_rain_known())return;
+    // The native rain update reads layer zero's parallax when a streak
+    // lands, including during the dry tail. The title normally installs
+    // the remote layers only later, while drawing. Bind the validated
+    // first layer for this update and restore the title's own pointer.
+    auto &layers=*reinterpret_cast<const void**>(0x79db80);
+    const auto *saved_layers=layers;
+    NativeRoadLayer rain_layer{};
+    if((guest_road_layers_ready&1)&&guest_road_layers[0].generation==guest_road_generation){
+        rain_layer.parallax=guest_road_layers[0].parallax;
+        layers=&rain_layer;
+    }else if(!saved_layers)return; // wait for the first layer
+#ifdef DRTC_ROAD_BENCH
+    if(getenv("DRTC_TEST_ROAD_RAIN")){
+        static unsigned wet;
+        if(w&&++wet==60)log_line("test: guest road rain active for 60 updates");
+    }
+#endif
     const uint32_t saved=*(uint32_t*)0x567f60,speed=*(uint32_t*)0xa10308,car=*(uint32_t*)0xa102f8;
     *(uint32_t*)0x567f60=seed;*(uint32_t*)0xa10308=road_hud.speed;*(uint32_t*)0xa102f8=road_hud.car;
     for(uint32_t f=0;f<frames;f++){
@@ -682,6 +703,7 @@ static void guest_rain(){
         for(int i=0;i<drops;i++)FN(0x435170,void,void)();
         FN(0x41f140,void,void)();
     }
+    layers=saved_layers;
     seed=*(uint32_t*)0x567f60;
     *(uint32_t*)0x567f60=saved;*(uint32_t*)0xa10308=speed;*(uint32_t*)0xa102f8=car;
 }
