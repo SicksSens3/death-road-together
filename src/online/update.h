@@ -54,10 +54,11 @@ static std::vector<char> http_get(const wchar_t *url){
     if(r)WinHttpCloseHandle(r);if(c)WinHttpCloseHandle(c);WinHttpCloseHandle(s);
     body.push_back(0);return body;
 }
-static volatile LONG checking,checked;static bool asked; // (the EXTRA menu's UPDATE: a check on request)
+static volatile LONG checking,checked,last_outcome;static bool asked; // (the EXTRA menu's UPDATE: a check on request; last_outcome: 0=failed, 1=current, 2=available)
 static DWORD WINAPI check_now(void *);
 static DWORD WINAPI check(void *arg){DWORD r=check_now(arg);InterlockedExchange(&checked,1);InterlockedExchange(&checking,0);return r;}
 static DWORD WINAPI check_now(void *){
+    InterlockedExchange(&last_outcome,0);
     const char *api=getenv("DRTC_UPDATE_API");
     wchar_t url[512];
     if(api&&*api)MultiByteToWideChar(CP_UTF8,0,api,-1,url,512);
@@ -71,22 +72,24 @@ static DWORD WINAPI check_now(void *){
        !json_string(json,"browser_download_url",asset,link,sizeof(link))||!json_string(json,"digest",asset,digest,sizeof(digest))){
         log_line("Update check: the newest release isn't complete yet (no Online-Mod.zip or checksum); try again in a minute.");return 0;}
     if(strncmp(digest,"sha256:",7)||strlen(digest)!=71||strncmp(link,"https://",8)&&!(api&&*api)){log_line("Update check: the release's download or checksum looks wrong; ignored.");return 0;}
-    if(compare(tag,installed)<=0){char t[128];snprintf(t,sizeof(t),"Update check: up to date (installed %s, newest %s).",installed,tag);log_line(t);return 0;}
+    if(compare(tag,installed)<=0){InterlockedExchange(&last_outcome,1);char t[128];snprintf(t,sizeof(t),"Update check: up to date (installed %s, newest %s).",installed,tag);log_line(t);return 0;}
     AcquireSRWLockExclusive(&lock);
     snprintf(latest,sizeof(latest),"%s",tag);snprintf(zip_url,sizeof(zip_url),"%s",link);snprintf(sha256,sizeof(sha256),"%s",digest+7);
     ready=true;ReleaseSRWLockExclusive(&lock);
+    InterlockedExchange(&last_outcome,2);
     char line[160];snprintf(line,sizeof(line),"Update available: %s (installed %s).",tag,installed);log_line(line);
     return 0;
 }
 // At start (main thread): read the installed version, then check in the background.
 static void begin(){
-    if(getenv("DRTC_NO_UPDATE_CHECK"))return;
     char path[MAX_PATH];snprintf(path,sizeof(path),"%s\\..\\overlay-manifest.json",config_dir);
-    FILE *f=fopen(path,"rb");if(!f)return;
-    char text[4096]{};fread(text,1,sizeof(text)-1,f);fclose(f);
-    if(!json_string(text,"version",nullptr,installed,sizeof(installed)))return;
+    FILE *f=fopen(path,"rb");if(f){
+        char text[4096]{};fread(text,1,sizeof(text)-1,f);fclose(f);
+        json_string(text,"version",nullptr,installed,sizeof(installed));
+    }
+    if(getenv("DRTC_NO_UPDATE_CHECK")||!installed[0])return;
     InterlockedExchange(&checking,1);
-    if(HANDLE t=CreateThread(nullptr,0,check,nullptr,0,nullptr))CloseHandle(t);
+    if(HANDLE t=CreateThread(nullptr,0,check,nullptr,0,nullptr))CloseHandle(t);else InterlockedExchange(&checking,0);
 }
 static bool available(){AcquireSRWLockShared(&lock);bool r=ready&&!started_script;ReleaseSRWLockShared(&lock);return r;}
 static const char *label(){return "UPDATE";} // (the version is in the log and the status line)
@@ -125,9 +128,10 @@ static const char *menu_label(){
 static void menu_choose(){
     if(available()){clicked();return;}
     if(!installed[0]){set_status("This install has no version information.");eval_local("dr-online-status topmsg");return;}
+    asked=true;
     if(!InterlockedCompareExchange(&checking,1,0)){
-        InterlockedExchange(&checked,0);asked=true;
-        if(HANDLE t=CreateThread(nullptr,0,check,nullptr,0,nullptr))CloseHandle(t);else InterlockedExchange(&checking,0);
+        InterlockedExchange(&checked,0);
+        if(HANDLE t=CreateThread(nullptr,0,check,nullptr,0,nullptr))CloseHandle(t);else{asked=false;InterlockedExchange(&checking,0);}
     }
     set_status("Checking GitHub for a new version...");eval_local("dr-online-status topmsg");
 }
@@ -135,8 +139,10 @@ static void menu_choose(){
 static void tick(){
     if(!asked||!InterlockedCompareExchange(&checked,0,0))return;
     asked=false;char text[160];
+    LONG outcome=InterlockedCompareExchange(&last_outcome,0,0);
     if(available())snprintf(text,sizeof(text),"New version %s found. Choose UPDATE in EXTRA (or on the title) to install it.",latest);
-    else snprintf(text,sizeof(text),"You have the newest version (%s).",installed);
+    else if(outcome==1)snprintf(text,sizeof(text),"You have the newest version (%s).",installed);
+    else snprintf(text,sizeof(text),"Could not reach GitHub to check for updates. Try again later.");
     set_status(text);eval_local("dr-online-status topmsg");
 }
 }

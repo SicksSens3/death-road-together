@@ -1106,6 +1106,8 @@ static void finish_vm_binding(){
     eval_local("dr-mark-online-vm");
     sync_cheat_effects(false);
 }
+static void ui_update_label(void *vm){FN(0x424b80,void,void*,const char*)(vm,update::menu_label());}
+static void ui_update_now(void *){update::menu_choose();}
 static void bind_online_vm(){
     void *vm=(void*)0xa3fb20;
     bind_party();
@@ -1117,6 +1119,11 @@ static void bind_online_vm(){
     FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-online-lobby-native",(void*)ui_lobby,0);
     FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-online-pack-native",(void*)ui_pack,0);
     FN(0x48fb60,void,const char*)("' dr-online-command-native to dr-online-command ' dr-online-status-native to dr-online-status ' dr-online-lobby-native to dr-online-lobby ' dr-online-pack-native to dr-online-pack");
+    if(FN(0x4252c0,void*,void*,const char*)(vm,"dr-update-now")){
+        FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-update-label-native",(void*)ui_update_label,0);
+        FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-update-now-native",(void*)ui_update_now,0);
+        eval_local("' dr-update-label-native to dr-update-label ' dr-update-now-native to dr-update-now");
+    }
     if(FN(0x4252c0,void*,void*,const char*)(vm,"dr-line-fresh?")){ // varied lines (line_vary.h)
         FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-line-fresh-native",(void*)line_fresh,0);
         eval_local("' dr-line-fresh-native to dr-line-fresh?");
