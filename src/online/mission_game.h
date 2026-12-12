@@ -548,6 +548,9 @@ static void read_human_input(uint8_t *t){
         if(p.door_tap.take(p.input_ticks)){
             v.x=p.door_tap.x;v.y=p.door_tap.y;door=p.door_tap.door;door_ack=p.door_tap.ack;p.applied_input=p.door_tap.useq;
         }
+#ifdef DRTC_ROAD_BENCH
+        if(animlog::enabled())animlog::event(animlog::open(save_dir),monotonic_us(),"input-apply",epoch,p.applied_input,seat);
+#endif
         p.pending_attack_ticks=0; // input read this tick
     }else{
         p.door_tap={};
@@ -658,7 +661,8 @@ static constexpr unsigned RawCap=128;
 static drfx::Sprite raw[RawCap];
 static unsigned raw_count;
 static uint64_t captured_seq;
-static drfx::Buffer buffer;
+static drfx::Buffer buffer,prefix;
+static uint32_t prefix_frame;
 static drfx::Emitters emitters;
 static uint64_t play_at;
 static uint32_t allocation,active_event;
@@ -1001,6 +1005,10 @@ static void draw_layer(unsigned layer,float ox,float oy,float scale,unsigned pas
         if(animlog::enabled()){
             auto *log=animlog::open(save_dir);const auto at=monotonic_us();
             animlog::event(log,at,"combat-fx-draw",s.kind,s.id,s.layer());
+#ifdef DRTC_ROAD_BENCH
+            if(log)fprintf(log,"Y,%llu,%u,%u,%u,%u,%u\n",(unsigned long long)at,
+                           emitters.epoch,emitters.room,seq,s.event,s.kind);
+#endif
             // Pair the emitted sprite with its exact source. Log displacement separately.
             if(s.x!=origin.x||s.y!=origin.y)animlog::event(log,at,"fx-step",s.kind,int(s.x)-origin.x,int(s.y)-origin.y);
             animlog::fx_row(log,'G',at,emitters.epoch,emitters.room,s.kind,s.id,s.layer(),pass_layer,
@@ -1841,6 +1849,12 @@ static int collect(){
         if(a.kind==2||((a.kind==1||a.kind==4)&&!a.upper))
             a.action=host_actions[id].capture(epoch,a.generation,*(const uint32_t*)0x7cba40,
                 a.kind==2?a.weapon:a.swing_ticks,a.hit_pause,a.kind==2);
+#ifdef DRTC_ROAD_BENCH
+        if(a.kind==2&&a.action.serial&&animlog::enabled())
+            if(auto *log=animlog::open(save_dir))fprintf(log,"Z,H,%llu,%u,%u,%u,%u,%u,%u,%u,%u,0,0\n",
+                (unsigned long long)monotonic_us(),epoch,a.room,id,a.generation,a.action.serial,
+                host_actions[id].last,a.action.start,a.weapon);
+#endif
         fill_fire(t,a);
         outbound.actors[n++]=a;
     }
@@ -2243,7 +2257,14 @@ static void send_fx(){
             const unsigned n=std::min<unsigned>(drfx::Cap,total-off);
             f.count=uint8_t(n);
             if(n)memcpy(f.sprites,updates+off,n*sizeof(drfx::Sprite));
-            if(send_unreliable(p,Type::CombatFx,&f,drfx::Header+n*sizeof(drfx::Sprite)))sent=true;
+            if(send_unreliable(p,Type::CombatFx,&f,drfx::Header+n*sizeof(drfx::Sprite))){
+                sent=true;
+#ifdef DRTC_ROAD_BENCH
+                if(animlog::enabled())if(auto *log=animlog::open(save_dir))
+                    fprintf(log,"X,H,%llu,%u,%u,%u,%u,%u,%u,%u,%u\n",(unsigned long long)monotonic_us(),
+                            f.epoch,f.room,f.seq,f.tick,f.part,f.parts,f.count,seat);
+#endif
+            }
         }
         if(sent){
             if(total)pending.left=3;else --pending.left;
@@ -2381,7 +2402,7 @@ static Actor display_actor(const Actor &a){
 // Guest-side animation clocks of zombies and residents (guest_anim.h). Each reads the committed scene's
 // countdowns once per scene, on the arrival clock, and is read back at the actor's drawn (delayed) time.
 struct ActorAnimClock {
-    uint32_t epoch=0,generation=0,frame=0;uint8_t kind=0;
+    uint32_t epoch=0,generation=0,frame=0;uint8_t kind=0,room=255;
     guestanim::ZombieAttack attack;
 #ifdef DRTC_ROAD_BENCH
     guestanim::ZombieAttack arrival_attack;
@@ -2421,8 +2442,8 @@ static uint64_t anim_scene_at;
 static double pending_attack_ms,committed_attack_ms,pending_tick_ms,committed_tick_ms;
 static ActorAnimClock &actor_clock(const Actor &raw,uint32_t scene_epoch){
     auto &c=anim_clocks[std::min<unsigned>(raw.id,Capacity)];
-    if(c.epoch!=scene_epoch||c.generation!=raw.generation||c.kind!=raw.kind){
-        c=ActorAnimClock{};c.epoch=scene_epoch;c.generation=raw.generation;c.kind=raw.kind;
+    if(c.epoch!=scene_epoch||c.generation!=raw.generation||c.kind!=raw.kind||c.room!=raw.room){
+        c=ActorAnimClock{};c.epoch=scene_epoch;c.generation=raw.generation;c.kind=raw.kind;c.room=raw.room;
     }
     return c;
 }
@@ -4286,7 +4307,17 @@ static Weapon weapons[64];static unsigned weapon_count;
 static Label labels[8];
 struct Still {float x=0,y=0;uint32_t since=0;bool known=false;};
 static Still still[4];
-static void begin(){survivor_count=weapon_count=0;}
+static uint32_t label_epoch;
+static uint8_t label_room=255;
+static void reset(){
+    label_epoch=0;label_room=255;
+    for(auto &label:labels)label={};
+    for(auto &state:still)state={};
+}
+static void begin(uint32_t ep,uint8_t room){
+    if(ep!=label_epoch||room!=label_room){reset();label_epoch=ep;label_room=room;}
+    survivor_count=weapon_count=0;
+}
 static void add_survivor(uint8_t seat,float x,float y){if(seat<4&&survivor_count<4)survivors[survivor_count++]={seat,x,y};}
 static void add_weapon(const Actor &a,float x,float y,float z){
     if(a.kind==3&&(a.pose&LyingWeapon)&&a.weapon&&a.weapon<unsigned(weapon_limit)&&weapon_count<64)
@@ -4544,6 +4575,10 @@ static void render(){
     const uint64_t now_us=monotonic_us(),now_ms=now_us/1000ull;
     // The guest's own survivor is drawn where its local prediction is (rebased on each PlayerMotion).
     const bool predict_own=!preview && !in_vehicle(raw_camera) && own_predicting();
+#ifdef DRTC_ROAD_BENCH
+    if(animlog::enabled()&&(predict_own||predicted_room))
+        animlog::event(animlog::open(save_dir),now_us,"input-render",s.header.epoch,uint32_t(peers[0].session.utx),s.header.room);
+#endif
     const auto *prediction=predicted_room?&speculative.prediction:predict_own?&own_prediction:nullptr;
     const DrawPosition center=prediction?prediction->draw_position(raw_camera,now_us,&s):
         DrawPosition{raw_camera.x*.25f,raw_camera.y*.25f};
@@ -4558,6 +4593,8 @@ static void render(){
             int(remote_interpolation.target_delay_ms(now_ms)),int(remote_interpolation.current_delay_ms(now_ms)),s.header.room);
 #endif
     }
+    else if(preview&&!hold_since&&!peers[0].repairing_scene&&!s.header.spectator)
+        remote_interpolation.preview_reset(s.header.epoch,now_ms);
     else remote_interpolation.reset();
     hero=&camera;
     const float w=FN(0x404e00,float,void)(),h=FN(0x404e20,float,void)();
@@ -4597,22 +4634,50 @@ static void render(){
     if(!cover)prepare_tile_lighting(s.header,light_cx,light_cy,x0,y0,x1,y1);
     // Blood belongs to the shown room: a preview of another room hides it.
     const bool blood=!cover && !preview;
+    // Cached terrain carries no interaction authority. Only use a checked
+    // destination prefix after its own survivor and nearby actors arrive.
+    const auto &dest=replica.staging.header;
+    const bool ready_preview=preview&&!cover&&!hold_since&&!peers[0].repairing_scene&&
+        (predicted_room?destination_actors:nearby)&&dest.epoch==s.header.epoch&&dest.room==s.header.room&&
+        !dest.spectator&&dest.seat==local_slot()&&hero->seat==dest.seat;
+    const auto &hints=ready_preview?dest:s.header;
     if(blood)blood_advance(s.header,lightroom);
     const uint64_t fx_delay_ms=(interp_active&&!preview)?drfx::playback_delay(remote_interpolation.current_delay_ms(now_ms),peers[0].heartbeat_rtt_ms):0ull;
     uint64_t fx_target_ms=now_ms>fx_delay_ms?now_ms-fx_delay_ms:0ull;
-    if(blood){
+    const bool prefix_fx=ready_preview&&fx::prefix_frame==dest.number&&
+        fx::prefix.room==dest.room&&fx::prefix.epoch==dest.epoch;
+    if(blood||prefix_fx){
         const auto rtt=peers[0].heartbeat_rtt_ms;
-        const auto *frame=fx::buffer.for_draw(s.header.epoch,s.header.room,fx_target_ms,now_ms,rtt);
+        const auto *frame=(prefix_fx?fx::prefix:fx::buffer).for_draw(s.header.epoch,s.header.room,fx_target_ms,now_ms,rtt);
 #ifdef DRTC_ROAD_BENCH
+        if(frame&&animlog::enabled())if(auto *log=animlog::open(save_dir))
+            fprintf(log,"X,P,%llu,%u,%u,%u,%u,%u,%u,%u,%u\n",(unsigned long long)monotonic_us(),
+                    frame->epoch,frame->room,frame->seq,frame->tick,frame->part_mask,frame->parts,frame->count,unsigned(fx_delay_ms));
         if(frame&&fx_target_ms+fx_delay_ms>now_ms&&animlog::enabled())
             animlog::event(animlog::open(save_dir),monotonic_us(),"fx-refill",frame->seq,frame->count,rtt);
 #endif
         fx::emitters.advance(s.header.epoch,s.header.room,frame,fx_target_ms,now_ms,rtt);
+        if(interp_active&&fx_target_ms<now_ms&&rtt>=100){
+            const auto *fresh=fx::buffer.sample(s.header.epoch,s.header.room,now_ms,now_ms);
+            if(fresh&&fresh!=frame&&remote_interpolation.effect_ready(fresh->epoch,fresh->room,fresh->tick,now_ms)){
+                // Only a committed scene or a newer in-room motion update
+                // can vouch for the effect tick. Never advance a remote pose.
+                auto shown=s.header.tick;
+                if(visible_motion.epoch==s.header.epoch&&visible_motion.room==s.header.room&&
+                   visible_motion.tick-shown<=6)shown=visible_motion.tick;
+                [[maybe_unused]] const auto early=fx::emitters.present_new(*fresh,s.header.epoch,
+                    s.header.room,shown,fx_target_ms,now_ms);
+#ifdef DRTC_ROAD_BENCH
+                if(early&&animlog::enabled())animlog::event(animlog::open(save_dir),monotonic_us(),
+                    "fx-early",fresh->seq,early,shown-fresh->tick);
+#endif
+            }
+        }
     }
     fx::play_at=fx_target_ms;
-    const bool fx_view=blood&&fx::emitters.count;
+    const bool fx_view=(blood||prefix_fx)&&fx::emitters.count;
     fire_source_count=0;
-    DrawPosition car_hint_position{};bool car_drawn=false;
+    DrawPosition car_hint_position{};const Actor *hint_car=nullptr;
     for(int layer:{0,1,-1,2,-2,-3,3,4}){
         if(fx_view&&layer>=1&&layer<=3)fx::draw_layer(drfx::map_pass_to_particle_layer(unsigned(layer)),ox,oy,scale,unsigned(layer));
         if(layer==2 && blood)draw_blood(2,ox,oy,scale);
@@ -4713,10 +4778,13 @@ static void render(){
             return l.xy.y<r.xy.y;
         });
         // The players' rings (draw_player_ring) at their feet, under every thing, as on the host.
-        pickup::begin();
+        pickup::begin(s.header.epoch,s.header.room);
         for(unsigned k=0;k<item_count;k++){
             const auto &a=items[k].a;
-            if(a.kind==3)pickup::add_weapon(a,items[k].xy.x,items[k].xy.y,a.z*.25f);
+            if(a.kind==3&&(!preview||(ready_preview&&
+                std::any_of(replica.upserted_actors,replica.upserted_actors+dest.near_count,
+                    [&](const Actor &known){return known.id==a.id&&known.generation==a.generation&&known.room==a.room;}))))
+                pickup::add_weapon(a,items[k].xy.x,items[k].xy.y,a.z*.25f);
             const float visual_y=projected_y(items[k].xy.y,items[k].z);
             if(!preview)floats::place(s.header.epoch,a,items[k].xy.x,visual_y,items[k].xy.y);
             if(blood&&!in_vehicle(*items[k].raw)){ // Protocol 43: its flames start where its body is drawn
@@ -4724,7 +4792,8 @@ static void render(){
                 fire_source(s.header.epoch,burning,items[k].xy.x,visual_y);
             }
             if(a.kind!=1||a.seat>3||in_vehicle(a)||(remote_living>=0&&!(remote_living&(1<<a.seat))))continue;
-            pickup::add_survivor(a.seat,items[k].xy.x,items[k].xy.y);
+            if(!preview||(ready_preview&&a.seat==local_slot()))
+                pickup::add_survivor(a.seat,items[k].xy.x,items[k].xy.y);
             set_position(ox+items[k].xy.x*scale,oy+(items[k].xy.y+RingDrop)*scale,scale);
             draw_player_ring(a.seat);
         }
@@ -4751,7 +4820,9 @@ static void render(){
                             a.pose,lying_angle(a));log_line(l);}
                 }
                 if(a.step){
-                    car_hint_position=xy;car_drawn=true;
+                    if(a.id==hints.interaction.car&&a.generation==hints.interaction.generation){
+                        car_hint_position=xy;hint_car=items[k].raw;
+                    }
                     uint32_t shake_tick=0;
                     const unsigned wheel=interp_active&&arrival.active()?
                         remote_interpolation.arrival_wheels.frame(a,s.header.epoch,uint64_t(std::max(0.,drawn_ms)),guest_tick(),shake_tick):a.step;
@@ -4857,6 +4928,22 @@ static void render(){
                     if(!flash&&attack>0&&clock.len-attack<5)flash=-5+(clock.len-attack);
                     model[0x190]=uint8_t(int8_t(flash));
                 }
+                if(preview&&!hold_since&&!peers[0].repairing_scene&&a.id&&a.id<=Capacity){
+                    const auto &c=anim_clocks[a.id];
+                    if(c.epoch==s.header.epoch&&c.room==a.room&&c.kind==2&&c.generation==a.generation&&
+                       remote_interpolation.warm(s.header.epoch,now_ms))
+                        *(int*)(model+0x22c)=c.attack.preview_value(a.weapon,a.action.serial,double(now_ms),
+                            remote_interpolation.warm_delay>12?remote_interpolation.warm_delay-12:0);
+                }
+#ifdef DRTC_ROAD_BENCH
+                if(animlog::enabled()&&(a.action.serial||*(int*)(model+0x22c)))
+                    if(auto *log=animlog::open(save_dir))fprintf(log,"Z,G,%llu,%u,%u,%u,%u,%u,%u,%u,%d,%u,%u\n",
+                        (unsigned long long)monotonic_us(),s.header.epoch,a.room,a.id,a.generation,a.action.serial,
+                        preview&&ready_preview&&std::any_of(replica.upserted_actors,replica.upserted_actors+dest.near_count,
+                            [&](const Actor &v){return v.id==a.id&&v.generation==a.generation;})?dest.tick:
+                            preview?replica.shown.header.tick:s.header.tick,a.action.start,*(int*)(model+0x22c),
+                        unsigned(preview),visit_frame);
+#endif
                 guest_anim_row(a,xy,model,false,preview,s.header.epoch,int(k));
                 flash_shake(int8_t(model[0x190]),a.shake_x,a.shake_y);
                 FN(0x4c17f0,void,void*,int)(model,0);++zombies;
@@ -4877,7 +4964,18 @@ static void render(){
                                    raw.seat==local_slot()&&!s.header.spectator;
                     uint16_t aim_enc=a.aim_angle;
                     if(own){
+                        const auto &pa=predicted_attack;
                         if(uint16_t local_aim=pointer_angle())aim_enc=local_aim;
+                        else if(!hold_since&&!vote_showing()&&!panel::opened&&!in_vehicle(a)&&
+                                pa.epoch==s.header.epoch&&pa.id==a.id&&pa.generation==a.generation&&pa.weapon==eff_weapon){
+                            if(auto pending=pa.clock.pending_direction(now_ms,pa.active_seq,pa.last_acked_seq)){
+                                aim_enc=pending;
+#ifdef DRTC_ROAD_BENCH
+                                if(animlog::enabled())animlog::event(animlog::open(save_dir),now_us,
+                                    "press-facing",pa.active_seq,aim_enc,int(now_ms-pa.started_ms));
+#endif
+                            }
+                        }
                     }
                     float deg=aim_enc?(aim_enc-1)*.1f:(a.facing?180.f:0.f);
                     if(deg>180.f)deg-=360.f;
@@ -5023,11 +5121,11 @@ static void render(){
         draw_fire(ox,oy,scale);
     }
     draw_location_rain(s,cover?nullptr:tint,ox,oy,scale,w,h);
-    if(blood)pickup::draw(ox,oy,scale);     // the pickup prompt: particles too
+    if(blood||(ready_preview&&!vote_showing()&&!panel::opened))pickup::draw(ox,oy,scale);     // the pickup prompt: particles too
     if(blood)floats::draw(s.header.epoch,hero->room,ox,oy,scale); // the host's lines over things (Protocol 42)
-    const bool car_hint=blood&&car_drawn&&!s.header.spectator&&!vote_showing()&&
-        draw_mission_car_hint(s.header.interaction,actors,actor_count,*hero,center,car_hint_position,ox,oy,scale);
-    if(!cover&&!in_vehicle(*hero))draw_room_exit(s.header,center,ox,oy,scale,car_hint); // over the lines, as the host draws it
+    const bool car_hint=(blood||ready_preview)&&hint_car&&!hints.spectator&&!vote_showing()&&!panel::opened&&
+        draw_mission_car_hint(hints.interaction,hint_car,1,*hero,center,car_hint_position,ox,oy,scale);
+    if((blood||ready_preview)&&!in_vehicle(*hero))draw_room_exit(hints,center,ox,oy,scale,car_hint); // over the lines, as the host draws it
     if(cover){
         // Flush native world sprites before clearing. The clock and network overlay draw above the cover.
         FN(0x47c7d0,void,void)();
@@ -5154,11 +5252,12 @@ static void clear_view(bool recovering){
     // The terrain stream runs on its own lane: the next location's rooms can arrive before this view ends.
     live_grid.reset();live_emitters={};live_activity={};location_weather_clock={};
     blood_sim.reset();blood_seen={};blood_tick=0;
-    {fx::buffer.reset();fx::emitters.reset();}
+    {fx::buffer.reset();fx::prefix.reset();fx::prefix_frame=0;fx::emitters.reset();}
     fire_sim.reset();smoke_sim.reset();fire_tick=0;fire_source_count=0;
     smoke_queued=0;float_host::smoked_count=0;
     changed_tile_art.clear();art_epoch=0;pending_art_count=0;
     pending_attack_ms=committed_attack_ms=pending_tick_ms=committed_tick_ms=0;
+    pickup::reset();
     anim_scene_frame=anim_scene_epoch=0;
     for(auto &clock:anim_clocks)clock=ActorAnimClock{};
     if(terrain_cache.epoch<=replica.shown.header.epoch)terrain_cache.reset(0);
@@ -5396,6 +5495,9 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
             }else p.door_tap={};
             p.input=p.latch.input;
             p.input_at=GetTickCount64();
+#ifdef DRTC_ROAD_BENCH
+            if(animlog::enabled())animlog::event(animlog::open(save_dir),monotonic_us(),"input-arrive",v.epoch,uint32_t(packet.useq),seat);
+#endif
             p.input_useq=uint32_t(packet.useq); // acknowledged in PlayerMotion once a tick applies it
             if(v.drive&&!held_back&&!stale&&!p.repairing_scene)car_menu_pick(seat,v.drive,true);
         }else{
@@ -5447,8 +5549,18 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
         memcpy(&f,packet.body,packet.size);
         if(!drfx::valid(f,packet.size,sprites()))return false;
         const auto &view=replica.shown.header;
-        const bool ok=f.epoch==view.epoch&&f.room==view.room;
-        if(ok)fx::buffer.push(f,monotonic_ms());
+        const auto &dest=replica.staging.header;
+        const bool shown=f.epoch==view.epoch&&f.room==view.room;
+        const bool prefix=!shown&&drfx::in_prefix(f,dest.epoch,dest.room,dest.tick,
+            replica.preview_ready()&&dest.seat==local_slot()&&!dest.spectator&&!hold_since&&!p.repairing_scene);
+        if(prefix&&fx::prefix_frame!=dest.number){fx::prefix.reset();fx::prefix_frame=dest.number;}
+        const bool ok=shown||prefix;
+        [[maybe_unused]] const bool accepted=ok&&(prefix?fx::prefix:fx::buffer).push(f,monotonic_ms());
+#ifdef DRTC_ROAD_BENCH
+        if(animlog::enabled())if(auto *log=animlog::open(save_dir))
+            fprintf(log,"X,G,%llu,%u,%u,%u,%u,%u,%u,%u,%d\n",(unsigned long long)monotonic_us(),
+                    f.epoch,f.room,f.seq,f.tick,f.part,f.parts,f.count,accepted?1:ok?0:-1);
+#endif
         if(animlog::enabled()&&f.count)animlog::event(animlog::open(save_dir),monotonic_us(),"combat-fx-recv",f.room,f.count,ok?1:0);
         return true;
     }
@@ -5661,14 +5773,23 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
         const auto &sh=replica.shown;
         // Observe every completed scene, even when a burst commits several between renders.
         // Never read staging actors or use the previous room's phase after a visit change.
-        if(visit_epoch!=sh.header.epoch||visit_room!=sh.header.room){fx::buffer.reset();fx::emitters.reset();}
+        if(visit_epoch!=sh.header.epoch||visit_room!=sh.header.room){
+            if(fx::prefix_frame==sh.header.number&&fx::prefix.epoch==sh.header.epoch&&fx::prefix.room==sh.header.room)
+                fx::buffer=fx::prefix;
+            else {fx::buffer.reset();fx::emitters.reset();}
+        }
+        fx::prefix.reset();fx::prefix_frame=0;
         committed_attack_ms=std::max(committed_attack_ms,pending_attack_ms);
         committed_tick_ms=std::max(committed_tick_ms,pending_tick_ms);
         for(int i=0;i<sh.header.count;++i){
             const auto &a=sh.actors[i];
-            if(a.kind!=2||a.room!=sh.header.room||!a.id||a.id>Capacity)continue;
+            if(a.kind!=2||!a.id||a.id>Capacity)continue;
             auto &c=actor_clock(a,sh.header.epoch);
-            c.attack.host_sample(a.weapon,a.aim_angle,a.action.serial,sh.header.tick-a.action.start,committed_tick_ms);
+            // Committed off-room rows are validated too. Feed their own clock
+            // before a door is crossed, without importing another room's poses.
+            const bool visiting=a.room==sh.header.room;
+            const double sample=visiting?committed_tick_ms:committed_attack_ms;
+            c.attack.host_sample(a.weapon,a.aim_angle,a.action.serial,sh.header.tick-a.action.start,sample);
 #ifdef DRTC_ROAD_BENCH
             if(animlog::enabled())c.arrival_attack.observe(a.weapon,committed_attack_ms,a.aim_angle);
 #endif
@@ -5905,6 +6026,9 @@ static void mission_tick(){
         if(!console_captures()&&!panel::native_menu()&&!npcdlg::guest_viewing()&&state()!=(int)(uintptr_t)guest_state)FN(0x474780,void,void*)(guest_state);
         if(replica.shown.header.spectator){switch_requested=false;return;}
         float axes[2]{};
+#ifdef DRTC_ROAD_BENCH
+        const auto sampled_us=monotonic_us();
+#endif
         int buttons=FN(0x44c9e0,int,int,int,float*)(0,2,axes);
         Input v{replica.shown.header.epoch,int8_t(std::clamp(axes[0],-1.f,1.f)*127),
             int8_t(std::clamp(axes[1],-1.f,1.f)*127),uint8_t(buttons&7)};
@@ -5974,7 +6098,14 @@ static void mission_tick(){
                         predicted_attack.active_seq=predicted_attack.next_seq;
                         predicted_attack.last_started_seq=predicted_attack.next_seq;
                         predicted_attack.started_ms=now_ms;
-                        predicted_attack.clock.begin(predicted_attack.active_seq,now_ms);
+                        // For stick/keyboard attacks the pointer is absent. Match
+                        // the native direction of this input until the host replies.
+                        uint16_t aim=v.aim;
+                        if(!aim&&(int(v.x)*v.x+int(v.y)*v.y>=32*32)){
+                            const float angle=FN(0x41d4e0,float,float,float)(float(v.x),float(v.y));
+                            if(std::isfinite(angle))aim=uint16_t(1+(int(std::lround(angle*10.f))%3600+3600)%3600);
+                        }
+                        predicted_attack.clock.begin(predicted_attack.active_seq,now_ms,aim);
                         predicted_attack.pending_step=true;
                         predicted_attack.cooldown_until_ms=now_ms+weapon_cooldown_ms(wid);
                         predicted_attack.ranged=is_ranged;
@@ -6056,7 +6187,12 @@ static void mission_tick(){
         gi.history=history;
         const uint32_t input_seq=uint32_t(peers[0].session.utx);
 #ifdef DRTC_ROAD_BENCH
-        if(animlog::enabled())animlog::event(animlog::open(save_dir),send_us,"input-send",v.epoch,input_seq,v.buttons);
+        if(animlog::enabled()){
+            auto *log=animlog::open(save_dir);
+            animlog::event(log,sampled_us,"input-sample",v.epoch,input_seq,v.buttons);
+            animlog::event(log,send_us,"input-send",v.epoch,input_seq,v.buttons);
+            animlog::event(log,monotonic_us(),"input-submitted",v.epoch,input_seq,wire.attack_seq);
+        }
 #endif
         if(entry_link && entry_actor)
             enter_speculative_room(decision_frame,*entry_actor,wire.door,*entry_link,input_seq,send_us,v.x,v.y);

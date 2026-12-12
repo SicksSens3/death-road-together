@@ -2217,6 +2217,92 @@ int main(int argc,char **argv){
             CHECK(paced.current_delay_ms(5400)==paced.target_delay_ms(5400));
             paced.reset();CHECK(!paced.rendered_at);
         }
+        {
+            static RemoteInterpolation handoff;
+            handoff.commit(s,5000);
+            handoff.motion_interval_ms=20;handoff.last_motion_at=5010;
+            handoff.begin_render(5010);
+            handoff.base_ms=5000;handoff.phase_ms=5010.;handoff.motion_tick=40;
+            CHECK(handoff.effect_ready(s.header.epoch,s.header.room,39,5010));
+            CHECK(!handoff.effect_ready(s.header.epoch,s.header.room,40,5010));
+            CHECK(!handoff.effect_ready(s.header.epoch,s.header.room,41,5040));
+            CHECK(!handoff.effect_ready(s.header.epoch+1,s.header.room,39,5040));
+            CHECK(!handoff.effect_ready(s.header.epoch,s.header.room+1,39,5040));
+            CHECK(!handoff.effect_ready(s.header.epoch,s.header.room,39,5400));
+            handoff.preview_reset(s.header.epoch,5020);
+            CHECK(!handoff.last_frame&&!handoff.base_ms&&!handoff.rendered_at);
+            handoff.preview_reset(s.header.epoch,5100);
+            CHECK(handoff.warm(s.header.epoch,5200)&&!handoff.warm(s.header.epoch+1,5200));
+            CHECK(!handoff.warm(s.header.epoch,5000)&&!handoff.warm(s.header.epoch,6300));
+            handoff.commit(s,5250);handoff.begin_render(5250);
+            CHECK(handoff.current_delay_ms(5250)==25);
+            CHECK(handoff.target_delay_ms(5351)==75);
+            handoff.reset();CHECK(!handoff.warm(s.header.epoch,5300));
+            guestanim::LocalAction press;
+            press.begin(8,100,2701);
+            CHECK(press.pending_direction(100,8,7)==2701);
+            CHECK(!press.pending_direction(99,8,7)&&!press.pending_direction(200,8,7));
+            CHECK(!press.pending_direction(130,8,8)&&!press.pending_direction(130,0,7));
+            press.begin(9,200,3601);CHECK(!press.pending_direction(210,9,8));
+            guestanim::ZombieAttack pose;
+            pose.host_sample(40,20,8,20,5000.);
+            CHECK(pose.preview_value(40,8,5000.,20)==41);
+            CHECK(pose.preview_value(40,8,5050.,16)==39);
+            CHECK(pose.preview_value(40,8,5000.,50)==41);
+            CHECK(pose.preview_value(40,8,5050.,0)==39);
+            CHECK(pose.preview_value(40,8,5099.,0)==40);
+            CHECK(pose.preview_value(40,7,5050.,16)==40);
+            CHECK(pose.preview_value(39,8,5050.,16)==39);
+            CHECK(pose.preview_value(40,8,5101.,16)==40);
+            CHECK(pose.preview_value(0,0,5060.,16)==0);
+        }
+        // Deterministic delivery traces. Exercise the production timeline
+        // under bursts, missing motion and room previews at both render rates.
+        // This is a clock invariant test, not a simulation of Steam queues.
+        {
+            static RemoteInterpolation clock;
+            static Scene visit;
+            visit=s;
+            bool monotone=true,bounded=true,isolated=true;
+            for(unsigned seed:{1u,7u,917u})for(unsigned base:{0u,40u,75u,150u})
+            for(unsigned jitter:{0u,60u})for(unsigned loss:{0u,12u})
+            for(unsigned cadence:{1u,2u})for(unsigned doors:{0u,1u}){
+                clock.reset();
+                unsigned random=seed;
+                auto draw_random=[&](){random=random*1664525u+1013904223u;return random>>8;};
+                uint64_t due[240]{},last=0,play=0;
+                for(unsigned k=0;k<240;k++){
+                    const auto arrival=uint64_t(1000+k*1000/60+base+draw_random()%(jitter+1));
+                    last=std::max(last,arrival);
+                    due[k]=draw_random()%100<loss?0:last;
+                }
+                unsigned next=0,room=0;
+                for(unsigned render=0;render<256;render+=cadence){
+                    const uint64_t now=1000+render*1000/60;
+                    const unsigned turn=doors?render%60:0;
+                    if(turn>=44){
+                        clock.preview_reset(visit.header.epoch,now);
+                        isolated&=!clock.last_frame&&!clock.base_ms&&!clock.entries[9].count;
+                        play=0;continue;
+                    }
+                    room=doors?(render/60)%2:0;
+                    visit.header.number=render+1;
+                    visit.header.room=uint8_t(room);
+                    for(unsigned i=0;i<visit.header.count;i++)visit.actors[i].room=uint8_t(room);
+                    clock.commit(visit,now);
+                    while(next<240&&due[next]<=now){
+                        if(due[next]&&(!doors||next/60==render/60))clock.timestamp(next+1,now);
+                        ++next;
+                    }
+                    clock.begin_render(now);
+                    const auto wait=clock.current_delay_ms(now);
+                    bounded&=wait>=25&&wait<=150;
+                    monotone&=now-wait>=play;
+                    play=now-wait;
+                }
+            }
+            CHECK(isolated);CHECK(bounded);CHECK(monotone);
+        }
         RemoteInterpolation fast{};fast.commit(s,5000);
         for(uint64_t k=1;k<=20;k++)fast.note_motion_packet(5000+10*k);
         CHECK(fast.current_delay_ms(5200)==25);
@@ -3706,6 +3792,36 @@ int main(int argc,char **argv){
                     f=steady.for_draw(10,2,target,1016,250);
                     CHECK(f&&f->seq==1&&target==1008);
                 }
+                {
+                    drfx::Emitters e;
+                    drfx::Frame candidate{};candidate.epoch=4;candidate.room=2;candidate.tick=50;
+                    CHECK(drfx::in_prefix(candidate,4,2,50,true));
+                    CHECK(!drfx::in_prefix(candidate,4,2,50,false));
+                    CHECK(!drfx::in_prefix(candidate,4,2,51,true));
+                    CHECK(!drfx::in_prefix(candidate,4,2,37,true));
+                    CHECK(!drfx::in_prefix(candidate,5,2,50,true));
+                    CHECK(!drfx::in_prefix(candidate,4,3,50,true));
+                    drfx::Assembled prev{},now{};
+                    prev.epoch=now.epoch=10;prev.room=now.room=2;prev.seq=65535;now.seq=0;
+                    prev.parts=prev.part_mask=now.parts=now.part_mask=1;
+                    now.at_ms=1015;now.tick=57;now.count=now.part_count[0]=2;
+                    auto &first=now.part_sprites[0][0];first.event=1;first.kind=drfx::Impact;
+                    auto &smoke=now.part_sprites[0][1];smoke.event=2;smoke.kind=drfx::Smoke;
+                    CHECK(!e.present_new(now,10,2,57,1008,1016));
+                    e.consume(prev);
+                    CHECK(!e.present_new(now,11,2,57,1008,1016));
+                    CHECK(!e.present_new(now,10,1,57,1008,1016));
+                    CHECK(!e.present_new(now,10,2,56,1008,1016));
+                    CHECK(!e.present_new(now,10,2,60,1008,1016));
+                    CHECK(!e.present_new(now,10,2,57,1016,1016));
+                    CHECK(!e.present_new(now,10,2,57,1008,1014));
+                    now.parts=2;CHECK(!e.present_new(now,10,2,57,1008,1016));now.parts=1;
+                    CHECK(e.present_new(now,10,2,57,1008,1016)==1&&e.count==1);
+                    CHECK(!e.present_new(now,10,2,57,1008,1016)&&e.count==1);
+                    CHECK(e.live[0].source.kind==drfx::Impact);
+                    e.consume(now);CHECK(e.count==2&&e.live[1].source.kind==drfx::Smoke);
+                    e.advance(10,1,nullptr,1025,1033);CHECK(!e.count);
+                }
                 // Clear frame stops cleanly on schedule.
                 clr.epoch=10;clr.seq=2;clr.room=2;clr.part=0;clr.parts=1;clr.count=0;
                 buf.push(clr,1050);
@@ -3938,7 +4054,20 @@ int main(int argc,char **argv){
         m.own.x=100;
         CHECK(approaching.observe(m,1,492000)==DoorDecision::Wait); // approaching the entrance, not there yet
         auto stalled=approaching;
-        CHECK(stalled.observe(m,1,582000)==DoorDecision::Refused); // source position still off the doorway
+        CHECK(stalled.observe(m,1,582000)==DoorDecision::Wait);
+        CHECK(stalled.observe(m,1,682000)==DoorDecision::Timeout); // never extend an off-door source
+        // Captured delayed crossing. An ack in the final 100 ms preceded
+        // destination motion by 63 ms. No lease extension was needed.
+        SpeculativeRoom lagged{};
+        CHECK(lagged.start(f,door,links.entries[0],2022,10000,127,0,437));
+        auto old=m;old.input_ack=2029;old.frame=734;
+        CHECK(lagged.observe(old,1,597000)==DoorDecision::Wait);
+        CHECK(lagged.limit_us==687000&&!lagged.extended);
+        auto reversal=lagged;
+        CHECK(reversal.observe(old,1,598000,false)==DoorDecision::Refused);
+        old.room=2;old.input_ack=2034;old.frame=736;
+        CHECK(lagged.observe(old,1,661000)==DoorDecision::Confirm);
+        CHECK(lagged.confirmed_frame==736&&!lagged.expired(800000));
         m.room=2;
         CHECK(approaching.observe(m,1,570000)==DoorDecision::Confirm);
     }

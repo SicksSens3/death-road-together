@@ -80,10 +80,11 @@ struct SpeculativeRoom {
     bool refused(const PlayerMotion &motion,uint64_t now_us,bool heading)const{
         if(motion.input_ack<seq||motion.input_ack-seq<AckGrace)return false;
         if(!heading)return true;
-        // On a delayed link, one early source-room pose can show the host still
-        // approaching. Leave time for its destination confirmation to overtake that pose.
-        constexpr uint64_t RefusalWindowUs=100000;
-        if(!extended&&limit_us>MinLimitUs&&(now_us<started_us||now_us-started_us<limit_us-RefusalWindowUs))return false;
+        // A source-room input ack does not reject a door. Even in the last
+        // 100 ms of a delayed lease it can predate a crossing already made
+        // by the host. Keep pointing inputs until the original deadline.
+        // Turn-away, another room and an expired lease still decide at once.
+        if(!extended&&limit_us>MinLimitUs&&!expired(now_us))return false;
         return !at_door(motion);
     }
     // heading: the input the host applied last (motion.input_ack), which drives its ticks until a newer one

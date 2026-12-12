@@ -1,0 +1,184 @@
+"""Same-clock QA traces only. Run on an archived two_copies folder, optionally with a guest number."""
+import argparse
+import bisect
+import collections
+from pathlib import Path
+
+
+def distribution(values):
+    a = sorted(values)
+    if not a:
+        return {}
+    return dict(n=len(a), median=round(a[(len(a)-1)//2], 2),
+                p95=round(a[int(.95*(len(a)-1))], 2), peak=round(a[-1], 2))
+
+
+def stages(folder, player=2):
+    if player not in (2, 3, 4):
+        raise ValueError("Expected a guest number from 2 through 4")
+    # Connection order can differ from the window number, especially in a
+    # four-player lobby. Only the locally owned survivor identifies this seat.
+    seats = set()
+    with (Path(folder) / f'anim_log_p{player}.csv').open(encoding='ascii') as trace:
+        for row in trace:
+            if row.startswith("G,"):
+                cols = row.split(',', 7)
+                if cols[4] == '1' and cols[6] == '0':
+                    seats.add(int(cols[5]))
+    if len(seats) > 1:
+        raise ValueError("Multiple local seats. Split the sessions before matching.")
+    seat = next(iter(seats), 1 if player == 2 and not (Path(folder)/'anim_log_p3.csv').exists() else None)
+    sent, received, sampled, first, inputs = {}, {}, {}, {}, collections.defaultdict(dict)
+    counts = collections.Counter()
+    host_z, guest_z = set(), set()
+    source = {}
+    preview_deltas = []
+    cameras, arrivals = [], {}
+    preview_actions, live_actions = set(), set()
+    first_part, expected, masks = {}, {}, collections.defaultdict(int)
+    spans, transient, drawn = {}, {}, set()
+    fresh_wait, transient_wait, facing, repeats = [], [], [], 0
+    ambiguous = set()
+    for side in (1, player):
+        path = Path(folder) / f'anim_log_p{side}.csv'
+        with path.open(encoding='ascii') as trace:
+            for line in trace:
+                if side != 1 and line.startswith('C,G,'):
+                    c = line.strip().split(',')
+                    if len(c) >= 11:
+                        cameras.append((int(c[2]), c[3], c[4], int(c[10])))
+                    continue
+                if line[:2] not in ('X,', 'F,', 'Z,', 'E,', 'Y,'):
+                    continue
+                if line.startswith('E,'):
+                    if ',fx-early,' in line:
+                        _, t, _, seq, added, lag = line.strip().split(',')
+                        counts['early_sprites'] += int(added)
+                        transient[seq] = int(t)
+                        continue
+                    if ',press-facing,' in line:
+                        facing.append(int(line.strip().split(',')[-1]))
+                        continue
+                    if ',input-' not in line:
+                        continue
+                    _, t, action, ep, seq, value = line.strip().split(',')
+                    if side == 1 and int(value) != seat:
+                        continue
+                    if action in ('input-send', 'input-apply', 'input-arrive', 'input-render', 'input-echo', 'input-submitted', 'input-sample'):
+                        if action == 'input-send' and 'send' in inputs[ep, seq]:
+                            ambiguous.add((ep, seq))  # Reconnected, counter restarted
+                        inputs[ep, seq].setdefault(action[6:], int(t))
+                    continue
+                if line.startswith('Z,'):
+                    _, role, t, ep, room, actor, gen, serial, tick, start, value, preview, visit = line.strip().split(',')
+                    if int(serial) and int(value):
+                        key = (ep, room, actor, gen, serial)
+                        (host_z if role == 'H' else guest_z).add(key)
+                        # Raw position is a snapshot in a preview. Match its
+                        # actual source rather than fitting the live room lag.
+                        if role == 'G':
+                            (preview_actions if int(preview) else live_actions).add(key)
+                        if role == 'H':
+                            source[key, tick, start] = int(value)
+                        elif int(preview):
+                            raw = source.get((key, tick, start))
+                            if raw is None:
+                                counts['unmatched_preview'] += 1
+                            else:
+                                preview_deltas.append(abs(raw-int(value)))
+                        counts['z_preview_rows' if int(preview) else 'z_live_rows' if role == 'G' else 'z_host_rows'] += 1
+                    continue
+                if line.startswith('X,'):
+                    _, role, t, ep, room, seq, tick, part, total, size, status = line.strip().split(',')
+                    t = int(t)
+                    key = (ep, room, seq)
+                    if role == 'H' and int(status) == seat:
+                        sent[key, part] = t
+                    elif role == 'G':
+                        if int(status) == 1:
+                            received[key, part] = t
+                            arrivals.setdefault(key, t)
+                            if int(size):
+                                spans.setdefault(key, t)
+                                first_part.setdefault(key, part)
+                                expected[key] = (1 << int(total)) - 1
+                                masks[key] |= 1 << int(part)
+                        else:
+                            counts['other_room' if int(status) < 0 else 'rejected'] += 1
+                    elif role == 'P':
+                        sampled.setdefault(key, t)
+                    continue
+                if side != 1 and line.startswith('Y,'):
+                    _, t, ep, room, seq, event, kind = line.strip().split(',')
+                    key = (ep, room, seq)
+                    if (key, event) in drawn:
+                        repeats += 1
+                    elif key in spans and int(kind) in (1, 3, 4, 6):
+                        elapsed = (int(t)-spans[key])/1000
+                        transient_wait.append(elapsed)
+                        if seq in transient and 0 <= int(t)-transient[seq] <= 12000 and key not in sampled:
+                            fresh_wait.append(elapsed)
+                    drawn.add((key, event))
+                    continue
+                if side != 1 and line.startswith('F,G,'):
+                    a = line.strip().split(',')
+                    key = (a[3], a[4], a[17])
+                    if key not in first:
+                        first[key] = int(a[2])
+                    counts['draws'] += 1
+    for key in ambiguous:
+        del inputs[key]
+    out = dict(counts, seat=seat, preview_delta_ticks=distribution(preview_deltas))
+    out.update(reused_inputs=len(ambiguous), repeat_draws=repeats,
+               transient_wait=distribution(transient_wait), early_wait=distribution(fresh_wait),
+               local_facing=distribution(facing))
+    out.update(sent=len(sent), accepted=len(received), drawn_sequences=len(first),
+               host_actions=len(host_z), guest_actions=len(guest_z), unknown_actions=len(guest_z-host_z),
+               accepted_nonempty=len(spans), never_drawn=len(spans.keys()-first.keys()),
+               never_sampled=len(spans.keys()-sampled.keys()), unmatched=len(first.keys()-spans.keys()))
+    complete = {key for key in spans if masks[key] == expected[key]}
+    out.update(assembled=len(complete), incomplete=len(spans)-len(complete),
+               assembled_undrawn=len(complete-first.keys()),
+               preview_live_actions=len(preview_actions & live_actions))
+    # Disjoint observations about undrawn sequences, not proof of loss.
+    # Use only the next camera record in a short window, never a later visit.
+    cameras.sort()
+    bursts = {a for a, b in zip(arrivals, list(arrivals)[1:])
+              if a[:2] == b[:2] and 0 <= arrivals[b]-arrivals[a] < 1000}
+    missing = spans.keys()-first.keys()
+    away = set()
+    for k in missing:
+        i = bisect.bisect_left(cameras, (spans[k],))
+        if i < len(cameras):
+            at, ep, rm, preview = cameras[i]
+            if at-spans[k] <= 50000 and preview and ep == k[0] and rm != k[1]:
+                away.add(k)
+    out.update(undrawn_other_preview=len(away),
+               undrawn_burst=len((missing-away) & bursts),
+               undrawn_unclassified=len(missing-away-bursts))
+    # Compare both intervals for the same drawn sequences. All accepted
+    # parts include superseded updates and have a different distribution.
+    paired = [(spans[k]-sent[k, first_part[k]], t-spans[k])
+              for k, t in first.items() if k in first_part and (k, first_part[k]) in sent]
+    out.update(drawn_send_receive=distribution(a/1000 for a, b in paired),
+               drawn_receive_draw=distribution(b/1000 for a, b in paired),
+               drawn_over_200_before_receive=sum(a > 200000 for a, b in paired))
+
+    def delta(start, end):
+        return distribution((t-start[k])/1000 for k, t in end.items() if k in start)
+    out['early_to_regular_selection'] = distribution((sampled[k]-v)/1000 for k,v in first.items() if k in sampled and sampled[k]>v)
+    out['send_receive'] = delta(sent, received)
+    out['receive_select'] = delta(spans, sampled)
+    out['receive_draw'] = delta(spans, first)
+    for a, b in [('sample', 'render'), ('send', 'render'), ('send', 'submitted'), ('send', 'arrive'), ('arrive', 'apply'), ('apply', 'echo'), ('send', 'echo')]:
+        out[a+'_'+b] = distribution((x[b]-x[a])/1000 for x in inputs.values() if a in x and b in x and x[b] >= x[a])
+    return out
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('folder', type=Path)
+    parser.add_argument('player', type=int, nargs='?', default=2)
+    args = parser.parse_args()
+    for key, value in stages(args.folder, args.player).items():
+        print(key, value)

@@ -87,9 +87,25 @@ struct RemoteInterpolation {
     unsigned motion_applied=0,motion_ignored=0;
     uint64_t rendered_at=0;
     double display_delay=0;
+    // A short door preview interrupts actor ownership, not link cadence.
+    // Carry only a bounded scalar from a recent healthy motion stream.
+    uint32_t warm_epoch=0,warm_delay=0;
+    uint64_t warm_at=0,entered_at=0;
+    bool warm(uint32_t ep,uint64_t now)const{
+        return ep&&ep==warm_epoch&&warm_at&&now>=warm_at&&now-warm_at<=1200;
+    }
+    void preview_reset(uint32_t ep,uint64_t now){
+        if(!last_frame)return;
+        const bool fresh=epoch==ep&&rendered_at&&stream_live(now)&&now>=rendered_at&&
+            now-rendered_at<=100&&motion_jitter_ms<=28&&motion_interval_ms<=34;
+        const auto delay=current_delay_ms(now);
+        reset();
+        if(fresh&&delay<=60){warm_at=now;warm_epoch=ep;warm_delay=std::max(25u,delay);}
+    }
 
     void reset(){
         memset(entries,0,sizeof(entries));
+        warm_epoch=warm_delay=0;warm_at=entered_at=0;
         base_ms=rendered_at=0;arrival_camera={};
         arrival_wheels={};
         epoch=0;last_frame=0;room=255;seat=255;spectator=255;
@@ -98,6 +114,10 @@ struct RemoteInterpolation {
     }
     bool stream_live(uint64_t now)const{return last_motion_at&&now>=last_motion_at&&now-last_motion_at<=StreamLiveMs;}
     uint32_t target_delay_ms(uint64_t now)const{
+        // Start at the known delay instead of a synthetic 50 ms scene interval
+        // multiplied by 1.5. Return to measured timing over the next few draws.
+        if(warm(epoch,now)&&now>=entered_at&&now-entered_at<100&&!stream_live(now))
+            return warm_delay;
         const uint64_t target=stream_live(now)?std::min((motion_interval_ms*3+1)/2+motion_jitter_ms,(motion_interval_ms*5+2)/4+2*motion_jitter_ms):(scene_interval_ms*3+1)/2+scene_jitter_ms;
         // On a live near-actor stream, one short burst should not build
         // another full frame of queueing. Keep the old safety margin for
@@ -163,6 +183,15 @@ struct RemoteInterpolation {
         motion_tick=tick;note_motion_packet(now);
         return uint64_t(std::max(0.,phase_ms)+.5);
     }
+    // A fast path must not move a cue far ahead of its actor. At most
+    // one render interval of lead, using the same estimate as body motion.
+    bool effect_ready(uint32_t ep,uint8_t rm,uint32_t tick,uint64_t now)const{
+        if(ep!=epoch||rm!=room||!base_ms||!stream_live(now))return false;
+        const int32_t age=int32_t(motion_tick-tick);
+        if(age<0||age>6)return false;
+        const double due=phase_ms-age*period_ms+double(current_delay_ms(now));
+        return due<=double(now)+guestanim::TickMs;
+    }
     // Map the scene's host tick onto the same timeline as its poses.
     // A stale or unrelated stream must never lend its clock to a new visit.
     double scene_time(const Frame &f,double arrival)const{
@@ -199,6 +228,8 @@ struct RemoteInterpolation {
         const bool discontinuous=!last_frame||h.epoch!=epoch||h.room!=room||h.seat!=seat||
                                  h.spectator!=spectator||now<last_commit_at;
         if(discontinuous){
+            entered_at=now;
+            if(!warm(h.epoch,now)||last_frame||h.spectator)warm_at=0;
             // Changing seats or following a teammate clears pose ownership,
             // but the room's playout clock must keep moving forward.
             if(!last_frame||epoch!=h.epoch||room!=h.room||now<last_commit_at)rendered_at=0;

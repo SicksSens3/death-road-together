@@ -163,7 +163,13 @@ struct LocalAction {
     uint64_t start=0;
     uint8_t press=0;
     double shown=0.;
-    void begin(uint8_t seq,uint64_t now){press=seq;start=now;shown=0.;}
+    uint16_t direction=0;
+    void begin(uint8_t seq,uint64_t now,uint16_t aim=0){
+        press=seq;start=now;shown=0.;direction=aim<=3600?aim:0;
+    }
+    uint16_t pending_direction(uint64_t now,uint8_t active,uint8_t acknowledged)const{
+        return active==press&&windup(now,acknowledged)>0.f?direction:0;
+    }
     double elapsed(uint64_t now,int held){
         const double ticks=now>=start?double(now-start)/TickMs:0.;
         shown=std::max(shown,held_swing(ticks,held));
@@ -239,6 +245,17 @@ struct ZombieAttack {
         }
         if(v)arm=angle;
         last=v;
+    }
+    // A preview may reference a recent off-room pose, or a newer validated
+    // staging record. Never synthesize a start, a different serial or a hit.
+    int preview_value(unsigned raw,uint16_t seq,double now,unsigned delay)const{
+        if(!raw||!seq||seq!=serial||last!=int(raw)||now<observed||now-observed>100.)return int(raw);
+        const double at_ms=now-double(delay);
+        const int n=value(at_ms);
+        if(!n||&at(at_ms)==&previous||std::abs(n-int(raw))>3)return int(raw);
+        // A preview body still uses its packet pose. Let an arm follow the
+        // shared clock, but never run several frames away from those feet.
+        return std::clamp(n,int(raw)-1,int(raw)+1);
     }
     uint16_t aim_at(double t)const{
         const auto &pose=at(t);

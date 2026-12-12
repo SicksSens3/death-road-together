@@ -2,6 +2,16 @@
 
 ## Local integration - Protocol 76
 
+### Guest latency follow-up, local review only
+
+- Keep the wire format, lanes, relay and host decisions unchanged. A warm door can carry a healthy delay estimate for up to 100 ms of the next room, never old pose history. Preview attacks follow a matching action serial within one tick of the source. New transient effects have a bounded motion-clock check. Local directional windup ends on acknowledgment. Door prompts and effects require matching destination data.
+- Reproduced a 63 ms flip when an old-room ack arrived 587 ms into a 687 ms crossing and confirmation took 651 ms. Keep the delayed lease to its original deadline while still heading toward the exit. Turning back still cancels. Final warm runs verify75, verify150 and wind confirmed 37, 46 and 120 crossings respectively with no rollback or hard snap. Tile and zombie first-draw P95 at most 1 ms. This excludes cold loads.
+- First 150 ms live attack agreement within one tick rose from 59.1% to 76.0% in the 75 ms each-way sample but fell from 72.0% to 65.4% with 150 ms, jitter and loss. Later scores also varied. Different encounters, few distinct actions and alignment sensitivity prevent a general speedup claim. Compare identical action traces before releasing.
+- Run python -B tools/latency_trace.py build/playtest74-mxk0j721/latency-audit76/verify150 2 for same-clock QA. Of 121 drawn sequences, 119 already exceeded 200 ms on receipt. Median receipt to draw was 15.7 ms. No wrong-layer or stale-room flags. Separate superseded and off-room updates from missing effects. Do not increase the rewind bound or add network polls on these results alone.
+- Pending checks include real two-PC relay queues and audio, high refresh and cold doors, contact timing against moving targets at walls, prompt handoffs and extended campaigns. These changes are local only.
+
+### Earlier recovery checks
+
 All players need the same build. The local integration branch retains its original p73 name.
 
 - Guests try the next authenticated connection on the first recovery tick instead of idling for a second. Failed attempts back off from 250 ms to 2 seconds. Keep the same owner, access, membership, pack, run, input barrier and snapshot checks. The guest stays paused across Ready.

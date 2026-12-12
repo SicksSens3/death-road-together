@@ -111,6 +111,13 @@ struct Assembled {
     }
 };
 
+// Destination effects may arrive while the validated near prefix is on
+// screen. A cached door alone never authorizes an effect, and an old
+// packet from the last visit cannot satisfy the new scene tick.
+inline bool in_prefix(const Frame &f,uint32_t ep,uint8_t room,uint32_t tick,bool ready){
+    return ready&&ep&&f.epoch==ep&&f.room==room&&f.tick-tick<=12;
+}
+
 // Bounded timestamped guest playout ring: aligns CombatFx with remote body interpolation delay,
 // bridges short unreliable packet drops, assembles multi-chunk frames in place, and resets on room/epoch change.
 struct Buffer {
@@ -120,8 +127,8 @@ struct Buffer {
     Assembled entries[BufferCap]{};
 
     void reset(){ epoch=0;room=0;head=0;size=0; }
-    void push(const Frame &f,uint64_t now_ms){
-        if(!f.epoch||f.room>=200||!f.parts||f.parts>MaxParts||f.part>=f.parts||f.count>Cap)return;
+    bool push(const Frame &f,uint64_t now_ms){
+        if(!f.epoch||f.room>=200||!f.parts||f.parts>MaxParts||f.part>=f.parts||f.count>Cap)return false;
         if(epoch!=f.epoch||room!=f.room){
             reset();
             epoch=f.epoch;room=f.room;
@@ -131,19 +138,19 @@ struct Buffer {
             const unsigned idx=(head+BufferCap-1-i)%BufferCap;
             auto &e=entries[idx];
             if(e.seq==f.seq&&e.parts==f.parts){
-                if(f.tick!=e.tick||(e.part_mask&(1u<<f.part)))return;
+                if(f.tick!=e.tick||(e.part_mask&(1u<<f.part)))return false;
                 e.part_count[f.part]=f.count;
                 if(f.count)memcpy(e.part_sprites[f.part],f.sprites,f.count*sizeof(Sprite));
                 e.part_mask=uint8_t(e.part_mask|(1u<<f.part));
                 e.recount();
-                return;
+                return true;
             }
             if(i>=3)break; // only merge among the most recent few frames
         }
         if(size){
             const auto &newest=entries[(head+BufferCap-1)%BufferCap];
             const uint16_t ahead=uint16_t(f.seq-newest.seq);
-            if(!ahead||ahead>=0x8000)return;
+            if(!ahead||ahead>=0x8000)return false;
         }
         auto &dst=entries[head];
         dst={};
@@ -155,6 +162,7 @@ struct Buffer {
         dst.recount();
         head=(head+1)%BufferCap;
         if(size<BufferCap)++size;
+        return true;
     }
     const Assembled *sample(uint32_t want_epoch,uint8_t want_room,uint64_t target_ms,uint64_t now_ms,
                             uint64_t max_playback_age_ms=MaxPlaybackAgeMs,
@@ -252,6 +260,25 @@ struct Emitters {
         }
         count=n;
         if(frame&&frame->epoch==ep&&frame->room==rm)consume(*frame);
+    }
+    // A complete frame may have arrived during this render interval. Admit
+    // only a new transient whose host tick is covered by the current view.
+    // Don't consume the sequence here. The normal path still owns every
+    // persistent sprite, clear, velocity update and subsequent frame.
+    unsigned present_new(const Assembled &f,uint32_t ep,uint8_t rm,uint32_t shown_tick,
+                         uint64_t target,uint64_t now){
+        if(!f.count||!f.parts||f.parts>MaxParts||f.part_mask!=(1u<<f.parts)-1||
+           f.epoch!=ep||f.room!=rm||!shown_tick||shown_tick-f.tick>2||
+           f.at_ms<=target||f.at_ms>now||now-f.at_ms>17)return 0;
+        if(!started||epoch!=ep||room!=rm||!uint16_t(f.seq-seq)||uint16_t(f.seq-seq)>=0x8000)return 0;
+        unsigned added=0;
+        f.for_each([&](const Sprite &s){
+            if(!s.event||count>=FrameCap*2||
+               (s.kind!=Gun&&s.kind!=Swoosh&&s.kind!=Impact&&s.kind!=Burst))return;
+            for(unsigned j=0;j<count;j++)if(live[j].source.event==s.event)return;
+            live[count++]={s,f.tick,f.seq,target,0.f,0.f};++added;
+        });
+        return added;
     }
     template<class Fn> void render(uint64_t target,unsigned layer,Fn fn)const{
         for(unsigned i=0;i<count;++i){
