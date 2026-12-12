@@ -98,30 +98,31 @@ static drroad::SceneryLayer road_layers[drroad::Layers],guest_road_layers[drroad
 static uint64_t road_layer_revision[drroad::Layers],next_road_revision;
 static uint32_t road_generation,guest_road_generation;
 static uint8_t guest_road_layers_ready;
-static uint64_t road_scenery_at,guest_road_motion_at;
+static uint64_t road_scenery_at;
 static drroad::Motion road_motion_sent,guest_road_motion;
-static float road_motion_error;
+static drroad::TripClock road_trip;
+#ifdef DRTC_ROAD_BENCH
+static drroad::TripClock unadjusted_trip;
+#endif
 static drroad::WeatherClock road_weather_clock;
 static drroad::Rain road_rain;
 static void reset_road_scenery(){
     road_weather_clock={};road_rain.count=0;road_rain.generation=0;
     guest_road_generation=0;guest_road_layers_ready=0;
-    guest_road_motion={};guest_road_motion_at=0;road_motion_error=0.f;
-}
-static float guest_trip(uint64_t now){
-    const float elapsed=float(now-guest_road_motion_at);
-    return guest_road_motion.trip+guest_road_motion.velocity*std::min(elapsed,300.f)+
-           road_motion_error*std::max(0.f,1.f-elapsed*.01f);
+    guest_road_motion={};road_trip={};
+#ifdef DRTC_ROAD_BENCH
+    unadjusted_trip={};
+#endif
 }
 static bool receive_road_motion(const drnet::Packet &packet,uint64_t now,bool stale){
     drroad::Motion motion{};memcpy(&motion,packet.body,sizeof(motion));
     if(!drroad::valid(motion))return false;
     if(stale)return true;
-    // The host and guest's simulated latency can differ. Age extrapolation
-    // follows the received timeline, then fades small corrections over 100 ms.
-    const float error=guest_road_motion.generation==motion.generation?guest_trip(now)-motion.trip:0.f;
-    road_motion_error=std::abs(error)<=64.f?error:0.f;
-    guest_road_motion=motion;guest_road_motion_at=now;
+    road_trip.accept(motion,now,peers[0].heartbeat_rtt_ms);
+#ifdef DRTC_ROAD_BENCH
+    unadjusted_trip.accept(motion,now,0);
+#endif
+    guest_road_motion=motion;
     return true;
 }
 static bool receive_road_scenery(const drnet::Packet &packet){
@@ -138,11 +139,19 @@ static uint32_t road_scene_digest(const drroad::SceneryLayer (&layers)[drroad::L
     return drlight::hash_bytes(2166136261u,layers,sizeof(layers));
 }
 static void publish_road_scenery(uint64_t now){
+#ifdef DRTC_ROAD_BENCH
+    if(animlog::enabled()&&road_generation){
+        float x=*(const float*)0x79db70;
+        if(x>=-10000000.f&&x<=10000000.f)
+            animlog::event(animlog::open(save_dir),mission::monotonic_us(),"road-trip",road_generation,int(std::round(x*100.f)),0);
+    }
+#endif
     const auto *native=*reinterpret_cast<const NativeRoadLayer* const*>(0x79db80);
     if(!native||now-road_scenery_at<100)return;
-    const bool fresh=!road_generation||now-road_scenery_at>500;
-    if(fresh&&++road_generation==0)++road_generation;
     const float trip=*(const float*)0x79db70;
+    if(!(trip>=-10000000.f&&trip<=10000000.f))return;
+    const bool fresh=drroad::new_trip(road_motion_sent,trip,now-road_scenery_at);
+    if(fresh&&++road_generation==0)++road_generation;
     const float velocity=fresh?0.f:(trip-road_motion_sent.trip)/float(now-road_scenery_at);
     const drroad::Motion motion{road_generation,*(const uint32_t*)0x530320,trip,std::clamp(velocity,-4.f,4.f)};
     if(!drroad::valid(motion))return;
@@ -644,7 +653,12 @@ static void __cdecl title_road_frame(){
     const float saved_car_trip=car_trip?*car_trip:0.f;
     const auto *saved_parallax=parallax;
     const float saved_trip=trip;const uint32_t saved_theme=theme_pick;
-    trip=guest_trip(GetTickCount64());theme_pick=theme;
+    const uint64_t draw_time=GetTickCount64();
+    trip=road_trip.at(draw_time);theme_pick=theme;
+#ifdef DRTC_ROAD_BENCH
+    if(animlog::enabled())animlog::event(animlog::open(save_dir),mission::monotonic_us(),"road-trip",
+        guest_road_generation,int(std::round(trip*100.f)),int(std::round(unadjusted_trip.at(draw_time)*100.f)));
+#endif
     if(car_trip)*car_trip=trip;
     parallax=scene;
     if(static const bool test=getenv("DRTC_TEST_ROAD_SCENERY")!=nullptr;test){

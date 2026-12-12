@@ -18,8 +18,10 @@ static void kick_selected(){
     set_status("Player removed from the lobby.");
 }
 static uint8_t *action_button(const char *label,void (*action)()){
-    if(*(int*)0x6ca2e0>=299)return nullptr;
+    const int count=*(int*)0x6ca2e0;
+    if(count<0||count>=299)return nullptr;
     auto b=FN(0x41cb70,uint8_t*,float,float,int,const char*,void*)(0,0,0,label,(void*)0x47b960);
+    if(!b)return nullptr;
     *(void**)(b+0xe8)=(void*)action;*(int*)(b+8)=128;return b;
 }
 static void layout_kick(bool full,float offset){
@@ -28,7 +30,7 @@ static void layout_kick(bool full,float offset){
     int slot=-1;
     if(hosting&&full&&!party_active){
         for(int i=1;i<4;i++)if(hover&&hover==title_control((void*)card,4+i))slot=i;
-        if(button&&hover==button&&!button[0xbd]&&kick_seat>0&&seats[kick_seat].id==kick_id)slot=kick_seat;
+        if(button&&hover==button&&!button[0xbd]&&kick_seat>0&&kick_seat<4&&seats[kick_seat].id==kick_id)slot=kick_seat;
     }
     kick_seat=slot;kick_id=slot>0?seats[slot].id:0;
     if(!kick_id){

@@ -18,7 +18,7 @@
 namespace drnet {
 constexpr uint32_t Magic = 0x4f325244;
 #define DRTC_PROTOCOL_VERSION(value) constexpr uint16_t Version = value; constexpr char VersionText[] = #value
-DRTC_PROTOCOL_VERSION(75);
+DRTC_PROTOCOL_VERSION(76);
 #undef DRTC_PROTOCOL_VERSION
 constexpr uint8_t DefeatWithSiegeCaption=8; // Activity 4 with the native siege message on the ending backdrop.
 constexpr size_t HeaderBytes = 32, UnreliableHeaderBytes = 36, FingerprintBytes = 32, MaxPacketBytes = 704;
@@ -36,15 +36,41 @@ inline uint32_t rd32(const uint8_t *b){return uint32_t(b[0])|uint32_t(b[1])<<8|u
 inline void wr32(uint8_t *b,uint32_t v){for(int i=0;i<4;i++)b[i]=uint8_t(v>>(i*8));}
 inline uint64_t rd64(const uint8_t *b){return uint64_t(rd32(b))|(uint64_t(rd32(b+4))<<32);}
 inline void wr64(uint8_t *b,uint64_t v){wr32(b,uint32_t(v));wr32(b+4,uint32_t(v>>32));}
+// Local scheduling only. The caller must still check membership, owner,
+// access, content and the recovery deadline before opening a connection.
+struct RecoveryRetry {
+    uint64_t due=0;
+    unsigned delay=250;
+    bool poll(uint64_t now,bool connected){
+        if(connected||now<due)return false;
+        due=now+delay;
+        if(delay<2000)delay*=2;
+        return true;
+    }
+};
+// Only the host advances simulation. Guests display the remaining seconds
+// and stay frozen until the matching reliable Continue arrives.
+struct ResumeCountdown {
+    uint64_t deadline=0;
+    bool active()const{return deadline!=0;}
+    bool begin(uint32_t generation,uint32_t expected,uint64_t now){
+        if(!generation||generation!=expected||active())return false;
+        deadline=now+5000;
+        return true;
+    }
+    unsigned seconds(uint64_t now)const{
+        return now>=deadline?0:unsigned(std::min<uint64_t>(5,1+(deadline-now-1)/1000));
+    }
+};
 namespace recovery_wire {
-enum Record:uint8_t {Policy,Hold,Continue,Skip,Barrier,Applied,Run,SceneCheck,SceneOK,SceneMismatch};
+enum Record:uint8_t {Policy,Hold,Continue,Skip,Barrier,Applied,Run,SceneCheck,SceneOK,SceneMismatch,ResumeInFive};
 inline bool valid(bool receiver_is_host,const uint8_t *body,size_t size){
     if(!body||size!=5)return false;
     auto op=body[0];auto value=rd32(body+1);
     if(receiver_is_host)return (op==Skip||op==Applied||op==SceneOK||op==SceneMismatch)&&value;
     if(op==Policy)return !value||(value>=120&&value<=300);
     if(op==Run)return true;
-    return (op==Hold||op==Continue||op==Barrier||op==SceneCheck)&&value;
+    return (op==Hold||op==Continue||op==Barrier||op==SceneCheck||op==ResumeInFive)&&value;
 }
 inline bool expired(uint64_t start,unsigned seconds,uint64_t now){
     return start&&seconds&&now>=start&&now-start>=uint64_t(seconds)*1000;

@@ -1,5 +1,19 @@
 # Where we left off
 
+## Local integration - Protocol 76
+
+All players need the same build. The local integration branch retains its original p73 name.
+
+- Guests try the next authenticated connection on the first recovery tick instead of idling for a second. Failed attempts back off from 250 ms to 2 seconds. Keep the same owner, access, membership, pack, run, input barrier and snapshot checks. The guest stays paused across Ready.
+- The new host-only ResumeInFive recovery record uses the existing five-byte reliable format and current hold generation. After a restored connection clears the barrier, the host sends the countdown and keeps simulation and ballot timers paused for five seconds. Guests wait for Continue. Another drop starts a fresh generation. Ordinary scene repairs and initial joins do not start this countdown.
+- Title buttons check capacity, allocation and existing cards during reconstruction. DRTC_TEST_TITLE_RETRY deliberately interrupts setup after three cards on fake Steam. The old intermittent host error at admission remains unconfirmed. Runs 79 and 80 reproduced the separate native diagnostic fault after a forced summary with both direct and queued triggers. The harness now rejects those shortcuts before launch. Use DRTC_TEST_WALK_OUT or the normal car menu for mission exits.
+- Scrolling uses a bounded transit estimate and resets on large trip jumps. Attack corrections retain the interrupted swing instead of treating a large same-serial correction as a fresh attack. A gap over 250 ms clears the old arm. Compare timing by scenario, and keep the time spent in an intentional vote or countdown separate from network stalls.
+
+- Four muted fake-Steam clients in run 83 logged three countdown starts and two completions. A second disconnect canceled the first. Each finished host timer lasted exactly 5,000 ms including one during a vote. Run 85 measured 594 ms before the timer, then another 5,000 ms. The returning guest confirmed the same scene.
+- Run 85 measured 70,721 / 73,807 host-active zombie samples within one tick and 39,880 exact. All 580,016 effect draws paired and none exceeded 175.4 ms. No duplicate loss was detected in 58 direct calls. Four-player correction peaked at 13.44 px.
+- Run 86 at 150 ms delay, 60 ms jitter and 5% loss in each direction confirmed all 43 warm crossings. No rollback. Tile and zombie first draws took 0 to 1 ms. Attack timing was worse than the arrival estimate in this scenario (1,959 vs 2,112 within one tick out of 2,350). Of 2,799 effect draws, 2,790 exceeded 200 ms. Separate room churn from transport delay before retuning the clock. Measure per-sequence receive times and compare steady play against a matched route.
+- Local review only. See `build/playtest74-mxk0j721/p76-recovery.md` for the test matrix, offline upgrade, known native fault, residual timing risks and next playtest. Two-PC relay, real sound, extended campaigns and the intermittent lobby error remain unverified.
+
 ## Local integration - Protocol 75
 
 ### Local follow-up on guest timing and campaign saves

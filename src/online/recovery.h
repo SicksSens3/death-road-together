@@ -11,6 +11,17 @@ static void draw(){
     if(render)render();
     uint8_t saved[96];memcpy(saved,(void*)0x4d10c0,sizeof(saved));
     const float scale=*(float*)0x4d14ac;
+    if(resume_countdown.active()){
+        const float x=FN(0x404e00,float,void)()*.5f,y=FN(0x404e20,float,void)()*.42f;
+        const unsigned seconds=resume_countdown.seconds(GetTickCount64());
+        char digit[2]={char('0'+seconds),0};
+        static const float gold[3]={1.f,.85f,.25f},white[3]={1.f,1.f,1.f};
+        if(seconds)start_countdown::text_at(digit,x,y,scale*6.f,gold,scale*1.5f);
+        start_countdown::text_at(seconds?"RESUMING IN":"RESUMING...",x,y+(seconds?31.f*scale:0.f),
+                                 scale*1.3f,white,scale*.65f);
+        memcpy((void*)0x4d10c0,saved,sizeof(saved));FN(0x47c7d0,void,void)();
+        return;
+    }
     mission::set_position(20*scale,24*scale,scale);
     if((GetTickCount64()/450)%2)FN(0x409d20,void,float,float,float,float)(1,.2f,.2f,1);
     FN(0x474b80,void,const char*,int)("GAME PAUSED",0);
@@ -88,15 +99,25 @@ static void end_hold(){
     if(hold_since&&!hosting)eventvote::vote_deadline.resume(hold_since,GetTickCount64());
     if(hold_since&&eventvote::dice::roll.id)eventvote::dice::started+=GetTickCount64()-hold_since;
 #ifdef DRTC_ROAD_BENCH
-    if(hold_since&&animlog::enabled())log_line("test: recovery hold ended");
+    if(hold_since&&animlog::enabled()){
+        char l[96];snprintf(l,sizeof(l),"test: recovery hold ended after %llu ms",
+                            (unsigned long long)(GetTickCount64()-hold_since));
+        log_line(l);
+    }
 #endif
     recovery::unfreeze();hold_since=0;waiting_seats=0;skip_wait=false;
-    recovery::confirmed=0;
+    recovery::confirmed=0;resume_countdown={};restored_connection=false;
     mission::invalidate_char_cache();
 }
 static void hold_peer(int seat){
     if(!game_mode||!hosting||!party_active||!seats[seat].id)return;
-    if(!hold_since){begin_hold();if(!++hold_generation)++hold_generation;}
+    if(!hold_since||resume_countdown.active()){
+        // Another drop during the countdown cancels that resume on all
+        // seats. Keep the original hold time for paused ballot deadlines.
+        begin_hold();if(!++hold_generation)++hold_generation;
+        resume_countdown={};restored_connection=false;
+        waiting_seats=recovery::confirmed=0;skip_wait=false;
+    }
     unsigned bit=1u<<seat;
     if(!(waiting_seats&bit)){
         waiting_seats|=bit;
@@ -116,7 +137,9 @@ static void lose_host(){
 #ifdef DRTC_ROAD_BENCH
         trace_recovered_scene=animlog::enabled();
 #endif
-        host_missing=true;retry_after=GetTickCount64()+1000;present_guests=0;
+        // Connection callbacks have finished by recovery_tick. Try there
+        // immediately and back off only if the attempt actually fails.
+        host_missing=true;recovery_retry={};resume_countdown={};remote_generation=0;present_guests=0;
         for(int i=1;i<4;i++)if(seats[i].id&&seats[i].id!=self_id)present_guests|=1u<<i;
     }
     begin_hold();
@@ -181,7 +204,17 @@ static bool recovery_record(Peer &p,const drnet::Packet &packet){
         remote_wait=int(value);return true;
     case Hold:
         if(hosting||!party_active||!value)return false;
+        if(value!=remote_generation)resume_countdown={};
         remote_generation=value;mission::invalidate_char_cache();begin_hold();return true;
+    case ResumeInFive:
+        if(hosting)return false;
+        if(hold_since&&!host_missing&&resume_countdown.begin(value,remote_generation,GetTickCount64())){
+            skip_wait=false;
+#ifdef DRTC_ROAD_BENCH
+            if(animlog::enabled())log_line("test: resume countdown started");
+#endif
+        }
+        return true;
     case Continue:
         if(hosting)return false;
         if(value==remote_generation&&!host_missing){
@@ -193,7 +226,7 @@ static bool recovery_record(Peer &p,const drnet::Packet &packet){
         return true;
     case Skip:
         if(!hosting)return false;
-        if(hold_since&&value==hold_generation)skip_wait=true;
+        if(hold_since&&!resume_countdown.active()&&value==hold_generation)skip_wait=true;
         return true;
     case Barrier:
         if(hosting||!hold_since||value!=remote_generation)return false;
@@ -246,13 +279,12 @@ static void recovery_tick(){
             bool departed=false;
             if(online)for(int i=1;i<4;i++)if((present_guests&(1u<<i))&&!member(seats[i].id))departed=true;
             if(expired||skip_wait||departed){leave(true);set_status("Host recovery ended. Continue from the host's saved game in a new lobby.");return;}
-            if(!peers[0].connection&&now>=retry_after){
-                retry_after=now+2000;
+            if(recovery_retry.poll(now,peers[0].connection!=0)){
                 if(p_SteamAPI_ISteamUser_BLoggedOn(user)&&member(self_id)&&
                    p_SteamAPI_ISteamMatchmaking_GetLobbyOwner(matchmaking,lobby_id)==host_id&&
                    lobby_pack_matches()&&allowed(host_id,true))reconnect_owner();
             }
-        }else if(skip_wait){send(peers[0],Skip,remote_generation);skip_wait=false;}
+        }else if(skip_wait&&remote_generation){send(peers[0],Skip,remote_generation);skip_wait=false;}
         return;
     }
     for(int seat=1;seat<4;seat++)if(!seats[seat].id)waiting_seats&=~(1u<<seat);
@@ -260,7 +292,16 @@ static void recovery_tick(){
     if(authority_lost||session_abandoned){
         end_hold();eval_local("quit-to-title");leave(true);set_status("Session ended. Continue from the host's saved checkpoint.");return;
     }
-    if(expired||skip_wait){
+    if(resume_countdown.active()){
+        if(resume_countdown.seconds(now))return;
+    }else if(restored_connection&&!expired&&!skip_wait&&!(waiting_seats&~confirmed)){
+        resume_countdown.begin(hold_generation,hold_generation,now);
+        notify(ResumeInFive,hold_generation);
+#ifdef DRTC_ROAD_BENCH
+        if(animlog::enabled())log_line("test: resume countdown started");
+#endif
+        return;
+    }else if(expired||skip_wait){
         for(int i=0;i<3;i++)if((waiting_seats&~confirmed)&(1u<<(i+1))){
             skipped_members[i]=seats[i+1].id;
             if(peers[i].connection)close_connection(peers[i],"Recovery wait ended",1004);

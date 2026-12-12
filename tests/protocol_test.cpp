@@ -84,7 +84,7 @@ int main(int argc,char **argv){
     }
     {
         using namespace drmission;
-        CHECK(Version==75);
+        CHECK(Version==76);
         {
             guestanim::LocalAction pred;
             pred.begin(7,500);
@@ -107,6 +107,23 @@ int main(int argc,char **argv){
             CHECK(clock.value(1100.)==49&&clock.aim_at(1100.)==10);
             clock.host_sample(60,28,2,0,1150.);
             CHECK(clock.value(1150.)==60&&clock.aim_at(1110.)==10);
+            const auto first=clock.previous.start;
+            clock.host_sample(59,28,2,1,1220.);
+            CHECK(clock.previous.start==first&&clock.aim_at(1140.)==10);
+            CHECK(clock.current.start<=1162.51&&clock.current.start>=1150.);
+            clock.host_sample(60,42,3,0,1600.);
+            CHECK(clock.aim_at(1450.)==0&&clock.aim_at(1600.)==42);
+            guestanim::ZombieAttack contact;
+            contact.host_sample(46,30,1,14,1000.);
+            contact.host_sample(18,30,1,42,1100.);
+            CHECK(contact.value(1050.)==43&&contact.value(1100.)==18);
+            CHECK(contact.value(1070.)==20&&contact.aim_at(1070.)==30);
+            contact.host_sample(15,30,1,45,1150.);
+            CHECK(contact.value(1050.)==43&&contact.value(1150.)==15);
+            contact.host_sample(6,30,1,54,1167.);
+            CHECK(contact.value(1150.)==15&&contact.value(1167.)==6);
+            contact.host_sample(60,12,2,0,1200.);
+            CHECK(contact.aim_at(1190.)==30&&contact.aim_at(1200.)==12);
             PlayerMotion motion{};motion.epoch=1;motion.frame=1;motion.tick=3;motion.mask=1;
             motion.attack_state[0]=AttackSwinging|AttackHitPause;
             motion.actions[0]={held,300,4,3};
@@ -2215,6 +2232,32 @@ int main(int argc,char **argv){
         CHECK(interp.entries[9].generation==6&&interp.entries[9].count==1&&!interp.entries[9].motion_at);
         CHECK(!interp.push_motion(1,2,13,ActorPose{9,5,104,300,0,0},t+70));
     }
+    {
+        ResumeCountdown clock{};
+        CHECK(!clock.begin(0,0,1)&&!clock.begin(42,43,1));
+        CHECK(!clock.active()&&clock.seconds(0)==0);
+        CHECK(clock.begin(43,43,8000)&&clock.active());
+        CHECK(!clock.begin(43,43,8500));
+        for(unsigned i=0;i<5;i++){
+            CHECK(clock.seconds(8000+1000*i)==5-i);
+            CHECK(clock.seconds(8999+1000*i)==5-i);
+        }
+        CHECK(clock.seconds(13000)==0&&clock.active());
+        clock={};
+        CHECK(!clock.begin(43,44,9000)&&clock.begin(44,44,9001));
+        CHECK(clock.seconds(14000)==1&&clock.seconds(14001)==0);
+        RecoveryRetry retry{};
+        CHECK(!retry.poll(1000,true));
+        CHECK(retry.poll(1000,false));
+        for(uint64_t t:{1250ull,1750ull,2750ull,4750ull,6750ull}){
+            CHECK(!retry.poll(t-1,false));
+            CHECK(!retry.poll(t,true));
+            CHECK(retry.poll(t,false));
+            CHECK(!retry.poll(t,false));
+        }
+        retry={};
+        CHECK(retry.poll(6751,false)&&retry.due==7001);
+    }
     for(unsigned seconds=120;seconds<=300;seconds+=30){
         const uint64_t start=29000,end=start+1000*seconds;
         CHECK(!recovery_wire::expired(start,seconds,end-1));
@@ -2227,7 +2270,7 @@ int main(int argc,char **argv){
         for(auto value:{0u,1u,119u,120u,300u,301u,UINT32_MAX}){
             wr32(wire+1,value);
             CHECK(recovery_wire::valid(true,wire,5)==((op==3||op==5||op==8||op==9)&&value!=0));
-            CHECK(recovery_wire::valid(false,wire,5)==(op==6||(op==0&&(!value||(value>=120&&value<=300)))||((op==1||op==2||op==4||op==7)&&value)));
+            CHECK(recovery_wire::valid(false,wire,5)==(op==6||(op==0&&(!value||(value>=120&&value<=300)))||((op==1||op==2||op==4||op==7||op==10)&&value)));
             CHECK(!recovery_wire::valid(true,wire,4));
         }
     }
@@ -3493,6 +3536,25 @@ int main(int argc,char **argv){
             CHECK(weather.advance(1,46,7516)==57&&weather.advance(1,59,7730)==59);
             CHECK(weather.advance(2,1,7800)==1);
             CHECK(weather.advance(3,UINT32_MAX,7801)==UINT32_MAX&&weather.advance(3,1,7835)==1);
+            CHECK(drroad::new_trip({},0.f,100));
+            CHECK(!drroad::new_trip({1,1,8000.f,.125f},8012.5f,100));
+            CHECK(drroad::new_trip({1,1,861560.f,-.125f},864000.f,106));
+            CHECK(drroad::new_trip({1,1,864000.f,0.f},861560.f,118));
+            CHECK(drroad::new_trip({1,1,123.f,0.f},123.f,501));
+            drroad::TripClock trip;
+            trip.accept({1,0,100.f,.125f},1000,240);
+            CHECK(trip.at(1000)==100.f&&trip.at(900)==100.f);
+            trip.accept({1,6,112.5f,.125f},1100,240);
+            CHECK(trip.at(1100)==112.5f&&trip.at(1200)==140.f);
+            CHECK(trip.at(9999)==165.f);
+            trip.accept({2,1,-50.f,0.f},1200,1000);
+            CHECK(trip.at(1200)==-50.f);
+            trip.accept({2,2,0.f,4.f},1300,1000);
+            CHECK(trip.position==32.f);
+            trip.accept({2,3,0.f,-4.f},1400,1000);
+            CHECK(trip.position==-32.f);
+            trip.accept({2,4,0.f,.125f},3000,1000);
+            CHECK(trip.position==0.f&&trip.error==0.f);
             CHECK(drroad::valid(motion));auto impossible=motion;impossible.trip=INFINITY;CHECK(!drroad::valid(impossible));
             drnet::Session guest{};uint8_t nonce[16]={1},fp[32]{},wire[drnet::MaxPacketBytes],domain[16];
             guest.begin(false,fp,nonce);guest.phase=drnet::Phase::Ready;memcpy(guest.nonce,nonce,16);
@@ -3782,7 +3844,7 @@ int main(int argc,char **argv){
         CHECK(size==HeaderBytes+sizeof(table)&&decode(bytes,size,packet)&&packet.stream==2);
         CHECK(!host.accept(packet)&&guest.accept(packet)&&!guest.accept(packet));
         CHECK(!decode(bytes,size-1,packet));
-        for(unsigned incompatible:{27u,48u,72u,73u,74u,unsigned(Version)+1u}){
+        for(unsigned incompatible:{27u,48u,72u,73u,74u,75u,unsigned(Version)+1u}){
             bytes[4]=uint8_t(incompatible);
             CHECK(!decode(bytes,size,packet));
         }

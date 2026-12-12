@@ -1,4 +1,4 @@
-"""Read opt-in Protocol 75 telemetry. Emit aggregate numbers only, never raw log lines.
+"""Read opt-in Protocol 76 telemetry. Emit aggregate numbers only, never raw log lines.
 
 Use --watch for live profiles, or --pair for archived _p1 and _p2 bench logs.
 Each computer has an independent clock. Never infer one-way lag by subtracting them.
@@ -23,10 +23,19 @@ class Metrics:
 
     def consume(self, name, line):
         if name == "online":
+            prefix = b"test: recovery hold ended after "
+            if prefix in line:
+                value = line.partition(prefix)[2].partition(b" ")[0]
+                if value.isdigit() and len(value) <= 12:
+                    self.counts["max_hold_ms"] = max(self.counts["max_hold_ms"], int(value))
             for token, key in (
                 (b"DEATH ERROR", "native_error_panels"),
                 (b"test: native access fault", "native_access_faults"),
+                (b"test: guest fault ", "native_access_faults"),
+                (b"test: recovery scene matched", "restored_scenes"),
+                (b"test: recovery scene differed", "recovery_mismatches"),
                 (b"test: recovery hold ended", "recoveries"),
+                (b"test: resume countdown started", "resume_countdowns"),
                 (b"test: door prediction confirmed", "door_confirmations"),
                 (b"test: door prediction rollback", "door_rollbacks"),
                 (b"test: door walk crossing", "bench_crossings"),

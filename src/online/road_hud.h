@@ -162,6 +162,32 @@ inline bool valid(const Motion &motion){
     return motion.generation&&motion.trip>=-10000000.f&&motion.trip<=10000000.f&&
            motion.velocity>=-4.f&&motion.velocity<=4.f;
 }
+// The native road can reset the trip counter when a mission hands back
+// control. A large discontinuity belongs to a new set of scenery layers.
+inline bool new_trip(const Motion &prior,float next,uint64_t elapsed){
+    if(!prior.generation||elapsed>500)return true;
+    return std::abs(next-prior.trip)>std::max(128.f,float(elapsed)*.75f);
+}
+// Extrapolate only the scrolling backdrop, never simulation or car controls.
+// A small lead compensates for time in transit on a steady link. Bound the
+// horizon and distance even for extreme but valid velocity samples.
+struct TripClock {
+    uint32_t generation=0;
+    uint64_t received=0;
+    float position=0,velocity=0,error=0;
+    float at(uint64_t now)const{
+        const float elapsed=now>received?float(std::min<uint64_t>(300,now-received)):0.f;
+        return position+velocity*elapsed+error*std::max(0.f,1.f-elapsed*.01f);
+    }
+    void accept(const Motion &m,uint64_t now,uint32_t rtt){
+        const bool continuous=generation==m.generation&&now>=received&&now-received<=500;
+        const float lead=std::clamp(m.velocity*float(std::min(180u,rtt/2)),-32.f,32.f);
+        const float next=m.trip+(continuous?lead:0.f);
+        const float delta=continuous?at(now)-next:0.f;
+        error=std::abs(delta)<=64.f?delta:0.f;
+        generation=m.generation;received=now;position=next;velocity=m.velocity;
+    }
+};
 inline bool text_ok(const char *s,size_t n){
     size_t i=0;
     for(;i<n&&s[i];++i){const auto u=uint8_t(s[i]);if(!(u>=32&&u!=127))return false;}

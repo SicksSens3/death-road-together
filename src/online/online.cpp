@@ -316,7 +316,10 @@ static bool recovery_expired();
 static bool recovery_lobby;
 static uint64_t skipped_members[3];
 static void checkpoint_notice_tick();
-static uint64_t hold_since,retry_after;
+static uint64_t hold_since;
+static drnet::RecoveryRetry recovery_retry;
+static drnet::ResumeCountdown resume_countdown;
+static bool restored_connection;
 static uint32_t hold_generation,remote_generation;
 static unsigned waiting_seats;
 static int remote_wait=120,hold_limit=120;
@@ -769,13 +772,18 @@ static void poll_messages(Peer &peer,uint64_t now){
             if(valid&&packet.type==Type::Hello){
                 if(game_mode)valid=send_wait_policy(peer);
                 if(valid){seats[1+(&peer-peers)].id=peer_id;push_roster();}
-                if(valid&&peer.connection&&party_active)valid=restore_guest(peer)&&recovery_snapshot(peer);
+                if(valid&&peer.connection&&party_active){
+                    valid=restore_guest(peer)&&recovery_snapshot(peer);
+                    if(valid&&hold_since)restored_connection=true;
+                }
                 if(valid&&peer.connection&&game_mode&&!party_active)valid=start_countdown::sync_peer(peer);}
             if(valid&&packet.type==Type::Ready&&game_mode&&!host_missing&&!preview_matches(lobby_id)){
                 message->Release();leave();set_status("Host upgrades changed before joining. Review them again.");continue;
             }
             if(valid&&packet.type==Type::Ready&&host_missing){
-                verify_returning_run=true;end_hold();vote_reset();mission_reset(true);host_missing=false;
+                // Ready authenticates the transport. Keep the original hold
+                // through Run, the restored scene and the ordered barrier.
+                verify_returning_run=true;vote_reset();mission_reset(true);host_missing=false;
             }
             if(valid&&packet.type==Type::Ready){guest_draft=seats[0].character;memset(seats,0,sizeof(seats));if(game_mode)finish_join();set_status("Joined the party.");}
             if(packet.type==Type::Recovery){valid=recovery_record(peer,packet);}
@@ -1327,7 +1335,7 @@ extern "C" __declspec(dllexport) int __cdecl dr_online_key(uint8_t *event){
     }
     if(console_captures())return 0; // The native console owns text, editing and escape.
     if(hold_since){
-        if(type==0x300&&!event[13]&&scan==41)skip_wait=true;
+        if(!resume_countdown.active()&&type==0x300&&!event[13]&&scan==41)skip_wait=true;
         if(type>=0x300&&type<=0x6ff)return 1;
     }
     if(type>=0x200&&type<=0x403)

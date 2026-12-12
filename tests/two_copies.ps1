@@ -20,6 +20,13 @@
 #   Root: a folder with ModdedGame (a clean game copy) and "Online Mod" (the mod), like online_test.
 #   Uses Online Mod/overlay/dr_online.dll (built by build.py) and target/fake_steam/steam_api.dll from this repo.
 $ErrorActionPreference = 'Stop'
+# A forced summary skips native departure and can fault the game even
+# when posted as a main event. Reject it before copying or starting anything.
+foreach ($scriptText in @($HostEval, $GuestEval, $Env)) {
+    if ($scriptText -match '(?<![\w-])(?:end-mission|mission-summary-cyoa|main-event-mission-end|MAIN_EVENT_MISSION_END)(?![\w-])') {
+        throw 'Unsafe forced mission summary. Use DRTC_TEST_WALK_OUT=1 on both fake Steam clients or depart through the car menu.'
+    }
+}
 $repo = Split-Path -Parent $PSScriptRoot
 $mod = Join-Path $Root 'Online Mod'
 $state = & (Join-Path $mod 'Launch Online.ps1') -PrepareOnly | ConvertFrom-Json
@@ -179,7 +186,7 @@ if ($FailOnCrash) {
         $log = Join-Path $Root "profile_$n\.madgarden\DR2C\online.log"
         if (-not (Test-Path -LiteralPath $log -PathType Leaf)) {
             $testFailures += "Copy $n produced no log"
-        } elseif (Select-String -LiteralPath $log -SimpleMatch -Pattern 'DEATH ERROR','test: native access fault' -Quiet) {
+        } elseif (Select-String -LiteralPath $log -SimpleMatch -Pattern 'DEATH ERROR','test: native access fault','test: guest fault ' -Quiet) {
             $testFailures += "Copy $n reported a native failure"
         }
     }

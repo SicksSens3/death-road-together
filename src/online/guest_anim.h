@@ -178,7 +178,8 @@ struct LocalAction {
 };
 
 struct ZombieAttack {
-    Countdown current,previous;
+    Countdown current,previous,before_cut;
+    double cut_at=-1e18;
     double observed=-1e18;
     int last=0;
     uint16_t arm=0,previous_arm=0,serial=0;
@@ -186,20 +187,37 @@ struct ZombieAttack {
         if(at<observed)return;
         if(!v||!seq){observe(v,at,angle);serial=0;return;}
         const double start=at-age*TickMs;
-        if(serial!=seq||at-observed>250.||std::fabs(start-current.start)>2*TickMs){
-            previous=current;previous_arm=arm;
+        if(at-observed>250.){
+            // Never carry the arm of a previous visit through a cold gap.
+            previous.reset();previous_arm=0;cut_at=-1e18;
+            current={start,1e18,int(v+age)};
+        }else if(serial!=seq){
+            cut_at=-1e18;previous=current;previous_arm=arm;
             previous.stop=std::min(previous.stop,start);
             current={start,1e18,int(v+age)};
         }else{
-            // Same serial means correction, even after a packet gap.
-            current.start+=std::clamp(start-current.start,-TickMs*.25,TickMs*.25);
+            // Timestamp jitter is not a new swing. Re-anchoring the same
+            // serial used to discard the interrupted swing still on screen.
+            const double correction=start-current.start;
+            // Native contact can cut the countdown directly to 20, or
+            // shorten the remaining recovery again. Do not spend the
+            // rest of the attack smoothing out a deliberate phase change.
+            if(correction < -6*TickMs && last>int(v)+6){
+                before_cut=current;
+                const double rewind=last>26&&v<=20?(20-v)*TickMs:0.;
+                cut_at=std::max(observed,at-rewind);
+                current.start=start;
+            }else{
+                const double budget=std::fabs(correction)>2*TickMs?.75:.25;
+                current.start+=std::clamp(correction,-TickMs*budget,TickMs*budget);
+            }
             current.len=int(v+age);
         }
         arm=angle;observed=at;last=int(v);serial=seq;
     }
     void observe(int v,double at,uint16_t angle=0){
         if(at<observed)return;
-        if(at-observed>250.){current.reset();previous.reset();last=0;}
+        if(at-observed>250.){current.reset();previous.reset();last=0;cut_at=-1e18;}
         observed=at;
         if(!v){
             if(last)current.stop=std::min(current.stop,at);
@@ -208,6 +226,7 @@ struct ZombieAttack {
             const int len=std::max(v,60);
             const double start=at-(len-v)*TickMs;
             if(!last||v>last||len!=current.len||std::fabs(start-current.start)>3*TickMs){
+                cut_at=-1e18;
                 // A second attack may arrive before the delayed body finishes the first.
                 previous=current;previous_arm=arm;
                 previous.stop=std::min(previous.stop,start);
@@ -222,9 +241,13 @@ struct ZombieAttack {
         last=v;
     }
     uint16_t aim_at(double t)const{
-        return at(t).running(t)?(t<current.start?previous_arm:arm):0;
+        const auto &pose=at(t);
+        return pose.running(t)?(&pose==&previous?previous_arm:arm):0;
     }
-    const Countdown &at(double t)const{return t<current.start?previous:current;}
+    const Countdown &at(double t)const{
+        const auto &pose=t<cut_at?before_cut:current;
+        return t<pose.start?previous:pose;
+    }
     int value(double t)const{
         const auto &c=at(t);
         if(!c.running(t))return 0;

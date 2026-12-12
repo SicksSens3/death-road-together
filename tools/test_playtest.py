@@ -1,4 +1,4 @@
-"""Regression checks for Protocol 75 playtest logs. Run with python -m unittest tools.test_playtest."""
+"""Regression checks for Protocol 76 playtest logs. Run with python -m unittest tools.test_playtest."""
 import unittest
 
 from tools.anim_compare import fx_audit
@@ -15,6 +15,18 @@ class Playtest(unittest.TestCase):
         m = Metrics()
         m.consume("online", b"test: native access fault 443300")
         self.assertEqual(m.summary()["native_access_faults"], 1)
+
+    def test_recovery(self):
+        m = Metrics()
+        for line in (b"guest fault 443300", b"recovery scene matched", b"recovery scene differed",
+                     b"recovery hold ended after 608 ms", b"recovery hold ended after 421 ms",
+                     b"recovery hold ended after broken"):
+            m.consume("online", b"123 test: " + line)
+        result = m.summary()
+        self.assertEqual(result["native_access_faults"], 1)
+        self.assertEqual(result["max_hold_ms"], 608)
+        self.assertEqual(result["restored_scenes"], 1)
+        self.assertEqual(result["recovery_mismatches"], 1)
 
     def test_playout(self):
         m = Metrics()

@@ -485,6 +485,7 @@ static void bind_party(){
 }
 static uint8_t *btn(int i){return (uint8_t*)0x6ca300+0x150*i;}
 static void position(uint8_t *b,float x,float y,float w,float h){
+    if(!b)return;
     float sw=FN(0x404e00,float,void)(),sh=FN(0x404e20,float,void)();
     *(float*)(b+16)=sw*x;*(float*)(b+20)=sh*y;
     FN(0x41ca70,void,void*,float)(b,sw*w);FN(0x41caf0,void,void*,float)(b,sh*h);
@@ -576,7 +577,9 @@ static const char *lobby_action_label(){
     return open_lobby?"OPEN LOBBY: ON":"OPEN LOBBY: OFF";
 }
 static uint8_t *title_control(void *callback,int tag=-1){
-    for(int i=0;i<*(int*)0x6ca2e0;i++){
+    const int count=*(int*)0x6ca2e0;
+    if(count<0||count>300)return nullptr;
+    for(int i=0;i<count;i++){
         auto b=btn(i);
         if(*(void**)(b+0xe4)==callback&&(tag<0||*(int*)(b+4)==tag))return b;
         if(*(uintptr_t*)(b+0xe4)==0x47b960&&*(void**)(b+0xe8)==callback)return b;
@@ -737,26 +740,42 @@ static void place_title_logo(float multiplayer_bottom){
 static void title_layout(){
     title_logo_scale=0.f;
     int n=*(int*)0x6ca2e0;
-    if(n<2)return;
+    if(n<2||n>300)return;
     for(int j=0;j<n;j++){
         auto b=btn(j);
         if(*(uintptr_t*)(b+0xe8)==0x471fe0){*(void**)(b+0xe8)=(void*)open_mode_screen;*(const char**)(b+0xc8)="START GAME";}
         if(*(uintptr_t*)(b+0xe8)==0x472010)*(void**)(b+0xe8)=(void*)enter_town;
     }
     static bool extra_in_menu;
-    if(!title_control((void*)toggle)){
-        if(n>289)return;
+    // The native title can be rebuilt while an invite is arriving. Resume a
+    // partial allocation without duplicating cards or dereferencing a failed
+    // allocation. The action helper reserves the last native button slot.
+    auto extra=title_control((void*)open_extra);
+    if(!title_control((void*)toggle)||!extra||!title_control((void*)invite)){
+        int needed=int(!extra)+int(!title_control((void*)toggle))+int(!title_control((void*)invite));
+        for(int i=0;i<8;i++)needed+=!title_control((void*)card,i);
+        if(n+needed>299)return;
         for(int i=0;i<8;i++){
+            if(title_control((void*)card,i))continue;
+#ifdef DRTC_ROAD_BENCH
+            static bool delayed;
+            if(!delayed&&i==3&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_TITLE_RETRY")){
+                delayed=true;log_line("test: deferred title construction");return;
+            }
+#endif
+            if(*(int*)0x6ca2e0>=299)return;
             auto b=FN(0x41cb70,uint8_t*,float,float,int,const char*,void*)(0,0,i,i<4?character_labels[i]:name_labels[i-4],(void*)card);
+            if(!b)return;
             *(int*)(b+4)=i;*(int*)(b+8)=128;
         }
-        action_button("INVITE FRIENDS",invite);
-        action_button(lobby_action_label(),toggle);
-        auto extra=action_button("EXTRA",open_extra);
-        extra_in_menu=extra&&(place_lower_title_menu(extra)||place_extra_in_menu(extra));
+        if(!title_control((void*)invite)&&!action_button("INVITE FRIENDS",invite))return;
+        if(!title_control((void*)toggle)&&!action_button(lobby_action_label(),toggle))return;
+        if(!extra){
+            extra=action_button("EXTRA",open_extra);
+            if(!extra)return;
+            extra_in_menu=place_lower_title_menu(extra)||place_extra_in_menu(extra);
+        }
     }
-    auto extra=title_control((void*)open_extra);
-    if(!extra)return;
     auto hide=[](uint8_t *b){
         b[0xbd]=1;
         *(float*)(b+24)=-4.f*FN(0x404e00,float,void)();
