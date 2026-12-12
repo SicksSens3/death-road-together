@@ -47,26 +47,47 @@ FROZEN_MS = 300.0
 
 
 class Track:
-    __slots__ = ("t", "x", "y", "f", "kind", "seat", "src")
+    __slots__ = ("t", "x", "y", "f", "kind", "seat", "src", "boarded", "draw_layer", "draw_order", "tick")
 
     def __init__(self):
         self.t, self.x, self.y, self.f = [], [], [], defaultdict(list)
+        self.boarded, self.draw_layer, self.draw_order, self.tick = [], [], [], []
         self.kind = self.seat = self.src = None
 
 
 def load(path, side):
-    tracks, events = defaultdict(Track), []
+    tracks, events, cameras, fx_rows = defaultdict(Track), [], [], []
     with open(path, newline="") as fh:
         r = csv.reader(fh)
         head = next(r)
         col = {n: i for i, n in enumerate(head)}
+        has_boarded = "boarded" in col
+        has_layer = "draw_layer" in col
+        has_order = "draw_order" in col
         for row in r:
             if not row:
                 continue
-            if row[0] == "E":
+            tag = row[0]
+            if tag == "E":
                 events.append((int(row[1]) / 1000.0, row[2], [int(v) for v in row[3:6]]))
                 continue
-            if row[0] != side or len(row) != len(head):
+            if tag == "C" and len(row) >= 11 and row[1] == side:
+                cameras.append({
+                    "t": int(row[2]) / 1000.0, "epoch": int(row[3]), "room": int(row[4]),
+                    "cx": float(row[5]), "cy": float(row[6]), "vw": float(row[7]), "vh": float(row[8]),
+                    "scale": float(row[9]), "preview": int(row[10]),
+                })
+                continue
+            if tag == "F" and len(row) >= 17 and row[1] == side:
+                fx_rows.append({
+                    "t": int(row[2]) / 1000.0, "epoch": int(row[3]), "room": int(row[4]),
+                    "kind": int(row[5]), "sprite": int(row[6]), "layer": int(row[7]), "pass_layer": int(row[8]),
+                    "x": float(row[9]), "y": float(row[10]), "angle": int(row[11]) * 0.1,
+                    "sx": int(row[12]), "sy": int(row[13]), "upd": row[14], "draw": row[15],
+                    "captured": int(row[16]),
+                })
+                continue
+            if tag != side or len(row) != len(head):
                 continue
             src = int(row[col["src"]])
             if side == "G" and src == 3:
@@ -77,11 +98,15 @@ def load(path, side):
             tr = tracks[key]
             tr.kind, tr.seat, tr.src = int(row[col["kind"]]), int(row[col["seat"]]), src
             tr.t.append(int(row[col["t_us"]]) / 1000.0)
+            tr.tick.append(int(row[col["tick"]]))
             tr.x.append(float(row[col["x"]]))
             tr.y.append(float(row[col["y"]]))
+            tr.boarded.append(int(row[col["boarded"]]) if has_boarded else 0)
+            tr.draw_layer.append(int(row[col["draw_layer"]]) if has_layer else 0)
+            tr.draw_order.append(int(row[col["draw_order"]]) if has_order else 0)
             for n in FIELDS + [n for n in ("weapon", "weapon_sprite") if n in col]:
                 tr.f[n].append(float(row[col[n]]))
-    return tracks, events
+    return tracks, events, cameras, fx_rows
 
 
 def at(tr, t):
@@ -276,7 +301,332 @@ def pct(n, d):
     return round(100.0 * n / d, 1) if d else None
 
 
-def compare(host, guest, events):
+def camera_at(cams, t):
+    if not cams:
+        return None
+    ts = [c["t"] for c in cams]
+    i = bisect.bisect_right(ts, t) - 1
+    if i < 0 or t - cams[i]["t"] > 150.0:
+        return None
+    return cams[i]
+
+
+def in_view(cam, x, y, margin=16.0):
+    if cam is None or cam["preview"]:
+        return False
+    return abs(x - cam["cx"]) <= max(0.0, cam["vw"] * 0.5 - margin) and abs(y - cam["cy"]) <= max(0.0, cam["vh"] * 0.5 - margin)
+
+
+def host_accounting(host, guest, guest_cams, off):
+    """Build expected-visible list from host tracks in the guest's comparable view and account for every item."""
+    if off is None:
+        return {"error": "unaligned"}
+    guest_by_id = {}
+    for (aid, own), g in guest.items():
+        guest_by_id.setdefault(aid, []).append((own, g))
+    cam_ts = [c["t"] for c in guest_cams]
+    live_rooms = {(c["epoch"], c["room"]) for c in guest_cams if not c["preview"]}
+
+    def gcam_at(tg):
+        if not guest_cams:
+            return None
+        i = bisect.bisect_right(cam_ts, tg) - 1
+        if i < 0 or tg - guest_cams[i]["t"] > 150.0:
+            return None
+        return guest_cams[i]
+
+    expected_visible = []
+    matched = []
+    host_only = []
+    boarded_controls = []
+    boarded_leaks = []
+    camera_culled = []
+    other_room = []
+
+    for (aid, _), h in sorted(host.items()):
+        if h.kind not in (1, 2, 3, 4):
+            continue
+        epoch = aid[0] if len(aid) >= 2 else None
+        room = aid[1] if len(aid) >= 2 else None
+        if live_rooms and (epoch, room) not in live_rooms:
+            other_room.append({"identity": aid, "kind": h.kind})
+            continue
+        vis_samples = 0
+        boarded_samples = 0
+        unboarded_samples = 0
+        for i, th in enumerate(h.t):
+            tg = th + off
+            cam = gcam_at(tg)
+            if cam is None or cam["preview"] or (epoch is not None and (cam["epoch"] != epoch or cam["room"] != room)):
+                continue
+            if h.boarded[i]:
+                boarded_samples += 1
+            else:
+                unboarded_samples += 1
+                if in_view(cam, h.x[i], h.y[i], margin=20.0):
+                    vis_samples += 1
+        g_entries = guest_by_id.get(aid, [])
+        # Check whether guest drew this actor while host had it boarded
+        if boarded_samples and g_entries:
+            for _, g in g_entries:
+                leaked = 0
+                for gi, tg in enumerate(g.t):
+                    hi = at(h, tg - off)
+                    if hi is not None and abs((tg - off) - h.t[hi]) <= 40.0 and h.boarded[hi]:
+                        # Require sustained leak (>3 consecutive samples) to ignore 1-tick boarding edge
+                        leaked += 1
+                if leaked >= 6:
+                    boarded_leaks.append({"identity": aid, "kind": h.kind, "leaked_frames": leaked})
+        if boarded_samples > 0 and unboarded_samples == 0:
+            boarded_controls.append({"identity": aid, "kind": h.kind, "boarded_ticks": boarded_samples,
+                                     "drawn_on_guest": bool(g_entries)})
+            continue
+        if guest_cams and vis_samples < 4:
+            camera_culled.append({"identity": aid, "kind": h.kind, "visible_ticks": vis_samples})
+            continue
+        expected_visible.append({"identity": aid, "kind": h.kind, "visible_ticks": vis_samples})
+        if g_entries:
+            matched.append({"identity": aid, "kind": h.kind, "visible_ticks": vis_samples})
+        else:
+            host_only.append({"identity": aid, "kind": h.kind, "visible_ticks": vis_samples})
+
+    guest_only = []
+    for (aid, own), g in sorted(guest.items()):
+        if (aid, False) not in host:
+            guest_only.append({"identity": aid, "kind": g.kind, "own": own, "frames": len(g.t)})
+
+    return {
+        "expected_visible": len(expected_visible),
+        "matched": len(matched),
+        "host_only": host_only,
+        "guest_only": guest_only,
+        "boarded_controls": len(boarded_controls),
+        "boarded_leaks": boarded_leaks,
+        "camera_culled": len(camera_culled),
+        "other_room": len(other_room),
+    }
+
+
+def occlusion_audit(host, guest, off):
+    """Check draw-order agreement on overlapping visible actor pairs in the same room."""
+    if off is None:
+        return {"pairs_checked": 0, "inversions": []}
+    by_room_g = defaultdict(list)
+    for (aid, _), g in guest.items():
+        h = host.get((aid, False))
+        if not h or g.kind not in (1, 2, 3, 4) or len(aid) < 2:
+            continue
+        by_room_g[(aid[0], aid[1])].append((aid, h, g))
+    pairs_checked = 0
+    inversions = []
+    for (epoch, room), tracks in by_room_g.items():
+        # Sample every ~100 ms across guest tracks in this room
+        if len(tracks) < 2:
+            continue
+        t_min = min(g.t[0] for _, _, g in tracks)
+        t_max = max(g.t[-1] for _, _, g in tracks)
+        t = t_min
+        while t <= t_max:
+            active = []
+            for aid, h, g in tracks:
+                gi = at(g, t)
+                if gi is None or abs(t - g.t[gi]) > 35.0:
+                    continue
+                hi = at(h, t - off)
+                if hi is None or abs((t - off) - h.t[hi]) > 45.0 or h.boarded[hi]:
+                    continue
+                if h.draw_order[hi] < 0:
+                    continue
+                active.append((aid, h.x[hi], h.y[hi], h.draw_layer[hi], h.draw_order[hi],
+                               g.x[gi], g.y[gi], g.draw_layer[gi], g.draw_order[gi]))
+            for i in range(len(active)):
+                for j in range(i + 1, len(active)):
+                    a, b = active[i], active[j]
+                    # Only score overlapping pairs with unambiguous vertical/layer separation (>3 px or diff layer)
+                    if abs(a[1] - b[1]) <= 24.0 and abs(a[2] - b[2]) <= 20.0:
+                        if a[3] == b[3] and abs(a[2] - b[2]) < 3.0:
+                            continue
+                        if a[4] == b[4] or a[8] == b[8]:
+                            continue
+                        pairs_checked += 1
+                        h_lt = a[4] < b[4]
+                        g_lt = a[8] < b[8]
+                        if h_lt != g_lt:
+                            inversions.append({
+                                "epoch": epoch, "room": room, "t_ms": round(t, 1),
+                                "a": a[0], "b": b[0],
+                                "host_layers": [a[3], b[3]], "guest_layers": [a[7], b[7]],
+                                "host_order": [a[4], b[4]], "guest_order": [a[8], b[8]],
+                            })
+            t += 100.0
+    return {"pairs_checked": pairs_checked, "inversion_count": len(inversions), "inversions": inversions[:20]}
+
+
+def wheel_audit(host_events, guest_events, off):
+    """Compare car arrival wheel transitions and camera-relative car framing."""
+    hw = [(t, c) for t, n, (_, _, c) in host_events if n == "wheel-tick"]
+    gw = [(t, c) for t, n, (_, _, c) in guest_events if n == "wheel-tick"]
+    h_changes = sum(1 for a, b in zip(hw, hw[1:]) if a[1] != b[1])
+    g_changes = sum(1 for a, b in zip(gw, gw[1:]) if a[1] != b[1])
+    h_vals = sorted({c for _, c in hw})
+    g_vals = sorted({c for _, c in gw})
+    # Car-view camera-relative errors when aligned
+    hcv = [(t, a / 100.0, b / 100.0) for t, n, (a, b, _) in host_events if n == "car-view"]
+    gcv = [(t, a / 100.0, b / 100.0) for t, n, (a, b, _) in guest_events if n == "car-view"]
+    cam_errs = []
+    if off is not None and hcv and gcv:
+        hts = [x[0] for x in hcv]
+        for tg, gx, gy in gcv:
+            hi = bisect.bisect_right(hts, tg - off) - 1
+            if hi >= 0 and abs((tg - off) - hts[hi]) <= 50.0:
+                cam_errs.append(round(math.hypot(gx - hcv[hi][1], gy - hcv[hi][2]), 2))
+    return {
+        "host_samples": len(hw), "guest_samples": len(gw),
+        "host_changes": h_changes, "guest_changes": g_changes,
+        "host_wheel_values": h_vals, "guest_wheel_values": g_vals,
+        "suppressed_wheels": [v for v in h_vals if v not in g_vals],
+        "car_view_offset_err_px": summary(cam_errs, 2),
+    }
+
+
+FX_KIND = {0: "uncaptured", 1: "gun", 2: "trail", 3: "swoosh", 4: "burst", 5: "smoke", 6: "impact", 7: "gib", 8: "debris"}
+
+
+def expected_pass_layer(native_layer):
+    # Native particle layers: 3 after map layer 0 (loop layer=1), 2 after map layer 1 (loop layer=2),
+    # 1 after map layer 2 (loop layer=3), 0 after map layer 4 (loop post=0).
+    return {0: 0, 1: 3, 2: 2, 3: 1}.get(native_layer, native_layer)
+
+
+def fx_audit(host_fx, guest_fx, host_events, guest_events, guest_cams, off):
+    """Audit captured CombatFx (matched, missing, extra, layer pass, timing, stale room) + uncaptured particle census."""
+    cam_ts = [c["t"] for c in guest_cams]
+
+    def gcam_at(tg):
+        if not guest_cams:
+            return None
+        i = bisect.bisect_right(cam_ts, tg) - 1
+        if i < 0 or tg - guest_cams[i]["t"] > 150.0:
+            return None
+        return guest_cams[i]
+
+    captured_h = [f for f in host_fx if f["captured"] == 1]
+    uncaptured_h = [f for f in host_fx if f["captured"] == 0]
+    uncaptured_census = Counter((f["upd"], f["draw"], f["layer"], f["room"]) for f in uncaptured_h)
+    uncaptured_sprites = defaultdict(set)
+    for f in uncaptured_h:
+        uncaptured_sprites[(f["upd"], f["draw"], f["layer"])].add(f["sprite"])
+
+    # Pipeline trace counters
+    h_sent = sum(b for _, n, (_, b, _) in host_events if n == "combat-fx-send")
+    g_recv_ok = sum(b for _, n, (_, b, c) in guest_events if n == "combat-fx-recv" and c == 1)
+    g_recv_drop = sum(b for _, n, (_, b, c) in guest_events if n == "combat-fx-recv" and c == 0)
+
+    # Layer-pass & stale-room checks on guest FX
+    layer_mismatches = []
+    stale_room_fx = []
+    for gf in guest_fx:
+        exp_pass = expected_pass_layer(gf["layer"])
+        if gf["pass_layer"] != exp_pass:
+            layer_mismatches.append({"kind": FX_KIND.get(gf["kind"], gf["kind"]), "sprite": gf["sprite"],
+                                     "native_layer": gf["layer"], "actual_pass": gf["pass_layer"], "expected_pass": exp_pass})
+        cam = gcam_at(gf["t"])
+        if cam is not None and not cam["preview"] and (cam["epoch"] != gf["epoch"] or cam["room"] != gf["room"]):
+            stale_room_fx.append({"t_ms": round(gf["t"], 1), "fx_room": gf["room"], "cam_room": cam["room"],
+                                  "kind": FX_KIND.get(gf["kind"], gf["kind"]), "sprite": gf["sprite"]})
+
+    # Host -> Guest pairing on captured FX inside guest's comparable view (bisect-indexed for O(N log M))
+    by_key_g = defaultdict(list)
+    for gf in guest_fx:
+        by_key_g[(gf["epoch"], gf["room"], gf["kind"], gf["sprite"])].append(gf)
+    by_key_g_ts = {}
+    for key, lst in by_key_g.items():
+        lst.sort(key=lambda x: x["t"])
+        by_key_g_ts[key] = [x["t"] for x in lst]
+
+    eligible_h = 0
+    matched_h = 0
+    host_only_fx = []
+    timing_vs_body = []
+    pos_errs = []
+    by_kind = defaultdict(lambda: {"host_eligible": 0, "guest_matched": 0, "guest_drawn": 0})
+    for gf in guest_fx:
+        by_kind[FX_KIND.get(gf["kind"], str(gf["kind"]))]["guest_drawn"] += 1
+
+    if off is not None:
+        for hf in captured_h:
+            tg_exp = hf["t"] + off
+            cam = gcam_at(tg_exp)
+            if cam is not None and (cam["preview"] or cam["epoch"] != hf["epoch"] or cam["room"] != hf["room"] or not in_view(cam, hf["x"], hf["y"], margin=12.0)):
+                continue
+            eligible_h += 1
+            kname = FX_KIND.get(hf["kind"], str(hf["kind"]))
+            by_kind[kname]["host_eligible"] += 1
+            key = (hf["epoch"], hf["room"], hf["kind"], hf["sprite"])
+            cands = by_key_g.get(key)
+            best = None
+            if cands:
+                ts_arr = by_key_g_ts[key]
+                lo = bisect.bisect_left(ts_arr, tg_exp - 250.0)
+                hi = bisect.bisect_left(ts_arr, tg_exp + 250.001)
+                for j in range(lo, hi):
+                    gf = cands[j]
+                    dt = (gf["t"] - off) - hf["t"]
+                    dist = math.hypot(gf["x"] - hf["x"], gf["y"] - hf["y"])
+                    score = (abs(dt), dist)
+                    if best is None or score < best[0]:
+                        best = (score, dt, dist)
+            if best is not None:
+                matched_h += 1
+                by_kind[kname]["guest_matched"] += 1
+                timing_vs_body.append(round(best[1], 1))
+                pos_errs.append(round(best[2], 2))
+            else:
+                if len(host_only_fx) < 30:
+                    host_only_fx.append({"t_ms": round(hf["t"], 1), "room": hf["room"], "kind": kname,
+                                         "sprite": hf["sprite"], "layer": hf["layer"], "x": hf["x"], "y": hf["y"]})
+
+    guest_only_fx = []
+    if off is not None:
+        by_key_h = defaultdict(list)
+        for hf in captured_h:
+            by_key_h[(hf["epoch"], hf["room"], hf["kind"], hf["sprite"])].append(hf["t"])
+        for lst in by_key_h.values():
+            lst.sort()
+        for gf in guest_fx:
+            key = (gf["epoch"], gf["room"], gf["kind"], gf["sprite"])
+            ts_arr = by_key_h.get(key)
+            th_exp = gf["t"] - off
+            found = False
+            if ts_arr:
+                idx = bisect.bisect_left(ts_arr, th_exp)
+                if (idx < len(ts_arr) and abs(ts_arr[idx] - th_exp) <= 350.0) or (idx > 0 and abs(ts_arr[idx - 1] - th_exp) <= 350.0):
+                    found = True
+            if not found:
+                if len(guest_only_fx) < 30:
+                    guest_only_fx.append({"t_ms": round(gf["t"], 1), "room": gf["room"],
+                                          "kind": FX_KIND.get(gf["kind"], gf["kind"]), "sprite": gf["sprite"]})
+
+    return {
+        "pipeline": {"host_captured": len(captured_h), "host_sent_sprites": h_sent,
+                     "guest_recv_accepted": g_recv_ok, "guest_recv_dropped_room": g_recv_drop,
+                     "guest_drawn": len(guest_fx)},
+        "host_eligible": eligible_h, "guest_matched": matched_h,
+        "by_kind": dict(by_kind),
+        "timing_vs_body_ms": summary(timing_vs_body, 1),
+        "position_error_px": summary(pos_errs, 2),
+        "host_only_fx": host_only_fx, "guest_only_fx": guest_only_fx,
+        "layer_mismatch_count": len(layer_mismatches), "layer_mismatches": layer_mismatches[:15],
+        "stale_room_fx": stale_room_fx[:15],
+        "uncaptured_native_particles": [
+            {"upd": upd, "draw": drw, "layer": lay, "room": rm, "samples": cnt,
+             "sprites": sorted(uncaptured_sprites[(upd, drw, lay)])[:10]}
+            for (upd, drw, lay, rm), cnt in uncaptured_census.most_common(25)
+        ],
+    }
+
+
+def compare(host, guest, events, host_events=None, guest_cams=None, host_fx=None, guest_fx=None):
     rep = {"body_lag_ms": {}, "fields": {}, "missed": {}, "walk": {}, "frozen": {}, "one_shots": {}, "own": {}}
     off, err = global_offset(host, guest)
     h0, h1 = min(t.t[0] for t in host.values()), max(t.t[-1] for t in host.values())
@@ -286,6 +636,10 @@ def compare(host, guest, events):
     if off is None:
         rep["error"] = "could not line the logs up: no remote actor moved in both logs"
         return rep
+    rep["host_accounting"] = host_accounting(host, guest, guest_cams or [], off)
+    rep["occlusion"] = occlusion_audit(host, guest, off)
+    rep["wheels"] = wheel_audit(host_events or [], events, off)
+    rep["combat_fx"] = fx_audit(host_fx or [], guest_fx or [], host_events or [], events, guest_cams or [], off)
     lags = defaultdict(list)
     field_eq = defaultdict(lambda: defaultdict(lambda: [0, 0]))
     missed = defaultdict(lambda: defaultdict(lambda: [0, 0]))
@@ -462,8 +816,12 @@ def own_report(guest, events):
         if g is not None:
             i, end = bisect.bisect_left(g.t, s), bisect.bisect_left(g.t, s + 300)
             drawn += any(swing_frame(g, j) for j in range(i, end))
+    rec_errs = [v[0] / 100.0 for _, n, v in events if n == "own-reconcile"]
+    rec_snaps = max((v[1] for _, n, v in events if n == "own-reconcile"), default=0)
+    rec_corrs = max((v[2] for _, n, v in events if n == "own-reconcile"), default=0)
     return {"stick_to_first_moving_frame_ms": summary(react_walk), "press_to_first_swing_frame_ms": summary(react_swing),
-            "own_swings_started": len(swings), "own_swings_drawn": drawn}
+            "own_swings_started": len(swings), "own_swings_drawn": drawn,
+            "reconcile_err_px": summary(rec_errs, 2), "reconcile_snaps": rec_snaps, "reconcile_corrections": rec_corrs}
 
 
 def selected_frames(path, tag):
@@ -477,7 +835,12 @@ def selected_frames(path, tag):
 
 
 def shared_frames(host_items, guest_items):
-    items = {"observed_on_both": 0, "matched_multiframe": 0, "host_frames_unseen": [], "guest_only_frames": []}
+    items = {"observed_on_both": 0, "matched_multiframe": 0, "host_only_keys": [], "guest_only_keys": [],
+             "host_frames_unseen": [], "guest_only_frames": []}
+    for key in sorted(host_items.keys() - guest_items.keys()):
+        items["host_only_keys"].append({"identity": key, "sprites": sorted(host_items[key])})
+    for key in sorted(guest_items.keys() - host_items.keys()):
+        items["guest_only_keys"].append({"identity": key, "sprites": sorted(guest_items[key])})
     for key in sorted(host_items.keys() & guest_items.keys()):
         native, drawn = host_items[key], guest_items[key]
         items["observed_on_both"] += 1
@@ -533,7 +896,9 @@ def text(rep, label):
     if "error" in rep:
         out.append(rep["error"])
         return "\n".join(out)
-    for sec in ("body_lag_ms", "walk", "frozen", "fields", "missed", "one_shots", "own", "render_coverage"):
+    for sec in ("host_accounting", "occlusion", "wheels", "combat_fx", "body_lag_ms", "walk", "frozen", "fields", "missed", "one_shots", "own", "render_coverage"):
+        if sec not in rep:
+            continue
         out.append(f"-- {sec}")
         val = rep[sec]
         if isinstance(val, dict):
@@ -558,12 +923,16 @@ def main():
                     help="require the specified sprite in identical host and guest frame sets for the same actor and weapon")
     ap.add_argument("--expect-casings", action="store_true",
                     help="in a shared-room gun fixture, require every ejected casing to reach the guest draw pass once")
+    ap.add_argument("--audit-strict", action="store_true",
+                    help="fail on host-only visible actors, guest-only phantom actors, boarded leaks, occlusion swaps, suppressed wheels, delayed swings, or FX mismatches")
+    ap.add_argument("--max-swing-delay-ms", type=float, default=120.0,
+                    help="maximum |median| swing start vs body offset (ms) under --audit-strict")
     args = ap.parse_args()
-    host, host_events = load(args.host, "H")
-    guest, events = load(args.guest, "G")
+    host, host_events, host_cams, host_fx = load(args.host, "H")
+    guest, events, guest_cams, guest_fx = load(args.guest, "G")
     if not host or not guest:
         sys.exit("empty log: run both copies with DRTC_TEST_ANIM_LOG=1")
-    rep = compare(host, guest, events)
+    rep = compare(host, guest, events, host_events, guest_cams, host_fx, guest_fx)
     rep["render_coverage"] = render_coverage(host, guest, selected_frames(args.host, "P"), selected_frames(args.guest, "P"),
                                             selected_frames(args.host, "L"), selected_frames(args.guest, "L"))
     rep["render_coverage"]["casings"] = casing_coverage(host_events, events)
@@ -590,6 +959,30 @@ def main():
         if not any(w["weapon"] == wid and len(w["host"]["sprites"]) > 1 and
                    w["host"]["sprites"] == w["guest"]["sprites"] for w in coverage["weapons"]):
             failures.append(f"No shared changing sprite set for weapon {wid}")
+    if args.audit_strict and "error" not in rep:
+        ha = rep.get("host_accounting", {})
+        if ha.get("host_only"):
+            failures.append(f"HOST_ONLY_ACTOR: {len(ha['host_only'])} eligible visible host actors missing on guest")
+        if ha.get("guest_only"):
+            failures.append(f"GUEST_ONLY_ACTOR: {len(ha['guest_only'])} guest-only actors absent on host")
+        if ha.get("boarded_leaks"):
+            failures.append(f"BOARDED_ACTOR_DRAWN: {len(ha['boarded_leaks'])} boarded actors leaked onto guest draw")
+        occ = rep.get("occlusion", {})
+        if occ.get("inversion_count", 0) > 0:
+            failures.append(f"OCCLUSION_SWAP: {occ['inversion_count']} overlapping draw-order inversions")
+        wh = rep.get("wheels", {})
+        if wh.get("suppressed_wheels"):
+            failures.append(f"WHEEL_SUPPRESSED: host wheel values {wh['suppressed_wheels']} never drawn on guest")
+        fx = rep.get("combat_fx", {})
+        if fx.get("layer_mismatch_count", 0) > 0:
+            failures.append(f"FX_LAYER_MISMATCH: {fx['layer_mismatch_count']} guest combat FX drawn on wrong layer pass")
+        if fx.get("stale_room_fx"):
+            failures.append(f"FX_STALE_ROOM: {len(fx['stale_room_fx'])} combat FX drawn for wrong room/epoch")
+        if fx.get("host_only_fx"):
+            failures.append(f"FX_MISSING: {len(fx['host_only_fx'])} eligible captured combat FX missing on guest")
+        for shot_name, sd in rep.get("one_shots", {}).items():
+            if "attack" in shot_name and sd.get("start_vs_body_ms") and abs(sd["start_vs_body_ms"]["median"]) > args.max_swing_delay_ms:
+                failures.append(f"SWING_DELAY_EXCESS: {shot_name} median {sd['start_vs_body_ms']['median']} ms > {args.max_swing_delay_ms} ms")
     if failures:
         sys.exit("\n".join(failures))
 

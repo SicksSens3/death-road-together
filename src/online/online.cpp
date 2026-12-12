@@ -375,6 +375,50 @@ static bool configure_lanes(HSteamNetConnection conn){
     sockets->ConfigureConnectionLanes(conn,2,priorities,weights);
     return false;
 }
+// Tests only (DRTC_TEST_NET_LOG=1): opt-in per-type/per-lane application telemetry and Steam transport status.
+namespace netlog {
+inline bool enabled(){static const bool on=getenv("DRTC_TEST_NET_LOG")!=nullptr;return on;}
+struct Counters { uint32_t msgs=0; uint64_t app_bytes=0,framed_bytes=0; };
+static Counters tx_cnt[64][3],rx_cnt[64][3];
+static FILE *open(){
+    static FILE *f;static bool tried;
+    if(!tried&&enabled()){
+        tried=true;char path[MAX_PATH];snprintf(path,sizeof(path),"%s\\net_telemetry.csv",save_dir);
+        f=fopen(path,"w");
+        if(f){fputs("kind,t_us,a,b,c,d,e,f,g,h,i\n",f);fflush(f);}
+    }
+    return f;
+}
+static void record(bool tx,Type type,unsigned lane,size_t app_bytes,size_t framed_bytes){
+    if(!enabled())return;
+    const unsigned ti=unsigned(type);if(ti>=64||lane>=3)return;
+    auto &c=(tx?tx_cnt:rx_cnt)[ti][lane];
+    ++c.msgs;c.app_bytes+=app_bytes;c.framed_bytes+=framed_bytes;
+}
+static void flush(HSteamNetConnection conn,uint64_t now_us){
+    if(!enabled())return;
+    static uint64_t last_us;
+    if(last_us&&now_us-last_us<1000000ull)return;
+    last_us=now_us;
+    FILE *f=open();if(!f)return;
+    for(unsigned ti=0;ti<64;ti++)for(unsigned l=0;l<3;l++){
+        auto &tx=tx_cnt[ti][l];
+        if(tx.msgs){fprintf(f,"T,%llu,tx,%u,%u,%u,%llu,%llu,0,0,0\n",(unsigned long long)now_us,ti,l,tx.msgs,(unsigned long long)tx.app_bytes,(unsigned long long)tx.framed_bytes);tx={};}
+        auto &rx=rx_cnt[ti][l];
+        if(rx.msgs){fprintf(f,"T,%llu,rx,%u,%u,%u,%llu,%llu,0,0,0\n",(unsigned long long)now_us,ti,l,rx.msgs,(unsigned long long)rx.app_bytes,(unsigned long long)rx.framed_bytes);rx={};}
+    }
+    SteamNetConnectionRealTimeStatus_t st{};SteamNetConnectionRealTimeLaneStatus_t ln[3]{};
+    if(sockets&&conn&&sockets->GetConnectionRealTimeStatus(conn,&st,3,ln)==k_EResultOK){
+        fprintf(f,"S,%llu,%lld,%lld,%lld,%d,%d,%d,%.1f,%.1f,%d\n",(unsigned long long)now_us,
+                (long long)ln[0].m_usecQueueTime,(long long)ln[1].m_usecQueueTime,(long long)ln[2].m_usecQueueTime,
+                ln[0].m_cbPendingReliable+ln[0].m_cbPendingUnreliable,
+                ln[1].m_cbPendingReliable+ln[1].m_cbPendingUnreliable,
+                ln[2].m_cbPendingReliable+ln[2].m_cbPendingUnreliable,
+                st.m_flOutBytesPerSec,st.m_flInBytesPerSec,st.m_nPing);
+    }
+    fflush(f);
+}
+}
 static bool send_packet(Peer &peer,Type type,const void *body,size_t size){
     auto connection=peer.connection;auto &session=peer.session;
     if(!connection||session.tx==UINT32_MAX)return false;
@@ -394,7 +438,7 @@ static bool send_packet(Peer &peer,Type type,const void *body,size_t size){
     }else{
         sent=sockets->SendMessageToConnection(connection,data,uint32_t(n),k_nSteamNetworkingSend_ReliableNoNagle,nullptr)==k_EResultOK;
     }
-    if(sent)++session.tx;
+    if(sent){++session.tx;netlog::record(true,type,1,size,n);}
     if(sent&&session.host)peer.backlog.sent(n,mission::monotonic_us()); // Step 6 backlog age
     return sent;
 }
@@ -416,7 +460,7 @@ static bool send_terrain(Peer &peer,Type type,const void *body,size_t size){
         sockets->SendMessages(1,&msg,&res,true);
         sent=res>0;
     }
-    if(sent)++session.tx2;
+    if(sent){++session.tx2;netlog::record(true,type,2,size,n);}
     return sent;
 }
 template<class SocketAPI>
@@ -470,10 +514,11 @@ static bool send_unreliable(Peer &peer,Type type,const void *body,size_t size){
     memcpy(msg->m_pData,data,n);
     msg->m_conn=connection;
     msg->m_nFlags=type==Type::RoomPrefetch?k_nSteamNetworkingSend_UnreliableNoDelay:k_nSteamNetworkingSend_UnreliableNoNagle;
-    msg->m_idxLane=(type==Type::RoomPrefetch||type==Type::LiveLight||type==Type::LiveEmitters||type==Type::BloodEvents||type==Type::CombatFx)?2:0;
+    const unsigned lane=(type==Type::RoomPrefetch||type==Type::LiveLight||type==Type::LiveEmitters||type==Type::BloodEvents||type==Type::CombatFx)?2u:0u;
+    msg->m_idxLane=uint16_t(lane);
     int64 res=0;
     sockets->SendMessages(1,&msg,&res,true);
-    if(res>0){++session.utx;return true;}
+    if(res>0){++session.utx;netlog::record(true,type,lane,size,n);return true;}
     return res==-int64(k_EResultLimitExceeded);
 }
 static bool send_unreliable_motion(Peer &peer,const drmission::PlayerMotion &m){
@@ -655,6 +700,8 @@ static void poll_messages(Peer &peer,uint64_t now){
             if(message->m_conn==connection&&message->m_identityPeer.GetSteamID64()==peer_id&&
                drnet::decode(message->m_pData,size_t(message->m_cbSize),packet)&&packet.unreliable){
                 bool kick=false;
+                const unsigned ulane=(packet.type==Type::RoomPrefetch||packet.type==Type::LiveLight||packet.type==Type::LiveEmitters||packet.type==Type::BloodEvents||packet.type==Type::CombatFx)?2u:0u;
+                netlog::record(false,packet.type,ulane,packet.size,size_t(message->m_cbSize));
                 ok_unrel=receive_unreliable(peer,packet,session.accept_unreliable(packet),now,kick);
                 if(kick){
                     message->Release();
@@ -673,6 +720,7 @@ static void poll_messages(Peer &peer,uint64_t now){
         }
         bool valid=message->m_conn==connection&&message->m_identityPeer.GetSteamID64()==peer_id&&
                    message->m_cbSize>=0&&drnet::decode(message->m_pData,size_t(message->m_cbSize),packet)&&session.accept(packet);
+        if(valid)netlog::record(false,packet.type,drnet::terrain_type(packet.type)?2u:1u,packet.size,size_t(message->m_cbSize));
         if(valid){
             if(!hosting&&(packet.type==Type::PlayerMotion||drnet::terrain_type(packet.type)||packet.type==Type::MissionTileCol||packet.type==Type::MissionActorRemovals||(packet.type>=Type::MissionFrame&&packet.type<=Type::MissionActors)||packet.type==Type::VoteText||
                          packet.type==Type::CrewEntry||packet.type==Type::Resident||packet.type==Type::Appearance||packet.type==Type::MenuState)){
@@ -759,6 +807,7 @@ static void poll_messages(Peer &peer,uint64_t now){
     if(connection&&session.phase==drnet::Phase::Ready){
         if(now>last_message+15000){close_connection(peer,"Heartbeat timeout");set_status("Peer timed out.");return;}
         if(now-last_ping>=1000){uint8_t t[8];memcpy(t,&now,8);if(!send_packet(peer,Type::Ping,t,8))close_connection(peer,"Send failed");last_ping=now;}
+        netlog::flush(connection,mission::monotonic_us());
     }
 }
 static void report(){
