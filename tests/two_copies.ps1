@@ -1,5 +1,5 @@
 ﻿param([int]$Seconds = 40, [int]$Players = 2, [string]$Shots = "", [int]$ShotEvery = 0, [string]$Root = "$HOME\Desktop\projects\online_test",
-      [string]$Keys = "", [string]$HostEval = "", [string]$GuestEval = "", [switch]$SkipTutorial, [switch]$Autoplay, [string]$Env = "", [switch]$NoHost, [string]$Dll = "", [switch]$Primary, [switch]$FailOnCrash, [switch]$MeasureResources, [switch]$ResumeSlot)
+      [string]$Keys = "", [string]$HostEval = "", [string]$GuestEval = "", [switch]$SkipTutorial, [switch]$Autoplay, [string]$Env = "", [switch]$NoHost, [string]$Dll = "", [switch]$Primary, [switch]$FailOnCrash, [switch]$MeasureResources, [switch]$ResumeSlot, [switch]$Background)
 # FailOnCrash checks for early exits and native error panels before returning success.
 # Primary: put the copies on the main monitor (to watch a test) instead of a secondary one.
 # Shots / ShotEvery: every ShotEvery seconds each copy saves its own frame as <Shots>_t<seconds>_p<n>.png (the game
@@ -86,6 +86,7 @@ for ($n = 1; $n -le $Players; $n++) {
     foreach ($item in @(if ($Env) { $Env -split ';' })) { $who, $kv = $item -split ':', 2; if ([int]$who -eq $n) { $k, $v = $kv -split '=', 2; $ev[$k] = $v } }
     if ($n -gt 1 -and $GuestEval) { $ev['DRTC_TEST_EVAL'] = $GuestEval }
     $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Minimized
+    if ($Background) { $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden }
     $procs += [System.Diagnostics.Process]::Start($psi)
     Start-Sleep -Milliseconds 1500
 }
@@ -101,7 +102,7 @@ public class TwoSnap {
     PostMessage(h, 0x101, (IntPtr)vk, (IntPtr)(1 | (sc << 16) | (1u << 30) | (1u << 31)));
   }
   [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint f);
-  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
   [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
   // move a window without activating it (SWP_NOACTIVATE | SWP_NOZORDER); restore a minimized one without focus
   public static void Place(IntPtr h, int x, int y, int w, int hh) {
@@ -125,6 +126,7 @@ function Place-Copies {
         if ($placed[$n]) { continue }
         $pr = $procs[$n - 1]; $pr.Refresh()
         if ($pr.HasExited -or $pr.MainWindowHandle -eq [IntPtr]::Zero) { continue }
+        if ($Background) { [TwoSnap]::ShowWindow($pr.MainWindowHandle, 0) | Out-Null; continue }
         $i = $n - 1; $x = $b.X + ($i % $cols) * $cw; $y = $b.Y + [Math]::Floor($i / $cols) * $ch
         [TwoSnap]::Place($pr.MainWindowHandle, $x, $y, $cw, $ch); $placed[$n] = $true; if ($t -le 1) { Write-Host "placed copy $n at $x,$y" }
     }

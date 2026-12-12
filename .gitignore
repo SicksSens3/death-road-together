@@ -27,6 +27,7 @@ game_b/
 !/src/**/*.h
 !/tests/
 !/tests/protocol_test.cpp
+!/tests/replay_matrix.cpp
 !/tests/steam_lobby_loopback.h
 !/tests/two_copies.ps1
 !/tests/fake_steam/

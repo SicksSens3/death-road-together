@@ -170,6 +170,10 @@ struct LocalAction {
     uint16_t pending_direction(uint64_t now,uint8_t active,uint8_t acknowledged)const{
         return active==press&&windup(now,acknowledged)>0.f?direction:0;
     }
+    bool press_cue(uint64_t now,uint8_t active,uint8_t ack,bool ranged)const{
+        return active&&active==press&&active!=ack&&now>=start&&
+               now-start<(ranged?42u:66u);
+    }
     double elapsed(uint64_t now,int held){
         const double ticks=now>=start?double(now-start)/TickMs:0.;
         shown=std::max(shown,held_swing(ticks,held));
@@ -189,8 +193,11 @@ struct ZombieAttack {
     double observed=-1e18;
     int last=0;
     uint16_t arm=0,previous_arm=0,serial=0;
+    bool continuous=false;
     void host_sample(unsigned v,uint16_t angle,uint16_t seq,unsigned age,double at){
         if(at<observed)return;
+        continuous=v&&seq&&serial==seq&&last>int(v)&&last-int(v)<=6&&at-observed<=100.&&
+            std::abs((at-observed)-(last-int(v))*TickMs)<=TickMs*1.5;
         if(!v||!seq){observe(v,at,angle);serial=0;return;}
         const double start=at-age*TickMs;
         if(at-observed>250.){
@@ -272,6 +279,19 @@ struct ZombieAttack {
         if(expected<1||expected>60||displayed-expected<2||displayed-expected>5||
            (expected<=20&&displayed>20))return displayed;
         return displayed-1;
+    }
+    // Use two consecutive reliable samples of this swing to distinguish
+    // normal progression from a contact cut. A delayed render can have
+    // skipped two host updates. Move only toward the sampled body tick.
+    int tracked_value(double t,int displayed,unsigned raw,uint16_t seq,
+                      uint32_t scene_tick,uint32_t pose_tick)const{
+        const int first=body_value(t,displayed,raw,seq,scene_tick,pose_tick);
+        if(first==displayed||!continuous||t<current.start||t<cut_at)return first;
+        const auto gap=int32_t(pose_tick-scene_tick);
+        const int expected=int(raw)-gap;
+        if(expected>0&&first-expected>=2&&first>2&&!(first>20&&expected<=20))
+            return first-1;
+        return first;
     }
     uint16_t aim_at(double t)const{
         const auto &pose=at(t);

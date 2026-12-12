@@ -2241,6 +2241,10 @@ int main(int argc,char **argv){
             guestanim::LocalAction press;
             press.begin(8,100,2701);
             CHECK(press.pending_direction(100,8,7)==2701);
+            CHECK(press.press_cue(100,8,7,true)&&press.press_cue(165,8,7,false));
+            CHECK(!press.press_cue(142,8,7,true)&&!press.press_cue(166,8,7,false));
+            CHECK(!press.press_cue(99,8,7,true)&&!press.press_cue(100,8,8,true));
+            CHECK(!press.press_cue(100,9,7,false)&&!press.press_cue(100,0,7,true));
             CHECK(!press.pending_direction(99,8,7)&&!press.pending_direction(200,8,7));
             CHECK(!press.pending_direction(130,8,8)&&!press.pending_direction(130,0,7));
             press.begin(9,200,3601);CHECK(!press.pending_direction(210,9,8));
@@ -2255,6 +2259,13 @@ int main(int argc,char **argv){
             CHECK(pose.preview_value(39,8,5050.,16)==39);
             CHECK(pose.preview_value(40,8,5101.,16)==40);
             CHECK(pose.preview_value(0,0,5060.,16)==0);
+            guestanim::ZombieAttack buffered;
+            buffered.host_sample(46,20,8,14,4900.);
+            buffered.host_sample(43,20,8,17,4950.);
+            CHECK(buffered.tracked_value(4950.,43,43,8,100,103)==41);
+            CHECK(buffered.tracked_value(4950.,43,43,7,100,103)==43);
+            buffered.host_sample(20,20,8,40,5000.);
+            CHECK(buffered.tracked_value(5000.,20,20,8,103,106)==19);
             CHECK(pose.body_value(5000.,40,40,8,101,102)==40);
             CHECK(pose.body_value(5000.,40,40,8,101,103)==39);
             CHECK(pose.body_value(5000.,40,40,8,0xffffffffu,1)==39);
@@ -3888,6 +3899,24 @@ int main(int argc,char **argv){
                     a.seq=3;a.tick=15;a.parts=2;
                     CHECK(burst.push(a,1126));
                     CHECK(!burst.skipped_before(*burst.sample(10,1,1126,1127),1,1127));
+                }
+                {
+                    static drfx::Buffer queue;
+                    queue.reset();
+                    drfx::Frame q{};
+                    q.epoch=2;q.room=1;q.seq=12;q.tick=6;
+                    CHECK(queue.push(q,100));
+                    drfx::Emitters live;
+                    live.advance(2,1,queue.sample(2,1,100,100),100,100);
+                    q.count=1;q.sprites[0].event=9;q.sprites[0].kind=drfx::Impact;
+                    ++q.seq;++q.tick;CHECK(queue.push(q,116));
+                    ++q.seq;++q.tick;q.count=0;CHECK(queue.push(q,116));
+                    CHECK(!live.present_pending(queue,2,2,8,108,116));
+                    CHECK(!live.present_pending(queue,2,1,6,108,116));
+                    CHECK(live.present_pending(queue,2,1,8,108,116)==1);
+                    CHECK(live.present_pending(queue,2,1,8,108,116)==0);
+                    live.advance(2,1,queue.sample(2,1,116,130),116,130);
+                    CHECK(!live.count&&!live.present_pending(queue,2,1,8,116,130));
                 }
                 // Clear frame stops cleanly on schedule.
                 clr.epoch=10;clr.seq=2;clr.room=2;clr.part=0;clr.parts=1;clr.count=0;

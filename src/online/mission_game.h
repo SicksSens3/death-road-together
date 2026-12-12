@@ -98,6 +98,8 @@ struct PredictedAttack {
     // A crossing changes rooms mid-swing. Only the same survivor and equipment may continue it.
     uint32_t generation=0;
     uint16_t id=0,weapon=0;
+    uint8_t room=255;
+    bool cue=false;
     uint64_t started_ms=0,cooldown_until_ms=0;
     bool hit_checked=false; // the guest ran the game's hit test at countdown 4 (guestanim::swing_lands)
     int held=0;             // and it struck: the swing holds this many ticks, as the host's does
@@ -253,7 +255,23 @@ static uint8_t host_survivor_attack_bits(uint8_t *t,int seat){
     auto *c=FN(0x45c500,uint8_t*,void*)(t);
     bool alive=c&&*(int*)(c+320)>0&&!t[0x64];
     bool ranged=FN(0x460890,int,void*)(t)!=0;
-    bool has_ammo=!ranged||field(t,0x200)||FN(0x45ffa0,int,void*)(t)>0;
+    // The game's ranged test uses the primary resource (definition +0x140).
+    // The adjacent secondary lookup returns zero even for a loaded pistol.
+    const bool has_ammo=!ranged||field(t,0x200)||FN(0x45ff00,int,void*)(t)>0;
+#ifdef DRTC_ROAD_BENCH
+    if(seat==1&&animlog::enabled()&&getenv("DRTC_TEST_INTERACT_LOG")&&!field(t,0x200)){
+        static int last_w=-1,last_primary=-1,last_secondary=-1;
+        const int w=actor_equipped_weapon(t);
+        if(w&&weapon_is_ranged_def(uint16_t(w))){
+            const int primary=FN(0x45ff00,int,void*)(t),secondary=FN(0x45ffa0,int,void*)(t);
+            if(last_w!=w||last_primary!=primary||last_secondary!=secondary){
+                animlog::event(animlog::open(save_dir),monotonic_us(),"ranged-ready",
+                    int(ranged),primary,secondary);
+                last_w=w;last_primary=primary;last_secondary=secondary;
+            }
+        }
+    }
+#endif
     const int swing=*(int*)(t+0x22c);
     const bool swinging=swing>0;
     bool can_atk=alive&&!field(t,0x54)&&!field(t,0x25e)&&!swinging&&has_ammo;
@@ -1165,6 +1183,36 @@ static void draw_player_ring(int seat){
         *(double*)0x4d10d8*=.5;*(double*)0x4d10e0*=.5;
         FN(0x409d20,void,float,float,float,float)(rgb[0],rgb[1],rgb[2],1.f);
         FN(0x406460,void,void*,int,int)(dot,0,0);
+    }
+    memcpy((void*)0x4d10c0,keep,sizeof(keep));
+}
+// A tiny local press flash or arc, drawn from the same pixel as the ring.
+// Never create an emitter, a projectile, an impact, audio or a hit here.
+static void draw_press_cue(float angle,bool ranged,unsigned age){
+    auto *atlas=*(uint8_t**)0x86ca3c;const int id=*(const int*)0x86c88c+0xf;
+    if(!atlas||id<=0||id>=sprites()||!std::isfinite(angle))return;
+    auto *dot=atlas+32*id;
+    if(!*(void**)(dot+0x1c))return;
+    uint8_t keep[96];memcpy(keep,(void*)0x4d10c0,sizeof(keep));
+    const float alpha=ranged?.9f-age*.012f:.60f-age*.006f;
+    const auto pixel=[&](float dx,float dy){
+        memcpy((void*)0x4d10c0,keep,sizeof(keep));
+        FN(0x409f10,void,double,double)(std::round(dx),std::round(dy)-6.);
+        *(double*)0x4d10d8*=.5;*(double*)0x4d10e0*=.5;
+        FN(0x409d20,void,float,float,float,float)(1.f,ranged?.85f:1.f,ranged?.4f:1.f,alpha);
+        FN(0x406460,void,void*,int,int)(dot,0,0);
+    };
+    // Use the renderer's own polar convention, including diagonal aims.
+    for(int j=-2;j<=2;++j){
+        const float direction=ranged?angle:angle+float(j)*5.f+float(age)*.45f-15.f;
+        const float reach=ranged?13.f+j:10.f;
+        const auto packed=FN(0x41d370,uint64_t,float,float)(direction,reach);
+        float offset[2];memcpy(offset,&packed,sizeof(offset));
+        pixel(offset[0],offset[1]);
+        if(!j&&ranged){
+            pixel(offset[0]-offset[1]/reach,offset[1]+offset[0]/reach);
+            pixel(offset[0]+offset[1]/reach,offset[1]-offset[0]/reach);
+        }
     }
     memcpy((void*)0x4d10c0,keep,sizeof(keep));
 }
@@ -3648,7 +3696,8 @@ static void test_door_walk(const Scene &s,Input &v){
     if(start_room<0)start_room=s.header.room;
     if(s.header.room!=start_room){
         if(!crossed_at){crossed_at=now;++crossings;char l[80];snprintf(l,sizeof(l),"test: door walk crossing %u into room %d",crossings,s.header.room);log_line(l);}
-        if(now-crossed_at<400){v.x=v.y=0;return;} // a moment in the new room, then straight back
+        static const auto dwell=getenv("DRTC_TEST_RAPID_RETURN")?150u:400u;
+        if(now-crossed_at<dwell){v.x=v.y=0;return;} // a moment in the new room, then straight back
         start_room=s.header.room;crossed_at=0;
     }
     const float px=self->x*.25f,py=self->y*.25f;
@@ -4053,8 +4102,14 @@ static void commit_speculation(const Scene &scene,uint64_t now_us){
            d.motion.frame>=scene.header.number)
             door_motion=d.motion;
         clear_speculation();
-    }else if(chained)rollback_chain("view_changed",false);
-    else rollback_speculation("view_changed",false);
+    }else{
+        // A switch to watching another survivor ends the local lease.
+        // Keep this distinct from a rejected crossing in test telemetry.
+        const char *reason=scene.header.epoch!=l.epoch?"epoch_changed":
+            scene.header.spectator?"spectator":"view_changed";
+        if(chained)rollback_chain(reason,false);
+        else rollback_speculation(reason,false);
+    }
 }
 // A rapid return through the door just crossed, while the destination scene is still in flight. The return
 // link comes from the cached links of the room just entered, paired with the forward door at both ends, and uses
@@ -4673,15 +4728,17 @@ static void render(){
                 "fx-rescue",skipped->seq,added,frame->seq);
 #endif
         }
-        if(interp_active&&fx_target_ms<now_ms&&rtt>=100){
+        if(interp_active&&fx_target_ms<now_ms){
             const auto *fresh=fx::buffer.sample(s.header.epoch,s.header.room,now_ms,now_ms);
-            if(fresh&&fresh!=frame&&remote_interpolation.effect_ready(fresh->epoch,fresh->room,fresh->tick,now_ms)){
+            if(fresh&&fresh!=frame&&remote_interpolation.stream_live(now_ms)&&
+               (remote_interpolation.effect_ready(fresh->epoch,fresh->room,fresh->tick,now_ms)||
+                (!fresh->count&&now_ms-fresh->at_ms<=2))){
                 // Only a committed scene or a newer in-room motion update
                 // can vouch for the effect tick. Never advance a remote pose.
                 auto shown=s.header.tick;
                 if(visible_motion.epoch==s.header.epoch&&visible_motion.room==s.header.room&&
                    visible_motion.tick-shown<=6)shown=visible_motion.tick;
-                [[maybe_unused]] const auto early=fx::emitters.present_new(*fresh,s.header.epoch,
+                [[maybe_unused]] const auto early=fx::emitters.present_pending(fx::buffer,s.header.epoch,
                     s.header.room,shown,fx_target_ms,now_ms);
 #ifdef DRTC_ROAD_BENCH
                 if(early&&animlog::enabled())animlog::event(animlog::open(save_dir),monotonic_us(),
@@ -4934,12 +4991,15 @@ static void render(){
                     const auto &clock=c.attack.at(drawn_ms);
                     const int timed=c.attack.value(drawn_ms);
                     const auto &body=items[k].remote;
-                    const int attack=body.tick_valid&&interp_active&&!hold_since&&!peers[0].repairing_scene?
-                        c.attack.body_value(drawn_ms,timed,raw.weapon,raw.action.serial,s.header.tick,body.pose_tick):timed;
+                    const bool can_track=body.tick_valid&&interp_active&&!hold_since&&!peers[0].repairing_scene;
+                    const int attack=can_track?
+                        c.attack.tracked_value(drawn_ms,timed,raw.weapon,raw.action.serial,s.header.tick,body.pose_tick):timed;
 #ifdef DRTC_ROAD_BENCH
                     if(animlog::enabled()){
                         const int old=c.arrival_attack.value(drawn_ms);
-                        if(timed||attack)animlog::event(animlog::open(save_dir),monotonic_us(),"z-body",a.id,timed,attack);
+                        const int baseline=can_track?
+                            c.attack.body_value(drawn_ms,timed,raw.weapon,raw.action.serial,s.header.tick,body.pose_tick):timed;
+                        if(timed||attack)animlog::event(animlog::open(save_dir),monotonic_us(),"z-body",a.id,baseline,attack);
                         if(old||attack)animlog::event(animlog::open(save_dir),monotonic_us(),"z-phase",a.id,old,attack);
                     }
 #endif
@@ -5128,6 +5188,18 @@ static void render(){
                     *(int*)(ch+320)=6;ch[684]=1;*(int*)(ch+692)=eff_weapon;
                     *(int*)(model+0x148)=255;
                     draw_human_model(model,a.id);memcpy(ch,original,sizeof(original));
+                }
+                const auto &pa=predicted_attack;
+                if(!preview&&predict_own&&raw.kind==1&&a.id==hero->id&&!a.upper&&a.seat==local_slot()&&
+                   !panel::freeze()&&!car_menu.shown&&pa.cue&&pa.room==a.room&&pa.epoch==s.header.epoch&&
+                   pa.id==a.id&&pa.generation==a.generation&&pa.weapon==eff_weapon&&
+                   pa.clock.press_cue(now_ms,pa.active_seq,pa.last_acked_seq,pa.ranged)){
+                    set_position(ox+xy.x*scale,oy+projected_y(xy.y,items[k].z)*scale,scale);
+                    draw_press_cue(*(float*)(model+0x158),pa.ranged,unsigned(now_ms-pa.started_ms));
+#ifdef DRTC_ROAD_BENCH
+                    if(animlog::enabled())animlog::event(animlog::open(save_dir),now_us,
+                        "local-cue",pa.active_seq,int(pa.ranged),int(now_ms-pa.started_ms));
+#endif
                 }
             }
         }
@@ -6061,8 +6133,18 @@ static void mission_tick(){
         if(static const char *walk=getenv("DRTC_TEST_GUEST_WALK");walk){ // tests only (DRTC_TEST_GUEST_WALK=ms): walk a square, swing (DRTC_TEST_GUEST_MELEE), tap the other buttons
             uint64_t ms=strtoull(walk,nullptr,10);if(!ms)ms=1500;uint64_t t=GetTickCount64(),ph=(t/ms)%4;
             if(walk[0]!='s'){v.x=ph==0?127:ph==2?-127:0;v.y=ph==1?127:ph==3?-127:0;} // "still": only the button taps
-            if(getenv("DRTC_TEST_GUEST_MELEE")&&t%400<120)v.buttons|=1;
-            if(t%3000<150&&!car_menu.shown)v.buttons|=(t/3000)%2?4:2;} // (not in the car menu: DRTC_TEST_GUEST_CAR picks there)
+#ifdef DRTC_ROAD_BENCH
+            // Isolate presses from the normal walker which also switches equipment
+            // and boards the car. Allow time for a full swing and round trip.
+            if(getenv("DRTC_TEST_PRESS_ONLY")&&getenv("DRTC_FAKE_STEAM")){
+                if(t%800<100&&!car_menu.shown)v.buttons|=1;
+            }else
+#endif
+            {
+                if(getenv("DRTC_TEST_GUEST_MELEE")&&t%400<120)v.buttons|=1;
+                if(t%3000<150&&!car_menu.shown)v.buttons|=(t/3000)%2?4:2;
+            }
+        } // (not in the car menu: DRTC_TEST_GUEST_CAR picks there)
         if(static const bool dw=getenv("DRTC_TEST_GUEST_DOOR")!=nullptr;dw)test_door_walk(replica.shown,v);
 #ifdef DRTC_ROAD_BENCH
         // Exercise the normal exit by walking back through the starting
@@ -6118,6 +6200,11 @@ static void mission_tick(){
                     const bool fresh_pm=visible_motion.epoch==sh.header.epoch&&visible_motion.room==hero->room&&
                                         (visible_motion.mask&(1u<<hero->seat));
                     const bool can_atk=!fresh_pm||((visible_motion.attack_state[hero->seat]&1u)!=0);
+#ifdef DRTC_ROAD_BENCH
+                    if(animlog::enabled()&&fresh_pm)
+                        animlog::event(animlog::open(save_dir),monotonic_us(),"press-state",gi.attack_seq,
+                            int(visible_motion.weapon[hero->seat]),int(visible_motion.attack_state[hero->seat]));
+#endif
                     if(can_atk){
                         const uint16_t wid=fresh_pm?visible_motion.weapon[hero->seat]:hero->weapon;
                         const bool is_ranged=fresh_pm?((visible_motion.attack_state[hero->seat]&8u)!=0):weapon_is_ranged_def(wid);
@@ -6139,6 +6226,11 @@ static void mission_tick(){
                         predicted_attack.id=hero->id;
                         predicted_attack.generation=hero->generation;
                         predicted_attack.weapon=wid;
+                        predicted_attack.room=hero->room;
+                        // Local feedback requires a recent positive host eligibility
+                        // bit, including ammunition for a ranged action.
+                        predicted_attack.cue=fresh_pm&&(!is_ranged||wid)&&last_motion_rx_us&&
+                            now_ms>=last_motion_rx_us/1000&&now_ms-last_motion_rx_us/1000<=120;
                         predicted_attack.hit_checked=false;predicted_attack.held=0;
                         ++predicted_swings_started;
                         if(animlog::enabled())animlog::event(animlog::open(save_dir),monotonic_us(),"own_swing",is_ranged,int(wid));

@@ -331,6 +331,25 @@ struct Emitters {
         });
         return added;
     }
+    // A clear can share a receive burst with a short event. Emit distinct
+    // events while the burst is queued, before its clear is selected. No
+    // pointer survives a render and a selected clear can never be crossed.
+    unsigned present_pending(const Buffer &buffer,uint32_t ep,uint8_t rm,uint32_t shown,
+                             uint64_t target,uint64_t now){
+        if(!started||ep!=epoch||rm!=room||buffer.epoch!=ep||buffer.room!=rm||
+           !shown||target>=now)return 0;
+        unsigned n=0;
+        for(unsigned i=0;i<buffer.size&&i<4;++i){
+            const auto &f=buffer.entries[(buffer.head+BufferCap-1-i)%BufferCap];
+            if(f.at_ms<=target||f.at_ms>now||now-f.at_ms>17||
+               f.seq==seq||uint16_t(f.seq-seq)>=0x8000)break;
+            // Only reach back into the same received burst. Do not
+            // reintroduce a particle that ended on a previous render.
+            if(i&&now-f.at_ms>2)break;
+            n+=present_new(f,ep,rm,shown,target,now);
+        }
+        return n;
+    }
     template<class Fn> void render(uint64_t target,unsigned layer,Fn fn)const{
         for(unsigned i=0;i<count;++i){
             const auto &e=live[i];
