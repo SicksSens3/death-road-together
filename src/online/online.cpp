@@ -66,6 +66,10 @@ struct Peer {
     uint64_t proof_until=0,patch_window=0;
     unsigned patch_records=0;
     bool patch_lane=false;
+    drnet::Repeats<drfloat::Text> lines{};
+    drnet::Repeats<drfloat::Glyph> glyphs{};
+    drnet::Repeats<drfire::Smoke> smoke{};
+    drlight::ReplayWindow seen_lines{},seen_glyphs{},seen_smoke{};
     drlight::Governor light_governor{};
     drmission::TerrainOut terrain_out{};       // host: location terrain still to stream to this guest (Protocol 27)
     drnet::DoorProof door_proof{};             // host: the newest room published for this guest, for its cache
@@ -74,6 +78,8 @@ struct Peer {
     drnet::Rate rate{};
     drmission::Input input{};
     drmission::HostInputLatch latch{};
+    drmission::InputPlayback playback{};
+    unsigned seen_delay_ms=0;
     drnet::InputRate input_rate{};             // host: unreliable MissionInput limit
     drmission::InputCounters input_counters{}; // host: baselines of this guest's running totals
     drmission::GuestInputCounters guest_input{}; // guest (peers[0]): running totals sent to the host
@@ -497,8 +503,8 @@ static void update_lighting_budget(Peer& p,uint64_t now){
 static bool send_unreliable(Peer &peer,Type type,const void *body,size_t size){
     auto connection=peer.connection;auto &session=peer.session;
     if(!connection||session.phase!=drnet::Phase::Ready||session.utx==UINT64_MAX)return false;
-    if(session.host?(type!=Type::PlayerMotion&&type!=Type::ActorMotion&&type!=Type::RoomPrefetch&&type!=Type::LiveLight&&type!=Type::LiveEmitters&&type!=Type::BloodEvents&&type!=Type::RoadMotion&&type!=Type::CombatFx):type!=Type::MissionInput)return false;
-    if((type==Type::BloodEvents||type==Type::CombatFx) && !peer.patch_lane)return false; // cosmetic: only on the low-priority lane
+    if(session.host?(!drnet::cosmetic_type(type)&&type!=Type::PlayerMotion&&type!=Type::ActorMotion&&type!=Type::RoomPrefetch&&type!=Type::LiveLight&&type!=Type::LiveEmitters&&type!=Type::BloodEvents&&type!=Type::RoadMotion&&type!=Type::CombatFx):type!=Type::MissionInput)return false;
+    if((drnet::cosmetic_type(type)||type==Type::BloodEvents||type==Type::CombatFx) && !peer.patch_lane)return false; // cosmetic: only on the low-priority lane
     if(type==Type::LiveLight || type==Type::LiveEmitters){
         if(!peer.patch_lane)return false;
         const auto now=GetTickCount64();
@@ -515,7 +521,7 @@ static bool send_unreliable(Peer &peer,Type type,const void *body,size_t size){
     memcpy(msg->m_pData,data,n);
     msg->m_conn=connection;
     msg->m_nFlags=type==Type::RoomPrefetch?k_nSteamNetworkingSend_UnreliableNoDelay:k_nSteamNetworkingSend_UnreliableNoNagle;
-    const unsigned lane=(type==Type::RoomPrefetch||type==Type::LiveLight||type==Type::LiveEmitters||type==Type::BloodEvents||type==Type::CombatFx)?2u:0u;
+    const unsigned lane=(type==Type::RoomPrefetch||type==Type::LiveLight||type==Type::LiveEmitters||drnet::cosmetic_type(type)||type==Type::BloodEvents||type==Type::CombatFx)?2u:0u;
     msg->m_idxLane=uint16_t(lane);
     int64 res=0;
     sockets->SendMessages(1,&msg,&res,true);
@@ -534,7 +540,7 @@ static bool receive_unreliable(Peer &peer,const drnet::Packet &packet,drnet::Unr
     kick=false;
     if(us==drnet::UnreliableStatus::Invalid)return false;
     if(packet.type==Type::RoadMotion)return receive_road_motion(packet,now,us==drnet::UnreliableStatus::Stale);
-    if(packet.type==Type::LiveLight||packet.type==Type::LiveEmitters||packet.type==Type::BloodEvents||packet.type==Type::CombatFx){
+    if(packet.type==Type::LiveLight||packet.type==Type::LiveEmitters||drnet::cosmetic_type(packet.type)||packet.type==Type::BloodEvents||packet.type==Type::CombatFx){
         if(us==drnet::UnreliableStatus::Stale)return true;
         if(now-peer.light_window>=1000){peer.light_window=now;peer.light_packets=0;}
         return ++peer.light_packets<=4096 && mission_receive(peer,packet);
@@ -569,7 +575,7 @@ static bool receive_unreliable(Peer &peer,const drnet::Packet &packet,drnet::Unr
     }
     if(packet.type==Type::MissionInput){
         drmission::InputState in{};memcpy(&in,packet.body,sizeof(in));
-        if(!drmission::valid_input_state(in))return false;
+        if(!drmission::valid_input_state(in,packet.useq))return false;
         if(us==drnet::UnreliableStatus::Stale)return true;
         const auto rr=peer.input_rate.check(now);
         if(rr==drnet::RateResult::Kick){kick=true;return true;}
@@ -602,9 +608,11 @@ static void on_connection(SteamNetConnectionStatusChangedCallback_t *event){
         p->last_message=p->connected_at=GetTickCount64();uint8_t seed[16]={};
         if(hosting&&BCryptGenRandom(nullptr,seed,sizeof(seed),BCRYPT_USE_SYSTEM_PREFERRED_RNG)<0){close_connection(*p,"Nonce generation failed");return;}
         p->patch_lane=configure_lanes(handle);
+        p->lines={};p->glyphs={};p->smoke={};
+        p->seen_lines={};p->seen_glyphs={};p->seen_smoke={};
         p->session.begin(hosting,dr_content_fingerprint,seed);
         // Input totals and baselines restart with every connection (both sides start from zero).
-        p->guest_input={};p->input_counters={};p->input_rate={};p->input_sent_us=0;p->input_useq=p->applied_input=p->input_ticks=0;
+        p->playback={};p->seen_delay_ms=0;p->guest_input={};p->input_counters={};p->input_rate={};p->input_sent_us=0;p->input_useq=p->applied_input=p->input_ticks=0;
         p->backlog.reset();p->hiccup.reset();p->input_age.reset();p->input_rx_ms=0;
         if(hosting&&!send_packet(*p,Type::Challenge,dr_content_fingerprint,32))close_connection(*p,"Challenge failed");
     }else if(info.m_eState==k_ESteamNetworkingConnectionState_ClosedByPeer||info.m_eState==k_ESteamNetworkingConnectionState_ProblemDetectedLocally){
@@ -701,7 +709,7 @@ static void poll_messages(Peer &peer,uint64_t now){
             if(message->m_conn==connection&&message->m_identityPeer.GetSteamID64()==peer_id&&
                drnet::decode(message->m_pData,size_t(message->m_cbSize),packet)&&packet.unreliable){
                 bool kick=false;
-                const unsigned ulane=(packet.type==Type::RoomPrefetch||packet.type==Type::LiveLight||packet.type==Type::LiveEmitters||packet.type==Type::BloodEvents||packet.type==Type::CombatFx)?2u:0u;
+                const unsigned ulane=(packet.type==Type::RoomPrefetch||packet.type==Type::LiveLight||packet.type==Type::LiveEmitters||drnet::cosmetic_type(packet.type)||packet.type==Type::BloodEvents||packet.type==Type::CombatFx)?2u:0u;
                 netlog::record(false,packet.type,ulane,packet.size,size_t(message->m_cbSize));
                 ok_unrel=receive_unreliable(peer,packet,session.accept_unreliable(packet),now,kick);
                 if(kick){

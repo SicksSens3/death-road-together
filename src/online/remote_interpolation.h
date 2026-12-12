@@ -81,11 +81,14 @@ struct RemoteInterpolation {
     uint8_t room=255,seat=255,spectator=255;
     uint64_t last_commit_at=0,scene_interval_ms=50,scene_jitter_ms=0;
     uint64_t last_motion_at=0,motion_interval_ms=33,motion_jitter_ms=0,last_now=0;
+    uint32_t motion_tick=0,base_tick=0;
+    uint64_t base_ms=0;
+    double phase_ms=0,period_ms=1000./60.;
     unsigned motion_applied=0,motion_ignored=0;
 
     void reset(){
         memset(entries,0,sizeof(entries));
-        arrival_camera={};
+        base_ms=0;arrival_camera={};
         arrival_wheels={};
         epoch=0;last_frame=0;room=255;seat=255;spectator=255;
         last_commit_at=0;scene_interval_ms=50;scene_jitter_ms=0;
@@ -116,17 +119,35 @@ struct RemoteInterpolation {
         if(last_motion_at&&(now<last_motion_at||now-last_motion_at>350)){motion_interval_ms=33;motion_jitter_ms=0;last_motion_at=0;}
         estimate(last_motion_at,motion_interval_ms,motion_jitter_ms,now,10,200);
     }
+    // Estimate the sample time separately from packet age. Bound both phase corrections
+    // and the horizon so burst delivery and tick wrap cannot poison the history.
+    uint64_t timestamp(uint32_t tick,uint64_t now){
+        const uint32_t dt=tick-motion_tick;
+        if(!base_ms||!last_motion_at||now<last_motion_at||now-last_motion_at>350||dt>24){
+            base_ms=now;base_tick=tick;phase_ms=double(now);period_ms=1000./60.;
+        }else if(dt){
+            if(tick-base_tick>=24){
+                const double sample=double(now-base_ms)/(tick-base_tick);
+                period_ms+=.125*(std::clamp(sample,14.,40.)-period_ms);
+                base_tick=tick;base_ms=now;
+            }
+            const double next=phase_ms+dt*period_ms;
+            phase_ms=std::clamp(next+std::clamp(.04*(now-next),-1.,1.),double(now)-100.,double(now)+period_ms);
+        }
+        motion_tick=tick;note_motion_packet(now);
+        return uint64_t(std::max(0.,phase_ms)+.5);
+    }
     // One pose from ActorMotion. Unknown ids, other rooms or epochs and stale generations are ignored.
     bool push_motion(uint32_t ep,uint8_t rm,uint32_t fr,const ActorPose &p,uint64_t now,bool arrival=false){
         if(!last_frame||ep!=epoch||rm!=room||fr<last_frame||!p.id||p.id>Capacity){++motion_ignored;return false;}
         auto &e=entries[p.id];
         if(!e.count||(e.generation&0xffffu)!=p.generation||e.room!=rm){++motion_ignored;return false;}
         const Pose &last=e.poses[e.count-1];
-        if(arrival!=(e.kind==3)||(arrival&&last.anim==NoAnim)){++motion_ignored;return false;}
+        if(arrival!=(e.kind==3&&last.anim!=NoAnim)||(e.kind==3&&!arrival&&p.anim)){++motion_ignored;return false;}
         if((e.kind!=2&&(p.anim>>5))||(e.kind==2&&((p.anim>>1)&3u)>1)||now<last.at)return false;
         // A jump of more than 32 px is a teleport: restart the history at the new pose.
         if(std::abs(p.x-last.x)>128||std::abs(p.y-last.y)>128||std::abs(p.z-last.z)>128)e.count=0;
-        add_pose(e,{p.x,p.y,p.z,p.anim,now});
+        add_pose(e,{p.x,p.y,p.z,e.kind==3&&!arrival?NoAnim:p.anim,now});
         e.motion_at=now;e.motion_frame=fr;++motion_applied;
         return true;
     }
@@ -137,7 +158,7 @@ struct RemoteInterpolation {
         if(h.number==last_frame&&h.epoch==epoch&&h.room==room&&h.seat==seat&&h.spectator==spectator)return;
         const bool discontinuous=!last_frame||h.epoch!=epoch||h.room!=room||h.seat!=seat||
                                  h.spectator!=spectator||now<last_commit_at;
-        if(discontinuous)memset(entries,0,sizeof(entries));
+        if(discontinuous){memset(entries,0,sizeof(entries));base_ms=last_motion_at=0;}
         // A long gap between scenes restarts the rate estimate; the stream may have kept poses current.
         if(discontinuous||(last_commit_at&&now-last_commit_at>350)){scene_interval_ms=50;scene_jitter_ms=0;last_commit_at=0;}
         estimate(last_commit_at,scene_interval_ms,scene_jitter_ms,now,20,200);
@@ -152,7 +173,8 @@ struct RemoteInterpolation {
             auto &e=entries[a.id];
             if(!discontinuous&&e.count>0&&e.generation==a.generation&&e.room==a.room&&e.kind==a.kind){
                 // The stream already has this actor at this frame or later; the scene's position is older.
-                if(e.motion_at&&e.motion_frame>=h.number)continue;
+                if(e.motion_at&&(e.motion_frame>=h.number||
+                    (base_ms&&now<=e.motion_at+120&&!(a.kind==3&&a.step))))continue;
                 const Pose &last=e.poses[e.count-1];
                 if(std::abs(a.x-last.x)<=128&&std::abs(a.y-last.y)<=128&&std::abs(a.z-last.z)<=128){
                     add_pose(e,{a.x,a.y,a.z,anim,now});

@@ -276,7 +276,8 @@ enum OwnFlag:uint8_t {
     OwnChainsaw=32,    // Protocol 27: the wielded weapon is a chainsaw (_chainsaw_anim) whose engine runs (byte t[0x208])
                        // with fuel: holding Attack keeps the swing countdown at 2 every tick
     OwnDoorReady=64,   // Host reports the survivor can attempt an unencumbered door crossing.
-    OwnFlagsMask=127
+    OwnCarrying=128,   // Carrying a world object. Native gain and drag still come from the host.
+    OwnFlagsMask=255
 };
 // ticks: the host's running count of native input ticks for this survivor (read_human_input calls), so the
 // guest can tell a host tick that repeated or skipped an input packet from a real difference.
@@ -302,13 +303,12 @@ struct PlayerMotion {
     CarWheelHistory arrival_wheels{};
     WeaponPose wield[4]{};
 };
-// Protocol 24 host->guest ActorMotion: unreliable, newest-wins positions of the moving non-player actors
-// (zombies, residents) near the recipient, ~30 Hz. Only actors that moved in the last 250 ms are listed,
-// nearest first. Spawns, despawns, kind and state changes stay on the reliable scene; the guest applies a
+// Protocol 74 ActorMotion carries a host tick and the positions of moving zombies, residents and props.
+// The nearest 12 can update each native step, the wider set at 30 Hz. Poses are sorted by id. Spawns, despawns, kind and state changes stay on the reliable scene; the guest applies a
 // pose only to an actor it already has with the same generation (low 16 bits) and ignores the rest.
 // anim: bit 0 facing, bits 1..2 walk step (0..2), bits 3..4 zombie pose.
 constexpr int ActorMotionMax=56;
-struct ActorMotion { uint32_t epoch, frame; uint8_t room, count; ActorPose poses[ActorMotionMax]; };
+struct ActorMotion { uint32_t epoch, frame, tick; uint8_t room, count; ActorPose poses[ActorMotionMax]; };
 constexpr size_t ActorMotionHeader=offsetof(ActorMotion,poses);
 // Host-side applied control state (and the guest's local sample). Not sent on the wire since Protocol 24.
 struct Input { uint32_t epoch; int8_t x,y; uint8_t buttons; uint16_t aim=0; int8_t weapon_steps=0; uint8_t attack_seq=0; }; // 0 uses native aiming; 1..3600 encode tenths of a degree.
@@ -322,6 +322,7 @@ struct Input { uint32_t epoch; int8_t x,y; uint8_t buttons; uint16_t aim=0; int8
 //   sent_ms  - guest send clock (ms, wraps); scene_ack - newest scene the guest committed.
 // All counters restart at zero for each mission epoch and each new connection.
 enum PressIndex:uint8_t {PressAttack,PressSpecial,PressUse,PressTab,PressKinds};
+struct TickInput {int8_t x,y;uint8_t held,back;}; // back = packet distance, including zero for catch-up steps
 struct InputState {
     uint32_t epoch, scene_ack;
     uint16_t aim, sent_ms;
@@ -330,8 +331,11 @@ struct InputState {
     uint8_t held, attack_seq;
     uint8_t presses[PressKinds];
     DoorIntent door{};
+    uint32_t step=0;
+    uint8_t delay_ms=0,prior=0;
+    TickInput history[3]{};
 };
-static_assert(sizeof(DoorSite)==4 && sizeof(DoorIntent)==11 && sizeof(Frame)==95 && sizeof(InputState)==33);
+static_assert(sizeof(DoorSite)==4 && sizeof(DoorIntent)==11 && sizeof(Frame)==95 && sizeof(InputState)==51);
 enum MenuAction:uint8_t {OpenMenu=1,CloseMenu,SwapGear,CarMenu}; // CarMenu: a guest's car menu pick (target = word)
 struct MenuCommand {uint32_t epoch,revision;uint8_t action,target,from,to,target_id=0;};
 // One local roster position, including independent gear/status data for NPCs.
@@ -488,6 +492,15 @@ struct NearActors {
 
 // Host-local selection. Keep the nearest 42 at full rate, and share the last
 // 14 slots among other eligible poses by time since their last successful send.
+// Omit only fields represented on the live stream. Keep the actual reliable baseline
+// until a real upsert, including when a moving object stops at a different position.
+inline bool streamed_change(Actor old,const Actor &a){
+    if(a.kind<1||a.kind>4||(a.kind==3&&a.step))return false;
+    old.x=a.x;old.y=a.y;old.z=a.z;
+    if(a.kind!=3){old.facing=a.facing;old.step=a.step;}
+    if(a.kind==2){old.zombie_gait=a.zombie_gait;old.pose=uint8_t((old.pose&~3u)|(a.pose&3u));}
+    return !memcmp(&old,&a,sizeof(a));
+}
 struct MotionCandidate { int64_t distance;uint64_t sent_us;uint16_t i; };
 inline void select_motion_candidates(MotionCandidate *p,unsigned n){
     if(n<=ActorMotionMax)return;
@@ -501,7 +514,7 @@ inline void select_motion_candidates(MotionCandidate *p,unsigned n){
     });
 }
 static_assert(sizeof(OwnMotion)==30&&sizeof(PlayerMotion)==142);
-static_assert(sizeof(ActorPose)==11&&ActorMotionHeader==10&&sizeof(ActorMotion)==10+56*11);
+static_assert(sizeof(ActorPose)==11&&ActorMotionHeader==14&&sizeof(ActorMotion)==14+56*11);
 // Actors grew to 229 bytes with Protocol 33's flash and fatigue, and to 253 with Protocol 43's fire; a reliable
 // body may be 672 (704 - header).
 static_assert(sizeof(Actor)==53);
@@ -720,7 +733,7 @@ inline bool tile_solid(const Scene &scene,int qx,int qy){
 inline bool valid_own_motion(const OwnMotion &o){
     if(!(o.flags&OwnPresent)){static const OwnMotion zero{};return memcmp(&o,&zero,sizeof(o))==0;}
     if((o.flags&~OwnFlagsMask)||o.radius>128)return false;
-    if((o.flags&OwnDoorReady)&&(o.flags&(OwnFrozen|OwnNoCollide|OwnInputBlocked|OwnUnsupported)))return false;
+    if((o.flags&OwnDoorReady)&&(o.flags&(OwnFrozen|OwnNoCollide|OwnInputBlocked|OwnUnsupported|OwnCarrying)))return false;
     if(!(o.x>=0.f&&o.x<8192.f&&o.y>=0.f&&o.y<8192.f))return false;
     if(!(std::fabs(o.vx)<=MaxOwnSpeed&&std::fabs(o.vy)<=MaxOwnSpeed))return false;
     return o.gain>=MinOwnGain&&o.gain<=MaxOwnGain&&o.damp>=0.f&&o.damp<=1.f;
@@ -787,7 +800,15 @@ inline bool valid_motion(const PlayerMotion &m,const Receiver &r){
     }
     return remaining==0;
 }
-inline bool valid_input_state(const InputState &v){
+inline bool valid_input_state(const InputState &v,uint64_t sequence=UINT64_MAX){
+    if(v.delay_ms>150||v.prior>3)return false;
+    unsigned back=0;
+    for(unsigned k=0;k<3;k++){
+        const auto &h=v.history[k];
+        if(k>=v.prior){if(h.x||h.y||h.held||h.back)return false;continue;}
+        if(h.x==-128||h.y==-128||h.held>7||h.back<back||h.back>back+1||h.back>=sequence)return false;
+        back=h.back;
+    }
     return v.epoch&&v.x!=-128&&v.y!=-128&&(v.held&~7)==0&&v.aim<=3600;
 }
 constexpr uint8_t MaxPressesPerPacket=4, MaxQueuedPresses=8;
@@ -852,7 +873,7 @@ struct HostInputLatch {
         input={v.epoch,v.x,v.y,uint8_t(v.held&7),v.aim};
         return turned;
     }
-    uint8_t poll_tick_buttons(){
+    uint8_t poll_tick_buttons(uint8_t levels=255){
         uint8_t out=0;
         for(int b=0;b<3;b++){
             const uint8_t bit=uint8_t(1u<<b);
@@ -865,7 +886,7 @@ struct HostInputLatch {
                     while(s<1)s+=255;
                     pending_attack_seq=uint8_t(s);
                 }
-            }else if(input.buttons&bit)out|=bit;
+            }else if(input.buttons&levels&bit)out|=bit;
         }
         active_buttons=out;
         return out;
@@ -890,8 +911,101 @@ struct HostInputLatch {
         --queued[PressTab];return true;
     }
 };
-// Guest-side running totals for InputState. Restart at zero for each epoch and connection.
+// Host-only. Never move a live object or restore health/state from a historical sample.
+struct ZombieTrail {
+    struct Point {uint64_t ms;float x,y,r;};
+    Point samples[20]{};
+    uint32_t epoch=0,generation=0;
+    uint8_t room=0,head=0,count=0;
+    void record(uint32_t ep,uint32_t gen,uint8_t rm,Point v){
+        if(!(v.x>=0&&v.x<8192&&v.y>=0&&v.y<8192&&v.r>0&&v.r<=32)){count=0;return;}
+        if(ep!=epoch||gen!=generation||rm!=room){epoch=ep;generation=gen;room=rm;count=0;}
+        if(count){
+            const auto &prev=samples[(head+19)%20];
+            if(v.ms-prev.ms>70||std::abs(v.x-prev.x)>12||std::abs(v.y-prev.y)>12)count=0;
+        }
+        samples[head]=v;head=(head+1)%20;if(count<20)++count;
+    }
+    bool sample(uint32_t ep,uint32_t gen,uint8_t rm,uint64_t now,unsigned delay,Point &out)const{
+        if(!count||!delay||delay>200||delay>now||ep!=epoch||gen!=generation||rm!=room)return false;
+        const auto when=now-delay;
+        auto right=samples[(head+19)%20];
+        if(now-right.ms>70||when>right.ms)return false;
+        for(unsigned i=0;i<count;i++){
+            const auto &a=samples[(head+19-i)%20];
+            if(a.ms<=when){
+                const float t=right.ms>a.ms?float(when-a.ms)/float(right.ms-a.ms):0.f;
+                out={when,a.x+t*(right.x-a.x),a.y+t*(right.y-a.y),std::min(a.r,right.r)};
+                return true;
+            }
+            right=a;
+        }
+        return false;
+    }
+};
+struct InputHistory {
+    TickInput tail[4]{};
+    uint32_t step=0;
+    unsigned count=0;
+    void stamp(InputState &v,unsigned steps,uint32_t delay){
+        for(unsigned i=0;i<count;i++)++tail[i].back;
+        for(unsigned i=0;i<std::min(steps,4u);i++){
+            memmove(tail+1,tail,3*sizeof(TickInput));
+            tail[0]={v.x,v.y,v.held,0};++step;count=std::min(4u,count+1);
+        }
+        v.step=step;v.delay_ms=uint8_t(std::min(150u,delay));
+        v.prior=uint8_t(count?count-1:0);
+        for(unsigned k=0;k<v.prior;k++)v.history[k]=tail[k+1];
+    }
+};
+// Playback is advanced only by native input polls, never by incoming packet volume.
+// A one-tick reserve absorbs a missing datagram. Hard gaps rebase, never fast-forward.
+// History cannot create presses: the existing bounded counters own all rising edges.
+struct InputPlayback {
+    struct Sample {TickInput input;uint32_t seq,dir;};
+    Sample queue[5]{};
+    unsigned count=0;
+    uint32_t newest=0,epoch=0,last_seq=0;
+    bool prime=false;
+    void bypass(const InputState &v,uint32_t seq){
+        count=0;prime=false;newest=v.step;epoch=v.epoch;last_seq=seq;
+    }
+    unsigned receive(const InputState &v,uint32_t seq,uint32_t direction){
+        const unsigned delta=v.step-newest;
+        if(epoch==v.epoch&&!delta)return 0;
+        // A recovered step must belong to a packet newer than the last accepted one.
+        // Never rewind the ack using an inconsistent peer-supplied step jump.
+        const bool restart=epoch!=v.epoch||delta>unsigned(v.prior)+1||delta+count>5||
+            (delta>1&&v.history[delta-2].back>=seq-last_seq);
+        if(restart){count=0;prime=true;}
+        const unsigned n=restart?1:delta;
+        for(unsigned i=n;i>0;i--){
+            auto h=i==1?TickInput{v.x,v.y,v.held,0}:v.history[i-2];
+            const uint32_t ack=seq-h.back;
+            queue[count++]={h,ack,int32_t(direction-ack)>0?ack:direction};
+        }
+        epoch=v.epoch;newest=v.step;last_seq=seq;
+        // Count only steps from missing packets, excluding same-packet catch-up ticks.
+        unsigned rescued=0;
+        for(unsigned i=1;i<n;i++)if(v.history[i-1].back)++rescued;
+        return rescued;
+    }
+    void poll(Input &v,uint32_t &ack,uint32_t &dir,uint8_t active){
+        if(!count)return;
+        if(prime&&count==1){
+            prime=false;v.x=v.y=0;v.buttons&=active;ack=dir=0;return;
+        }
+        prime=false;
+        auto sample=queue[0];--count;
+        memmove(queue,queue+1,sizeof(Sample)*count);
+        v.x=sample.input.x;v.y=sample.input.y;
+        v.buttons&=uint8_t(sample.input.held&active);
+        ack=sample.seq;dir=sample.dir;
+    }
+};
+// Guest-side running totals reset on each epoch and connection.
 struct GuestInputCounters {
+    InputHistory history{};
     uint32_t epoch=0;
     uint8_t presses[PressKinds]={};
     uint16_t wheel=0;

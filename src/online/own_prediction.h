@@ -16,8 +16,7 @@ namespace drmission {
 // host in PlayerMotion.own. The guest constrains walking to the received collision boxes of furniture.
 // The host corrects moving contacts such as hits, zombies and pushes.
 //
-// Tick slip: the host runs one native tick per frame with the newest input packet it has, so network
-// jitter makes it use one packet for two ticks and then skip the next (or the reverse). PlayerMotion
+// Tick slip: gaps larger than the input reserve can still repeat or skip a sample. PlayerMotion
 // carries the host's running tick count; compared with the guest's own step count at the acknowledged
 // packet it gives the host's offset. A short change of that offset by 1..2 ticks is such a slip: the replay
 // leaves out (host ahead) or repeats (host behind) that many steps, so the prediction does not wobble by a
@@ -153,6 +152,22 @@ inline void native_step(const Scene &scene,MoveState &m,const MoveParams &p,int8
     const float ax=(x*0.1f)*p.gain,ay=(y*0.1f)*p.gain;
     m.vx=(m.vx+ax)*p.damp;
     m.vy=(m.vy+ay)*p.damp;
+    // Only resist motion into an overlapping crowd. Never push a stationary survivor,
+    // add speed, or bypass the tile/prop collision pass. Carrying leaves less clearance.
+    if(p.radius>0&&!(p.flags&(OwnNoCollide|OwnFrozen|OwnUnsupported))&&(m.vx||m.vy)){
+        const float clearance=p.radius+((p.flags&OwnCarrying)?6.f:4.f);
+        float drag=0;
+        for(int i=0;i<scene.header.count;i++){
+            const auto &a=scene.actors[i];
+            if(a.kind!=2||a.room!=scene.header.room||std::abs(a.z)>12)continue;
+            const float dx=a.x*.25f-m.x,dy=a.y*.25f-m.y,d2=dx*dx+dy*dy;
+            if(dx*m.vx+dy*m.vy<=0||d2>=clearance*clearance)continue;
+            drag+=.08f*(1.f-d2/(clearance*clearance));
+            if(drag>=.14f)break;
+        }
+        const float scale=1.f-std::min(.14f,drag);
+        m.vx*=scale;m.vy*=scale;
+    }
     native_thing_move(scene,m,p);
 }
 

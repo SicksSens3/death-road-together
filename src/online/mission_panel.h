@@ -140,7 +140,7 @@ static void apply(int seat,const MenuCommand &cmd){
     if(cmd.action!=SwapGear){
         if(cmd.action==OpenMenu)view.opened|=1u<<seat;else view.opened&=~(1u<<seat);
         view.notice[seat]=None;
-        if(seat){peers[seat-1].latch.reset();peers[seat-1].input={};peers[seat-1].input_at=0;}
+        if(seat){peers[seat-1].playback={};peers[seat-1].seen_delay_ms=0;peers[seat-1].latch.reset();peers[seat-1].input={};peers[seat-1].input_at=0;}
         return;
     }
     auto &status=view.notice[seat];int dest=cmd.target;
@@ -392,7 +392,10 @@ static void popup(int layout){
     if(shared()){if(!background)open_menu(layout);return;}
     FN(0x48ae20,void,int)(layout);
 }
-static void update_world(){if(!shared()||!freeze())FN(0x457500,void,void)();}
+static void update_world(){if(!shared()||!freeze()){
+    FN(0x457500,void,void)();
+    if(active&&hosting&&in_mission()&&!vote_showing()){rewind_hits::capture();step_motion(monotonic_us());}
+}}
 static bool install(){
     auto entry=(uintptr_t*)0x4d1404;
     if(*entry!=0x457500)return false;

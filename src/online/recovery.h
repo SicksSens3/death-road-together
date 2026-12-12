@@ -100,7 +100,7 @@ static void hold_peer(int seat){
     if(!(waiting_seats&bit)){
         waiting_seats|=bit;
         for(auto &p:peers)if(p.session.phase==drnet::Phase::Ready){
-            p.input_barrier=hold_generation;
+            p.playback={};p.seen_delay_ms=0;p.input_barrier=hold_generation;
             recovery::send(p,recovery::Hold,hold_generation);
             recovery::send(p,recovery::Barrier,hold_generation);
         }
@@ -214,7 +214,7 @@ static bool recovery_snapshot(Peer &p){
         ++frame;int n=collect();
         if(!publish(p,seat,n))return false;
     }
-    p.input_barrier=hold_generation;
+    p.playback={};p.seen_delay_ms=0;p.input_barrier=hold_generation;
     return recovery::send(p,recovery::Hold,hold_generation)&&recovery::send(p,recovery::Barrier,hold_generation);
 }
 static void recovery_tick(){

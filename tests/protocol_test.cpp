@@ -1212,7 +1212,7 @@ int main(int argc,char **argv){
             ck.step(s,0,0,1,0,false,true);ck.step(s,0,0,2,0,false,true);
             ck.reconcile(s,self,host,saw,1,18000,-1,true);                                     // acked held tick, then one more
             CHECK(ck.state.swing==1 && std::fabs(ck.state.vx-float(2.0*d*d))<1e-5f);
-            {OwnMotion o{};o.flags=OwnPresent|OwnChainsaw;o.gain=1.f;o.damp=.5f;CHECK(valid_own_motion(o));o.flags=OwnPresent|128;CHECK(!valid_own_motion(o));}
+            {OwnMotion o{};o.flags=OwnPresent|OwnChainsaw;o.gain=1.f;o.damp=.5f;CHECK(valid_own_motion(o));o.flags=OwnPresent|OwnCarrying|OwnDoorReady;CHECK(!valid_own_motion(o));}
         }
         {
             Scene after=s;after.header.epoch=11;after.header.room=0;
@@ -1599,7 +1599,8 @@ int main(int argc,char **argv){
         bad=ok;bad.positions[0]=ok.positions[1];CHECK(!own_motion_matches(bad,0)); // unmasked seat, same position
         bad=ok;bad.positions[1].x++;CHECK(!own_motion_matches(bad,1));
         bad=ok;bad.positions[1].y--;CHECK(!own_motion_matches(bad,1));
-        bad=ok;bad.own.flags=uint8_t(OwnPresent|128);CHECK(!valid_motion_wire(bad));
+        bad=ok;bad.own.flags=uint8_t(OwnPresent|OwnCarrying);CHECK(valid_motion_wire(bad));
+        bad.own.flags|=OwnDoorReady;CHECK(!valid_motion_wire(bad));
         bad=ok;bad.own.flags=uint8_t(OwnPresent|OwnDoorReady);CHECK(valid_motion_wire(bad));
         for(auto reason:{OwnFrozen,OwnNoCollide,OwnInputBlocked,OwnUnsupported}){
             bad.own.flags=uint8_t(OwnPresent|OwnDoorReady|reason);CHECK(!valid_motion_wire(bad));
@@ -1696,10 +1697,12 @@ int main(int argc,char **argv){
         // Protocol 24: guest->host MissionInput uses the guest->host nonce and its own counter; only a host takes it.
         {
             drmission::InputState in{};in.epoch=1;
+            in.step=52;in.prior=1;in.history[0]={-127,42,1,1};in.delay_ms=46;
             Session g2{},h2{};g2.begin(false,fp,seed);g2.phase=Phase::Ready;memcpy(g2.nonce,seed,16);
             h2.begin(true,fp,seed);h2.phase=Phase::Ready;memcpy(h2.nonce,seed,16);
             size_t ni=encode_unreliable(ubuf,Type::MissionInput,7,g2h,&in,sizeof(in));
-            CHECK(ni==69&&decode(ubuf,ni,up)&&up.unreliable&&up.type==Type::MissionInput&&up.useq==7);
+            CHECK(ni==87&&decode(ubuf,ni,up)&&up.unreliable&&up.type==Type::MissionInput&&up.useq==7);
+            CHECK(!memcmp(up.body,&in,sizeof(in))&&drmission::valid_input_state(in));
             CHECK(g2.accept_unreliable(up)==UnreliableStatus::Invalid); // a guest never takes input
             CHECK(h2.accept_unreliable(up)==UnreliableStatus::Accepted&&h2.urx==7&&h2.utx==0);
             CHECK(h2.accept_unreliable(up)==UnreliableStatus::Stale); // replay
@@ -1839,7 +1842,7 @@ int main(int argc,char **argv){
     // Protocol 24 Step 4: unreliable nearby-actor positions (ActorMotion), variable size, own newest counter.
     {
         using namespace drmission;
-        ActorMotion am{};am.epoch=3;am.frame=40;am.room=2;am.count=3;
+        ActorMotion am{};am.epoch=3;am.frame=40;am.tick=0xfffffff0;am.room=2;am.count=3;
         am.poses[0]={9,5,200,300,0,uint8_t(1|(1<<1)|(2<<3))};
         am.poses[1]={12,1,10,20,4,0};
         am.poses[2]={Capacity,7,-4,8,0,uint8_t(2<<1)};
@@ -1849,7 +1852,7 @@ int main(int argc,char **argv){
         RemoteInterpolation::apply(replay,{0,0,0,am.poses[0].anim,1});
         CHECK(replay.step==1&&replay.zombie_gait==6);
         const size_t body3=ActorMotionHeader+3*sizeof(ActorPose);
-        CHECK(body3==43&&valid_actor_motion(am,body3));
+        CHECK(body3==47&&valid_actor_motion(am,body3));
         CHECK(!valid_actor_motion(am,body3+1)&&!valid_actor_motion(am,body3-sizeof(ActorPose))&&!valid_actor_motion(am,sizeof(am)));
         {auto b=am;b.epoch=0;CHECK(!valid_actor_motion(b,body3));}
         {auto b=am;b.frame=0;CHECK(!valid_actor_motion(b,body3));}
@@ -1875,7 +1878,7 @@ int main(int argc,char **argv){
             auto *poses=reinterpret_cast<ActorPose*>(big+ActorMotionHeader);
             for(int i=0;i<=ActorMotionMax;i++)poses[i]={uint16_t(1+i),1,int16_t(i),0,0,0};
             CHECK(!valid_actor_motion(over,ActorMotionHeader+size_t(ActorMotionMax+1)*sizeof(ActorPose)));
-            CHECK(UnreliableHeaderBytes+sizeof(full)==662&&UnreliableHeaderBytes+sizeof(full)<1100);
+            CHECK(UnreliableHeaderBytes+sizeof(full)==666&&UnreliableHeaderBytes+sizeof(full)<1100);
         }
         CHECK(actor_anim(Actor{1,1,0,0,0,2,2,1,1,0,0,7,3})==uint8_t(1|(2<<1)|(3<<3)));
         // Framing: only whole poses, at most ActorMotionMax; the declared length must match the datagram.
@@ -1890,6 +1893,7 @@ int main(int argc,char **argv){
         CHECK(encode_unreliable(ubuf,Type::ActorMotion,1,h2g,&am,ActorMotionHeader)==0);
         size_t na=encode_unreliable(ubuf,Type::ActorMotion,5,h2g,&am,body3);
         CHECK(na==UnreliableHeaderBytes+body3&&decode(ubuf,na,up)&&up.unreliable&&up.type==Type::ActorMotion&&up.size==body3&&up.useq==5);
+        CHECK(!memcmp(up.body,&am,body3));
         CHECK(!decode(ubuf,na-1,up)&&!decode(ubuf,na+1,up)); // declared length and datagram disagree
         {uint8_t raw[MaxPacketBytes]{};memcpy(raw,ubuf,na);wr32(raw+8,uint32_t(body3-1));CHECK(!decode(raw,na-1,up));}
         {uint8_t raw[MaxPacketBytes]{};memcpy(raw,ubuf,na);raw[5]=0;CHECK(!decode(raw,na,up));} // not a reliable body size
@@ -1920,6 +1924,61 @@ int main(int argc,char **argv){
         size_t rel_am=encode(ubuf,Type::ActorMotion,1,seed,&fullbody,sizeof(fullbody));
         CHECK(rel_am==HeaderBytes+sizeof(ActorMotion)&&decode(ubuf,rel_am,up)&&!up.unreliable&&!guest.accept(up));
         CHECK(encode(ubuf,Type::ActorMotion,1,seed,&am,body3)==0);
+    }
+    // Protocol 74. Recover three missing samples without replaying a press or permitting
+    // multiple native moves per poll. Include step wrap and slow guest catch-up frames.
+    {
+        using namespace drmission;
+        InputHistory tx{};InputPlayback rx{};Input v{};uint32_t ack=0,dir=0;
+        tx.step=UINT32_MAX-2;
+        InputState wire{};wire.epoch=2;
+        for(unsigned n=1;n<=5;n++){
+            wire.x=int8_t(10*n);wire.held=1;
+            tx.stamp(wire,1,200);CHECK(valid_input_state(wire)&&wire.delay_ms==150);
+            if(n==1||n==5)rx.receive(wire,n,n);
+            if(n==1){rx.poll(v,ack,dir,0);CHECK(!ack&&!v.x);rx.poll(v,ack,dir,0);CHECK(ack==1&&v.x==10);}
+        }
+        for(unsigned n=2;n<=5;n++){
+            v.buttons=7;rx.poll(v,ack,dir,0);
+            CHECK(ack==n&&dir==n&&v.x==int(n*10)&&v.buttons==0);
+        }
+        rx.receive(wire,5,5);CHECK(!rx.count);
+        tx.stamp(wire,4,40);rx.receive(wire,6,6);
+        CHECK(rx.count==4&&wire.prior==3&&!wire.history[2].back);
+        auto bad=wire;bad.history[2].x=-128;CHECK(!valid_input_state(bad));
+        bad=wire;bad.history[1].held=8;CHECK(!valid_input_state(bad));
+        bad=wire;bad.history[0].back=2;CHECK(!valid_input_state(bad));
+        bad=wire;bad.prior=4;CHECK(!valid_input_state(bad));
+        bad=wire;bad.delay_ms=151;CHECK(!valid_input_state(bad));
+        bad=wire;bad.prior=1;CHECK(!valid_input_state(bad));
+        wire.epoch++;rx.receive(wire,7,7);CHECK(rx.count==1);
+        rx.bypass(wire,7);tx.stamp(wire,1,40);
+        CHECK(!valid_input_state(wire,1)&&valid_input_state(wire,8));
+        rx.receive(wire,8,8);rx.poll(v,ack,dir,0);CHECK(ack==8&&v.x==wire.x);
+        tx.stamp(wire,1,40);tx.stamp(wire,1,40);
+        CHECK(rx.receive(wire,9,9)==0&&rx.count==1);
+        CHECK(rx.queue[0].seq==9);
+        ZombieTrail trail{};ZombieTrail::Point hit{};
+        for(unsigned i=0;i<=30;i++)trail.record(1,4,2,{100+i*16,100.f+i,100,5});
+        CHECK(trail.sample(1,4,2,580,200,hit)&&hit.x==117.5f);
+        CHECK(!trail.sample(1,4,2,580,201,hit)&&!trail.sample(1,4,2,580,0,hit));
+        CHECK(!trail.sample(1,5,2,580,40,hit)&&!trail.sample(1,4,1,580,40,hit)&&!trail.sample(2,4,2,580,40,hit));
+        trail.record(1,4,2,{596,201,100,5});CHECK(!trail.sample(1,4,2,596,32,hit));
+        RemoteInterpolation render{};Scene view{};view.header.epoch=1;view.header.number=1;
+        view.header.count=1;auto &prop=view.actors[0];prop.kind=3;prop.id=2;prop.generation=1;
+        render.commit(view,1000);
+        auto t0=render.timestamp(UINT32_MAX-1,1001),t1=render.timestamp(UINT32_MAX,1035),t2=render.timestamp(0,1035);
+        CHECK(t0==1001&&t1>=1017&&t1<=1019&&t2>=1033&&t2<=1036);
+        CHECK(render.push_motion(1,0,1,{2,1,30,20,40,0},t2));
+        CHECK(!render.push_motion(1,0,1,{2,1,30,20,40,1},t2));
+        view.header.number++;render.commit(view,1050);
+        CHECK(render.entries[2].poses[render.entries[2].count-1].z==40);
+        auto changed=prop;changed.z=50;CHECK(streamed_change(prop,changed));
+        changed.weapon=1;CHECK(!streamed_change(prop,changed));
+        changed=prop;changed.generation++;CHECK(!streamed_change(prop,changed));
+        changed=prop;changed.step=1;CHECK(!streamed_change(prop,changed));
+        changed=prop;changed.fire=1;CHECK(!streamed_change(prop,changed));
+        view.header.room=1;render.commit(view,1060);CHECK(!render.stream_live(1060));
     }
     // Protocol 24 Step 4: stream poses in the remote-actor interpolation.
     {
@@ -2060,14 +2119,33 @@ int main(int argc,char **argv){
         CHECK(deliver(host,guest,Type::VoteIcon,&event_icon,sizeof(event_icon)));
         CHECK(p.type==Type::VoteIcon&&p.size==sizeof(drvote::Icon));
         CHECK(!deliver(guest,host,Type::VoteIcon,&event_icon,sizeof(event_icon)));guest.tx--;
+        uint64_t fxSeq=1000;
+        auto test_effect=[&](Type type,auto value){
+            Repeats<decltype(value)> q{};
+            q.add(value,10);q.add(value,20);
+            const auto bytes=q.due(value.epoch,value.room,20);
+            CHECK(bytes==body_bytes(type)*2&&q.due(value.epoch,value.room,21)==0);
+            CHECK(!encode(buf,type,1,seed,q.events,body_bytes(type)));
+            uint8_t domain[16];Session::derive_unreliable_nonce(host.nonce,true,domain);
+            CHECK(!encode_unreliable(buf,type,fxSeq,domain,q.events,bytes-1));
+            auto size=encode_unreliable(buf,type,++fxSeq,domain,q.events,bytes);
+            CHECK(size&&decode(buf,size,p)&&p.type==type&&p.size==bytes);
+            CHECK(guest.accept_unreliable(p)==UnreliableStatus::Accepted);
+            CHECK(guest.accept_unreliable(p)==UnreliableStatus::Stale);
+            Session::derive_unreliable_nonce(host.nonce,false,domain);
+            size=encode_unreliable(buf,type,++fxSeq,domain,q.events,bytes);
+            CHECK(size&&decode(buf,size,p)&&host.accept_unreliable(p)==UnreliableStatus::Invalid);
+            CHECK(!memcmp(p.body+8,&value,sizeof(value)));
+            CHECK(q.due(value.epoch,value.room,211)==body_bytes(type));
+            CHECK(!q.due(value.epoch,value.room,221));
+            return 0;
+        };
         // A line over a thing (Protocol 42) goes from the host only, checked whole.
         {
             drfloat::Text line{};line.epoch=3;line.id=12;line.generation=2;line.room=1;line.lift=20;line.duration=90;
             line.rgb[0]=255;CHECK(drfloat::copy_text(line,"BUAF!\x01",10)==5&&!memcmp(line.text,"BUAF!",5));
             CHECK(drfloat::valid(line));
-            CHECK(deliver(host,guest,Type::FloatText,&line,sizeof(line)));
-            CHECK(p.type==Type::FloatText&&p.size==sizeof(drfloat::Text));
-            CHECK(!deliver(guest,host,Type::FloatText,&line,sizeof(line)));guest.tx--;
+            CHECK(test_effect(Type::FloatText,line)==0);
             {auto b=line;b.id=0;CHECK(!drfloat::valid(b));b.id=600;CHECK(!drfloat::valid(b));}
             {auto b=line;b.generation=0;CHECK(!drfloat::valid(b));}
             {auto b=line;b.room=200;CHECK(!drfloat::valid(b));}
@@ -2086,9 +2164,7 @@ int main(int argc,char **argv){
             glyph.push=drfloat::glyph_push(.5f);glyph.x=120.f;glyph.y=80.f;
             CHECK(glyph.push==127&&drfloat::glyph_push(-.5f)==-127&&drfloat::glyph_push(0.f)==0&&drfloat::glyph_push(9.f)==127);
             CHECK(drfloat::valid(glyph));
-            CHECK(deliver(host,guest,Type::PainGlyph,&glyph,sizeof(glyph)));
-            CHECK(p.type==Type::PainGlyph&&p.size==sizeof(drfloat::Glyph));
-            CHECK(!deliver(guest,host,Type::PainGlyph,&glyph,sizeof(glyph)));guest.tx--;
+            CHECK(test_effect(Type::PainGlyph,glyph)==0);
             {auto b=glyph;b.glyph=0x93;CHECK(drfloat::valid(b));b.glyph='A';CHECK(!drfloat::valid(b));}
             {auto b=glyph;b.push=-128;CHECK(!drfloat::valid(b));}
             {auto b=glyph;b.id=600;CHECK(!drfloat::valid(b));b.id=0;CHECK(!drfloat::valid(b));}
@@ -2106,10 +2182,7 @@ int main(int argc,char **argv){
             CHECK(drfire::encode_smoke_drift(std::numeric_limits<float>::infinity())==0);
             CHECK(drfire::encode_smoke_drift(std::numeric_limits<float>::quiet_NaN())==0);
             CHECK(drfire::valid(smoke));
-            CHECK(deliver(host,guest,Type::FireSmoke,&smoke,sizeof(smoke)));
-            CHECK(p.type==Type::FireSmoke&&p.size==sizeof(drfire::Smoke));
-            CHECK(memcmp(p.body,&smoke,sizeof(smoke))==0);
-            CHECK(!deliver(guest,host,Type::FireSmoke,&smoke,sizeof(smoke)));guest.tx--;
+            CHECK(test_effect(Type::FireSmoke,smoke)==0);
             {auto b=smoke;b.id=600;CHECK(!drfire::valid(b));b.id=0;CHECK(!drfire::valid(b));}
             {auto b=smoke;b.generation=0;CHECK(!drfire::valid(b));}
             {auto b=smoke;b.room=200;CHECK(!drfire::valid(b));}
@@ -2663,7 +2736,7 @@ int main(int argc,char **argv){
             {auto v=base;v.y=-128;CHECK(!valid_input_state(v));v.y=127;CHECK(valid_input_state(v));}
             {auto v=base;v.held=7;CHECK(valid_input_state(v));v.held=8;CHECK(!valid_input_state(v));}
             {auto v=base;v.aim=3600;CHECK(valid_input_state(v));v.aim=3601;CHECK(!valid_input_state(v));}
-            CHECK(sizeof(InputState)==33&&UnreliableHeaderBytes+sizeof(InputState)==69);
+            CHECK(sizeof(InputState)==51&&UnreliableHeaderBytes+sizeof(InputState)==87);
         }
         {
             // End to end through encode/decode/Session at 0/5/12% loss, with replays and reordering:
