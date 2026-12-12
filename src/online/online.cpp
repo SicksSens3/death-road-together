@@ -186,6 +186,7 @@ static bool vote_receive(Peer &,const drnet::Packet &);
 static void vote_reset();
 static void dismiss_local_panel();
 static bool vote_showing();
+namespace eventvote { static bool modal(); }
 namespace npcdlg {
 static void reset();
 static void close_all();

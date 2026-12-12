@@ -3089,6 +3089,9 @@ static void draw_ping_indicator(bool field){
     const float width=FN(0x404e00,float,void)();
     const int seat_count=hosting?int(std::count_if(peers,peers+3,[](const Peer &p){return p.connection && p.session.phase==drnet::Phase::Ready;})):1;
     int column=0;
+    // Panel headings and the front-end lobby cards start just below the header.
+    const bool header_has_title=(!field&&!party_active)||eventvote::modal();
+    const float y=(header_has_title?8.f:14.f)*scale;
     drlocal::ScopedDrawFlag native_font(text_size::drawing_scaled);
     // Which player this screen is, first (white): "YOU P1" on the host (P1 is always the host), "YOU P<seat>" on a
     // guest. Then the pings: every ping is a guest's link to the host, the same number on both ends. A guest shows
@@ -3100,7 +3103,7 @@ static void draw_ping_indicator(bool field){
         if(hosting)snprintf(own,sizeof(own),"YOU P1");
         else if(me>0&&me<4)snprintf(own,sizeof(own),"YOU P%d",me+1);
         else own[0]=0;
-        const float x=width-drlocal::ping_right_units(seat_count+1,column++)*scale,y=14.f*scale;
+        const float x=width-drlocal::ping_right_units(seat_count+1,column++)*scale;
         if(own[0]){
             set_position(x+scale,y+scale,scale);
             FN(0x409d20,void,float,float,float,float)(0.f,0.f,0.f,1.f);
@@ -3131,7 +3134,7 @@ static void draw_ping_indicator(bool field){
         if(peer.ping_color==drlocal::PingColor::Unknown)snprintf(label,sizeof(label),"%s--",who);
         else if(peer.ping_ms>9999)snprintf(label,sizeof(label),"%s>9999 ms",who);
         else snprintf(label,sizeof(label),"%s%d ms",who,peer.ping_ms);
-        const float x=width-drlocal::ping_right_units(seat_count+1,column++)*scale,y=14.f*scale;
+        const float x=width-drlocal::ping_right_units(seat_count+1,column++)*scale;
         set_position(x+scale,y+scale,scale);
         FN(0x409d20,void,float,float,float,float)(0.f,0.f,0.f,1.f);
         FN(0x474b80,void,const char*,int)(label,0);
