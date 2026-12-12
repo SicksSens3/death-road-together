@@ -3266,6 +3266,25 @@ int main(int argc,char **argv){
                 const auto *v3=buf.sample(10,3,1500,1500);
                 CHECK(v3&&v3->count==1);
             }
+            // Split-room & off-camera host CombatFx routing helpers (no wire change).
+            drfx::ViewerBox boxes[2]={{0,100.f,100.f,180.f,120.f},{3,500.f,200.f,240.f,160.f}};
+            CHECK(drfx::in_any_view(0,250.f,180.f,true,boxes,2));
+            CHECK(!drfx::in_any_view(0,400.f,180.f,true,boxes,2));
+            CHECK(drfx::in_any_view(0,400.f,180.f,false,boxes,2));
+            CHECK(drfx::in_any_view(3,650.f,250.f,true,boxes,2));
+            CHECK(!drfx::in_any_view(3,900.f,250.f,true,boxes,2));
+            CHECK(!drfx::in_any_view(5,100.f,100.f,false,boxes,2));
+            CHECK(!drfx::in_any_view(0,NAN,100.f,true,boxes,2));
+            drfx::RoomTable rt{};
+            auto *r0=rt.begin_room(8,0);auto *r3=rt.begin_room(8,3);auto *r7=rt.begin_room(8,7);auto *r9=rt.begin_room(8,9);
+            CHECK(r0&&r3&&r7&&r9&&rt.count==drfx::MaxRooms);
+            CHECK(!rt.begin_room(8,10)); // capped at 4 distinct rooms
+            CHECK(!rt.begin_room(0,1)&&!rt.begin_room(8,200));
+            r0->count=2;r3->count=5;
+            CHECK(rt.find_room(8,0)==r0&&rt.find_room(8,3)==r3&&rt.find_room(8,3)->count==5);
+            CHECK(!rt.find_room(7,3)&&!rt.find_room(8,4));
+            CHECK(rt.begin_room(8,3)==r3&&r3->count==0); // reusing room slot clears count
+            rt.reset();CHECK(rt.count==0&&!rt.find_room(8,0));
         }
         // The host's road HUD for guests (Protocol 32): round trip, then the rejections.
         {

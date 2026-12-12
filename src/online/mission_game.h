@@ -347,16 +347,21 @@ static void dialogue_choice(void *handler){
     FN(0x47d2e0,int,int)(previous);
 }
 // The engine dispatches expired thing timers separately from actor updates.
+static int fx_actor_room=-1;
 static int thing_timer(uint8_t *t,uint8_t *other,int event,void *handler,int flags){
+    const int prev=fx_actor_room;
+    if(t&&t[4]<200)fx_actor_room=int(t[4]);
     auto execute=[&]{return FN(0x4525f0,int,uint8_t*,uint8_t*,int,void*,int)(t,other,event,handler,flags);};
-    if(!t||t[2]!=2)return execute();
-    return with_owner(t,[&]{
-        int result=execute();
-        return result;
-    });
+    int result=(!t||t[2]!=2)?execute():with_owner(t,[&]{return execute();});
+    fx_actor_room=prev;
+    return result;
 }
 static int actor_event(uint8_t *t,int event,void *other){
-    return with_owner(t,[&]{return FN(0x4468a0,int,uint8_t*,int,void*)(t,event,other);});
+    const int prev=fx_actor_room;
+    if(t&&t[4]<200)fx_actor_room=int(t[4]);
+    const int r=with_owner(t,[&]{return FN(0x4468a0,int,uint8_t*,int,void*)(t,event,other);});
+    fx_actor_room=prev;
+    return r;
 }
 // Death Road Together: each player gets in and out of the car on their own (the game's car menu is only the
 // host's). A guest's pick runs the game's own car word as that guest's survivor.
@@ -617,37 +622,127 @@ static void draw_ping_indicator(bool field);
 static void set_position(double x,double y,double scale);
 namespace fx {
 static constexpr unsigned RawCap=128;
-static drfx::Sprite raw[RawCap],captured[drfx::FrameCap];
-static unsigned raw_count,captured_count;
-static uint32_t captured_epoch;
-static uint8_t captured_room;
+static drfx::Sprite raw[RawCap];
+static unsigned raw_count;
 static uint64_t captured_seq;
 static drfx::Buffer buffer;
+constexpr unsigned PoolSlots=1024;
+constexpr uintptr_t PoolBase=0x6e3de0u;
+constexpr unsigned PoolStride=0xe8u;
+constexpr int GuestPoolLimit=900;
+static drfx::RoomTable rooms;
 static unsigned kind,layer,source_sprite;
 static bool emit_shadow;
 static double root_x,root_y,world_x,world_y;
-static bool capturing;
+static bool capturing,headless;
+static uint8_t slot_room[PoolSlots];
+static uint32_t slot_epoch[PoolSlots];
+static int effective_room(){
+    if(fx_actor_room>=0&&fx_actor_room<200)return fx_actor_room;
+    return FN(0x47d310,int,void)();
+}
+static void reset_host(){
+    rooms.reset();raw_count=0;capturing=false;headless=false;
+    memset(slot_epoch,0,sizeof(slot_epoch));
+}
+static int slot_of(const uint8_t *p){
+    const uintptr_t addr=reinterpret_cast<uintptr_t>(p);
+    if(addr<PoolBase)return -1;
+    const uintptr_t off=addr-PoolBase;
+    if(off>=PoolSlots*PoolStride||off%PoolStride!=0)return -1;
+    return int(off/PoolStride);
+}
+static unsigned classify(const uint8_t *p,uintptr_t draw,uintptr_t update){
+    unsigned kind=0;
+    if(draw==0x45a000)kind=drfx::Swoosh;
+    else if(draw==0x41f860&&update==0x4bd2e0)kind=drfx::Gun;
+    else if((draw==0x41f860||draw==0x41f810)&&(update==0x4bd340||update==0x4bd3a0))kind=drfx::Trail;
+    else if(draw==0x45a110&&update==0x4bd3a0)kind=drfx::Trail;
+    else if((draw==0x4a0440||draw==0x4a04e0)&&update==0x41eec0)kind=drfx::Burst;
+    else if((draw==0x44a410&&(update==0x41ed20||update==0x44fdd0))||(draw==0x45a5f0&&update==0x41ed20))kind=drfx::Burst;
+    else if(draw==0x41f860&&update==0x41ed20)kind=drfx::Smoke;
+    else if(draw==0x41f810&&update==0x41ed20){
+        // Exclude FireSmoke puffs (already replicated by Type::FireSmoke: base+0x2c, fade_in 15, fade_out 90).
+        const int base=*(const int*)0x86c88c;
+        const bool fire_smoke=base>0&&*(const int*)(p+0x78)==base+drfire::SmokeSprite&&
+            *(const int*)(p+0xc8)==drfire::SmokeFadeIn&&*(const int*)(p+0xcc)==drfire::SmokeLife;
+        if(!fire_smoke)kind=drfx::Smoke;
+    }
+    else if(draw==0x45a110&&(update==0x45a720||update==0x4c0e80))kind=drfx::Impact;
+    else if(draw==0x4c0780&&update==0x4c0e80)kind=drfx::Gib;
+    else if((draw==0x44a180||draw==0x44a2a0)&&update==0x4473b0)kind=drfx::Debris;
+    return kind;
+}
+static uint8_t *alloc_slot_tagged(){
+    auto *p=FN(0x41efc0,uint8_t*,void)();
+    const int slot=slot_of(p);
+    if(slot>=0){
+        const int active_room=effective_room();
+        if(hosting&&active&&epoch&&active_room>=0&&active_room<200){
+            slot_room[slot]=uint8_t(active_room);
+            slot_epoch[slot]=epoch;
+        }else slot_epoch[slot]=0;
+    }
+    return p;
+}
+// Replacement for 0x44e080 (particle_alloc): keeps exact native host camera check, and during a multiplayer
+// host mission also admits particles visible to any connected guest (in another room or far across a large
+// outdoor room). Slot room tagging happens at 0x41f8c0 (alloc_slot_tagged) so direct 0x41f8c0 callers are covered too.
+static uint8_t *alloc_particle(float x,float y,int p_layer,int cull){
+    const int active_room=effective_room();
+    const int host_room=*(const int*)0x9d6294;
+    const float half_w=float(*(const int*)0x86c940)*.5f+48.f;
+    const float half_h=float(*(const int*)0x86c93c)*.5f+48.f;
+    const float cam_x=*(const float*)0xa10340,cam_y=*(const float*)0xa10344;
+    bool allow=(active_room==host_room)&&(!cull||(std::isfinite(x)&&std::isfinite(y)&&
+                fabsf(x-cam_x)<=half_w&&fabsf(y-cam_y)<=half_h));
+    if(!allow&&hosting&&active&&epoch&&active_room>=0&&active_room<200&&*(const int*)0x6e3dc0<GuestPoolLimit){
+        drfx::ViewerBox boxes[4]{};
+        unsigned box_count=0;
+        for(int seat=1;seat<4;seat++){
+            const auto &p=peers[seat-1];
+            if(p.session.phase!=drnet::Phase::Ready||!p.has_view)continue;
+            if(auto *t=survivor[seat];t&&t[4]<200){
+                boxes[box_count++]={t[4],*(const float*)(t+0x2c),*(const float*)(t+0x30),320.f,220.f};
+            }else if(published_actors[seat].epoch==epoch&&published_actors[seat].room<200){
+                boxes[box_count++]={published_actors[seat].room,0.f,0.f,1e9f,1e9f};
+            }
+        }
+        allow=drfx::in_any_view(uint8_t(active_room),x,y,cull!=0,boxes,box_count);
+    }
+    if(!allow)return (uint8_t*)0x7cbc60;
+    auto *p=FN(0x41f8c0,uint8_t*,float,float,int)(x,y,p_layer);
+    *(int*)(p+0x80)=1;
+    *(int*)(p+0x78)=*(const int*)0x86c88c;
+    return p;
+}
+// Runs p->update(p) inside the particle's own room so off-camera guest particles never collide with or
+// stamp decals onto the host's room.
+__attribute__((regparm(1))) static void update_particle(uint8_t *p){
+    const auto fn=*(const uintptr_t*)(p+0xd4);
+    if(!fn)return;
+    int prev=-1;
+    if(hosting&&active&&epoch){
+        const int slot=slot_of(p);
+        if(slot>=0&&slot_epoch[slot]==epoch&&slot_room[slot]<200){
+            const int cur=FN(0x47d310,int,void)();
+            if(int(slot_room[slot])!=cur)prev=FN(0x47d2e0,int,int)(slot_room[slot]);
+        }
+    }
+    FN(fn,void,uint8_t*)(p);
+    if(prev>=0)FN(0x47d2e0,int,int)(prev);
+}
 static void draw_particle(uint8_t *p){
+    if(!headless&&hosting&&active&&epoch){
+        const int slot=slot_of(p);
+        const int host_room=*(const int*)0x9d6294;
+        if(slot>=0&&slot_epoch[slot]==epoch&&host_room>=0&&host_room<200&&slot_room[slot]!=uint8_t(host_room))return;
+    }
     const auto draw=*(const uintptr_t*)(p+0xd8),update=*(const uintptr_t*)(p+0xd4);
     layer=p[0xe4]==255?0:p[0xe4];kind=0;emit_shadow=false;
     if(capturing&&layer<=3){
-        if(draw==0x45a000)kind=drfx::Swoosh;
-        else if(draw==0x41f860&&update==0x4bd2e0)kind=drfx::Gun;
-        else if((draw==0x41f860||draw==0x41f810)&&(update==0x4bd340||update==0x4bd3a0))kind=drfx::Trail;
-        else if(draw==0x45a110&&update==0x4bd3a0)kind=drfx::Trail;
-        else if((draw==0x4a0440||draw==0x4a04e0)&&update==0x41eec0)kind=drfx::Burst;
-        else if((draw==0x44a410&&(update==0x41ed20||update==0x44fdd0))||(draw==0x45a5f0&&update==0x41ed20))kind=drfx::Burst;
-        else if(draw==0x41f860&&update==0x41ed20)kind=drfx::Smoke;
-        else if(draw==0x41f810&&update==0x41ed20){
-            // Exclude FireSmoke puffs (already replicated by Type::FireSmoke: base+0x2c, fade_in 15, fade_out 90).
-            const int base=*(const int*)0x86c88c;
-            const bool fire_smoke=base>0&&*(const int*)(p+0x78)==base+drfire::SmokeSprite&&
-                *(const int*)(p+0xc8)==drfire::SmokeFadeIn&&*(const int*)(p+0xcc)==drfire::SmokeLife;
-            if(!fire_smoke)kind=drfx::Smoke;
-        }
-        else if(draw==0x45a110&&(update==0x45a720||update==0x4c0e80))kind=drfx::Impact;
-        else if(draw==0x4c0780&&update==0x4c0e80)kind=drfx::Gib;
-        else if((draw==0x44a180||draw==0x44a2a0)&&update==0x4473b0){kind=drfx::Debris;emit_shadow=(draw==0x44a2a0);}
+        kind=classify(p,draw,update);
+        emit_shadow=kind==drfx::Debris&&draw==0x44a2a0;
     }
     if(kind){
         source_sprite=*(const unsigned*)(p+0x78);
@@ -713,28 +808,83 @@ template<uintptr_t Native> static void plot(void *sprite,int flip,int blend){
             }
         }
     }
-    FN(Native,void,void*,int,int)(sprite,flip,blend);
+    if(!headless)FN(Native,void,void*,int,int)(sprite,flip,blend);
 }
-static void finalize_capture(){
-    captured_count=0;
-    for(unsigned prio=0;prio<=3&&captured_count<drfx::FrameCap;prio++){
-        for(unsigned i=0;i<raw_count&&captured_count<drfx::FrameCap;i++){
-            if(drfx::kind_priority(raw[i].kind)==prio)captured[captured_count++]=raw[i];
-        }
+static void finalize_capture(drfx::RoomCapture &dst){
+    for(unsigned prio=0;prio<=3&&dst.count<drfx::FrameCap;prio++){
+        for(unsigned i=0;i<raw_count&&dst.count<drfx::FrameCap;i++)
+            if(drfx::kind_priority(raw[i].kind)==prio)dst.sprites[dst.count++]=raw[i];
     }
-    ++captured_seq;
+}
+static void capture_offscreen_room(uint32_t want_epoch,uint8_t room){
+    auto *dst=rooms.begin_room(want_epoch,room);
+    if(!dst)return;
+    const int n=*(const int*)0x6e3dc0;
+    if(n<=0)return;
+    const double scale=*(const float*)0x4d14ac;
+    if(!(scale>0.))return;
+    uint8_t turtle[96];memcpy(turtle,(void*)0x4d10c0,96);
+    raw_count=0;headless=true;capturing=true;
+    const int previous_room=FN(0x47d2e0,int,int)(room);
+    const auto *order=(const unsigned*)0x6e2dc0;
+    const int limit=std::min<int>(n,int(PoolSlots));
+    for(int i=0;i<limit&&raw_count<RawCap;i++){
+        const unsigned slot=order[i];
+        if(slot>=PoolSlots||slot_epoch[slot]!=want_epoch||slot_room[slot]!=room)continue;
+        auto *p=(uint8_t*)PoolBase+slot*PoolStride;
+        const auto draw=*(const uintptr_t*)(p+0xd8),update=*(const uintptr_t*)(p+0xd4);
+        if(!draw||!update)continue;
+        if(*(const int*)(p+0xb8)>0)continue;
+        const unsigned l=p[0xe4]==255?0:p[0xe4];
+        const unsigned k=l<=3?classify(p,draw,update):0;
+        if(!k)continue;
+        set_position(0.,0.,scale);
+        const auto *start_rgba=(const float*)(p+0x84),*end_rgba=(const float*)(p+0xa4);
+        float rgba[4]{start_rgba[0],start_rgba[1],start_rgba[2],start_rgba[3]};
+        if(*(const int*)(p+0xb4)!=0){
+            const int life=*(const int*)(p+0xbc),max_life=*(const int*)(p+0xc4);
+            const float t=max_life>0?float(life)/float(max_life):1.f,inv=1.f-t;
+            for(int c=0;c<4;c++)rgba[c]=start_rgba[c]*t+end_rgba[c]*inv;
+        }
+        FN(0x409d20,void,float,float,float,float)(rgba[0],rgba[1],rgba[2],rgba[3]);
+        FN(0x409bb0,void,double)(*(const float*)(p+0x38));
+        layer=l;kind=k;emit_shadow=k==drfx::Debris&&draw==0x44a2a0;
+        source_sprite=*(const unsigned*)(p+0x78);
+        root_x=*(const double*)0x4d10c0;root_y=*(const double*)0x4d10c8;
+        world_x=*(const float*)(p+0x14);world_y=*(const float*)(p+0x18);
+        FN(draw,void,uint8_t*)(p);
+        kind=0;
+    }
+    capturing=false;headless=false;
+    FN(0x47d2e0,int,int)(previous_room);
+    finalize_capture(*dst);
+    memcpy((void*)0x4d10c0,turtle,96);
+}
+static bool patch_bytes(uintptr_t addr,const uint8_t *expected,size_t len,uint8_t op,uintptr_t target){
+    auto *site=(uint8_t*)addr;
+    if(memcmp(site,expected,len))return false;
+    DWORD old;
+    if(!VirtualProtect(site,len,PAGE_EXECUTE_READWRITE,&old))return false;
+    const auto rel=uint32_t(target-addr-5);
+    site[0]=op;memcpy(site+1,&rel,4);
+    for(size_t i=5;i<len;i++)site[i]=0x90;
+    FlushInstructionCache(GetCurrentProcess(),site,len);
+    DWORD ignored;VirtualProtect(site,len,old,&ignored);
+    return true;
 }
 static bool hook_dispatch(){
-    auto *site=(uint8_t*)0x41f41b;
-    const uint8_t expected[]={0xff,0x96,0xb8,0x3e,0x6e,0x00};
-    if(memcmp(site,expected,sizeof(expected)))return false;
-    DWORD old;
-    if(!VirtualProtect(site,sizeof(expected),PAGE_EXECUTE_READWRITE,&old))return false;
-    const auto rel=uint32_t(uintptr_t(draw_particle)-uintptr_t(site)-5);
-    site[0]=0xe8;memcpy(site+1,&rel,4);site[5]=0x90;
-    FlushInstructionCache(GetCurrentProcess(),site,sizeof(expected));
-    DWORD ignored;VirtualProtect(site,sizeof(expected),old,&ignored);
-    return true;
+    const uint8_t draw_exp[]={0xff,0x96,0xb8,0x3e,0x6e,0x00};
+    const uint8_t slot_exp[]={0xe8,0xfb,0xf6,0xff,0xff};
+    const uint8_t alloc_exp[]={0x56,0x53,0x83,0xec,0x24};
+    const uint8_t upd_exp[]={0x89,0x04,0x24,0xff,0xd7};
+    bool ok=patch_bytes(0x41f41b,draw_exp,sizeof(draw_exp),0xe8,uintptr_t(draw_particle));
+    if(!patch_bytes(0x41f8c0,slot_exp,sizeof(slot_exp),0xe8,uintptr_t(alloc_slot_tagged)))
+        log_line("Split-room particle slot hook unavailable.");
+    if(!patch_bytes(0x44e080,alloc_exp,sizeof(alloc_exp),0xe9,uintptr_t(alloc_particle)))
+        log_line("Split-room particle alloc hook unavailable.");
+    if(!patch_bytes(0x41f254,upd_exp,sizeof(upd_exp),0xe8,uintptr_t(update_particle)))
+        log_line("Split-room particle update hook unavailable.");
+    return ok;
 }
 static void draw_layer(const drfx::Assembled &frame,unsigned layer,float ox,float oy,float scale){
     frame.for_each([&](const drfx::Sprite &s){
@@ -778,13 +928,27 @@ static void draw_layer(const drfx::Assembled &frame,unsigned layer,float ox,floa
 }
 static void host_mission_render(){
     const int room=*(const int*)0x9d6294;
+    fx::rooms.reset();
+    fx::headless=false;
+    auto *const captured=(hosting&&active&&epoch&&room>=0&&room<200)?fx::rooms.begin_room(epoch,uint8_t(room)):nullptr;
     fx::raw_count=0;
-    fx::captured_epoch=epoch;fx::captured_room=uint8_t(room);
-    fx::capturing=hosting&&active&&epoch&&room>=0&&room<200;
-    const bool did_capture=fx::capturing;
+    fx::capturing=captured!=nullptr;
     if(native_mission_render)native_mission_render();
     fx::capturing=false;
-    if(did_capture)fx::finalize_capture();
+    auto *const captured=nullptr;
+    if(hosting&&active&&epoch){
+        uint8_t extra[3]{};
+        unsigned extra_n=0;
+        for(int seat=1;seat<4;seat++){
+            const auto &p=peers[seat-1];
+            const auto &view=published_actors[seat];
+            if(p.session.phase!=drnet::Phase::Ready||!p.has_view||view.epoch!=epoch||view.room>=200)continue;
+            if(int(view.room)==room)continue;
+            if(std::find(extra,extra+extra_n,view.room)==extra+extra_n)extra[extra_n++]=view.room;
+        }
+        for(unsigned i=0;i<extra_n;i++)fx::capture_offscreen_room(epoch,extra[i]);
+        ++fx::captured_seq;
+    }
     if(lobby_id && (net_debug_overlay || ping_enabled)){
         uint8_t turtle[96];memcpy(turtle,(void*)0x4d10c0,96);
         if(net_debug_overlay)draw_net_debug_overlay();
@@ -1623,45 +1787,54 @@ struct BloodStream {uint32_t epoch,newest;uint8_t room;};
 static BloodStream blood_stream[4];
 static void send_fx(){
     static uint64_t last_sent_seq;
-    static uint8_t clear_left[4];
-    if(!fx::captured_seq||fx::captured_seq==last_sent_seq)return;
+    struct Clear {uint32_t epoch=0;uint8_t room=0,left=0;};
+    static Clear clear[4];
+    if(!fx::captured_seq||fx::captured_seq==last_sent_seq||!epoch||!fx::rooms.count)return;
     last_sent_seq=fx::captured_seq;
-    if(!fx::captured_epoch||fx::captured_epoch!=epoch)return;
-    const unsigned total=fx::captured_count;
-    const unsigned parts=total?((total+drfx::Cap-1)/drfx::Cap):1u;
-    const uint16_t seq=uint16_t(fx::captured_seq);
-    if(animlog::enabled()&&total){
+    if(animlog::enabled()){
         auto *log=animlog::open(save_dir);
         const auto at=monotonic_us();
-        for(unsigned i=0;i<total;i++){
-            const auto &s=fx::captured[i];
-            animlog::event(log,at,"combat-fx-host",s.kind,s.id,s.layer());
+        for(unsigned r=0;r<fx::rooms.count;r++){
+            const auto &f=fx::rooms.rooms[r];
+            if(f.epoch!=epoch||!f.count)continue;
+#ifdef DRTC_ROAD_BENCH
+            const bool split=(int(f.room)!=*(const int*)0x9d6294);
+#endif
+            for(unsigned i=0;i<f.count;i++){
+                const auto &s=f.sprites[i];
+                animlog::event(log,at,"combat-fx-host",s.kind,s.id,s.layer());
+#ifdef DRTC_ROAD_BENCH
+                if(split)animlog::event(log,at,"combat-fx-split",s.kind,s.id,f.room);
+#endif
+            }
         }
     }
     for(int seat=1;seat<4;seat++){
         auto &p=peers[seat-1];
         const auto &view=published_actors[seat];
-        if(p.session.phase!=drnet::Phase::Ready||!p.has_view||view.epoch!=epoch||view.room!=fx::captured_room){
-            clear_left[seat]=0;continue;
+        auto &pending=clear[seat];
+        if(p.session.phase!=drnet::Phase::Ready||!p.has_view||view.epoch!=epoch||view.room>=200){
+            pending={};continue;
         }
-        if(total){
-            bool any_ok=false;
-            for(unsigned part=0;part<parts;part++){
-                drfx::Frame f{};
-                f.epoch=fx::captured_epoch;f.seq=seq;f.room=fx::captured_room;
-                f.part=uint8_t(part);f.parts=uint8_t(parts);
-                const unsigned off=part*drfx::Cap;
-                const unsigned n=std::min<unsigned>(drfx::Cap,total-off);
-                f.count=uint8_t(n);
-                memcpy(f.sprites,fx::captured+off,n*sizeof(drfx::Sprite));
-                if(send_unreliable(p,Type::CombatFx,&f,drfx::Header+n*sizeof(drfx::Sprite)))any_ok=true;
-            }
-            if(any_ok)clear_left[seat]=3;
-        }else if(clear_left[seat]){
+        if(pending.epoch!=epoch||pending.room!=view.room)pending={epoch,view.room,0};
+        const auto *captured=fx::rooms.find_room(epoch,view.room);
+        if(!captured)continue;
+        const unsigned total=captured->count;
+        if(!total&&!pending.left)continue;
+        const unsigned parts=total?(total+drfx::Cap-1)/drfx::Cap:1u;
+        bool sent=false;
+        for(unsigned part=0;part<parts;part++){
             drfx::Frame f{};
-            f.epoch=fx::captured_epoch;f.seq=seq;f.room=fx::captured_room;
-            f.part=0;f.parts=1;f.count=0;
-            if(send_unreliable(p,Type::CombatFx,&f,drfx::Header))--clear_left[seat];
+            f.epoch=epoch;f.seq=uint16_t(fx::captured_seq);f.room=view.room;
+            f.part=uint8_t(part);f.parts=uint8_t(parts);
+            const unsigned off=part*drfx::Cap;
+            const unsigned n=std::min<unsigned>(drfx::Cap,total-off);
+            f.count=uint8_t(n);
+            if(n)memcpy(f.sprites,captured->sprites+off,n*sizeof(drfx::Sprite));
+            if(send_unreliable(p,Type::CombatFx,&f,drfx::Header+n*sizeof(drfx::Sprite)))sent=true;
+        }
+        if(sent){
+            if(total)pending.left=3;else --pending.left;
         }
     }
 }
@@ -4546,7 +4719,7 @@ static bool mission_owned(int id){
 }
 static void mission_reset(){
     resume_pending=false;mission::death_fade_at=0;
-    mission::active=false;mission::clear_view();
+    mission::active=false;mission::clear_view();mission::fx::reset_host();
     memset(mission::crew,0,sizeof(mission::crew));mission::next_crew=0;
     for(auto &p:peers)memset(p.last_crew,0,sizeof(p.last_crew));
     memset(mission::character,0,sizeof(mission::character));
@@ -5007,7 +5180,7 @@ static void mission_tick(){
             return;
         }
         bool entering=!active;
-        if(entering){active=true;if(!++epoch)++epoch;sent_at=0;sent_at_us=0;last_motion_us=0;memset(appearance,0,sizeof(appearance));memset(published_actors,0,sizeof(published_actors));memset(actor_stream,0,sizeof(actor_stream));}
+        if(entering){active=true;if(!++epoch)++epoch;fx::reset_host();sent_at=0;sent_at_us=0;last_motion_us=0;memset(appearance,0,sizeof(appearance));memset(published_actors,0,sizeof(published_actors));memset(actor_stream,0,sizeof(actor_stream));}
         reconcile_team(entering);
         panel::refresh();
         bool frozen=panel::freeze();

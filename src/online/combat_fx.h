@@ -1,4 +1,5 @@
 #pragma once
+#include <math.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -6,6 +7,7 @@
 namespace drfx {
 enum Kind : uint8_t { Gun=1, Trail, Swoosh, Burst, Smoke, Impact, Gib, Debris };
 constexpr uint8_t LayerMask=0x03, FlipBit=0x04, BlendBit=0x08, CropBit=0x10, ShadowBit=0x20, FlagMask=0x3f;
+constexpr unsigned MaxRooms=4; // host room plus up to three distinct guest rooms
 constexpr unsigned Cap=29;           // max sprites per packet: 10 + 29*22 = 648B (+36B hdr = 684B <= 704B)
 constexpr unsigned MaxParts=3;       // up to 3 chunks per host frame
 constexpr unsigned FrameCap=Cap*MaxParts; // 87 sprites per assembled frame
@@ -146,6 +148,49 @@ struct Buffer {
         if(!chosen)return nullptr;
         if(target_ms>chosen->at_ms&&target_ms-chosen->at_ms>max_playback_age_ms)return nullptr;
         return chosen;
+    }
+};
+// Host-only helpers for split-room and off-camera CombatFx capture (no wire change).
+struct ViewerBox {
+    uint8_t room=0;
+    float x=0.f,y=0.f,half_w=0.f,half_h=0.f;
+};
+inline bool in_any_view(uint8_t room,float x,float y,bool cull,const ViewerBox *boxes,unsigned count){
+    if(!boxes||!count||!isfinite(x)||!isfinite(y))return false;
+    for(unsigned i=0;i<count;i++){
+        const auto &b=boxes[i];
+        if(b.room!=room)continue;
+        if(!cull)return true;
+        if(fabsf(x-b.x)<=b.half_w&&fabsf(y-b.y)<=b.half_h)return true;
+    }
+    return false;
+}
+struct RoomCapture {
+    uint32_t epoch=0;
+    uint8_t room=0;
+    unsigned count=0;
+    Sprite sprites[FrameCap]{};
+};
+struct RoomTable {
+    RoomCapture rooms[MaxRooms]{};
+    unsigned count=0;
+    void reset(){ count=0; }
+    RoomCapture *begin_room(uint32_t epoch,uint8_t room){
+        if(!epoch||room>=200)return nullptr;
+        for(unsigned i=0;i<count;i++){
+            if(rooms[i].epoch==epoch&&rooms[i].room==room){rooms[i].count=0;return &rooms[i];}
+        }
+        if(count>=MaxRooms)return nullptr;
+        auto &f=rooms[count++];
+        f={};f.epoch=epoch;f.room=room;
+        return &f;
+    }
+    const RoomCapture *find_room(uint32_t epoch,uint8_t room) const {
+        if(!epoch||room>=200)return nullptr;
+        for(unsigned i=0;i<count;i++){
+            if(rooms[i].epoch==epoch&&rooms[i].room==room)return &rooms[i];
+        }
+        return nullptr;
     }
 };
 }
