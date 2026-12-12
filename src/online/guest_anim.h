@@ -134,13 +134,56 @@ struct Countdown {
         if(at>=stop||std::abs(value(at)-v)>3){start=at;len=v;stop=1e18;}
     }
     int value(double t)const{
-        if(t<start||t>=stop)return 0;
+        if(!len||t<start||t>=stop||t-start>=len*TickMs)return 0;
         const int v=len-int((t-start)/TickMs);
         return v>0?v:0;
     }
     double ticks_since_start(double t)const{return t>=start&&start>-1e17?(t-start)/TickMs:-1.;}
 };
 
+
+// A reliable scene can span many packets. Timestamp the attack at the first packet,
+// before assembling the room. Motion sent just before it has a jitter-filtered time.
+// Limit its influence to one tick and never let it date a scene in the future.
+inline double attack_sample_ms(double arrival,double motion){
+    return motion>0. && motion<=arrival && arrival-motion<=TickMs ? motion : arrival;
+}
+
+struct ZombieAttack {
+    Countdown current,previous;
+    double observed=-1e18;
+    int last=0;
+    void observe(int v,double at){
+        if(at<observed)return;
+        if(at-observed>250.){current.reset();previous.reset();last=0;}
+        observed=at;
+        if(!v){
+            if(last)current.stop=std::min(current.stop,at);
+        }else{
+            // A new attack can replace the last one at 31 and starts at 60.
+            const int len=std::max(v,60);
+            const double start=at-(len-v)*TickMs;
+            if(!last||v>last||len!=current.len||std::fabs(start-current.start)>3*TickMs){
+                // A second attack may arrive before the delayed body finishes the first.
+                previous=current;
+                previous.stop=std::min(previous.stop,start);
+                current={start,1e18,len};
+            }else{
+                // A late scene must not restart the pose. Correct a late first
+                // observation gradually when subsequent packets arrive sooner.
+                current.start+=std::clamp((start-current.start)*.25,-TickMs*.5,TickMs*.5);
+            }
+        }
+        last=v;
+    }
+    const Countdown &at(double t)const{return t<current.start?previous:current;}
+    int value(double t)const{
+        const auto &c=at(t);
+        if(!c.running(t))return 0;
+        // Sample the closest pose without starting early or discarding the final tick.
+        return std::max(1,c.len-int((t-c.start)/TickMs+.5));
+    }
+};
 
 // The committed actor's displayed swing runs on the scene's own delayed clock.
 // A native pause sample turns its elapsed ticks into a 5-tick hold at contact.

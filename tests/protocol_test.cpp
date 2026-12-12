@@ -666,6 +666,38 @@ int main(int argc,char **argv){
         CHECK(!guestanim::swing_lands(10,10,1,0,24,dense,drmission::Capacity,clear));
         dense[drmission::Capacity-1]={22,10,6,0};
         CHECK(guestanim::swing_lands(10,10,1,0,24,dense,drmission::Capacity,clear));
+        {
+            using guestanim::attack_sample_ms;
+            CHECK(attack_sample_ms(1000,993)==993);
+            CHECK(attack_sample_ms(1000,1001)==1000);
+            CHECK(attack_sample_ms(1000,980)==1000);
+            CHECK(attack_sample_ms(1000,0)==1000);
+            guestanim::ZombieAttack z;
+            const auto value=[&](double t){return z.value(t);};
+            z.observe(60,1000);
+            CHECK(value(999)==0&&value(1000)==60&&value(1034)==58);
+            z.observe(57,1050);
+            z.observe(0,1100);
+            CHECK(value(1099)>0&&value(1100)==0);
+            z.observe(60,1130);
+            CHECK(value(1099)>0&&value(1120)==0&&value(1130)==60);
+            z.observe(0,1100);
+            CHECK(value(1148)==59);
+            z.observe(48,1330);
+            z.observe(36,1530);
+            z.observe(60,1630);
+            CHECK(value(1613)==31&&value(1629)==30&&value(1630)==60);
+            z.observe(59,1647);
+            CHECK(value(1613)==31&&value(1647)==59);
+            z.observe(42,1800);
+            CHECK(value(1148)==0&&value(1801)==42);
+            z.observe(39,1840);
+            CHECK(value(1849)==39);
+            z.observe(39,1840);
+            CHECK(value(1850)==39);
+            z.observe(0,1900);
+            CHECK(value(1900)==0);
+        }
         guestanim::HumanSwing npc;
         constexpr double tick=guestanim::TickMs;
         npc.observe(14,0,1000);

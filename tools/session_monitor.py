@@ -45,6 +45,13 @@ class Metrics:
                 c["max_rewind_ms"] = max(c["max_rewind_ms"], int(fields[4]))
             elif fields[2] == b"hit-overlap":
                 c["extra_shot_overlaps" if int(fields[3]) else "extra_swing_overlaps"] += 1
+            elif fields[2] in (b"hp-shot", b"hp-swing", b"hp-shot-rewind", b"hp-swing-rewind"):
+                tag = fields[2].decode("ascii").replace("-", "_")
+                c[tag + "_observations"] += 1
+                if int(fields[5]) < int(fields[4]):
+                    c[tag + "_decreases"] += 1
+            elif fields[2] == b"hp-unresolved":
+                c["hp_unresolved"] += 1
             elif fields[2] == b"input-buffer":
                 c["recovered_steps"] += int(fields[3])
                 c["max_queue_ticks"] = max(c["max_queue_ticks"], int(fields[4]))

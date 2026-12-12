@@ -1242,6 +1242,40 @@ static void capture(){
 // ordering, damage and knockback. Scope only the failed 2D overlap test to a guest.
 struct Query {int seat;uint8_t room;uint64_t now;unsigned delay;bool shot;};
 static Query query{};
+#ifdef DRTC_ROAD_BENCH
+// Capture HP at successful overlap and at the return of the same native query.
+// Some callbacks merely select a target. Equal HP is inconclusive, never a miss.
+struct QueryHealth {
+    struct Sample {unsigned id,generation;int hp;bool historical;};
+    Sample samples[Capacity];
+    unsigned count=0;
+    QueryHealth *parent;
+    static inline QueryHealth *active_query=nullptr;
+    QueryHealth():parent(active_query){
+        static const bool enabled=getenv("DRTC_TEST_HIT_LOG")!=nullptr;
+        active_query=enabled&&query.seat&&animlog::enabled()?this:nullptr;
+    }
+    static void record(uint8_t *z,bool historical){
+        auto *q=active_query;
+        if(!q||!z||z[2]!=2||z[4]!=query.room||q->count>=Capacity)return;
+        const unsigned id=field(z,0);
+        if(!id||id>Capacity||thing(id)!=z||*(int*)(z+0x254)<=0)return;
+        for(unsigned i=0;i<q->count;i++)if(q->samples[i].id==id)return;
+        q->samples[q->count++]={id,life[id],*(int*)(z+0x254),historical};
+    }
+    void finish(){
+        active_query=parent;
+        for(unsigned i=0;i<count;++i){
+            const auto &v=samples[i];
+            auto t=thing(v.id);
+            const bool valid=field(t,0)==v.id&&t[2]==2&&t[4]==query.room&&life[v.id]==v.generation;
+            if(!valid){animlog::event(animlog::open(save_dir),monotonic_us(),"hp-unresolved",v.id,query.shot,v.historical);continue;}
+            const char *tag=query.shot?(v.historical?"hp-shot-rewind":"hp-shot"):(v.historical?"hp-swing-rewind":"hp-swing");
+            animlog::event(animlog::open(save_dir),monotonic_us(),tag,v.id,v.hp,*(int*)(t+0x254));
+        }
+    }
+};
+#endif
 static Query context(uint8_t *source,bool shot){
     if(!hosting||!active||!source||hold_since)return {};
     const unsigned id=field(source,shot?0x114:0);
@@ -1264,18 +1298,33 @@ static Query context(uint8_t *source,bool shot){
 static int nearby(float x,float y,uintptr_t callback,uint8_t *source){
     const Query old=query;
     query=(callback==0x459d90||callback==0x459ef0||callback==0x4bd9f0)?context(source,callback==0x4bd9f0):Query{};
+#ifdef DRTC_ROAD_BENCH
+    QueryHealth health;
+#endif
     const int result=FN(0x44d580,int,float,float,uintptr_t,uint8_t*)(x,y,callback,source);
+#ifdef DRTC_ROAD_BENCH
+    health.finish();
+#endif
     query=old;return result;
 }
 static int area(float x,float y,float range,uintptr_t callback,uint8_t *source){
     const Query old=query;
     query=callback==0x4bd7a0?context(source,true):Query{};
+#ifdef DRTC_ROAD_BENCH
+    QueryHealth health;
+#endif
     const int result=FN(0x44d6c0,int,float,float,float,uintptr_t,uint8_t*)(x,y,range,callback,source);
+#ifdef DRTC_ROAD_BENCH
+    health.finish();
+#endif
     query=old;return result;
 }
 static int overlap(float x,float y,float r,uint8_t *z){
     const auto test=FN(0x447b30,int,float,float,float,uint8_t*);
     const int live=test(x,y,r,z);
+#ifdef DRTC_ROAD_BENCH
+    if(live)QueryHealth::record(z,false);
+#endif
     if(live||!query.seat||!z||z[2]!=2||z[4]!=query.room||field(z,0x54)||*(int*)(z+0x254)<=0)return live;
     const unsigned id=field(z,0);
     ZombieTrail::Point at{};
@@ -1303,6 +1352,7 @@ static int overlap(float x,float y,float r,uint8_t *z){
     }
     if(animlog::enabled())animlog::event(animlog::open(save_dir),monotonic_us(),"hit-overlap",query.shot,query.delay);
 #ifdef DRTC_ROAD_BENCH
+    QueryHealth::record(z,true);
     if(getenv("DRTC_TEST_HIT_LOG"))log_line(query.shot?"test: historical shot overlap":"test: historical swing overlap");
 #endif
     return 1;
@@ -2172,7 +2222,11 @@ static Actor display_actor(const Actor &a){
 // countdowns once per scene, on the arrival clock, and is read back at the actor's drawn (delayed) time.
 struct ActorAnimClock {
     uint32_t epoch=0,generation=0,frame=0;uint8_t kind=0;
-    guestanim::Countdown attack,flash;guestanim::HumanSwing swing;
+    guestanim::ZombieAttack attack;
+#ifdef DRTC_ROAD_BENCH
+    guestanim::Countdown old_attack;
+#endif
+    guestanim::Countdown flash;guestanim::HumanSwing swing;
     // Protocol 33: a survivor's hurt flash, or the car's shake (negative on the host: hurt_sign), counted down
     // locally one per tick, as every thing's update does (0x456a5d).
     guestanim::Countdown hurt;int hurt_sign=1;
@@ -2210,16 +2264,24 @@ struct ActorAnimClock {
 static ActorAnimClock anim_clocks[Capacity+1];
 static uint32_t anim_scene_frame,anim_scene_epoch;
 static uint64_t anim_scene_at;
-static ActorAnimClock &anim_clock(const Actor &raw,uint32_t scene_epoch){
+static double pending_attack_ms,committed_attack_ms;
+static ActorAnimClock &actor_clock(const Actor &raw,uint32_t scene_epoch){
     auto &c=anim_clocks[std::min<unsigned>(raw.id,Capacity)];
     if(c.epoch!=scene_epoch||c.generation!=raw.generation||c.kind!=raw.kind){
         c=ActorAnimClock{};c.epoch=scene_epoch;c.generation=raw.generation;c.kind=raw.kind;
     }
+    return c;
+}
+static ActorAnimClock &anim_clock(const Actor &raw,uint32_t scene_epoch){
+    auto &c=actor_clock(raw,scene_epoch);
     if(c.frame!=anim_scene_frame){
         c.frame=anim_scene_frame;
         const double at=double(anim_scene_at);
         if(raw.kind==2){
-            c.attack.observe(raw.weapon,59,at);c.flash.observe(raw.swing_ticks,9,at);
+            c.flash.observe(raw.swing_ticks,9,at);
+#ifdef DRTC_ROAD_BENCH
+            if(animlog::enabled())c.old_attack.observe(raw.weapon,59,at);
+#endif
             if(c.held_count==8){std::move(c.held+1,c.held+8,c.held);--c.held_count;}
             c.held[c.held_count++]={at,raw.seat,raw.aim_angle};
         }else{
@@ -4563,10 +4625,17 @@ static void render(){
                     auto &c=anim_clock(raw,s.header.epoch);
                     const Actor held=c.at(a,drawn_ms);
                     *(float*)(model+0x44)=c.tilt_at(a,drawn_ms);*(float*)(model+0x164)=zombie_arm(held);
+                    const auto &clock=c.attack.at(drawn_ms);
                     const int attack=c.attack.value(drawn_ms);
+#ifdef DRTC_ROAD_BENCH
+                    if(animlog::enabled()){
+                        const int old=c.old_attack.value(drawn_ms);
+                        if(old||attack)animlog::event(animlog::open(save_dir),monotonic_us(),"z-count",a.id,old,attack);
+                    }
+#endif
                     *(int*)(model+0x22c)=attack;
                     int flash=c.flash.value(drawn_ms);
-                    if(!flash&&attack>0&&c.attack.len-attack<5)flash=-5+(c.attack.len-attack);
+                    if(!flash&&attack>0&&clock.len-attack<5)flash=-5+(clock.len-attack);
                     model[0x190]=uint8_t(int8_t(flash));
                 }
                 guest_anim_row(a,xy,model,false,preview,s.header.epoch,int(k));
@@ -4865,6 +4934,9 @@ static void clear_view(){
     fire_sim.reset();smoke_sim.reset();fire_tick=0;fire_source_count=0;
     smoke_queued=0;float_host::smoked_count=0;
     changed_tile_art.clear();art_epoch=0;pending_art_count=0;
+    pending_attack_ms=committed_attack_ms=0;
+    anim_scene_frame=anim_scene_epoch=0;
+    for(auto &clock:anim_clocks)clock=ActorAnimClock{};
     if(terrain_cache.epoch<=replica.shown.header.epoch)terrain_cache.reset(0);
     for(auto &peer:peers){peer.patch_slot.patch={};peer.pending_patch={};peer.proof_until=0;peer.door_proof_until=0;peer.terrain_out={};}
     own_prediction.reset();own_clock3=0;remote_interpolation.reset();remote_player_interp.reset();visible_motion={};door_motion={};last_input={};
@@ -5337,6 +5409,15 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
         const uint64_t now_ms=monotonic_ms();
         record_scene_rate(now_ms);
         const auto &sh=replica.shown;
+        // Observe every completed scene, even when a burst commits several between renders.
+        // Never read staging actors or use the previous room's phase after a visit change.
+        committed_attack_ms=std::max(committed_attack_ms,pending_attack_ms);
+        for(int i=0;i<sh.header.count;++i){
+            const auto &a=sh.actors[i];
+            if(a.kind!=2||a.room!=sh.header.room||!a.id||a.id>Capacity)continue;
+            auto &c=actor_clock(a,sh.header.epoch);
+            c.attack.observe(a.weapon,committed_attack_ms);
+        }
         room_wait.commit(sh.header);
         commit_speculation(sh,monotonic_us());
         if(visit_epoch!=sh.header.epoch || visit_room!=sh.header.room || !visit_frame || sh.header.spectator){
@@ -5385,6 +5466,9 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
         if(!valid_art_edits(h,art_packet.edits,unsigned(art_count),sprites()))return false;
         if(art_epoch==h.epoch && art_count && changed_tile_art.size()+art_count>TerrainCacheTiles)return false;
         if(h.input_ack>p.session.utx||!replica.begin(h,local_slot()))return false;
+        const double arrival=double(monotonic_us())/1000.;
+        pending_attack_ms=guestanim::attack_sample_ms(arrival,room_or_epoch_changed||!remote_interpolation.base_ms||
+            remote_interpolation.epoch!=h.epoch||remote_interpolation.room!=h.room?0.:remote_interpolation.phase_ms);
         pending_tile_art=art_packet;pending_art_count=unsigned(art_count);
         // A validated reliable frame identifies the recipient and room even if actor motion arrives first.
         if(h.spectator)room_wait={};
