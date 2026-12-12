@@ -28,10 +28,10 @@ inline FILE *open(const char *dir){
     }
     return f;
 }
-// The bench stops its copies by killing them, so the buffer is written out twice a second.
+// Bound the unwritten tail on forced QA shutdown to less than a typical delayed draw.
 inline void flush(FILE *f,uint64_t now_us){
     static uint64_t at;
-    if(f&&now_us-at>=500000ull){at=now_us;fflush(f);}
+    if(f&&now_us>=at&&now_us-at>=50000ull){at=now_us;fflush(f);}
 }
 template<typename T> inline T rd(const uint8_t *p,unsigned off){T v;memcpy(&v,p+off,sizeof(v));return v;}
 inline void row(FILE *f,char side,uint64_t t_us,uint32_t tick,int id,int kind,int seat,int src,float x,float y,const uint8_t *p,

@@ -1,5 +1,5 @@
 ﻿param([int]$Seconds = 40, [int]$Players = 2, [string]$Shots = "", [int]$ShotEvery = 0, [string]$Root = "$HOME\Desktop\projects\online_test",
-      [string]$Keys = "", [string]$HostEval = "", [string]$GuestEval = "", [switch]$SkipTutorial, [switch]$Autoplay, [string]$Env = "", [switch]$NoHost, [string]$Dll = "", [switch]$Primary, [switch]$FailOnCrash)
+      [string]$Keys = "", [string]$HostEval = "", [string]$GuestEval = "", [switch]$SkipTutorial, [switch]$Autoplay, [string]$Env = "", [switch]$NoHost, [string]$Dll = "", [switch]$Primary, [switch]$FailOnCrash, [switch]$MeasureResources, [switch]$ResumeSlot)
 # FailOnCrash checks for early exits and native error panels before returning success.
 # Primary: put the copies on the main monitor (to watch a test) instead of a secondary one.
 # Shots / ShotEvery: every ShotEvery seconds each copy saves its own frame as <Shots>_t<seconds>_p<n>.png (the game
@@ -39,11 +39,19 @@ if ($Shots) {
     Get-ChildItem (Split-Path -Parent $shotPrefix) -Filter "$(Split-Path -Leaf $shotPrefix)_p*_t*.bmp" -ErrorAction SilentlyContinue | Remove-Item
 }
 $procs = @()
+$metrics = @()
+if ($MeasureResources -and -not $shotPrefix) { throw 'Set Shots to place the performance file in the test directory.' }
+$slotSnapshot = Join-Path $Root 'bench-slot0.save'
+if ($ResumeSlot -and -not (Test-Path -LiteralPath $slotSnapshot -PathType Leaf)) { throw 'No disposable bench slot to resume.' }
 for ($n = 1; $n -le $Players; $n++) {
     $prof = Join-Path $Root "profile_$n"
     if (Test-Path $prof) { Remove-Item -Recurse -Force $prof }
     New-Item -ItemType Directory -Force (Join-Path $prof '.madgarden\DR2C') | Out-Null
     if ($SkipTutorial) { Set-Content (Join-Path $prof '.madgarden\DR2C\gstats.save') "1 gstats{ ' tutorial-done } <to" -Encoding ascii }
+    if ($ResumeSlot -and $n -eq 1) {
+        Copy-Item -LiteralPath $slotSnapshot -Destination (Join-Path $prof '.madgarden\DR2C\0.save')
+        Copy-Item -LiteralPath (Join-Path $Root 'bench-slot0.slot') -Destination (Join-Path $prof '.madgarden\DR2C\0.slot')
+    }
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = Join-Path $game 'prog.exe'
     $psi.WorkingDirectory = $game
@@ -118,6 +126,18 @@ Place-Copies
 $t = 0
 while ($t -lt $Seconds) {
     Start-Sleep -Seconds 1; $t++
+    if ($MeasureResources -and ($t -eq 1 -or ($t % 5) -eq 0 -or $t -eq $Seconds)) {
+        for ($idx = 0; $idx -lt $procs.Count; $idx++) {
+            $process = $procs[$idx]
+            $process.Refresh()
+            if ($process.HasExited) { continue }
+            $metrics += [pscustomobject]@{
+                second=$t; seat=($idx+1); private_bytes=$process.PrivateMemorySize64
+                working_set=$process.WorkingSet64; handles=$process.HandleCount
+                cpu_ms=[math]::Round($process.TotalProcessorTime.TotalMilliseconds)
+            }
+        }
+    }
     if ($t -le 20 -or ($t % 10) -eq 0) { $placed = @{}; Place-Copies }
     foreach ($k in ($presses | Where-Object { $_.At -eq $t })) {
         $code = if ($vk.ContainsKey($k.Key)) { $vk[$k.Key] } else { [int][char]$k.Key.ToUpper() }
@@ -132,6 +152,9 @@ for ($i = 0; $i -lt $procs.Count; $i++) {
     } else {
         Stop-Process -Id $p.Id -Force
     }
+}
+if ($MeasureResources) {
+    $metrics | Export-Csv -NoTypeInformation -Encoding ASCII -LiteralPath (Join-Path (Split-Path -Parent $shotPrefix) 'resources.csv')
 }
 # The copies' own frames (<prefix>_p<n>_t<seconds>.bmp, seconds from each copy's first frame) become
 # <prefix>_t<seconds>_p<n>.png, the names the bench has always used.

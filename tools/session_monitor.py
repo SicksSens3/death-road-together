@@ -1,4 +1,4 @@
-"""Read opt-in Protocol 74 telemetry. Emit aggregate numbers only, never raw log lines.
+"""Read opt-in Protocol 75 telemetry. Emit aggregate numbers only, never raw log lines.
 
 Use --watch for live profiles, or --pair for archived _p1 and _p2 bench logs.
 Each computer has an independent clock. Never infer one-way lag by subtracting them.
@@ -17,6 +17,9 @@ class Metrics:
         self.errors = Counter()
         self.damage_keys = OrderedDict()
         self.playout = None
+        self.pending_inputs = OrderedDict()
+        self.echo_times = Counter()
+        self.last_send = None
 
     def consume(self, name, line):
         if name == "online":
@@ -63,7 +66,34 @@ class Metrics:
         fields = line.strip().split(b",")
         c = self.counts
         if fields[0] == b"E":
-            if fields[2] == b"playout":
+            if fields[2] == b"input-send":
+                key = tuple(map(int, fields[3:5]))
+                stamp = int(fields[1])
+                # Acknowledgment percentiles alone miss a stopped sender.
+                # Gaps include intentional pauses. Correlate with the session log.
+                if self.last_send and self.last_send[0] == key[0]:
+                    gap = (stamp - self.last_send[1]) // 1000
+                    if gap >= 250:
+                        c["input_gaps"] += 1
+                        c["input_gap_max_ms"] = max(c["input_gap_max_ms"], gap)
+                self.last_send = (key[0], stamp)
+                self.pending_inputs[key] = stamp
+                self.pending_inputs.move_to_end(key)
+                if len(self.pending_inputs) > 512:
+                    self.pending_inputs.popitem(last=False)
+                c["input_sends"] += 1
+            elif fields[2] == b"input-echo":
+                # Both timestamps are on the guest. This is the round trip to
+                # an applied input, including host simulation and dispatch.
+                start = self.pending_inputs.pop(tuple(map(int, fields[3:5])), None)
+                if start is not None and int(fields[1]) >= start:
+                    ms = (int(fields[1]) - start + 500) // 1000
+                    self.echo_times[min(10000, ms)] += 1
+                    c["input_echoes"] += 1
+                    c["input_echo_max_ms"] = max(c["input_echo_max_ms"], ms)
+            elif fields[2] == b"vote-audio":
+                c["vote_mixer_accepted" if int(fields[5]) else "vote_fallback_requested"] += 1
+            elif fields[2] == b"playout":
                 t = int(fields[1]) // 1000
                 raw, delay, room = map(int, fields[3:6])
                 c["playout_samples"] += 1
@@ -119,6 +149,14 @@ class Metrics:
 
     def summary(self):
         result = dict(self.counts)
+        if self.echo_times:
+            for pct in (50, 95):
+                remaining = math.ceil(self.counts["input_echoes"] * pct / 100)
+                for ms, count in sorted(self.echo_times.items()):
+                    remaining -= count
+                    if remaining <= 0:
+                        result[f"input_echo_p{pct}_ms"] = ms
+                        break
         if self.errors:
             left = math.ceil(.95 * self.counts["samples"])
             for value, n in sorted(self.errors.items()):

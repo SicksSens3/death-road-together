@@ -5,6 +5,10 @@
 
 namespace drlocal {
 // A vote or game-over screen draws its own title. Spectator decoration is for the field.
+// Stay below the connection strip even with the small text preference.
+inline float spectator_row(float native,float ui,bool ping){
+    return ping&&16.f*ui<28.f*native?28.f*native:16.f*ui;
+}
 inline bool spectator_header(bool terminal,bool ballot,bool native_dialog){
     return !terminal && !ballot && !native_dialog;
 }

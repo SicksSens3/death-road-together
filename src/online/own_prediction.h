@@ -189,6 +189,13 @@ struct OwnPrediction {
     float err_x=0.f,err_y=0.f;uint64_t err_at_us=0;
     // Small residuals can otherwise keep the guest drifting past a confirmed stop.
     static constexpr float RestBlendMs=45.f;
+    // Repeated pushes in a crowd can keep restarting a long correction.
+    // Catch up sooner on consecutive live anchors, but limit the correction
+    // rate on larger offsets and preserve the first anchor after a gap.
+    static float correction_ms(float pixels,bool fresh){
+        if(!fresh||pixels<=1.f)return BlendMs;
+        return std::clamp(std::max(100.f-(pixels-1.f)*18.f,pixels*10.f),65.f,BlendMs);
+    }
     float last_host_x=0,last_host_y=0,blend_ms=BlendMs;
     uint64_t last_host_us=0;
     unsigned still_anchors=0;
@@ -333,7 +340,8 @@ struct OwnPrediction {
         still_anchors=fresh_pair && dx*dx+dy*dy<=0.015625f?std::min(3u,still_anchors+1):0;
         last_host_x=host.x;last_host_y=host.y;last_host_us=now_us;
         const bool neutral=have_acked && !acked_x && !acked_y && int32_t(acked_step-last_moving_step)>=0;
-        blend_ms=still_anchors>=2 && neutral && err<=4.f?RestBlendMs:BlendMs;
+        blend_ms=still_anchors>=2 && neutral && err<=4.f?RestBlendMs:
+            correction_ms(err,fresh_pair&&have_acked&&(acked_x||acked_y)&&last_error_px>1.f);
         // Rebase both ends of the displayed segment. Reconciliation corrects the
         // stepped position, while the sub-tick phase stays continuous.
         previous.x+=next.x-state.x;previous.y+=next.y-state.y;

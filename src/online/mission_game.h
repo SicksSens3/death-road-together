@@ -1030,6 +1030,7 @@ static void bench_render_rate(){
     if(animlog::enabled())animlog::event(animlog::open(save_dir),now,"host-render",capped,*(const uint32_t*)0x7cba40);
 }
 #endif
+static void send_fx();
 static void host_mission_render(){
 #ifdef DRTC_ROAD_BENCH
     bench_render_rate();
@@ -1056,6 +1057,12 @@ static void host_mission_render(){
         }
         for(unsigned i=0;i<extra_n;i++)fx::capture_offscreen_room(epoch,extra[i]);
         ++fx::captured_seq;
+        // Submit the complete capture before presenting the window. Waiting
+        // for the next pump adds the entire present stall on a busy host.
+        // send_fx deduplicates by capture sequence, including the pump fallback.
+        if(lobby_id&&party_active&&(in_shared_run||town_session)&&!run_ending&&
+           !hold_since&&!vote_showing()&&panel::in_mission()&&!panel::freeze())
+            send_fx();
     }
     const bool local_exit=hosting&&active&&epoch&&fx::dispatch_installed;
     if(lobby_id && (net_debug_overlay || ping_enabled || local_exit)){
@@ -3697,10 +3704,11 @@ static void spectator_hud(bool paused){
                                  screen==0x4d1354 || screen==0x4d1344))return;
     const float w=FN(0x404e00,float,void)();
     const float native=*(float*)0x4d14ac,ui=native*text_size::scales[text_size::level];
-    set_position(w*.5f-30.f*ui,16.f*ui,native);
+    const float row=drlocal::spectator_row(native,ui,ping_enabled&&lobby_id);
+    set_position(w*.5f-30.f*ui,row,native);
     FN(0x474b80,void,const char*,int)("SPECTATING",0);
     if(paused){
-        set_position(w*.5f-33.f*ui,27.f*ui,native);
+        set_position(w*.5f-33.f*ui,row+11.f*ui,native);
         float red=.75f+.25f*std::cos(float(GetTickCount64()%1200)*.005236f);
         FN(0x409d20,void,float,float,float,float)(red,.09f,.09f,1.f);
         FN(0x474b80,void,const char*,int)("GAME PAUSED",0);
@@ -4591,11 +4599,17 @@ static void render(){
     const bool blood=!cover && !preview;
     if(blood)blood_advance(s.header,lightroom);
     const uint64_t fx_delay_ms=(interp_active&&!preview)?drfx::playback_delay(remote_interpolation.current_delay_ms(now_ms),peers[0].heartbeat_rtt_ms):0ull;
-    const uint64_t fx_target_ms=now_ms>fx_delay_ms?now_ms-fx_delay_ms:0ull;
+    uint64_t fx_target_ms=now_ms>fx_delay_ms?now_ms-fx_delay_ms:0ull;
+    if(blood){
+        const auto rtt=peers[0].heartbeat_rtt_ms;
+        const auto *frame=fx::buffer.for_draw(s.header.epoch,s.header.room,fx_target_ms,now_ms,rtt);
+#ifdef DRTC_ROAD_BENCH
+        if(frame&&fx_target_ms+fx_delay_ms>now_ms&&animlog::enabled())
+            animlog::event(animlog::open(save_dir),monotonic_us(),"fx-refill",frame->seq,frame->count,rtt);
+#endif
+        fx::emitters.advance(s.header.epoch,s.header.room,frame,fx_target_ms,now_ms,rtt);
+    }
     fx::play_at=fx_target_ms;
-    if(blood)fx::emitters.advance(s.header.epoch,s.header.room,
-        fx::buffer.sample(s.header.epoch,s.header.room,fx_target_ms,now_ms),fx_target_ms,now_ms,
-        peers[0].heartbeat_rtt_ms);
     const bool fx_view=blood&&fx::emitters.count;
     fire_source_count=0;
     DrawPosition car_hint_position{};bool car_drawn=false;
@@ -5494,7 +5508,17 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
     }
     if(packet.type==Type::PlayerMotion){
         auto m=mission_value<PlayerMotion>(packet);
-        if(!valid_motion_wire(m)||m.input_ack>p.session.utx)return false; // acks our unreliable MissionInput counter
+        if(!valid_motion_wire(m)||m.input_ack>p.session.utx)return false;
+#ifdef DRTC_ROAD_BENCH
+        if(animlog::enabled()&&m.input_ack){
+            static uint32_t last,ep;
+            if(last!=m.input_ack||ep!=m.epoch){
+                last=m.input_ack;ep=m.epoch;
+                animlog::event(animlog::open(save_dir),monotonic_us(),"input-echo",m.epoch,m.input_ack,m.frame);
+            }
+        }
+#endif
+
         if(!own_motion_matches(m,unsigned(local_slot())))return false; // own block only for this seat, at its position
         for(int i=0;i<4;i++)if(m.weapon[i]&&m.weapon[i]>=unsigned(weapon_limit))return false;
         if(replica_control())room_wait.observe(replica.shown.header,unsigned(local_slot()),m.epoch,m.frame,m.room,
@@ -5748,6 +5772,11 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
 }
 static void mission_tick(){
     using namespace mission;
+#ifdef DRTC_ROAD_BENCH
+    // The last host frame can be followed by a long vote or a load. Keep
+    // draining the QA trace even when the simulation stops producing rows.
+    if(animlog::enabled())animlog::flush(animlog::open(save_dir),monotonic_us());
+#endif
     if(dr_wheel_available()&&at_title())dr_migrate_weapon_bindings();
     bool local_raid=dr_wheel_available()&&local_weapon_control()&&dr_local_mouse_raid();
     if(local_raid||replica_control()){
@@ -5885,6 +5914,18 @@ static void mission_tick(){
             if(getenv("DRTC_TEST_GUEST_MELEE")&&t%400<120)v.buttons|=1;
             if(t%3000<150&&!car_menu.shown)v.buttons|=(t/3000)%2?4:2;} // (not in the car menu: DRTC_TEST_GUEST_CAR picks there)
         if(static const bool dw=getenv("DRTC_TEST_GUEST_DOOR")!=nullptr;dw)test_door_walk(replica.shown,v);
+#ifdef DRTC_ROAD_BENCH
+        // Exercise the normal exit by walking back through the starting
+        // doorway. No scripted position, map change or mission-end call.
+        if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_WALK_OUT")){
+            static uint64_t since;
+            static uint32_t visit;
+            if(visit!=v.epoch){visit=v.epoch;since=monotonic_ms();}
+            auto elapsed=monotonic_ms()-since;
+            v.x=0;v.y=elapsed<4000?127:0;
+            v.buttons=elapsed<4000&&elapsed%450<100?4:0;
+        }
+#endif
         if(animlog::enabled()){ // tests only: when the guest's stick and buttons change (anim_log.h)
             static int8_t lx,ly;static uint8_t lb;
             if(v.x!=lx||v.y!=ly||v.buttons!=lb){animlog::event(animlog::open(save_dir),monotonic_us(),"input",v.x,v.y,v.buttons);lx=v.x;ly=v.y;lb=v.buttons;}
@@ -6014,6 +6055,9 @@ static void mission_tick(){
         if(!send_unreliable_input(peers[0],wire)||prior_send==peers[0].session.utx)return;
         gi.history=history;
         const uint32_t input_seq=uint32_t(peers[0].session.utx);
+#ifdef DRTC_ROAD_BENCH
+        if(animlog::enabled())animlog::event(animlog::open(save_dir),send_us,"input-send",v.epoch,input_seq,v.buttons);
+#endif
         if(entry_link && entry_actor)
             enter_speculative_room(decision_frame,*entry_actor,wire.door,*entry_link,input_seq,send_us,v.x,v.y);
         else if(back_link)

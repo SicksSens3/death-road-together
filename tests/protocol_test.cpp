@@ -627,6 +627,8 @@ int main(int argc,char **argv){
     CHECK(strcmp(version_text,VersionText)==0);
     {
         CHECK(drlocal::spectator_header(false,false,false));
+        CHECK(drlocal::spectator_row(2,2,true)==56&&drlocal::spectator_row(2,1,true)==56);
+        CHECK(drlocal::spectator_row(2,2,false)==32&&drlocal::spectator_row(2,4,true)==64);
         CHECK(!drlocal::spectator_header(true,false,false));
         CHECK(!drlocal::spectator_header(false,true,false));
         CHECK(!drlocal::spectator_header(false,false,true));
@@ -1343,6 +1345,8 @@ int main(int argc,char **argv){
             stopped.state.x=103;
             stopped.step(s,0,0,2);stopped.reconcile(s,self,host,walk,2,35000);
             CHECK(stopped.blend_ms==OwnPrediction::RestBlendMs && stopped.draw(self,80000).x==400);
+            CHECK(OwnPrediction::correction_ms(4,true)==65.f&&OwnPrediction::correction_ms(4,false)==100.f);
+            CHECK(OwnPrediction::correction_ms(8,true)==80.f&&OwnPrediction::correction_ms(25,true)==100.f);
             auto pending=stopped;pending.step(s,127,0,3);
             pending.reconcile(s,self,host,walk,2,52000);CHECK(pending.blend_ms==OwnPrediction::BlendMs);
             auto moving=stopped;host.x+=1.f;
@@ -2062,6 +2066,21 @@ int main(int argc,char **argv){
         tx.stamp(wire,1,40);tx.stamp(wire,1,40);
         CHECK(rx.receive(wire,9,9)==0&&rx.count==1);
         CHECK(rx.queue[0].seq==9);
+        {
+            InputPlayback idle{};InputState sample{};sample.epoch=1;
+            for(unsigned i=1;i<=4;i++){sample.step=i;idle.receive(sample,i,i);}
+            sample.x=127;sample.step=5;idle.receive(sample,5,5);
+            idle.poll(v,ack,dir,0);CHECK(ack==4&&idle.count==1&&v.x==0);
+            idle.poll(v,ack,dir,0);CHECK(ack==5&&v.x==127);
+            for(unsigned i=6;i<=8;i++){sample.step=i;idle.receive(sample,i,i);}
+            idle.poll(v,ack,dir,0);CHECK(ack==7&&idle.count==1);
+            sample.step=9;sample.x=-127;idle.receive(sample,9,9);
+            idle.poll(v,ack,dir,0);CHECK(ack==8&&v.x==127);
+            idle.poll(v,ack,dir,0);CHECK(ack==9&&v.x==-127);
+            sample.held=1;sample.x=0;
+            for(unsigned i=10;i<=12;i++){sample.step=i;idle.receive(sample,i,i);}
+            idle.poll(v,ack,dir,1);CHECK(ack==10&&idle.count==2);
+        }
         ZombieTrail trail{};ZombieTrail::Point hit{};
         for(unsigned i=0;i<=30;i++)trail.record(1,4,2,{100+i*16,100.f+i,100,5});
         CHECK(trail.sample(1,4,2,580,200,hit)&&hit.x==117.5f);
@@ -2153,6 +2172,14 @@ int main(int argc,char **argv){
         // render, or carry old buffering into another room.
         {
             static RemoteInterpolation paced;
+            paced.reset();paced.commit(s,5000);
+            paced.motion_interval_ms=20;paced.motion_jitter_ms=15;paced.last_motion_at=5000;
+            CHECK(paced.target_delay_ms(5010)==40);
+            paced.phase_ms=5000;paced.base_ms=5000;paced.motion_tick=101;paced.period_ms=1000./60.;
+            auto timed=s.header;timed.tick=99;
+            CHECK(std::abs(paced.scene_time(timed,5024)-4979.16667)<.01);
+            CHECK(paced.scene_time(timed,5090)==5040);
+            ++timed.epoch;CHECK(paced.scene_time(timed,5090)==5090);
             paced.reset();paced.commit(s,5000);
             paced.begin_render(5000);
             CHECK(paced.current_delay_ms(5000)==75);
@@ -3598,6 +3625,25 @@ int main(int argc,char **argv){
                 auto stalled=buf;
                 stalled.push(clr,1170);
                 CHECK(!stalled.sample(10,2,1030,1176));
+                {
+                    uint64_t target=1168;
+                    CHECK(!stalled.for_draw(10,2,target,1176,250)&&target==1168); // clear
+                    auto burst=buf;
+                    auto late=p0;late.seq=2;late.parts=1;
+                    burst.push(late,1175);
+                    CHECK(!burst.for_draw(10,2,target,1176,120)&&target==1168);
+                    CHECK(!burst.for_draw(10,1,target,1176,250)&&target==1168);
+                    CHECK(!burst.for_draw(11,2,target,1176,250)&&target==1168);
+                    CHECK(!burst.for_draw(10,2,target,1174,250)&&target==1168);
+                    auto f=burst.for_draw(10,2,target,1176,250);
+                    CHECK(f&&f->seq==2&&target==1175);
+                    target=1210;
+                    CHECK(!burst.for_draw(10,2,target,1218,250)&&target==1210);
+                    auto steady=buf;
+                    steady.push(late,1015);target=1008;
+                    f=steady.for_draw(10,2,target,1016,250);
+                    CHECK(f&&f->seq==1&&target==1008);
+                }
                 // Clear frame stops cleanly on schedule.
                 clr.epoch=10;clr.seq=2;clr.room=2;clr.part=0;clr.parts=1;clr.count=0;
                 buf.push(clr,1050);
@@ -3736,7 +3782,12 @@ int main(int argc,char **argv){
         CHECK(size==HeaderBytes+sizeof(table)&&decode(bytes,size,packet)&&packet.stream==2);
         CHECK(!host.accept(packet)&&guest.accept(packet)&&!guest.accept(packet));
         CHECK(!decode(bytes,size-1,packet));
-        bytes[4]=27;CHECK(!decode(bytes,size,packet));bytes[4]=Version;
+        for(unsigned incompatible:{27u,48u,72u,73u,74u,unsigned(Version)+1u}){
+            bytes[4]=uint8_t(incompatible);
+            CHECK(!decode(bytes,size,packet));
+        }
+        bytes[4]=Version;
+        CHECK(decode(bytes,size,packet));
         bytes[5]=0;CHECK(!decode(bytes,size,packet));
     }
     {

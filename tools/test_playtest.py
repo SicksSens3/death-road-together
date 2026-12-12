@@ -1,4 +1,4 @@
-"""Regression checks for Protocol 74 playtest logs. Run with python -m unittest tools.test_playtest."""
+"""Regression checks for Protocol 75 playtest logs. Run with python -m unittest tools.test_playtest."""
 import unittest
 
 from tools.anim_compare import fx_audit
@@ -57,6 +57,31 @@ class Playtest(unittest.TestCase):
             hit(serial=i)
         self.assertEqual(len(m.damage_keys), 4096)
 
+    def test_send_gaps(self):
+        m = Metrics()
+        for stamp, epoch, seq in [(0, 4, 1), (249999, 4, 2), (500000, 4, 3),
+                                  (2026000, 4, 4), (6000000, 5, 1)]:
+            m.consume("anim", f"E,{stamp},input-send,{epoch},{seq},0".encode())
+        self.assertEqual(m.summary()["input_gaps"], 2)
+        self.assertEqual(m.summary()["input_gap_max_ms"], 1526)
+
+    def test_input_echo(self):
+        m = Metrics()
+        for row in ("1000,input-send,2,4,0", "5000,input-echo,3,4,1",
+                    "101000,input-echo,2,4,2", "150000,input-echo,2,4,3",
+                    "200000,input-send,2,7,0", "401000,input-echo,2,7,8",
+                    "402000,vote-audio,1,1,1", "403000,vote-audio,1,2,0"):
+            m.consume("anim", ("E," + row).encode())
+        result = m.summary()
+        self.assertEqual(result["input_echoes"], 2)
+        self.assertEqual(result["input_echo_p50_ms"], 100)
+        self.assertEqual(result["input_echo_p95_ms"], 201)
+        self.assertEqual(result["vote_mixer_accepted"], 1)
+        self.assertEqual(result["vote_fallback_requested"], 1)
+        for seq in range(1000):
+            m.consume("anim", f"E,500000,input-send,4,{seq},0".encode())
+        self.assertEqual(len(m.pending_inputs), 512)
+
     def test_effects(self):
         frame = dict(epoch=1, room=1, kind=1, sprite=7, layer=0, pass_layer=0,
                      x=50, y=10, angle=0, sx=256, sy=256, seq=42, captured=1, t=100)
@@ -64,6 +89,10 @@ class Playtest(unittest.TestCase):
         guest = [dict(frame, t=140), dict(frame, t=540), dict(frame, x=51, t=140)]
         result = fx_audit(host, guest, [], [], [], 40)
         self.assertEqual(result["unpaired_draws"], 1)
+        self.assertEqual(result["unpaired_in_host_sequence"], 1)
+        absent = fx_audit(host, [dict(frame, seq=44, t=550)], [], [], [], 40)
+        self.assertEqual(absent["unpaired_no_host_sequence"], 1)
+        self.assertEqual(absent["unpaired_in_host_sequence"], 0)
         self.assertEqual(result["draws_over_200ms"], 1)
         self.assertEqual(result["all_draw_offsets_ms"]["max"], 400)
         self.assertEqual(result["same_clock_draw_age_ms"]["max"], 440)

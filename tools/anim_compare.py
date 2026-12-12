@@ -601,6 +601,8 @@ def fx_audit(host_fx, guest_fx, host_events, guest_events, guest_cams, off):
     draw_offsets = []
     draw_age = []
     unpaired_draws = 0
+    missing_sequence = 0
+    host_sources = {(f["epoch"], f["room"], f["seq"]) for f in captured_h} if exact else set()
     if off is not None:
         by_key_h = defaultdict(list)
         for hf in captured_h:
@@ -625,6 +627,8 @@ def fx_audit(host_fx, guest_fx, host_events, guest_events, guest_cams, off):
                 found = True
             if not found:
                 unpaired_draws += 1
+                if exact and (gf["epoch"], gf["room"], gf["seq"]) not in host_sources:
+                    missing_sequence += 1
                 if len(guest_only_fx) < 30:
                     guest_only_fx.append({"t_ms": round(gf["t"], 1), "room": gf["room"],
                                           "kind": FX_KIND.get(gf["kind"], gf["kind"]), "sprite": gf["sprite"]})
@@ -637,6 +641,8 @@ def fx_audit(host_fx, guest_fx, host_events, guest_events, guest_cams, off):
         "same_clock_draw_age_ms": summary(draw_age, 1),
         "same_clock_over_200ms": sum(dt > 200 for dt in draw_age) if exact and off is not None else None,
         "unpaired_draws": unpaired_draws,
+        "unpaired_no_host_sequence": missing_sequence if exact and off is not None else None,
+        "unpaired_in_host_sequence": unpaired_draws - missing_sequence if exact and off is not None else None,
         "pipeline": {"host_captured": len(captured_h), "host_sent_sprites": h_sent,
                      "guest_recv_accepted": g_recv_ok, "guest_recv_dropped_room": g_recv_drop,
                      "guest_drawn": len(guest_fx)},

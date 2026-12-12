@@ -2,6 +2,17 @@
 
 ## Local integration - Protocol 75
 
+### Local follow-up on guest timing and campaign saves
+
+- The host coalesces redundant unheld movement samples in a burst. Turn, held and repeated sequence boundaries stay in order. Guest correction can shorten to 65 ms on repeated moving errors. Recent stamped motion allows a wider reliable-scene time window and a smaller buffer under moderate jitter. Packet layout and lanes are unchanged.
+- The QA monitor now reports input echo times on one guest clock, send gaps of at least 250 ms and vote mixer acceptance. Send gaps can include intentional holds. Use `-MeasureResources` with screenshots for process samples and `-ResumeSlot` with both disposable bench-slot0 files for a host reload. The opt-in fake Steam walk-out test moves the guest and selects Yes through the leaving ballot. The spectator label now has its own row.
+- Run 71 recovered twice under four-player stress. All 145,395 FX draws paired, none over 200 ms. On 851 host-active samples, attack timing was within one tick 725 times with stamped playback vs 635 at estimated arrival. Exact agreement was 318. Input stopped for 1.53 to 1.62 seconds around the first disconnect. This remains visible. No hard snaps or duplicate direct damage were flagged.
+- Run 72 reached a normal on-foot exit, returned through the summary and advanced to the next mission. Run 73 resumed that host checkpoint with fresh profiles and both peers saw the same event. This covers part of a campaign. Further evidence is in `build/playtest74-mxk0j721/p75-validation.md`.
+- Runs 74 and 76 confirmed 176 completed Rest Stop crossings. The high-RTT guest now samples a fresh nonempty FX burst if a delivery gap left no usable delayed sample. The host submits a completed capture before presenting the window. The pump fallback uses the same sequence guard.
+- In run 75, 242 of 552,387 effect draws exceeded 200 ms. In the final four-player run 77, all 583,475 draws paired and the maximum age was 177.2 ms. Attack timing was within one tick on 92,495/99,026 active samples and exact on 45,764. Reconnect still interrupted sending for up to 1,677 ms. No duplicate HP loss was detected in 50 observed calls. This is local QA evidence. Real relay and sound, longer sessions, swing boundaries, cold rooms and both older crash causes remain open.
+
+### Protocol 75 playback and interactions
+
 Both peers must use the same build. The branch name still ends in p73. This checkout remains local for review.
 
 - Player and actor motion flush after native world updates. Nearby actors use host simulation timestamps and a smoothed clock. Up to 12 nearby movers can update every step. Wider updates target 30 Hz. Ordinary moving props use position only. The arrival car keeps its own track.

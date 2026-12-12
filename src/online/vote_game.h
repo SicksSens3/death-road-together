@@ -46,8 +46,16 @@ static void play_splat_sfx(int seat){
     if(sfx_vol<=.001f)return;
     void *wav=splat_wav?splat_wav:(*(const int*)0x4d1120==16?(void*)&embedded_splat_wav:nullptr);
     if(wav&&*(const int*)0x6a9b00!=0){
-        if(FN(0x40b5d0,int,void*,float,float,float,int)(wav,sfx_vol*.85f,1.f,0.f,0)>=0)return;
+        if(FN(0x40b5d0,int,void*,float,float,float,int)(wav,sfx_vol*.85f,1.f,0.f,0)>=0){
+#ifdef DRTC_ROAD_BENCH
+            if(animlog::enabled())animlog::event(animlog::open(save_dir),mission::monotonic_us(),"vote-audio",marks.id,seat,1);
+#endif
+            return;
+        }
     }
+#ifdef DRTC_ROAD_BENCH
+    if(animlog::enabled())animlog::event(animlog::open(save_dir),mission::monotonic_us(),"vote-audio",marks.id,seat,0);
+#endif
     eval_local("sfx{ crunch 450 filt! 0.5 q! 0.4 scale! 0.7 pitch! }");
 }
 static void load_paint(){
@@ -636,6 +644,10 @@ static bool vote_receive(Peer &peer,const drnet::Packet &p){
 static void test_vote_clicks(){
     using namespace eventvote;
     static const char *spec=getenv("DRTC_TEST_VOTE_CLICKS");
+#ifdef DRTC_ROAD_BENCH
+    if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_WALK_OUT")&&modal()&&
+       !strncmp((const char*)data(),"LEAVING",7))spec="350:1";
+#endif
     if(!spec||!modal())return;
     const uint32_t id=hosting?ballot.id:prompt.id;
     if(!id||(hosting?ballot.mode:prompt.mode)!=Timed||(!hosting&&!displayed))return;
@@ -707,6 +719,10 @@ static void vote_tick(){
         if(displayed&&modal())decorate_choices();
         if(static const char *tv=getenv("DRTC_TEST_GUEST_VOTE");tv&&displayed&&prompt.id&&prompt.count>1&&!dice::roll.id&&
            local_voter(prompt.members)&&prompt.mode==Timed){ // tests only: the guest votes for this choice (0-based) once per timed vote
+#ifdef DRTC_ROAD_BENCH
+            if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_WALK_OUT")&&modal()&&
+               !strncmp((const char*)data(),"LEAVING",7))return;
+#endif
             static uint32_t voted;const int c=std::clamp(atoi(tv),0,int(prompt.count)-1);
             if(voted!=prompt.id){voted=prompt.id;Pick p{prompt.id,uint8_t(c)};send_packet(peers[0],Type::VotePick,&p,sizeof(p));
                 char l[64];snprintf(l,sizeof(l),"test: guest voted %d",c);log_line(l);}

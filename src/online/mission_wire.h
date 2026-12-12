@@ -1113,8 +1113,20 @@ struct InputPlayback {
             prime=false;v.x=v.y=0;v.buttons&=active;ack=dir=0;return;
         }
         prime=false;
-        auto sample=queue[0];--count;
-        memmove(queue,queue+1,sizeof(Sample)*count);
+        // Repeated idle snapshots are identical levels, never additional
+        // presses. Drain them together instead of delaying the next turn.
+        // Keep one buffered moving step for loss. Preserve direction changes,
+        // button transitions and the history of multi-step catch-up packets.
+        unsigned skip=0;
+        while(!active&&skip+1<count){
+            const auto &a=queue[skip],&b=queue[skip+1];
+            if(a.input.held||b.input.held||a.seq==b.seq||
+               a.input.x!=b.input.x||a.input.y!=b.input.y)break;
+            if((a.input.x||a.input.y)&&count-skip<=2)break;
+            ++skip;
+        }
+        auto sample=queue[skip];count-=skip+1;
+        memmove(queue,queue+skip+1,sizeof(Sample)*count);
         v.x=sample.input.x;v.y=sample.input.y;
         v.buttons&=uint8_t(sample.input.held&active);
         ack=sample.seq;dir=sample.dir;

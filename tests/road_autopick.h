@@ -5,7 +5,17 @@ static void tick(){
     static const bool requested=enabled(getenv("DRTC_QA_ROAD_AUTOPICK"));
     if(!requested)return;
     static Route route;
+    // The opt-in campaign bench continues after returning to the road.
+    if(route.finished&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_WALK_OUT")&&
+       !mission::active&&road_state(state()))route={};
     const bool shared_host=hosting && lobby_id && party_active && in_shared_run;
+    if(shared_host&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_WALK_OUT")&&
+       !hold_since&&!run_ending&&eventvote::modal()&&eventvote::ballot.id&&
+       !eventvote::resolving&&eventvote::pending_choice<0&&eventvote::ballot.count==1&&
+       eventvote::num(0x13e8)>=eventvote::num(0x13ec)){
+        eventvote::ballot.pick(0,0);
+        return;
+    }
     if(!route.ready(shared_host,mission::active || state()==0x4d1400,eventvote::members()!=1,
                     hold_since || run_ending || town_session || authority_lost || console_captures() ||
                     eventvote::administrative || eventvote::local_menu))return;

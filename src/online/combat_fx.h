@@ -172,6 +172,17 @@ struct Buffer {
         if(target_ms>chosen->at_ms&&target_ms-chosen->at_ms>max_playback_age_ms)return nullptr;
         return chosen;
     }
+    // After a delivery gap, a fresh burst can be the only usable frame.
+    // On delayed links avoid waiting an extra render to refill an empty
+    // timeline. Preserve ordinary interpolation whenever a sample exists.
+    const Assembled *for_draw(uint32_t ep,uint8_t rm,uint64_t &target,uint64_t now,uint32_t rtt)const{
+        const auto *f=sample(ep,rm,target,now);
+        if(f||rtt<172||target>=now)return f;
+        const auto *fresh=sample(ep,rm,now,now);
+        if(!fresh||fresh->at_ms<=target||!fresh->count)return nullptr;
+        target=fresh->at_ms;
+        return fresh;
+    }
 };
 // Host-only helpers for split-room and off-camera CombatFx capture (no wire change).
 // A short-lived effect instance is identified by allocation serial and sprite

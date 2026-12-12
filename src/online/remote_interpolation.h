@@ -99,7 +99,12 @@ struct RemoteInterpolation {
     bool stream_live(uint64_t now)const{return last_motion_at&&now>=last_motion_at&&now-last_motion_at<=StreamLiveMs;}
     uint32_t target_delay_ms(uint64_t now)const{
         const uint64_t target=stream_live(now)?std::min((motion_interval_ms*3+1)/2+motion_jitter_ms,(motion_interval_ms*5+2)/4+2*motion_jitter_ms):(scene_interval_ms*3+1)/2+scene_jitter_ms;
-        return uint32_t(std::clamp<uint64_t>(target,MinDelayMs,MaxDelayMs));
+        // On a live near-actor stream, one short burst should not build
+        // another full frame of queueing. Keep the old safety margin for
+        // slow or interrupted streams and for severe jitter.
+        const bool fast_stream=stream_live(now)&&motion_interval_ms<=34&&motion_jitter_ms<=28;
+        const uint64_t margin=fast_stream?std::min<uint64_t>(target,(motion_interval_ms*5+2)/4+motion_jitter_ms):target;
+        return uint32_t(std::clamp<uint64_t>(margin,MinDelayMs,MaxDelayMs));
     }
     // Choose one playout time per render, shared by animation, pose, car,
     // camera and FX. Burst arrivals change the target immediately, but a
@@ -166,7 +171,11 @@ struct RemoteInterpolation {
         if(dt < -12||dt>12)return arrival;
         // A scene labels the completed update. Keep that pose through its
         // display interval instead of rounding into the next pose early.
-        return std::clamp(phase_ms+dt*period_ms+.75*guestanim::TickMs,arrival-guestanim::TickMs,arrival+guestanim::TickMs);
+        // A delayed reliable scene can be several packets behind motion.
+        // Preserve its tick spacing through ordinary jitter rather than
+        // pinning the animation to the late packet's receive time.
+        const double mapped=phase_ms+dt*period_ms+.75*guestanim::TickMs;
+        return std::clamp(mapped,arrival-3.*guestanim::TickMs,arrival+2.*guestanim::TickMs);
     }
     // One pose from ActorMotion. Unknown ids, other rooms or epochs and stale generations are ignored.
     bool push_motion(uint32_t ep,uint8_t rm,uint32_t fr,const ActorPose &p,uint64_t now,bool arrival=false){
