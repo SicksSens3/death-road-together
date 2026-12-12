@@ -3190,16 +3190,82 @@ int main(int argc,char **argv){
             CHECK(guest.accept_unreliable(packet)==drnet::UnreliableStatus::Stale);
         }
         {
-            drfx::Frame f{};f.epoch=8;f.room=4;f.count=1;
-            auto &s=f.sprites[0];s.id=5800;s.kind=drfx::Swoosh;s.sx=256;s.sy=256;
+            // Protocol 73 CombatFx: packed flags, cropped debris sub-rects, multi-chunk validation, layer mapping & playout buffer.
+            CHECK(drfx::map_pass_to_particle_layer(1)==3 && drfx::map_pass_to_particle_layer(2)==2 &&
+                  drfx::map_pass_to_particle_layer(3)==1 && drfx::map_pass_to_particle_layer(0)==0);
+            CHECK(drfx::kind_priority(drfx::Swoosh)<drfx::kind_priority(drfx::Smoke) &&
+                  drfx::kind_priority(drfx::Smoke)<drfx::kind_priority(drfx::Gib) &&
+                  drfx::kind_priority(drfx::Gib)<drfx::kind_priority(drfx::Debris));
+            drfx::Frame empty{};empty.epoch=8;empty.seq=1;empty.room=4;empty.part=0;empty.parts=1;empty.count=0;
+            CHECK(drfx::valid(empty,drfx::Header,16000));
+            empty.parts=2;CHECK(!drfx::valid(empty,drfx::Header,16000)); // multi-part chunk must be non-empty
+            drfx::Frame f{};f.epoch=8;f.seq=2;f.room=4;f.part=0;f.parts=1;f.count=1;
+            auto &s=f.sprites[0];s.id=5800;s.kind=drfx::Swoosh;s.sx=256;s.sy=256;s.set_flags(1,0,1,false);
             const auto bytes=drfx::Header+sizeof(drfx::Sprite);
             CHECK(drfx::valid(f,bytes,16000));
             CHECK(!drfx::valid(f,bytes-1,16000));
-            s.layer=4;CHECK(!drfx::valid(f,bytes,16000));s.layer=1;
+            s.flags=0x40;CHECK(!drfx::valid(f,bytes,16000)); // reserved flag bit
+            s.set_flags(1,0,1,false,true);CHECK(!drfx::valid(f,bytes,16000)); // ShadowBit requires CropBit
+            s.set_flags(1,0,1,false,false);
+            s.cx=2;CHECK(!drfx::valid(f,bytes,16000));s.cx=0; // non-zero crop fields without CropBit
+            s.kind=drfx::Debris;s.set_flags(2,1,0,true,true);s.cx=4;s.cy=6;s.cw=8;s.ch=8;
+            CHECK(drfx::valid(f,bytes,16000)&&s.shadow());
+            s.cw=0;CHECK(!drfx::valid(f,bytes,16000));s.cw=8;
+            s.cx=250;s.cw=10;CHECK(!drfx::valid(f,bytes,16000));s.cx=4;s.cw=8; // cx+cw > 255
             s.id=16000;CHECK(!drfx::valid(f,bytes,16000));s.id=5800;
-            s.blend=2;CHECK(!drfx::valid(f,bytes,16000));s.blend=1;
-            s.sx=0;CHECK(!drfx::valid(f,bytes,16000));
+            s.kind=uint8_t(drfx::Debris+1);CHECK(!drfx::valid(f,bytes,16000));s.kind=drfx::Debris;
+            s.sx=0;CHECK(!drfx::valid(f,bytes,16000));s.sx=256;
+            f.parts=0;CHECK(!drfx::valid(f,bytes,16000));f.parts=drfx::MaxParts+1;CHECK(!drfx::valid(f,bytes,16000));
+            f.parts=2;f.part=2;CHECK(!drfx::valid(f,bytes,16000));f.parts=1;f.part=0;
             f.count=drfx::Cap+1;CHECK(!drfx::valid(f,sizeof(f),16000));
+            f.count=1;
+            // Wire round-trip + Session unreliable stream acceptance
+            {
+                drnet::Session guest{};uint8_t nonce[16]={3},fp[32]{},wire[drnet::MaxPacketBytes],domain[16];
+                guest.begin(false,fp,nonce);guest.phase=drnet::Phase::Ready;memcpy(guest.nonce,nonce,16);
+                drnet::Session::derive_unreliable_nonce(nonce,true,domain);
+                drnet::Packet pkt{};
+                const size_t n=drnet::encode_unreliable(wire,drnet::Type::CombatFx,5,domain,&f,bytes);
+                CHECK(n&&drnet::decode(wire,n,pkt)&&guest.accept_unreliable(pkt)==drnet::UnreliableStatus::Accepted);
+                CHECK(guest.accept_unreliable(pkt)==drnet::UnreliableStatus::Stale);
+                drfx::Frame back{};memcpy(&back,pkt.body,pkt.size);
+                CHECK(drfx::valid(back,pkt.size,16000)&&back.sprites[0].cropped()&&back.sprites[0].cw==8&&back.sprites[0].layer()==2);
+            }
+            // Playout ring: delayed alignment, drop bridging, multi-chunk assembly, clear frame, expiry, room reset.
+            {
+                drfx::Buffer buf{};
+                drfx::Frame p0{},p1{},clr{};
+                p0.epoch=10;p0.seq=1;p0.room=2;p0.part=0;p0.parts=2;p0.count=1;
+                p0.sprites[0].id=100;p0.sprites[0].kind=drfx::Swoosh;p0.sprites[0].sx=256;p0.sprites[0].sy=256;
+                p1.epoch=10;p1.seq=1;p1.room=2;p1.part=1;p1.parts=2;p1.count=1;
+                p1.sprites[0].id=200;p1.sprites[0].kind=drfx::Debris;p1.sprites[0].sx=256;p1.sprites[0].sy=256;
+                p1.sprites[0].set_flags(3,0,0,true);p1.sprites[0].cw=4;p1.sprites[0].ch=4;
+                buf.push(p0,1000);
+                // Delayed playout: target_ms=940 < 1000 does not draw early; target_ms=1000 draws chunk 0 provisionally.
+                CHECK(buf.sample(10,2,940,1000)==nullptr);
+                const auto *v0=buf.sample(10,2,1000,1060);
+                CHECK(v0&&v0->count==1);
+                // Chunk 1 merges in place into seq=1.
+                buf.push(p1,1002);
+                const auto *v1=buf.sample(10,2,1016,1076);
+                CHECK(v1&&v1->count==2);
+                // Bridging a lost packet (target_ms=1200, age 200 <= 250) still holds seq=1.
+                CHECK(buf.sample(10,2,1200,1260)==v1);
+                // Stale room never returns room 2's FX.
+                CHECK(buf.sample(10,3,1016,1076)==nullptr);
+                // Clear frame stops cleanly on schedule.
+                clr.epoch=10;clr.seq=2;clr.room=2;clr.part=0;clr.parts=1;clr.count=0;
+                buf.push(clr,1050);
+                const auto *vc=buf.sample(10,2,1050,1110);
+                CHECK(vc&&vc->count==0);
+                // Expiry past MaxPlaybackAgeMs returns nullptr.
+                CHECK(buf.sample(10,2,1400,1460)==nullptr);
+                // Room change resets buffer immediately.
+                drfx::Frame r3=p0;r3.room=3;r3.parts=1;buf.push(r3,1500);
+                CHECK(buf.sample(10,2,1500,1500)==nullptr);
+                const auto *v3=buf.sample(10,3,1500,1500);
+                CHECK(v3&&v3->count==1);
+            }
         }
         // The host's road HUD for guests (Protocol 32): round trip, then the rejections.
         {

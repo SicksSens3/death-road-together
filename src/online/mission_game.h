@@ -616,19 +616,38 @@ static void draw_ping_indicator(bool field);
 // guest receives render values and never runs a particle or weapon update.
 static void set_position(double x,double y,double scale);
 namespace fx {
-static drfx::Frame captured,received;
-static uint64_t received_at;
+static constexpr unsigned RawCap=128;
+static drfx::Sprite raw[RawCap],captured[drfx::FrameCap];
+static unsigned raw_count,captured_count;
+static uint32_t captured_epoch;
+static uint8_t captured_room;
+static uint64_t captured_seq;
+static drfx::Buffer buffer;
 static unsigned kind,layer,source_sprite;
+static bool emit_shadow;
 static double root_x,root_y,world_x,world_y;
 static bool capturing;
 static void draw_particle(uint8_t *p){
     const auto draw=*(const uintptr_t*)(p+0xd8),update=*(const uintptr_t*)(p+0xd4);
-    layer=p[0xe4]==255?0:p[0xe4];kind=0;
+    layer=p[0xe4]==255?0:p[0xe4];kind=0;emit_shadow=false;
     if(capturing&&layer<=3){
         if(draw==0x45a000)kind=drfx::Swoosh;
         else if(draw==0x41f860&&update==0x4bd2e0)kind=drfx::Gun;
         else if((draw==0x41f860||draw==0x41f810)&&(update==0x4bd340||update==0x4bd3a0))kind=drfx::Trail;
+        else if(draw==0x45a110&&update==0x4bd3a0)kind=drfx::Trail;
         else if((draw==0x4a0440||draw==0x4a04e0)&&update==0x41eec0)kind=drfx::Burst;
+        else if((draw==0x44a410&&(update==0x41ed20||update==0x44fdd0))||(draw==0x45a5f0&&update==0x41ed20))kind=drfx::Burst;
+        else if(draw==0x41f860&&update==0x41ed20)kind=drfx::Smoke;
+        else if(draw==0x41f810&&update==0x41ed20){
+            // Exclude FireSmoke puffs (already replicated by Type::FireSmoke: base+0x2c, fade_in 15, fade_out 90).
+            const int base=*(const int*)0x86c88c;
+            const bool fire_smoke=base>0&&*(const int*)(p+0x78)==base+drfire::SmokeSprite&&
+                *(const int*)(p+0xc8)==drfire::SmokeFadeIn&&*(const int*)(p+0xcc)==drfire::SmokeLife;
+            if(!fire_smoke)kind=drfx::Smoke;
+        }
+        else if(draw==0x45a110&&(update==0x45a720||update==0x4c0e80))kind=drfx::Impact;
+        else if(draw==0x4c0780&&update==0x4c0e80)kind=drfx::Gib;
+        else if((draw==0x44a180||draw==0x44a2a0)&&update==0x4473b0){kind=drfx::Debris;emit_shadow=(draw==0x44a2a0);}
     }
     if(kind){
         source_sprite=*(const unsigned*)(p+0x78);
@@ -637,32 +656,73 @@ static void draw_particle(uint8_t *p){
     }
     FN(draw,void,uint8_t*)(p);kind=0;
 }
+static unsigned resolve_atlas_id(uintptr_t address,uintptr_t primary,uintptr_t secondary,unsigned limit){
+    for(uintptr_t atlas:{primary,secondary}){
+        if(atlas&&address>=atlas&&(address-atlas)%32==0){
+            const unsigned id=unsigned((address-atlas)/32);
+            if(id&&id<limit)return id;
+        }
+    }
+    return 0;
+}
 template<uintptr_t Native> static void plot(void *sprite,int flip,int blend){
-    if(kind&&captured.count<drfx::Cap&&flip>=0&&flip<=1&&blend>=0&&blend<=1){
+    if(kind&&raw_count<RawCap&&flip>=0&&flip<=1&&blend>=0&&blend<=1){
         const auto address=reinterpret_cast<uintptr_t>(sprite);
-        const auto atlas=*(const uintptr_t*)(Native==0x406460?0x6e3dc4:0x86ca3c);
+        const auto atlas_a=*(const uintptr_t*)0x86ca3c,atlas_b=*(const uintptr_t*)0x6e3dc4;
         const auto *t=(const double*)0x4d10c0;
         const double scale=*(const float*)0x4d14ac;
         const double x=world_x+(t[0]-root_x)/scale,y=world_y+(root_y-t[1])/scale;
-        // The scripted 3-D draws pass a stack copy of their atlas entry.
-        const unsigned id=kind==drfx::Burst?source_sprite:atlas&&address>=atlas&&(address-atlas)%32==0?
-            unsigned((address-atlas)/32):0;
-        if(id&&id<unsigned(sprites())&&
+        const unsigned limit=unsigned(sprites());
+        // The scripted 3-D burst draws and cropped debris draws pass a stack copy of their atlas entry.
+        const bool stack_copy=(Native==0x47c460)||((Native==0x47a720)&&kind==drfx::Burst&&!resolve_atlas_id(address,atlas_a,atlas_b,limit));
+        const unsigned id=stack_copy?source_sprite:
+            resolve_atlas_id(address,Native==0x406460?atlas_b:atlas_a,Native==0x406460?atlas_a:atlas_b,limit);
+        if(id&&id<limit&&
            x>=-8191.&&x<=8191.&&y>=-8191.&&y<=8191.&&std::isfinite(t[5])&&
            std::abs(t[3]/scale)<=32.&&std::abs(t[4]/scale)<=32.){
-            auto &s=captured.sprites[captured.count];
+            drfx::Sprite s{};
             s.id=uint16_t(id);s.x=int16_t(std::lround(x*4));s.y=int16_t(std::lround(y*4));
             s.angle=int16_t(std::lround(std::remainder(t[5],360.)*10));
             s.sx=int16_t(std::lround(t[3]/scale*256));s.sy=int16_t(std::lround(t[4]/scale*256));
-            if(s.sx&&s.sy){
-                s.kind=uint8_t(kind);s.layer=uint8_t(layer);s.flip=uint8_t(flip);s.blend=uint8_t(blend);
+            bool crop_ok=true;bool cropped=false;
+            if(Native==0x47c460){
+                const auto *base=atlas_a?(const uint8_t*)(atlas_a+32*id):nullptr;
+                const auto *sp=(const uint8_t*)sprite;
+                if(!base||!sp)crop_ok=false;
+                else{
+                    const int bu=*(const uint16_t*)(base+0),bv=*(const uint16_t*)(base+2);
+                    const int bw=*(const uint16_t*)(base+4),bh=*(const uint16_t*)(base+6);
+                    const int su=*(const uint16_t*)(sp+0),sv=*(const uint16_t*)(sp+2);
+                    const int sw=*(const uint16_t*)(sp+4),sh=*(const uint16_t*)(sp+6);
+                    if(bw<=0||bh<=0||sw<=0||sh<=0)crop_ok=false;
+                    else{
+                        const int dx=std::clamp(su-bu,0,std::min(254,bw-1));
+                        const int dy=std::clamp(sv-bv,0,std::min(254,bh-1));
+                        const int cw=std::clamp(sw,1,std::min(255-dx,bw-dx));
+                        const int ch=std::clamp(sh,1,std::min(255-dy,bh-dy));
+                        s.cx=uint8_t(dx);s.cy=uint8_t(dy);s.cw=uint8_t(cw);s.ch=uint8_t(ch);
+                        cropped=true;
+                    }
+                }
+            }
+            if(crop_ok&&s.sx&&s.sy){
+                s.kind=uint8_t(kind);s.set_flags(uint8_t(layer),uint8_t(flip),uint8_t(blend),cropped,cropped&&emit_shadow);
                 const auto *rgb=(const float*)0x4d1110;
                 for(unsigned i=0;i<4;i++)s.rgba[i]=std::isfinite(rgb[i])?uint8_t(std::clamp(rgb[i],0.f,1.f)*255.f+.5f):0;
-                ++captured.count;
+                raw[raw_count++]=s;
             }
         }
     }
     FN(Native,void,void*,int,int)(sprite,flip,blend);
+}
+static void finalize_capture(){
+    captured_count=0;
+    for(unsigned prio=0;prio<=3&&captured_count<drfx::FrameCap;prio++){
+        for(unsigned i=0;i<raw_count&&captured_count<drfx::FrameCap;i++){
+            if(drfx::kind_priority(raw[i].kind)==prio)captured[captured_count++]=raw[i];
+        }
+    }
+    ++captured_seq;
 }
 static bool hook_dispatch(){
     auto *site=(uint8_t*)0x41f41b;
@@ -676,30 +736,55 @@ static bool hook_dispatch(){
     DWORD ignored;VirtualProtect(site,sizeof(expected),old,&ignored);
     return true;
 }
-static void draw_layer(unsigned layer,float ox,float oy,float scale,const Frame &view){
-    if(received.epoch!=view.epoch||received.room!=view.room||GetTickCount64()-received_at>125)return;
-    for(unsigned i=0;i<received.count;i++){
-        const auto &s=received.sprites[i];if(s.layer!=layer)continue;
+static void draw_layer(const drfx::Assembled &frame,unsigned layer,float ox,float oy,float scale){
+    frame.for_each([&](const drfx::Sprite &s){
+        if(s.layer()!=layer)return;
         auto *sprite=FN(0x406930,uint8_t*,int)(s.id);
-        if(!sprite||!*(void**)(sprite+0x1c))continue;
+        if(!sprite||!*(void**)(sprite+0x1c))return;
         set_position(ox+s.x*.25f*scale,oy+s.y*.25f*scale,scale);
         FN(0x409c60,void,double)(s.angle*.1);
         FN(0x409d00,void,double)(scale*s.sx/256.);
         FN(0x409d10,void,double)(scale*s.sy/256.);
         FN(0x409d20,void,float,float,float,float)(s.rgba[0]/255.f,s.rgba[1]/255.f,s.rgba[2]/255.f,s.rgba[3]/255.f);
-        FN(0x406460,void,void*,int,int)(sprite,s.flip,s.blend);
-        if(animlog::enabled())animlog::event(animlog::open(save_dir),monotonic_us(),"combat-fx-draw",s.kind,s.id,s.layer);
-    }
+        if(s.cropped()){
+            const uint16_t aw=*(const uint16_t*)(sprite+4),ah=*(const uint16_t*)(sprite+6);
+            if(unsigned(s.cx)+unsigned(s.cw)>aw||unsigned(s.cy)+unsigned(s.ch)>ah)return;
+            uint8_t copy[32];memcpy(copy,sprite,32);
+            *(uint16_t*)(copy+0)=uint16_t(*(const uint16_t*)(copy+0)+s.cx);
+            *(uint16_t*)(copy+2)=uint16_t(*(const uint16_t*)(copy+2)+s.cy);
+            *(uint16_t*)(copy+4)=s.cw;
+            *(uint16_t*)(copy+6)=s.ch;
+            if(s.shadow()){
+                set_position(ox+s.x*.25f*scale,oy+(s.y*.25f+1.f)*scale,scale);
+                FN(0x409c60,void,double)(s.angle*.1);
+                FN(0x409d00,void,double)(scale*s.sx/256.);
+                FN(0x409d10,void,double)(scale*s.sy/256.);
+                FN(0x409d20,void,float,float,float,float)(0.f,0.f,0.f,(s.rgba[3]/255.f)*.4f);
+                FN(0x406570,void,void*,int,int)(copy,s.flip(),s.blend());
+                set_position(ox+s.x*.25f*scale,oy+s.y*.25f*scale,scale);
+                FN(0x409c60,void,double)(s.angle*.1);
+                FN(0x409d00,void,double)(scale*s.sx/256.);
+                FN(0x409d10,void,double)(scale*s.sy/256.);
+                FN(0x409d20,void,float,float,float,float)(s.rgba[0]/255.f,s.rgba[1]/255.f,s.rgba[2]/255.f,s.rgba[3]/255.f);
+            }
+            FN(0x406570,void,void*,int,int)(copy,s.flip(),s.blend());
+        }else{
+            FN(0x406460,void,void*,int,int)(sprite,s.flip(),s.blend());
+        }
+        if(animlog::enabled())animlog::event(animlog::open(save_dir),monotonic_us(),"combat-fx-draw",s.kind,s.id,s.layer());
+    });
     set_position(ox,oy,scale);
 }
 }
 static void host_mission_render(){
     const int room=*(const int*)0x9d6294;
-    fx::captured.count=0;
-    fx::captured.epoch=epoch;fx::captured.room=uint8_t(room);
+    fx::raw_count=0;
+    fx::captured_epoch=epoch;fx::captured_room=uint8_t(room);
     fx::capturing=hosting&&active&&epoch&&room>=0&&room<200;
+    const bool did_capture=fx::capturing;
     if(native_mission_render)native_mission_render();
     fx::capturing=false;
+    if(did_capture)fx::finalize_capture();
     if(lobby_id && (net_debug_overlay || ping_enabled)){
         uint8_t turtle[96];memcpy(turtle,(void*)0x4d10c0,96);
         if(net_debug_overlay)draw_net_debug_overlay();
@@ -909,8 +994,11 @@ static bool hook_sites(){
     struct Call {uintptr_t address,original,replacement;uint8_t opcode=0xe8;};
     Call calls[]={
         {0x41f84a,0x406460,(uintptr_t)fx::plot<0x406460>},{0x41f8b6,0x406460,(uintptr_t)fx::plot<0x406460>},
+        {0x45a670,0x406460,(uintptr_t)fx::plot<0x406460>},{0x45a69b,0x406460,(uintptr_t)fx::plot<0x406460>},
         {0x45a0ab,0x47a720,(uintptr_t)fx::plot<0x47a720>},{0x45a0f9,0x47a720,(uintptr_t)fx::plot<0x47a720>},
         {0x4a04d1,0x47a720,(uintptr_t)fx::plot<0x47a720>},{0x4a057d,0x47a720,(uintptr_t)fx::plot<0x47a720>},
+        {0x44a466,0x47a720,(uintptr_t)fx::plot<0x47a720>},
+        {0x44a253,0x47c460,(uintptr_t)fx::plot<0x47c460>},{0x44a3f1,0x47c460,(uintptr_t)fx::plot<0x47c460>},
 #ifdef DRTC_ROAD_BENCH
         {0x461b0f,0x489c60,(uintptr_t)test_pet_draw},
         {0x489f14,0x47a720,(uintptr_t)test_pet_plot<0>},{0x489fdb,0x47a720,(uintptr_t)test_pet_plot<1>},
@@ -1534,34 +1622,50 @@ static void send_actor_motion(uint64_t now_us){
 struct BloodStream {uint32_t epoch,newest;uint8_t room;};
 static BloodStream blood_stream[4];
 static void send_fx(){
-    static uint64_t last;
-    const uint64_t now=GetTickCount64();
-    if(now-last<25)return;
-    last=now;
-    const auto &f=fx::captured;
-    if(!f.epoch||f.epoch!=epoch)return;
-    static bool sent[4];
-    if(animlog::enabled()&&f.count){
+    static uint64_t last_sent_seq;
+    static uint8_t clear_left[4];
+    if(!fx::captured_seq||fx::captured_seq==last_sent_seq)return;
+    last_sent_seq=fx::captured_seq;
+    if(!fx::captured_epoch||fx::captured_epoch!=epoch)return;
+    const unsigned total=fx::captured_count;
+    const unsigned parts=total?((total+drfx::Cap-1)/drfx::Cap):1u;
+    const uint16_t seq=uint16_t(fx::captured_seq);
+    if(animlog::enabled()&&total){
         auto *log=animlog::open(save_dir);
         const auto at=monotonic_us();
-        for(unsigned i=0;i<f.count;i++){
-            const auto &s=f.sprites[i];
-            animlog::event(log,at,"combat-fx-host",s.kind,s.id,s.layer);
+        for(unsigned i=0;i<total;i++){
+            const auto &s=fx::captured[i];
+            animlog::event(log,at,"combat-fx-host",s.kind,s.id,s.layer());
         }
     }
     for(int seat=1;seat<4;seat++){
         auto &p=peers[seat-1];
         const auto &view=published_actors[seat];
-        if(p.session.phase!=drnet::Phase::Ready||!p.has_view||view.epoch!=epoch||view.room!=f.room){
-            sent[seat]=false;continue;
+        if(p.session.phase!=drnet::Phase::Ready||!p.has_view||view.epoch!=epoch||view.room!=fx::captured_room){
+            clear_left[seat]=0;continue;
         }
-        if(f.count||sent[seat]){
-            if(send_unreliable(p,Type::CombatFx,&f,drfx::Header+f.count*sizeof(drfx::Sprite)))sent[seat]=f.count!=0;
+        if(total){
+            bool any_ok=false;
+            for(unsigned part=0;part<parts;part++){
+                drfx::Frame f{};
+                f.epoch=fx::captured_epoch;f.seq=seq;f.room=fx::captured_room;
+                f.part=uint8_t(part);f.parts=uint8_t(parts);
+                const unsigned off=part*drfx::Cap;
+                const unsigned n=std::min<unsigned>(drfx::Cap,total-off);
+                f.count=uint8_t(n);
+                memcpy(f.sprites,fx::captured+off,n*sizeof(drfx::Sprite));
+                if(send_unreliable(p,Type::CombatFx,&f,drfx::Header+n*sizeof(drfx::Sprite)))any_ok=true;
+            }
+            if(any_ok)clear_left[seat]=3;
+        }else if(clear_left[seat]){
+            drfx::Frame f{};
+            f.epoch=fx::captured_epoch;f.seq=seq;f.room=fx::captured_room;
+            f.part=0;f.parts=1;f.count=0;
+            if(send_unreliable(p,Type::CombatFx,&f,drfx::Header))--clear_left[seat];
         }
     }
 }
 static void send_blood(){
-    send_fx();
     const uint64_t now_ms=GetTickCount64();
     for(int seat=1;seat<4;seat++){
         auto &p=peers[seat-1];auto &st=blood_stream[seat];
@@ -3808,10 +3912,13 @@ static void render(){
     // Blood belongs to the shown room: a preview of another room hides it.
     const bool blood=!cover && !preview;
     if(blood)blood_advance(s.header,lightroom);
+    const uint64_t fx_delay_ms=(interp_active&&!preview)?uint64_t(std::max(0.,double(remote_interpolation.current_delay_ms(now_ms)))):0ull;
+    const uint64_t fx_target_ms=now_ms>fx_delay_ms?now_ms-fx_delay_ms:0ull;
+    const drfx::Assembled *fx_view=blood?fx::buffer.sample(s.header.epoch,s.header.room,fx_target_ms,now_ms):nullptr;
     fire_source_count=0;
     DrawPosition car_hint_position{};bool car_drawn=false;
     for(int layer:{0,1,-1,2,-2,-3,3,4}){
-        if(blood&&layer>=1&&layer<=3)fx::draw_layer(unsigned(layer),ox,oy,scale,s.header);
+        if(fx_view&&layer>=1&&layer<=3)fx::draw_layer(*fx_view,drfx::map_pass_to_particle_layer(unsigned(layer)),ox,oy,scale);
         if(layer==2 && blood)draw_blood(2,ox,oy,scale);
         if(layer==1 && blood)draw_blood(3,ox,oy,scale); // landed splats: native particle layer 3 after map layer 0
         if(layer<0 && (!lightroom||!lightroom->has_debris) && changed_tile_art.empty())continue;
@@ -4189,7 +4296,7 @@ static void render(){
             }
         }
     }
-    if(blood)fx::draw_layer(0,ox,oy,scale,s.header);
+    if(fx_view)fx::draw_layer(*fx_view,0,ox,oy,scale);
     if(blood)draw_blood(0,ox,oy,scale); // bits in the air: native particle layer 0 after map layer 4
     if(blood){ // Flames and fire damage smoke use particle layer 0.
         fire_advance(s.header);
@@ -4328,6 +4435,7 @@ static void clear_view(){
     // The terrain stream runs on its own lane: the next location's rooms can arrive before this view ends.
     live_grid.reset();live_emitters={};live_activity={};
     blood_sim.reset();blood_seen={};blood_tick=0;
+    fx::buffer.reset();
     fire_sim.reset();smoke_sim.reset();fire_tick=0;fire_source_count=0;
     smoke_queued=0;float_host::smoked_count=0;
     changed_tile_art.clear();art_epoch=0;pending_art_count=0;
@@ -4597,7 +4705,7 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
         memcpy(&f,packet.body,packet.size);
         if(!drfx::valid(f,packet.size,sprites()))return false;
         const auto &view=replica.shown.header;
-        if(f.epoch==view.epoch&&f.room==view.room){fx::received=f;fx::received_at=GetTickCount64();}
+        if(f.epoch==view.epoch&&f.room==view.room)fx::buffer.push(f,monotonic_ms());
         return true;
     }
     if(packet.type==Type::BloodEvents){
@@ -4967,6 +5075,7 @@ static void mission_tick(){
         const unsigned hz=std::clamp(movement_hz,20u,60u);
         const uint64_t min_gap_us=hz>=60?14500ull:(1000000ull/hz-1500ull);
         const bool motion_due=!last_motion_us||now_us>=last_motion_us+min_gap_us;
+        if(!frozen)send_fx();
         if(!any_due&&!idle_slot){
             if(motion_due&&!frozen){last_motion_us=now_us;send_positions();send_actor_motion(now_us);send_blood();send_floats();send_patches();send_location_terrain();}
             return;
