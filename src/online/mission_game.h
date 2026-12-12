@@ -67,6 +67,7 @@ static drlight::Emitters live_emitters{};
 static Scene cache_scene{};
 static uint32_t cache_ticket=0;
 static uint8_t visit_room=0;
+static bool replica_view_active();
 static bool replica_control();
 static Scene outbound;
 static PlayerMotion visible_motion;
@@ -3789,6 +3790,7 @@ struct SpeculativeDisplay {
     bool drawn=false,actors_seen=false,proof_mismatch=false,proof_seen=false,has_motion=false,return_refused=false;
 };
 static SpeculativeDisplay speculative;
+static DoorTiming door_timing;
 // A rapid return chained onto the visit it takes back (confirmed or still in flight). speculative shows the
 // return; chain_parent keeps the visit, still stepped and reconciled, so a refused return restores it.
 static SpeculativeDisplay chain_parent;
@@ -3932,7 +3934,8 @@ static void enter_speculative_room(const Frame &source,const Actor &actor,const 
     const auto base_params=base->params;
     const auto &host=peers[0];
     const uint32_t round_trip_ms=std::max(host.heartbeat_rtt_ms,uint32_t(std::max(0,host.ping_ms)));
-    if(!d.lease.start(source,door,link,seq,now_us,x,y,round_trip_ms))return;
+    const auto estimate=door_timing.estimate(source.epoch,now_us,round_trip_ms);
+    if(!d.lease.start(source,door,link,seq,now_us,x,y,estimate))return;
     d.entry_column=link.entry_column;d.entry_row=link.entry_row;
     auto &h=d.scene.header;
     h=source;h.interaction={};h.precipitation=0;h.room=link.destination;h.count=1;h.room_columns=h.room_rows=0;h.door_count=0;
@@ -4544,8 +4547,11 @@ static void render(){
                           cache_scene.header.epoch==room_wait.epoch && cache_scene.header.room==room_wait.destination;
     const bool cached=waiting && !nearby && !cache_room && !hold_since && !peers[0].repairing_scene && draw_ticket && peers[0].patch_slot.fresh(monotonic_ms()) &&
                       patch_scene.header.epoch==room_wait.epoch && patch_scene.header.room==room_wait.destination;
-    const bool predicted_room=speculative.lease.active() && replica_control() && prepare_speculative_window();
-    const bool destination_actors=predicted_room && replica.preview_ready() &&
+    const bool retiring=speculative.lease.active()&&replica_view_active()&&
+        !hold_since&&!peers[0].repairing_scene&&!panel::freeze()&&
+        speculative.lease.spectator_gap(replica.shown.header.epoch,speculative.drawn,own_body_dead(),monotonic_us());
+    const bool predicted_room=speculative.lease.active() && (replica_control()||retiring) && prepare_speculative_window();
+    const bool destination_actors=predicted_room && !retiring && replica.preview_ready() &&
                                   replica.staging.header.epoch==speculative.lease.epoch &&
                                   replica.staging.header.room==speculative.lease.destination &&
                                   replica.staging.header.number>speculative.lease.source_frame &&
@@ -4576,7 +4582,7 @@ static void render(){
     // The guest's own survivor is drawn where its local prediction is (rebased on each PlayerMotion).
     const bool predict_own=!preview && !in_vehicle(raw_camera) && own_predicting();
 #ifdef DRTC_ROAD_BENCH
-    if(animlog::enabled()&&(predict_own||predicted_room))
+    if(animlog::enabled()&&!retiring&&(predict_own||predicted_room))
         animlog::event(animlog::open(save_dir),now_us,"input-render",s.header.epoch,uint32_t(peers[0].session.utx),s.header.room);
 #endif
     const auto *prediction=predicted_room?&speculative.prediction:predict_own?&own_prediction:nullptr;
@@ -4637,7 +4643,7 @@ static void render(){
     // Cached terrain carries no interaction authority. Only use a checked
     // destination prefix after its own survivor and nearby actors arrive.
     const auto &dest=replica.staging.header;
-    const bool ready_preview=preview&&!cover&&!hold_since&&!peers[0].repairing_scene&&
+    const bool ready_preview=preview&&!retiring&&!cover&&!hold_since&&!peers[0].repairing_scene&&
         (predicted_room?destination_actors:nearby)&&dest.epoch==s.header.epoch&&dest.room==s.header.room&&
         !dest.spectator&&dest.seat==local_slot()&&hero->seat==dest.seat;
     const auto &hints=ready_preview?dest:s.header;
@@ -4656,7 +4662,17 @@ static void render(){
         if(frame&&fx_target_ms+fx_delay_ms>now_ms&&animlog::enabled())
             animlog::event(animlog::open(save_dir),monotonic_us(),"fx-refill",frame->seq,frame->count,rtt);
 #endif
+        const auto *skipped=frame&&blood&&!hold_since&&!peers[0].repairing_scene&&
+            fx::emitters.started&&fx::emitters.epoch==s.header.epoch&&fx::emitters.room==s.header.room?
+            fx::buffer.skipped_before(*frame,fx::emitters.seq,now_ms):nullptr;
         fx::emitters.advance(s.header.epoch,s.header.room,frame,fx_target_ms,now_ms,rtt);
+        if(skipped){
+            [[maybe_unused]] const auto added=fx::emitters.rescue(*skipped,fx_target_ms);
+#ifdef DRTC_ROAD_BENCH
+            if(added&&animlog::enabled())animlog::event(animlog::open(save_dir),monotonic_us(),
+                "fx-rescue",skipped->seq,added,frame->seq);
+#endif
+        }
         if(interp_active&&fx_target_ms<now_ms&&rtt>=100){
             const auto *fresh=fx::buffer.sample(s.header.epoch,s.header.room,now_ms,now_ms);
             if(fresh&&fresh!=frame&&remote_interpolation.effect_ready(fresh->epoch,fresh->room,fresh->tick,now_ms)){
@@ -4760,7 +4776,7 @@ static void render(){
         const unsigned total=full_room_preview?Capacity+1:actor_count;
         for(unsigned i=0;i<total;i++){
             const Actor *source=full_room_preview?arrival_actors[i]:&actors[i];
-            if(!source||source->room!=hero->room)continue;
+            if(!source||source->room!=hero->room||(retiring&&source->id==hero->id))continue;
             const auto &raw=*source;
             if(!preview&&raw.id!=hero->id&&remote_player_interp.departed(raw,s.header.epoch,s.header.number))continue;
             RenderPose remote{};
@@ -4916,10 +4932,14 @@ static void render(){
                     Actor held=a;held.aim_angle=c.attack.aim_at(drawn_ms);
                     *(float*)(model+0x44)=c.tilt_at(a,drawn_ms);*(float*)(model+0x164)=zombie_arm(held);
                     const auto &clock=c.attack.at(drawn_ms);
-                    const int attack=c.attack.value(drawn_ms);
+                    const int timed=c.attack.value(drawn_ms);
+                    const auto &body=items[k].remote;
+                    const int attack=body.tick_valid&&interp_active&&!hold_since&&!peers[0].repairing_scene?
+                        c.attack.body_value(drawn_ms,timed,raw.weapon,raw.action.serial,s.header.tick,body.pose_tick):timed;
 #ifdef DRTC_ROAD_BENCH
                     if(animlog::enabled()){
                         const int old=c.arrival_attack.value(drawn_ms);
+                        if(timed||attack)animlog::event(animlog::open(save_dir),monotonic_us(),"z-body",a.id,timed,attack);
                         if(old||attack)animlog::event(animlog::open(save_dir),monotonic_us(),"z-phase",a.id,old,attack);
                     }
 #endif
@@ -5206,10 +5226,11 @@ static void release_ending(){
 static bool own_body_dead(){
     return !hosting&&remote_living>=0&&replica.shown.header.seat<4&&!(remote_living&(1<<replica.shown.header.seat));
 }
-static bool replica_control(){
-    return !hosting&&party_active&&replica.shown.header.number&&!replica.shown.header.spectator&&!own_body_dead()&&
+static bool replica_view_active(){
+    return !hosting&&party_active&&replica.shown.header.number&&!replica.shown.header.spectator&&
            !panel::opened&&!npcdlg::guest_viewing()&&!vote_showing()&&state()==(int)(uintptr_t)guest_state;
 }
+static bool replica_control(){return replica_view_active()&&!own_body_dead();}
 // The guest predicts its own survivor only while it controls it and the host world is running.
 static bool own_predicting(){
     return prediction_enabled&&replica_control()&&!hold_since&&!peers[0].repairing_scene&&!panel::freeze();
@@ -5244,6 +5265,7 @@ static void apply_pending_weapon(Peer &p,int seat,uint64_t now_ms){
     cycle_weapon(survivor[seat],steps);
 }
 static void clear_view(bool recovering){
+    door_timing={};
     rollback_speculation("location_end",false);
     speculative.failed={};speculative.failed_epoch=0;
     restore_char_cache();
@@ -5560,6 +5582,10 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
         if(animlog::enabled())if(auto *log=animlog::open(save_dir))
             fprintf(log,"X,G,%llu,%u,%u,%u,%u,%u,%u,%u,%d\n",(unsigned long long)monotonic_us(),
                     f.epoch,f.room,f.seq,f.tick,f.part,f.parts,f.count,accepted?1:ok?0:-1);
+        if(accepted&&f.count&&animlog::enabled())if(auto *log=animlog::open(save_dir)){
+            for(unsigned j=0;j<f.count;++j)fprintf(log,"W,%u,%u,%u,%u,%u,%u\n",
+                f.epoch,f.room,f.seq,f.tick,f.sprites[j].event,f.sprites[j].kind);
+        }
 #endif
         if(animlog::enabled()&&f.count)animlog::event(animlog::open(save_dir),monotonic_us(),"combat-fx-recv",f.room,f.count,ok?1:0);
         return true;

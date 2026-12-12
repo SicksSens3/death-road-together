@@ -2255,6 +2255,32 @@ int main(int argc,char **argv){
             CHECK(pose.preview_value(39,8,5050.,16)==39);
             CHECK(pose.preview_value(40,8,5101.,16)==40);
             CHECK(pose.preview_value(0,0,5060.,16)==0);
+            CHECK(pose.body_value(5000.,40,40,8,101,102)==40);
+            CHECK(pose.body_value(5000.,40,40,8,101,103)==39);
+            CHECK(pose.body_value(5000.,40,40,8,0xffffffffu,1)==39);
+            CHECK(pose.body_value(5000.,40,40,8,101,101)==40);
+            CHECK(pose.body_value(5000.,40,40,7,101,102)==40);
+            CHECK(pose.body_value(5000.,40,40,8,101,109)==40);
+            CHECK(pose.body_value(5200.,40,40,8,101,102)==40);
+            CHECK(pose.body_value(5000.,0,40,8,101,102)==0);
+            pose.host_sample(21,20,8,39,5316.);
+            CHECK(pose.body_value(5316.,21,21,8,121,123)==21);
+            // Identical action playback with a one-frame delay and a contact
+            // cut. The pose may catch up but cannot invent an attack.
+            for(unsigned step:{1u,2u}){
+                guestanim::ZombieAttack replay;
+                bool safe=true;
+                for(unsigned i=0;i<48;i+=step){
+                    const unsigned raw=i<30?60-i:50-i;
+                    const double time=1000.+i*guestanim::TickMs;
+                    replay.host_sample(raw,400,3,60-raw,time);
+                    const int v=replay.value(time);
+                    const int corrected=replay.body_value(time,v,raw,3,100+i,101+i);
+                    safe&=corrected<=v&&corrected>=v-1&&corrected>0;
+                    if(v==21)safe&=corrected==21;
+                }
+                CHECK(safe);
+            }
         }
         // Deterministic delivery traces. Exercise the production timeline
         // under bursts, missing motion and room previews at both render rates.
@@ -3822,6 +3848,47 @@ int main(int argc,char **argv){
                     e.consume(now);CHECK(e.count==2&&e.live[1].source.kind==drfx::Smoke);
                     e.advance(10,1,nullptr,1025,1033);CHECK(!e.count);
                 }
+                {
+                    static drfx::Buffer burst;
+                    burst.reset();
+                    drfx::Frame a{};
+                    a.epoch=10;a.room=1;a.seq=65535;a.tick=10;a.count=3;
+                    a.sprites[0].kind=drfx::Burst;a.sprites[0].event=1;
+                    a.sprites[1].kind=drfx::Smoke;a.sprites[1].event=2;
+                    a.sprites[2].kind=drfx::Impact;a.sprites[2].event=3;
+                    CHECK(burst.push(a,1100));
+                    a.seq=0;a.tick=12;a.count=1;
+                    CHECK(burst.push(a,1116));
+                    const auto *f=burst.sample(10,1,1116,1120);
+                    CHECK(f&&f->seq==0);
+                    const auto *miss=burst.skipped_before(*f,65534,1120);
+                    CHECK(miss&&miss->seq==65535);
+                    CHECK(!burst.skipped_before(*f,65535,1120));
+                    CHECK(!burst.skipped_before(*f,0,1120));
+                    CHECK(!burst.skipped_before(*f,65534,1135));
+                    drfx::Emitters repair;
+                    repair.consume(*f);
+                    CHECK(repair.rescue(*miss,1116)==1&&repair.count==2);
+                    CHECK(repair.live[1].source.event==3&&!repair.rescue(*miss,1116));
+                    repair.advance(10,1,f,1120,1121);
+                    CHECK(repair.count==1&&repair.live[0].source.event==1);
+                    // The recovered sprite expired. An update carrying that
+                    // same identity may never replay it via a second rescue.
+                    CHECK(!repair.rescue(*miss,1120));
+                    repair.advance(10,1,nullptr,1155,1160);
+                    CHECK(repair.count==0&&repair.familiar(miss->part_sprites[0][2]));
+                    repair.reset();
+                    CHECK(!repair.familiar(miss->part_sprites[0][2]));
+                    a.seq=1;a.tick=13;a.count=0;
+                    CHECK(burst.push(a,1122));
+                    CHECK(!burst.skipped_before(*burst.sample(10,1,1122,1123),65534,1123));
+                    a.seq=2;a.tick=14;a.count=1;
+                    CHECK(burst.push(a,1125));
+                    CHECK(!burst.skipped_before(*burst.sample(10,1,1125,1126),0,1126));
+                    a.seq=3;a.tick=15;a.parts=2;
+                    CHECK(burst.push(a,1126));
+                    CHECK(!burst.skipped_before(*burst.sample(10,1,1126,1127),1,1127));
+                }
                 // Clear frame stops cleanly on schedule.
                 clr.epoch=10;clr.seq=2;clr.room=2;clr.part=0;clr.parts=1;clr.count=0;
                 buf.push(clr,1050);
@@ -4026,11 +4093,40 @@ int main(int argc,char **argv){
         CHECK(!lease.active() && restores==1);
 
         // At 150 ms each way the host can confirm only after the old 300 ms lease would expire.
+        // Replay two delayed crossings that expired just before the actual scene.
+        DoorTiming timing{};
+        CHECK(timing.estimate(f.epoch,1000000,406)==406);
+        CHECK(timing.estimate(f.epoch,2000000,468)==518);
+        CHECK(timing.estimate(f.epoch,3000000,406)==518);
+        SpeculativeRoom crowded{};
+        CHECK(crowded.start(f,door,links.entries[0],1346,4000000,127,0,
+                            timing.estimate(f.epoch,4000000,360)));
+        CHECK(!crowded.expired(4728000)&&crowded.expired(4768000));
+        CHECK(crowded.observe(m,1,4728000)==DoorDecision::Confirm);
+        CHECK(timing.estimate(f.epoch,5000000,421)+250>703);
+        CHECK(timing.estimate(f.epoch,6000000,150)==150);
+        CHECK(timing.estimate(f.epoch,11000000,360)==360);
+        CHECK(timing.estimate(f.epoch,12000000,999)==1049);
+        CHECK(timing.estimate(f.epoch,13000000,360)==510);
+        CHECK(timing.estimate(f.epoch+1,14000000,360)==360);
         SpeculativeRoom delayed{};
         CHECK(delayed.start(f,door,links.entries[0],83,10000,127,0,300));
         CHECK(!delayed.expired(559999)&&delayed.expired(560000));
         CHECK(delayed.observe(m,1,520000)==DoorDecision::Confirm);
         CHECK(!delayed.expired(900000));
+        // A roster death preceded its spectator scene by 32 ms. Only
+        // preserve the last camera for this gap, capped by the old lease.
+        SpeculativeRoom retire{};
+        CHECK(retire.start(f,door,links.entries[0],2344,10000,127,0,438));
+        CHECK(!retire.spectator_gap(f.epoch,true,false,290000));
+        CHECK(!retire.spectator_gap(f.epoch,false,true,290000));
+        CHECK(!retire.spectator_gap(f.epoch+1,true,true,290000));
+        CHECK(retire.spectator_gap(f.epoch,true,true,291000));
+        CHECK(retire.spectator_gap(f.epoch,true,true,323000));
+        CHECK(!retire.spectator_gap(f.epoch,true,true,341000));
+        CHECK(retire.limit_us==688000&&retire.expired(698000));
+        retire={};
+        CHECK(!retire.spectator_gap(f.epoch,true,true,323000));
         SpeculativeRoom no_reply{};
         CHECK(no_reply.start(f,door,links.entries[0],84,10000,127,0,9000));
         CHECK(!no_reply.expired(1009999)&&no_reply.expired(1010000));

@@ -180,6 +180,22 @@ struct Buffer {
         if(target_ms>chosen->at_ms&&target_ms-chosen->at_ms>max_playback_age_ms)return nullptr;
         return chosen;
     }
+    // Only the immediate predecessor of a newly selected frame can be
+    // rescued. Never cross an empty clear, a long gap, or a visit.
+    const Assembled *skipped_before(const Assembled &next,uint16_t last_seq,uint64_t now)const{
+        if(size<2||next.epoch!=epoch||next.room!=room||!next.count||next.seq==last_seq||
+           next.part_mask!=(1u<<next.parts)-1||uint16_t(next.seq-last_seq)>=0x8000)return nullptr;
+        for(unsigned i=1;i<size&&i<5;++i){
+            const auto &later=entries[(head+BufferCap-i)%BufferCap];
+            if(&later!=&next)continue;
+            const auto &f=entries[(head+BufferCap-1-i)%BufferCap];
+            if(f.epoch!=epoch||f.room!=room||!f.count||f.part_mask!=(1u<<f.parts)-1||
+               !uint16_t(f.seq-last_seq)||uint16_t(f.seq-last_seq)>=0x8000||
+               next.tick-f.tick>2||now<f.at_ms||now-f.at_ms>MaxPlaybackAgeMs)return nullptr;
+            return &f;
+        }
+        return nullptr;
+    }
     // After a delivery gap, a fresh burst can be the only usable frame.
     // On delayed links avoid waiting an extra render to refill an empty
     // timeline. Preserve ordinary interpolation whenever a sample exists.
@@ -204,6 +220,7 @@ struct Emitters {
         uint16_t seq=0;
         uint64_t at=0;
         float vx=0,vy=0;
+        bool once=false;
     };
     Entry live[FrameCap*2]{};
     unsigned count=0;
@@ -211,7 +228,24 @@ struct Emitters {
     uint16_t seq=0;
     uint8_t room=0,mask=0;
     bool started=false;
-    void reset(){count=0;started=false;mask=0;}
+    // Retire recent transient identities independently of position updates.
+    // An expired emitter must not reappear through the missed-frame path.
+    static constexpr unsigned RecentCap=FrameCap*4;
+    uint32_t recent[RecentCap]{};
+    unsigned cursor=0,filled=0;
+    static bool transient(const Sprite &s){
+        return s.kind==Gun||s.kind==Swoosh||s.kind==Impact||s.kind==Burst;
+    }
+    void remember(const Sprite &s){
+        if(!s.event||!transient(s))return;
+        recent[cursor]=s.event;
+        cursor=(cursor+1)%RecentCap;
+        if(filled<RecentCap)++filled;
+    }
+    bool familiar(const Sprite &s)const{
+        return std::find(recent,recent+filled,s.event)!=recent+filled;
+    }
+    void reset(){count=0;started=false;mask=0;cursor=filled=0;}
     void consume(const Assembled &f){
         if(!started||epoch!=f.epoch||room!=f.room){
             reset();epoch=f.epoch;room=f.room;seq=f.seq;started=true;
@@ -230,6 +264,7 @@ struct Emitters {
                 while(j<count&&live[j].source.event!=s.event)++j;
                 if(j==count){
                     if(count>=FrameCap*2)continue;
+                    remember(s);
                     live[count++]={};
                 }
                 auto &e=live[j];
@@ -254,12 +289,27 @@ struct Emitters {
         unsigned n=0;
         for(unsigned i=0;i<count;++i){
             const auto &e=live[i];
-            if(now<e.at||now-e.at>limit||target>e.at+MaxPlaybackAgeMs)continue;
+            if(e.once||now<e.at||now-e.at>limit||target>e.at+MaxPlaybackAgeMs)continue;
             if(n!=i)live[n]=e;
             ++n;
         }
         count=n;
         if(frame&&frame->epoch==ep&&frame->room==rm)consume(*frame);
+    }
+    // Newer corrections win. Keep only a unique short transient from
+    // the skipped update for this render. Never carry it into the next frame.
+    unsigned rescue(const Assembled &f,uint64_t target){
+        if(!started||f.epoch!=epoch||f.room!=room||!uint16_t(seq-f.seq)||
+           uint16_t(seq-f.seq)>=0x8000||target<f.at_ms||target-f.at_ms>MaxPlaybackAgeMs)return 0;
+        unsigned added=0;
+        f.for_each([&](const Sprite &s){
+            if(!s.event||count>=FrameCap*2||
+               !transient(s)||familiar(s))return;
+            for(unsigned j=0;j<count;j++)if(live[j].source.event==s.event)return;
+            remember(s);
+            live[count++]={s,f.tick,f.seq,f.at_ms,0.f,0.f,true};++added;
+        });
+        return added;
     }
     // A complete frame may have arrived during this render interval. Admit
     // only a new transient whose host tick is covered by the current view.
@@ -274,8 +324,9 @@ struct Emitters {
         unsigned added=0;
         f.for_each([&](const Sprite &s){
             if(!s.event||count>=FrameCap*2||
-               (s.kind!=Gun&&s.kind!=Swoosh&&s.kind!=Impact&&s.kind!=Burst))return;
+               !transient(s)||familiar(s))return;
             for(unsigned j=0;j<count;j++)if(live[j].source.event==s.event)return;
+            remember(s);
             live[count++]={s,f.tick,f.seq,target,0.f,0.f};++added;
         });
         return added;

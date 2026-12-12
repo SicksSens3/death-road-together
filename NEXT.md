@@ -2,6 +2,15 @@
 
 ## Local integration - Protocol 76
 
+### Guest body and effect review
+
+- The 24 unexplained updates from verify75, verify150 and wind break down into 11 camera changes, 12 newer selections and one update never selected within the 40 ms age bound. Old traces lacked individual event IDs. New QA logs pair received W rows to Y draws and compare z-body against the unchanged reference calculation on each live frame. Run python -B tools/latency_trace.py build/playtest74-mxk0j721/latency-audit76/bodyCap 2 --paired with same-clock logs.
+- Sample the zombie's actual movement tick. Correct only a two-to-five tick lag by one tick on a fresh matching swing. The first trial also adjusted one-tick differences and hurt overall agreement. In the stricter four-player bodyCap stress run, 1,924 of 2,318 active entry samples were within one tick before correction, 1,981 after. Later live samples went from 20,224 to 20,284 of 22,768. Capped 30 FPS still lagged the other intervals.
+- Rescue only new short-lived sprites from a skipped complete predecessor, without crossing a clear or room boundary. Remember recent identities after retirement. 78 first appearances recovered in bodyCap. 40 other short events were missed during delivery bursts outside transitions. Of 1,242 drawn sequences, 1,191 were already over 200 ms on arrival. Preserve the bounded buffer, single relay and original wire format.
+- One view_changed rollback followed loss of the controlled survivor in bodyCap. Hold an already displayed preview camera for up to 50 ms across the living-mask to spectator gap, without drawing the retired player, enabling input or extending the lease. Keep the live rollback log for diagnosis. Real relay, audio and repeated natural spectator transitions still need independent verification.
+- A later heavy run had two timeouts on 610 and 671 ms leases. DoorTiming uses recent crossing RTTs for noisy links above 250 ms only. It adds at most 150 ms to the initial budget, keeps the one-second cap and resets with the mission. Final budgetCap at 150 ms each way plus jitter and loss confirmed 104 of 104 predictions. No hard snaps. The exact death case has deterministic coverage only.
+- In budgetCap the original and new clocks scored 1,827 and 1,937 of 2,298 within one tick in the first 150 ms. Later agreement went from 92.92% to 92.86%. All 10,401 effect draws paired. 80 recoveries were first appearances. Of 1,117 accepted transient identities, 294 were unseen during room changes and 46 others in bursts, 40 associated with clears. Do not replay through a clear. Local only.
+
 ### Guest latency follow-up, local review only
 
 - Keep the wire format, lanes, relay and host decisions unchanged. A warm door can carry a healthy delay estimate for up to 100 ms of the next room, never old pose history. Preview attacks follow a matching action serial within one tick of the source. New transient effects have a bounded motion-clock check. Local directional windup ends on acknowledgment. Door prompts and effects require matching destination data.

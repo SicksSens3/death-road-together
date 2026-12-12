@@ -33,7 +33,8 @@ def stages(folder, player=2):
     host_z, guest_z = set(), set()
     source = {}
     preview_deltas = []
-    cameras, arrivals = [], {}
+    cameras, arrivals, selections = [], {}, []
+    accepted_events, visible_events = {}, set()
     preview_actions, live_actions = set(), set()
     first_part, expected, masks = {}, {}, collections.defaultdict(int)
     spans, transient, drawn = {}, {}, set()
@@ -48,9 +49,16 @@ def stages(folder, player=2):
                     if len(c) >= 11:
                         cameras.append((int(c[2]), c[3], c[4], int(c[10])))
                     continue
+                if side != 1 and line.startswith('W,'):
+                    _, ep, rm, seq, tick, event, kind = line.strip().split(',')
+                    accepted_events[(ep, rm, seq), event] = int(kind)
+                    continue
                 if line[:2] not in ('X,', 'F,', 'Z,', 'E,', 'Y,'):
                     continue
                 if line.startswith('E,'):
+                    if ',fx-rescue,' in line:
+                        counts['rescued_sprites'] += int(line.split(',')[4])
+                        continue
                     if ',fx-early,' in line:
                         _, t, _, seq, added, lag = line.strip().split(',')
                         counts['early_sprites'] += int(added)
@@ -107,6 +115,7 @@ def stages(folder, player=2):
                             counts['other_room' if int(status) < 0 else 'rejected'] += 1
                     elif role == 'P':
                         sampled.setdefault(key, t)
+                        selections.append((t, key))
                     continue
                 if side != 1 and line.startswith('Y,'):
                     _, t, ep, room, seq, event, kind = line.strip().split(',')
@@ -119,6 +128,7 @@ def stages(folder, player=2):
                         if seq in transient and 0 <= int(t)-transient[seq] <= 12000 and key not in sampled:
                             fresh_wait.append(elapsed)
                     drawn.add((key, event))
+                    visible_events.add((ep, room, event))
                     continue
                 if side != 1 and line.startswith('F,G,'):
                     a = line.strip().split(',')
@@ -156,6 +166,48 @@ def stages(folder, player=2):
     out.update(undrawn_other_preview=len(away),
                undrawn_burst=len((missing-away) & bursts),
                undrawn_unclassified=len(missing-away-bursts))
+    # A packet may arrive before the camera changes but still be waiting
+    # for playout when the door opens. Look past the first camera sample.
+    # Preserve the original count above to compare with older reports.
+    transition, replaced, age_out = set(), set(), set()
+    selections.sort()
+    for k in missing-away:
+        t = spans[k]
+        i = bisect.bisect_left(cameras, (t,))
+        j = bisect.bisect_left(selections, (t,))
+        next_room = next((at for at, ep, rm, _ in cameras[i:i+6]
+                          if at-t <= 40000 and (ep, rm) != k[:2]), None)
+        newer = next((at for at, key in selections[j:j+8] if at-t <= 50000
+                      and key[:2] == k[:2] and 0 < (int(key[2])-int(k[2])) % 65536 < 32768), None)
+        if next_room is not None and (newer is None or next_room <= newer):
+            transition.add(k)
+        elif newer is not None:
+            replaced.add(k)
+        elif i < len(cameras) and cameras[-1][0] > t+40000 and k not in sampled:
+            age_out.add(k)
+    remaining = missing-away-bursts-transition-replaced-age_out
+    cut_off = {k for k in remaining if cameras and cameras[-1][0]-spans[k] <= 40000
+               and k not in sampled}
+    out.update(undrawn_trace_end=len(cut_off),
+               undrawn_transition=len(transition-bursts), undrawn_newer_selection=len(replaced-bursts),
+               undrawn_unselected_past_40ms=len(age_out-bursts),
+               undrawn_unknown=len(remaining-cut_off))
+    # Sequence numbers identify refreshes. Event numbers identify individual
+    # sprites. A draw in another room or epoch cannot satisfy an event.
+    if accepted_events:
+        events = collections.defaultdict(set)
+        short = set()
+        for (key, event), kind in accepted_events.items():
+            identity = (*key[:2], event)
+            events[identity].add(key)
+            if kind in (1, 3, 4, 6):
+                short.add(identity)
+        unseen = events.keys()-visible_events
+        hidden = {e for e in unseen if events[e] <= (away | transition)}
+        out.update(sprite_events=len(events), unseen_events=len(unseen),
+                   unseen_only_at_door=len(hidden), short_events=len(short),
+                   unseen_short=len(unseen & short), unseen_short_away=len(hidden & short),
+                   unseen_short_other=len((unseen-hidden) & short))
     # Compare both intervals for the same drawn sequences. All accepted
     # parts include superseded updates and have a different distribution.
     paired = [(spans[k]-sent[k, first_part[k]], t-spans[k])
@@ -175,10 +227,76 @@ def stages(folder, player=2):
     return out
 
 
+def paired_attacks(folder, player=2):
+    """Compare baseline and body-aware countdowns on identical live draws."""
+    if __package__:
+        from . import anim_compare as tracks
+    else:
+        import anim_compare as tracks
+    folder = Path(folder)
+    guest_path = folder / f'anim_log_p{player}.csv'
+    host, _, _, _ = tracks.load(folder / 'anim_log_p1.csv', 'H')
+    guest, _, cameras, _ = tracks.load(guest_path, 'G')
+    common, _ = tracks.global_offset(host, guest)
+    if common is None:
+        return {}
+    baseline = {}
+    marker = None
+    with guest_path.open(encoding='ascii') as trace:
+        for line in trace:
+            if line.startswith('E,') and ',z-body,' in line:
+                marker = tuple(map(int, line.split(',')[3:6]))
+            elif marker and line.startswith('G,'):
+                row = line.split(',')
+                if row[4] == '2' and row[6] != '3':
+                    actor, old, new = marker
+                    if int(row[3]) != actor or int(row[26]) != new:
+                        raise ValueError("Zombie timing row does not match the draw")
+                    baseline[int(row[1]), actor] = old
+                    marker = None
+    if not baseline:
+        return {}
+    starts, last = [], None
+    for c in cameras:
+        current = (c['epoch'], c['room'], c['preview'])
+        if current != last and not c['preview']:
+            starts.append(c['t'])
+        last = current
+    groups = collections.defaultdict(collections.Counter)
+    for (identity, owned), g in guest.items():
+        h = host.get((identity, False))
+        if owned or h is None or g.kind != 2:
+            continue
+        delay, _ = tracks.actor_offset(h, g, common)
+        for i, t in enumerate(g.t):
+            new = int(g.f['attack22c'][i])
+            old = baseline.get((round(t*1000), identity[2]), 0)
+            start = bisect.bisect_right(starts, t)-1
+            early = start >= 0 and t-starts[start] < 150
+            for label, lag in [('actor', delay), ('common', common)]:
+                j = tracks.at(h, t-lag)
+                if j is None or t-lag-h.t[j] > 75:
+                    continue
+                ref = int(h.f['attack22c'][j])
+                if not ref:
+                    continue
+                for key in (label, label+('_entry' if early else '_later')):
+                    group = groups[key]
+                    group['samples'] += 1
+                    group['before'] += int(old > 0 and abs(old-ref) <= 1)
+                    group['after'] += int(new > 0 and abs(new-ref) <= 1)
+                    group['exact_before'] += int(old == ref)
+                    group['exact_after'] += int(new == ref)
+    return {k: dict(v) for k, v in groups.items()}
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('folder', type=Path)
     parser.add_argument('player', type=int, nargs='?', default=2)
+    parser.add_argument('--paired', action='store_true', help='Compare both zombie playback clocks')
     args = parser.parse_args()
     for key, value in stages(args.folder, args.player).items():
         print(key, value)
+    if args.paired:
+        print('attack_pairs', paired_attacks(args.folder, args.player))

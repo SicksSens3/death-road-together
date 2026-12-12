@@ -24,6 +24,29 @@ inline DoorCandidate speculative_link(const TerrainCache &cache,const Frame &fra
     return {};
 }
 enum class DoorDecision { Wait, Confirm, Refused, Timeout, OtherRoom };
+// A single low heartbeat can understate the return trip through a busy
+// doorway. Remember a few recent crossings in this mission only. Budget one
+// scene for a fluctuating slow link, then keep the original hard cap. This
+// changes the initial prediction deadline only, never a lease in flight.
+struct DoorTiming {
+    struct Sample { uint64_t at=0; uint32_t rtt=0; };
+    Sample samples[5]{};
+    uint32_t epoch=0;
+    unsigned cursor=0;
+    uint32_t estimate(uint32_t ep,uint64_t now,uint32_t rtt){
+        if(epoch!=ep){*this={};epoch=ep;}
+        rtt=std::min(rtt,1000u);
+        samples[cursor]={now,rtt};
+        cursor=(cursor+1)%5;
+        if(rtt<=250)return rtt;
+        unsigned high=rtt,low=rtt;
+        for(const auto &s:samples)if(s.at&&now>=s.at&&now-s.at<=4000000&&s.rtt>250){
+            high=std::max(high,s.rtt);low=std::min(low,s.rtt);
+        }
+        if(high-low<16)return rtt;
+        return std::min(rtt+150u,high+50u);
+    }
+};
 struct SpeculativeRoom {
     static constexpr uint32_t AckGrace=3;
     static constexpr uint64_t MinLimitUs=300000,MaxLimitUs=1000000;
@@ -34,6 +57,15 @@ struct SpeculativeRoom {
     uint64_t started_us=0,limit_us=MinLimitUs;
     float dx=0,dy=0;
     bool extended=false;
+    // Presentation only. The living mask can retire the survivor one scene
+    // before the spectator camera arrives. Keep only an already visible
+    // destination during that gap, never control, prompts or a longer lease.
+    uint64_t retired_us=0;
+    bool spectator_gap(uint32_t ep,bool drawn,bool retired,uint64_t now){
+        if(!retired||!drawn||!active()||epoch!=ep||expired(now))return false;
+        if(!retired_us)retired_us=now;
+        return now>=retired_us&&now-retired_us<50000;
+    }
 
     bool active()const{return seq!=0;}
     bool waiting()const{return active()&&!confirmed_frame;}
@@ -46,7 +78,7 @@ struct SpeculativeRoom {
     bool start(const Frame &frame,const DoorIntent &door,const TerrainLink &link,uint32_t input_seq,uint64_t now_us,
                int8_t x,int8_t y,uint32_t round_trip_ms=0){
         if(active() || !input_seq || !door.id)return false;
-        intent=door;epoch=frame.epoch;seq=input_seq;source_frame=frame.number;facing=link.facing;
+        retired_us=0;intent=door;epoch=frame.epoch;seq=input_seq;source_frame=frame.number;facing=link.facing;
         source_links_digest=frame.links_digest;destination=link.destination;started_us=now_us;
         // The input travels to the host before its confirming motion or scene travels back.
         limit_us=std::clamp(uint64_t(round_trip_ms)*1000+ApplyAndReplyUs,MinLimitUs,MaxLimitUs);

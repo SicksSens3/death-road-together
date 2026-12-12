@@ -11,6 +11,10 @@ namespace drmission {
 struct RenderPose {
     float x=0,y=0,z=0;
     bool blended=false;
+    // Host tick of the sampled zombie body, including the interpolation fraction.
+    // Local renderer data only. A zero tick is usable only when explicitly marked.
+    uint32_t pose_tick=0;
+    bool tick_valid=false;
     // RemotePlayerInterp only: the teammate's animation at the drawn time (one clock with its body).
     bool anim=false;
     double swing_ms=-1; // since the newest swing that started at or before the drawn time; -1: none seen
@@ -67,7 +71,7 @@ struct RemoteInterpolation {
     static constexpr int History=8;
     static constexpr uint64_t MinDelayMs=25,MaxDelayMs=150,StreamLiveMs=250;
     static constexpr uint8_t NoAnim=0xff;
-    struct Pose { int16_t x=0,y=0,z=0; uint8_t anim=NoAnim; uint64_t at=0; };
+    struct Pose { int16_t x=0,y=0,z=0; uint8_t anim=NoAnim; uint64_t at=0; uint32_t tick=0; };
     struct Entry {
         uint32_t generation=0,motion_frame=0;
         uint8_t room=0,kind=0,count=0;
@@ -216,7 +220,7 @@ struct RemoteInterpolation {
         if((e.kind!=2&&(p.anim>>5))||(e.kind==2&&((p.anim>>1)&3u)>1)||now<last.at)return false;
         // A jump of more than 32 px is a teleport: restart the history at the new pose.
         if(std::abs(p.x-last.x)>128||std::abs(p.y-last.y)>128||std::abs(p.z-last.z)>128)e.count=0;
-        add_pose(e,{p.x,p.y,p.z,e.kind==3&&!arrival?NoAnim:p.anim,now});
+        add_pose(e,{p.x,p.y,p.z,e.kind==3&&!arrival?NoAnim:p.anim,now,motion_tick});
         e.motion_at=now;e.motion_frame=fr;++motion_applied;
         return true;
     }
@@ -256,13 +260,13 @@ struct RemoteInterpolation {
                 // Reject delayed motion from before the confirmed landing.
                 if(contact)e.motion_frame=h.number;
                 if(std::abs(a.x-last.x)<=128&&std::abs(a.y-last.y)<=128&&std::abs(a.z-last.z)<=128){
-                    add_pose(e,{a.x,a.y,a.z,anim,now});
+                    add_pose(e,{a.x,a.y,a.z,anim,now,h.tick});
                     continue;
                 }
             }
             e={};
             e.generation=a.generation;e.room=a.room;e.kind=a.kind;e.count=1;
-            e.poses[0]={a.x,a.y,a.z,anim,now};
+            e.poses[0]={a.x,a.y,a.z,anim,now,h.tick};
         }
         // Clear despawned or absent slots immediately so future ID reuse starts clean.
         for(int id=1;id<=Capacity;id++)if(!seen[id])entries[id]={};
@@ -311,6 +315,9 @@ struct RemoteInterpolation {
         if(e.count<2){
             // A single stream pose (after a teleport) is newer than the scene: show it.
             if(e.motion_at)apply(shown,e.poses[0]);
+            if(render&&raw.kind==2&&now>=e.poses[0].at&&now-e.poses[0].at<=50){
+                render->pose_tick=e.poses[0].tick;render->tick_valid=true;
+            }
             return shown;
         }
         const uint64_t render_at=now>delay?now-delay:0;
@@ -335,6 +342,14 @@ struct RemoteInterpolation {
                     if(render)render->z=float(height*.25);
                 }
             }
+        }
+        // Use the exact same pair as the feet. Never infer the phase from a
+        // different actor, a long gap or out-of-order ticks after a correction.
+        const uint32_t span=b.tick-a.tick;
+        if(render&&raw.kind==2&&span<=6&&b.at-a.at<=100&&
+           render_at<=b.at+35&&render_at+100>=a.at){
+            render->pose_tick=a.tick+uint32_t(std::lround(alpha*span));
+            render->tick_valid=true;
         }
         return shown;
     }

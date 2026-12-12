@@ -59,6 +59,38 @@ class TraceTests(unittest.TestCase):
         self.assertEqual(r['undrawn_burst'], 1)
         self.assertEqual(r['undrawn_unclassified'], 1)
 
+    def test_effect_lifetimes(self):
+        r = self.analyze('', 'X,G,1000,1,0,7,12,0,1,1,1\n'
+                             'W,1,0,7,12,12,3\n'
+                             'C,G,1100,1,0,0,0,100,100,1,0\n'
+                             'C,G,17000,1,1,0,0,100,100,1,1\n'
+                             'X,G,20000,1,1,65535,13,0,1,1,1\n'
+                             'W,1,1,65535,13,12,3\n'
+                             'C,G,20500,1,1,0,0,100,100,1,0\n'
+                             'X,G,36000,1,1,0,14,0,1,1,1\n'
+                             'W,1,1,0,14,12,3\n'
+                             'X,P,37000,1,1,0,14,1,1,1,8\n'
+                             'Y,37100,1,1,0,12,3\n'
+                             'F,G,37100,1,1,4,13,0,1,0,0,0,1,1,0,0,1,0\n'
+                             'X,G,44000,1,1,1,15,0,1,1,1\n'
+                             'W,1,1,1,15,52,5\n'
+                             'C,G,90000,1,1,0,0,100,100,1,0\n')
+        self.assertEqual(r['undrawn_transition'], 1)
+        self.assertEqual(r['undrawn_newer_selection'], 1)
+        self.assertEqual(r['undrawn_unselected_past_40ms'], 1)
+        self.assertEqual(r['undrawn_unknown'], 0)
+        self.assertEqual(r['sprite_events'], 3)
+        self.assertEqual(r['unseen_events'], 2)
+        self.assertEqual(r['short_events'], 2)
+        self.assertEqual(r['unseen_short_away'], 1)
+        self.assertEqual(r['unseen_short_other'], 0)
+
+    def test_trace_end(self):
+        r = self.analyze('', 'X,G,5000,1,4,1,1,0,1,1,1\n'
+                             'C,G,5100,1,4,0,0,100,100,1,0\n')
+        self.assertEqual(r['undrawn_trace_end'], 1)
+        self.assertEqual(r['undrawn_unknown'], 0)
+
     def test_reconnect(self):
         r = self.analyze('E,2000,input-arrive,1,5,1\n',
                          'E,1000,input-send,1,5,0\nE,7000,input-send,1,5,0\n')

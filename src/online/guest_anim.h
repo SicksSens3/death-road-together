@@ -257,6 +257,22 @@ struct ZombieAttack {
         // shared clock, but never run several frames away from those feet.
         return std::clamp(n,int(raw)-1,int(raw)+1);
     }
+    // A scene clock includes a hold for the completed tick. Its attack
+    // countdown can consequently trail the interpolated body. Recover only
+    // one tick, within this action and on the same side of a contact cut.
+    int body_value(double t,int displayed,unsigned raw,uint16_t seq,
+                   uint32_t scene_tick,uint32_t pose_tick)const{
+        if(displayed<=1||!raw||raw>60||!seq||seq!=serial||last!=int(raw)||
+           &at(t)!=&current||t<observed-100.||t>observed+100.)return displayed;
+        const auto dt=int32_t(pose_tick-scene_tick);
+        if(dt < -6||dt>6)return displayed;
+        const int expected=int(raw)-dt;
+        // One tick of quantization is normal when two poses straddle a draw.
+        // Only adjust clear misses. Keep the last tick before contact intact.
+        if(expected<1||expected>60||displayed-expected<2||displayed-expected>5||
+           (expected<=20&&displayed>20))return displayed;
+        return displayed-1;
+    }
     uint16_t aim_at(double t)const{
         const auto &pose=at(t);
         return pose.running(t)?(&pose==&previous?previous_arm:arm):0;
