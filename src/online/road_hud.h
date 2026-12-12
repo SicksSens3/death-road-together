@@ -3,6 +3,8 @@
 // on the road stays on the title; the game's road screen needs the run's own data). The host sends it about ten
 // times a second while driving, only when it changed.
 #include "party.h"
+#include <algorithm>
+#include <cmath>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -54,6 +56,51 @@ struct Hud {
 #pragma pack(pop)
 constexpr uint8_t MaxCar=30,MaxTheme=15;constexpr uint16_t MaxTint=4000;constexpr int16_t MaxWeather=10000;
 static_assert(sizeof(Line)==93&&sizeof(Hud)==4*4+2+2+1+SupplyBytes+MaxLines*93+16+2+18+2+2+1+8+sizeof(Hud::special_look));
+
+// Road widgets can be wrapped by the runtime. The four driving seats
+// still identify the active cast, without exposing a local callback address.
+inline uint8_t portrait_mask(uint8_t visible,uint8_t gauges,uint8_t active){
+    return visible||!gauges?visible:uint8_t(active&15);
+}
+
+// A guest has no native driving simulation. Keep rain entirely in this view,
+// separate from the game's particle pool and mission state.
+struct Rain {
+    struct Drop {float x,y,vx,floor;unsigned splash;};
+    static constexpr unsigned Capacity=512;
+    Drop drops[Capacity]{};
+    unsigned count=0;
+    uint32_t generation=0,last=0;
+    template<class Random>
+    void advance(uint32_t scene,uint32_t tick,int weather,float width,float road,float scroll,Random &rng){
+        if(!(width>=1&&width<=4096&&road>=0&&road<=256&&scroll>=-16&&scroll<=16)){
+            count=0;last=tick;return;
+        }
+        if(generation!=scene||tick-last>15){count=0;generation=scene;last=tick-1;}
+        const unsigned steps=std::min<uint32_t>(tick-last,4);last=tick;
+        const float rate=std::clamp(weather,0,1000)*.001f;
+        for(unsigned f=0;f<steps;++f){
+            for(unsigned i=0;i<count;){
+                auto &d=drops[i];
+                if(d.splash){
+                    if(!--d.splash){d=drops[--count];continue;}
+                    d.x+=scroll;
+                }else{
+                    d.x+=d.vx;d.y+=10.f;
+                    if(d.y>=d.floor){d.y=d.floor;d.splash=5;}
+                }
+                ++i;
+            }
+            const unsigned spawn=rate>=1.f/15.f?unsigned(std::ceil(15.f*rate)):
+                (weather&&rng.rnd(1,int((2.f-rate)*5.f))==1?1u:0u);
+            for(unsigned i=0;i<spawn&&count<Capacity;++i){
+                const float vx=std::clamp(scroll*.4f-4.5f,-9.f,1.f);
+                drops[count++]={rng.frnd(-8.f,width+96.f),-rng.frnd(4.f,32.f),vx,
+                                road+rng.frnd(0.f,42.f),0};
+            }
+        }
+    }
+};
 
 // The eight native parallax layers contain sixteen cells each. Only fields read
 // by the renderer go on the wire. The guest constructs its own native block.

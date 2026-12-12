@@ -20,8 +20,11 @@ constexpr uint64_t MaxArrivalAgeMs=40;
 // captured before the next send and sampled at or before the target.
 // Reserve one 60 Hz frame for that work, without holding a transient
 // through a long increase in the body buffer.
-constexpr uint64_t playback_delay(uint64_t body_ms){
-    return body_ms<=17?0:body_ms>=34?17:body_ms-17;
+constexpr uint64_t playback_delay(uint64_t body_ms,uint64_t rtt_ms=0){
+    // On a delayed link reclaim up to half a frame from cosmetic playback.
+    // Taper the limit so RTT noise cannot switch it by a full frame.
+    const uint64_t budget=rtt_ms<=100?17:rtt_ms>=172?8:17-(rtt_ms-100)/8;
+    return body_ms<=17?0:body_ms-17>budget?budget:body_ms-17;
 }
 #pragma pack(push,1)
 struct Sprite {

@@ -2303,9 +2303,6 @@ static Actor display_actor(const Actor &a){
 struct ActorAnimClock {
     uint32_t epoch=0,generation=0,frame=0;uint8_t kind=0;
     guestanim::ZombieAttack attack;
-#ifdef DRTC_ROAD_BENCH
-    guestanim::ZombieAttack baseline_attack;
-#endif
     guestanim::Countdown flash;guestanim::HumanSwing swing;
     // Protocol 33: a survivor's hurt flash, or the car's shake (negative on the host: hurt_sign), counted down
     // locally one per tick, as every thing's update does (0x456a5d).
@@ -2339,9 +2336,6 @@ static ActorAnimClock anim_clocks[Capacity+1];
 static uint32_t anim_scene_frame,anim_scene_epoch;
 static uint64_t anim_scene_at;
 static double pending_attack_ms,committed_attack_ms;
-#ifdef DRTC_ROAD_BENCH
-static double baseline_pending,baseline_committed;
-#endif
 static ActorAnimClock &actor_clock(const Actor &raw,uint32_t scene_epoch){
     auto &c=anim_clocks[std::min<unsigned>(raw.id,Capacity)];
     if(c.epoch!=scene_epoch||c.generation!=raw.generation||c.kind!=raw.kind){
@@ -4432,7 +4426,14 @@ static void render(){
     Actor camera=raw_camera;camera.x=int16_t(center.x*4.f);camera.y=int16_t(center.y*4.f);
     if(predict_own || preview)own_prediction.remember_entry_draw(s.header.epoch,camera,now_us);
     const bool interp_active=!preview && remote_interp_enabled&&!hold_since&&!peers[0].repairing_scene&&!panel::freeze()&&!vote_showing();
-    if(interp_active)remote_interpolation.commit(s,now_ms);
+    if(interp_active){
+        remote_interpolation.commit(s,now_ms);
+        remote_interpolation.begin_render(now_ms);
+#ifdef DRTC_ROAD_BENCH
+        if(animlog::enabled())animlog::event(animlog::open(save_dir),now_us,"playout",
+            int(remote_interpolation.target_delay_ms(now_ms)),int(remote_interpolation.current_delay_ms(now_ms)),s.header.room);
+#endif
+    }
     else remote_interpolation.reset();
     hero=&camera;
     const float w=FN(0x404e00,float,void)(),h=FN(0x404e20,float,void)();
@@ -4473,7 +4474,7 @@ static void render(){
     // Blood belongs to the shown room: a preview of another room hides it.
     const bool blood=!cover && !preview;
     if(blood)blood_advance(s.header,lightroom);
-    const uint64_t fx_delay_ms=(interp_active&&!preview)?drfx::playback_delay(remote_interpolation.current_delay_ms(now_ms)):0ull;
+    const uint64_t fx_delay_ms=(interp_active&&!preview)?drfx::playback_delay(remote_interpolation.current_delay_ms(now_ms),peers[0].heartbeat_rtt_ms):0ull;
     const uint64_t fx_target_ms=now_ms>fx_delay_ms?now_ms-fx_delay_ms:0ull;
     const drfx::Assembled *fx_view=blood?fx::buffer.sample(s.header.epoch,s.header.room,fx_target_ms,now_ms):nullptr;
     fire_source_count=0;
@@ -4713,7 +4714,8 @@ static void render(){
                     const int attack=c.attack.value(drawn_ms);
 #ifdef DRTC_ROAD_BENCH
                     if(animlog::enabled()){
-                        const int old=c.baseline_attack.value(drawn_ms);
+                        const double raw_ms=interp_active?double(now_ms)-remote_interpolation.target_delay_ms(now_ms):double(now_ms);
+                        const int old=c.attack.value(raw_ms);
                         if(old||attack)animlog::event(animlog::open(save_dir),monotonic_us(),"z-phase",a.id,old,attack);
                     }
 #endif
@@ -5019,9 +5021,6 @@ static void clear_view(){
     smoke_queued=0;float_host::smoked_count=0;
     changed_tile_art.clear();art_epoch=0;pending_art_count=0;
     pending_attack_ms=committed_attack_ms=0;
-#ifdef DRTC_ROAD_BENCH
-    baseline_pending=baseline_committed=0;
-#endif
     anim_scene_frame=anim_scene_epoch=0;
     for(auto &clock:anim_clocks)clock=ActorAnimClock{};
     if(terrain_cache.epoch<=replica.shown.header.epoch)terrain_cache.reset(0);
@@ -5505,12 +5504,6 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
             if(a.kind!=2||a.room!=sh.header.room||!a.id||a.id>Capacity)continue;
             auto &c=actor_clock(a,sh.header.epoch);
             c.attack.observe(a.weapon,committed_attack_ms,a.aim_angle);
-#ifdef DRTC_ROAD_BENCH
-            if(animlog::enabled()){
-                baseline_committed=std::max(baseline_committed,baseline_pending);
-                c.baseline_attack.observe(a.weapon,baseline_committed);
-            }
-#endif
         }
         room_wait.commit(sh.header);
         commit_speculation(sh,monotonic_us());
@@ -5564,9 +5557,6 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
         const double phase=room_or_epoch_changed||!remote_interpolation.base_ms||
             remote_interpolation.epoch!=h.epoch||remote_interpolation.room!=h.room?0.:remote_interpolation.phase_ms;
         pending_attack_ms=guestanim::attack_sample_ms(arrival,phase,peers[0].heartbeat_rtt_ms>2*guestanim::TickMs);
-#ifdef DRTC_ROAD_BENCH
-        baseline_pending=phase>0.&&phase<=arrival&&arrival-phase<=guestanim::TickMs?phase:arrival;
-#endif
         pending_tile_art=art_packet;pending_art_count=unsigned(art_count);
         // A validated reliable frame identifies the recipient and room even if actor motion arrives first.
         if(h.spectator)room_wait={};

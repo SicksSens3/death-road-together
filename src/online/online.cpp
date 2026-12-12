@@ -858,7 +858,28 @@ static bool init_steam(){
 static void finish_vm_binding();
 // Tests only (two copies on one PC, tests/two_copies.ps1): DRTC_TEST_HOST creates a lobby and invites
 // everyone; DRTC_TEST_EVAL="ms:script|ms:script" runs game script at those times. Off unless set.
+#ifdef DRTC_ROAD_BENCH
+static volatile LONG test_fault;
+static PVOID test_fault_handler;
+static LONG CALLBACK bench_fault(EXCEPTION_POINTERS *info){
+    if(info->ExceptionRecord->ExceptionCode==EXCEPTION_ACCESS_VIOLATION){
+        const auto at=uintptr_t(info->ExceptionRecord->ExceptionAddress);
+        InterlockedCompareExchange(&test_fault,at>=0x401000&&at<0x4d0000?LONG(at):1,0);
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+#endif
 static void bench_host(){
+#ifdef DRTC_ROAD_BENCH
+    if(!test_fault_handler&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_FAULT"))
+        test_fault_handler=AddVectoredExceptionHandler(1,bench_fault);
+    if(test_fault_handler){
+        if(auto fault=InterlockedExchange(&test_fault,0)){
+            static unsigned left=6;
+            if(left){--left;char l[64];snprintf(l,sizeof(l),"test: native access fault %lx",static_cast<unsigned long>(fault));log_line(l);}
+        }
+    }
+#endif
     static const bool on=getenv("DRTC_TEST_HOST")!=nullptr;static uint64_t at;static int stage;
     if(!on||!available||!game_mode)return;
     if(!at)at=GetTickCount64()+6000;
@@ -1334,6 +1355,12 @@ extern "C" __declspec(dllexport) int __cdecl dr_online_key(uint8_t *event){
 extern "C" __declspec(dllexport) void __cdecl dr_online_stop(){
     if(!started||GetCurrentThreadId()!=main_thread)return;
     started=false;
+#ifdef DRTC_ROAD_BENCH
+    if(test_fault_handler){
+        RemoveVectoredExceptionHandler(test_fault_handler);
+        test_fault_handler=nullptr;
+    }
+#endif
     // The game bridge registers this callback with atexit. UVULA has already
     // destroyed its Forth dictionary and may have shut down Steam. In-game
     // leave() restores native menus, so it is only valid during play.

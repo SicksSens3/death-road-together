@@ -85,19 +85,40 @@ struct RemoteInterpolation {
     uint64_t base_ms=0;
     double phase_ms=0,period_ms=1000./60.;
     unsigned motion_applied=0,motion_ignored=0;
+    uint64_t rendered_at=0;
+    double display_delay=0;
 
     void reset(){
         memset(entries,0,sizeof(entries));
-        base_ms=0;arrival_camera={};
+        base_ms=rendered_at=0;arrival_camera={};
         arrival_wheels={};
         epoch=0;last_frame=0;room=255;seat=255;spectator=255;
         last_commit_at=0;scene_interval_ms=50;scene_jitter_ms=0;
         last_motion_at=0;motion_interval_ms=33;motion_jitter_ms=0;last_now=0;
     }
     bool stream_live(uint64_t now)const{return last_motion_at&&now>=last_motion_at&&now-last_motion_at<=StreamLiveMs;}
-    uint32_t current_delay_ms(uint64_t now)const{
+    uint32_t target_delay_ms(uint64_t now)const{
         const uint64_t target=stream_live(now)?std::min((motion_interval_ms*3+1)/2+motion_jitter_ms,(motion_interval_ms*5+2)/4+2*motion_jitter_ms):(scene_interval_ms*3+1)/2+scene_jitter_ms;
         return uint32_t(std::clamp<uint64_t>(target,MinDelayMs,MaxDelayMs));
+    }
+    // Choose one playout time per render, shared by animation, pose, car,
+    // camera and FX. Burst arrivals change the target immediately, but a
+    // rising buffer must not wind the displayed animation backwards.
+    void begin_render(uint64_t now){
+        const double target=target_delay_ms(now);
+        if(!rendered_at||now<rendered_at||now-rendered_at>250)display_delay=target;
+        else{
+            // Release excess buffer quickly after a room entry. A symmetric
+            // slow ramp kept distant scene timing on a live motion stream.
+            const double elapsed=double(now-rendered_at);
+            display_delay+=std::clamp(target-display_delay,-elapsed,elapsed*.25);
+        }
+        rendered_at=now;
+    }
+    uint32_t current_delay_ms(uint64_t now)const{
+        if(rendered_at&&now>=rendered_at&&now-rendered_at<=250)
+            return uint32_t(display_delay+.5);
+        return target_delay_ms(now);
     }
     uint32_t current_delay_ms()const{return current_delay_ms(last_now);}
     static void add_pose(Entry &e,const Pose &p){
@@ -158,7 +179,7 @@ struct RemoteInterpolation {
         if(h.number==last_frame&&h.epoch==epoch&&h.room==room&&h.seat==seat&&h.spectator==spectator)return;
         const bool discontinuous=!last_frame||h.epoch!=epoch||h.room!=room||h.seat!=seat||
                                  h.spectator!=spectator||now<last_commit_at;
-        if(discontinuous){memset(entries,0,sizeof(entries));base_ms=last_motion_at=0;}
+        if(discontinuous){memset(entries,0,sizeof(entries));base_ms=last_motion_at=rendered_at=0;}
         // A long gap between scenes restarts the rate estimate; the stream may have kept poses current.
         if(discontinuous||(last_commit_at&&now-last_commit_at>350)){scene_interval_ms=50;scene_jitter_ms=0;last_commit_at=0;}
         estimate(last_commit_at,scene_interval_ms,scene_jitter_ms,now,20,200);

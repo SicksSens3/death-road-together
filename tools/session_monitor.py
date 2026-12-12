@@ -16,11 +16,13 @@ class Metrics:
         self.counts = Counter()
         self.errors = Counter()
         self.damage_keys = OrderedDict()
+        self.playout = None
 
     def consume(self, name, line):
         if name == "online":
             for token, key in (
                 (b"DEATH ERROR", "native_error_panels"),
+                (b"test: native access fault", "native_access_faults"),
                 (b"test: recovery hold ended", "recoveries"),
                 (b"test: door prediction confirmed", "door_confirmations"),
                 (b"test: door prediction rollback", "door_rollbacks"),
@@ -61,7 +63,20 @@ class Metrics:
         fields = line.strip().split(b",")
         c = self.counts
         if fields[0] == b"E":
-            if fields[2] == b"own-reconcile":
+            if fields[2] == b"playout":
+                t = int(fields[1]) // 1000
+                raw, delay, room = map(int, fields[3:6])
+                c["playout_samples"] += 1
+                if self.playout:
+                    last, old_raw, old_delay, old_room = self.playout
+                    if room == old_room and 0 <= t - last < 100:
+                        for key, jump in (("target", raw - old_raw), ("display", delay - old_delay)):
+                            backwards = jump - (t - last)
+                            if backwards > 0:
+                                c[key + "_rewinds"] += 1
+                                c[key + "_max_rewind_ms"] = max(c[key + "_max_rewind_ms"], backwards)
+                self.playout = (t, raw, delay, room)
+            elif fields[2] == b"own-reconcile":
                 error, snaps, corrections = map(int, fields[3:6])
                 self.errors[max(0, min(1000000, error))] += 1
                 c["samples"] += 1

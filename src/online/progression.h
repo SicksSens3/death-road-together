@@ -40,7 +40,11 @@ static void join(){
 }
 static void compare(const Shop &remote){
     Shop own=local_shop();offer=remote;
-    if(warnings()&&memcmp(&own,&offer,sizeof(Shop))){
+    bool warn=warnings()&&memcmp(&own,&offer,sizeof(Shop));
+#ifdef DRTC_ROAD_BENCH
+    if(getenv("DRTC_TEST_CONFIRM_JOIN")&&getenv("DRTC_FAKE_STEAM"))warn=true;
+#endif
+    if(warn){
         stage=Confirming;dismiss_local_panel();eval_local("dr-upgrade-warning");
     }else join();
 }

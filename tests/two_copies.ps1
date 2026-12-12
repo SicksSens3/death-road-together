@@ -1,5 +1,6 @@
 ﻿param([int]$Seconds = 40, [int]$Players = 2, [string]$Shots = "", [int]$ShotEvery = 0, [string]$Root = "$HOME\Desktop\projects\online_test",
-      [string]$Keys = "", [string]$HostEval = "", [string]$GuestEval = "", [switch]$SkipTutorial, [switch]$Autoplay, [string]$Env = "", [switch]$NoHost, [string]$Dll = "", [switch]$Primary)
+      [string]$Keys = "", [string]$HostEval = "", [string]$GuestEval = "", [switch]$SkipTutorial, [switch]$Autoplay, [string]$Env = "", [switch]$NoHost, [string]$Dll = "", [switch]$Primary, [switch]$FailOnCrash)
+# FailOnCrash checks for early exits and native error panels before returning success.
 # Primary: put the copies on the main monitor (to watch a test) instead of a secondary one.
 # Shots / ShotEvery: every ShotEvery seconds each copy saves its own frame as <Shots>_t<seconds>_p<n>.png (the game
 # reads its back buffer, DRTC_TEST_SHOT), so it works when the windows are covered; needs a DLL with that switch.
@@ -57,6 +58,10 @@ for ($n = 1; $n -le $Players; $n++) {
     $ev['SDL_WINDOW_ACTIVATE_WHEN_SHOWN'] = '0'   # don't take focus from whatever the owner is doing
     $ev['ComSpec'] = 'C:/no-shell-for-test-copies/cmd.exe'   # test copies never open web pages
     $ev['DRTC_FAKE_STEAM'] = "$n"
+    if ($FailOnCrash) {
+        $ev['DRTC_TEST_VOTE_LOG'] = '1'
+        $ev['DRTC_TEST_FAULT'] = '1'
+    }
     $ev['DRTC_TEST_KEEP_FOCUS'] = '1'   # side-by-side windows: a focus loss would pause the game
     if ($n -eq 1 -and -not $NoHost) { $ev['DRTC_TEST_HOST'] = '1' }
     if ($n -eq 1 -and $HostEval) { $ev['DRTC_TEST_EVAL'] = $HostEval }
@@ -119,7 +124,15 @@ while ($t -lt $Seconds) {
         $proc = $procs[$k.Player - 1]; $proc.Refresh(); [TwoSnap]::Key($proc.MainWindowHandle, $code)
     }
 }
-foreach ($p in $procs) { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force } }
+$testFailures = @()
+for ($i = 0; $i -lt $procs.Count; $i++) {
+    $p = $procs[$i]
+    if ($p.HasExited) {
+        $testFailures += "Copy $($i+1) exited early with code $($p.ExitCode)"
+    } else {
+        Stop-Process -Id $p.Id -Force
+    }
+}
 # The copies' own frames (<prefix>_p<n>_t<seconds>.bmp, seconds from each copy's first frame) become
 # <prefix>_t<seconds>_p<n>.png, the names the bench has always used.
 if ($shotPrefix) {
@@ -137,4 +150,15 @@ for ($n = 1; $n -le $Players; $n++) {
     Get-Content (Join-Path $Root "profile_$n\.madgarden\DR2C\online.log") -ErrorAction SilentlyContinue | Select-Object -Last 15
     "--- player $n fake steam"
     Get-Content (Join-Path $game "fake_steam_$n.log") -ErrorAction SilentlyContinue | Select-Object -Last 10
+}
+if ($FailOnCrash) {
+    for ($n = 1; $n -le $Players; $n++) {
+        $log = Join-Path $Root "profile_$n\.madgarden\DR2C\online.log"
+        if (-not (Test-Path -LiteralPath $log -PathType Leaf)) {
+            $testFailures += "Copy $n produced no log"
+        } elseif (Select-String -LiteralPath $log -SimpleMatch -Pattern 'DEATH ERROR','test: native access fault' -Quiet) {
+            $testFailures += "Copy $n reported a native failure"
+        }
+    }
+    if ($testFailures.Count) { throw ($testFailures -join [Environment]::NewLine) }
 }

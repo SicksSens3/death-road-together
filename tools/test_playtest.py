@@ -11,6 +11,23 @@ class Playtest(unittest.TestCase):
         m.consume("online", b"test: panel modal 1 title DEATH ERROR x1")
         self.assertEqual(m.summary()["native_error_panels"], 1)
 
+    def test_native_access_fault(self):
+        m = Metrics()
+        m.consume("online", b"test: native access fault 443300")
+        self.assertEqual(m.summary()["native_access_faults"], 1)
+
+    def test_playout(self):
+        m = Metrics()
+        for stamp, raw, delay, room in [(0, 20, 20, 1), (10, 44, 22, 1), (11, 90, 90, 2),
+                                        (212, 20, 20, 2), (217, 20, 31, 2)]:
+            m.consume("anim", f"E,{stamp * 1000},playout,{raw},{delay},{room}".encode())
+        totals = m.summary()
+        self.assertEqual(totals["playout_samples"], 5)
+        self.assertEqual(totals["target_rewinds"], 1)
+        self.assertEqual(totals["target_max_rewind_ms"], 14)
+        self.assertEqual(totals["display_rewinds"], 1)
+        self.assertEqual(totals["display_max_rewind_ms"], 6)
+
     def test_damage_identity(self):
         m = Metrics()
 

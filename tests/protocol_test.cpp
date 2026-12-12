@@ -2089,6 +2089,24 @@ int main(int argc,char **argv){
         z.x=600;CHECK(interp.push_motion(1,2,12,z,t+40)&&interp.entries[9].count==1);
         CHECK(interp.draw(s.actors[1],s,true,t+41).x==600);
         // Delay clamps: a very fast stream stays at 40 ms, a jittery one at most 150 ms.
+        // Delay changes cannot rewind time, advance it twice on a single
+        // render, or carry old buffering into another room.
+        {
+            static RemoteInterpolation paced;
+            paced.reset();paced.commit(s,5000);
+            paced.begin_render(5000);
+            CHECK(paced.current_delay_ms(5000)==75);
+            paced.motion_interval_ms=16;paced.last_motion_at=5016;
+            paced.begin_render(5016);
+            CHECK(paced.current_delay_ms(5016)==59);
+            paced.motion_jitter_ms=130;paced.begin_render(5016);
+            CHECK(paced.current_delay_ms(5016)==59);
+            paced.begin_render(5032);
+            CHECK(paced.current_delay_ms(5032)==63);
+            paced.begin_render(5400);
+            CHECK(paced.current_delay_ms(5400)==paced.target_delay_ms(5400));
+            paced.reset();CHECK(!paced.rendered_at);
+        }
         RemoteInterpolation fast{};fast.commit(s,5000);
         for(uint64_t k=1;k<=20;k++)fast.note_motion_packet(5000+10*k);
         CHECK(fast.current_delay_ms(5200)==25);
@@ -3310,6 +3328,23 @@ int main(int argc,char **argv){
         {
             // Road scenery uses one bounded layer per reliable packet and a separate
             // newest-wins position sample. The guest never consumes a native pointer.
+            CHECK(drroad::portrait_mask(0,3,0x23)==3);
+            CHECK(drroad::portrait_mask(0,0,3)==0);
+            CHECK(drroad::portrait_mask(4,3,3)==4);
+            drroad::Rain rain;drblood::Mrand rain_rng{123};
+            for(unsigned t=1;t<=600;++t)rain.advance(1,t,10000,320,70,-2,rain_rng);
+            CHECK(rain.count>0&&rain.count<=drroad::Rain::Capacity);
+            const auto seed=rain_rng.seed;
+            rain.advance(1,600,1000,320,70,-2,rain_rng);
+            CHECK(rain_rng.seed==seed);
+            for(unsigned t=601;t<=630;++t)rain.advance(1,t,0,320,70,-2,rain_rng);
+            CHECK(!rain.count);
+            rain.advance(1,631,1000,320,70,-2,rain_rng);
+            CHECK(rain.count==15);
+            rain.advance(2,632,0,320,70,-2,rain_rng);
+            CHECK(!rain.count);
+            rain.advance(2,633,1000,NAN,70,-2,rain_rng);
+            CHECK(!rain.count);
             drroad::SceneryLayer layer{};
             layer.generation=5;layer.index=3;layer.base=100;layer.stride=16;layer.theme=2;layer.parallax=.5f;
             layer.tiles[3]={10,4.f,6.f,10.f,1};
@@ -3415,6 +3450,10 @@ int main(int argc,char **argv){
                 CHECK(drfx::playback_delay(0)==0&&drfx::playback_delay(17)==0);
                 CHECK(drfx::playback_delay(25)==8&&drfx::playback_delay(50)==17);
                 CHECK(drfx::playback_delay(150)==17);
+                CHECK(drfx::playback_delay(150,140)==12);
+                CHECK(drfx::playback_delay(150,180)==8);
+                CHECK(drfx::playback_delay(19,300)==2);
+                CHECK(drfx::playback_delay(17,180)==0);
                 const auto *v1=buf.sample(10,2,1016,1040);
                 CHECK(v1&&v1->count==2);
                 CHECK(buf.sample(10,2,1034,1040)==v1);
