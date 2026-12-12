@@ -1,5 +1,34 @@
 # Where we left off
 
+## Local integration - Protocol 74
+
+Both peers must use the same build. The branch name still ends in p73. This checkout remains local for review.
+
+- Player and actor motion flush after native world updates. Nearby actors use host simulation timestamps and a smoothed clock. Up to 12 nearby movers can update every step. Wider updates target 30 Hz. Ordinary moving props use position only. The arrival car keeps its own track.
+- Four input samples share each datagram. The host primes one tick, limits storage to five steps including arrivals in a burst, and polls once per native step. Door and attack edges bypass the wait. Only the original press counters can produce new presses. Prediction applies mild resistance into nearby zombies and reads the host's carrying flag. This is an approximation.
+- Text, pain glyphs and fire smoke use bounded 200 ms repeat windows on lane 2. Each event plays at most once per connection and event type. Missing that window can still lose an effect. Reliable actor deltas suppress only recently streamed pose changes and refresh after 350 to 450 ms. Scene checks hash the reliable baseline, including poses left unchanged.
+- Guest melee and projectile queries first use live geometry. After a miss, the host may try a historical overlap on the same living zombie, bounded to 20 samples, 200 ms and 32 px. Native targeting, room, geometry, wall guards and damage still apply. This cannot recover an actor outside the native candidate set. Verify moving targets and wall edges on two PCs.
+- Run `python tools/session_monitor.py --watch 5 <profile-log-folder>` against disposable logs. To read archived bench pairs use `--pair <capture-folder>`. Set `DRTC_TEST_NET_LOG=1`, `DRTC_TEST_ANIM_LOG=1` and `DRTC_TEST_DOOR_LOG=1` only for test clients. Logs can grow quickly. The monitor reports cumulative counters for the files it reads. Use fresh logs. An absent counter may mean a feature was never exercised. A query is a collision test, not a whole attack or a confirmed damage event.
+
+### Local verification on December 11, 2026
+
+Production and road-bench builds passed 54,630 checks plus 100,000 malformed packets and 20,000 structured hostile payloads each. Both bundles matched all nine overlay hashes and six startup helpers. Binary scans of both DLL and probe pairs found zero matches for the local username, Windows profile paths, debug-symbol paths, Steam account number patterns and IPv4 literals.
+
+The local Rest Stop capture `build/bench-integrated/p74-stress` used muted fake Steam, 80 ms delay per direction, up to 30 ms jitter and 12% unreliable loss. The fake transport ping display does not include this artificial delay.
+
+| Observation | Result |
+| --- | --- |
+| Guest-first crossings | 61 of 61 confirmed, median confirmation 250 ms, no logged rollbacks or recovery holds |
+| Movement | 171 earlier input steps queued from repeated history. 2,375 reconciliation samples, 95th percentile 4.06 px, maximum 24.03 px and zero recorded hard snaps |
+| Reliable actor traffic | 1,697 pose-only records omitted, 13,078 actor records sent. The 11.5% share is a record count in a door-heavy run, not a bandwidth saving estimate |
+| Combat | 164 shot queries and 17 melee queries, rewind capped at 200 ms. No additional historical overlap was recorded |
+| Visual comparison | 6,337 matched combat effects. Median timing 2.8 ms ahead of the body. Zero reported layer mismatches or stale-room effects. Some host effects went unmatched. Position error reached 80.06 px at the 90th percentile |
+| Moving zombies | Median measured delay 149.5 ms across 16 tracks. This is one fixture without a matched previous-version control |
+
+The first prototype triggered 28 recovery holds because the host hashed unsent actor positions. Comparing the actual reliable baseline fixed that regression. Keep this check enabled. For local replay use `python tools/session_monitor.py --pair build/bench-integrated/p74-stress`.
+
+Before release, run a real two-PC test covering the guest hitting moving targets and wall edges, crowd movement with heavy objects, motion at 30 FPS, rapid doorway reversals, reconnect, and the dedicated fire-smoke message. Check visual outliers against video. The final bench saw text and glyph messages but no dedicated fire-smoke packets. Do not infer perfect parity or count every query as a separate strike.
+
 ## Guest motion latency and location prompts
 
 Steady teammate motion now targets about 25 ms of local playout buffering after eight arrival observations, with more buffering when packets arrive unevenly. The non-player minimum is also 25 ms. A no-added-delay Yall-Mart fixture aligned moving zombies at a median 61.5 ms host-to-guest offset, and all 42 local swings submitted a frame. With 150 ms of simulated delay each way, up to 60 ms jitter and 10 percent unreliable loss, the final local fixture measured a 264 ms median moving-zombie offset. The sessions used different scripted paths and random seeds.
