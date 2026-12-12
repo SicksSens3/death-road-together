@@ -77,6 +77,42 @@ inline bool valid_action(const Action &a) {
     return false;
 }
 
+// A complete page is published atomically. The displayed revision remains
+// the target of UI input while its successor is still being assembled.
+struct Page {
+    Open open{};
+    Icon picture{};
+    char body[5000]{};
+    char labels[MaxChoices][80]{};
+    unsigned received=0,used=0;
+    bool icon_ready=false;
+    bool matches(uint32_t session,uint32_t rev)const{
+        return open.session&&open.session==session&&open.rev==rev;
+    }
+    bool begin(const Open &o){
+        if(!valid_open(o))return false;
+        *this={};open=o;return true;
+    }
+    bool append(const Text &t){
+        if(!valid_text(t)||!matches(t.session,t.rev)||t.index!=received||
+           received>=unsigned(open.lines)+open.count)return false;
+        const auto len=strlen(t.text);
+        if(received<open.lines){
+            if(used+len>=sizeof(body))return false;
+            memcpy(body+used,t.text,len+1);used+=unsigned(len);
+        }else{
+            if(len>=sizeof(labels[0]))return false;
+            memcpy(labels[received-open.lines],t.text,len+1);
+        }
+        ++received;return true;
+    }
+    bool attach(const Icon &i,unsigned sprites){
+        if(icon_ready||!matches(i.session,i.rev)||!valid_icon(i,sprites))return false;
+        picture=i;icon_ready=true;return true;
+    }
+    bool ready()const{return icon_ready&&open.session&&received==unsigned(open.lines)+open.count;}
+};
+
 // Pure host-side session table for safe-area per-NPC dialogue routing (unit-testable without prog.exe).
 struct SessionMeta {
     bool active = false;

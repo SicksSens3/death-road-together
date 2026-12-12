@@ -157,11 +157,46 @@ inline double attack_sample_ms(double arrival,double motion,bool delayed=true){
     return arrival-std::min(age,2.*TickMs-age);
 }
 
+// Each predicted press owns one visual clock. Host feedback can lengthen
+// its contact pause but cannot replay its approach or restart a finished hit.
+struct LocalAction {
+    uint64_t start=0;
+    uint8_t press=0;
+    double shown=0.;
+    void begin(uint8_t seq,uint64_t now){press=seq;start=now;shown=0.;}
+    double elapsed(uint64_t now,int held){
+        const double ticks=now>=start?double(now-start)/TickMs:0.;
+        shown=std::max(shown,held_swing(ticks,held));
+        return shown;
+    }
+    // Brief local arm anticipation while the host evaluates the shot.
+    // Authoritative sprite, recoil and impact still come from the host.
+    float windup(uint64_t now,uint8_t acknowledged)const{
+        if(!press||press==acknowledged||now<start||now-start>=100)return 0.f;
+        return float(100-(now-start))*.025f;
+    }
+};
+
 struct ZombieAttack {
     Countdown current,previous;
     double observed=-1e18;
     int last=0;
-    uint16_t arm=0,previous_arm=0;
+    uint16_t arm=0,previous_arm=0,serial=0;
+    void host_sample(unsigned v,uint16_t angle,uint16_t seq,unsigned age,double at){
+        if(at<observed)return;
+        if(!v||!seq){observe(v,at,angle);serial=0;return;}
+        const double start=at-age*TickMs;
+        if(serial!=seq||at-observed>250.||std::fabs(start-current.start)>2*TickMs){
+            previous=current;previous_arm=arm;
+            previous.stop=std::min(previous.stop,start);
+            current={start,1e18,int(v+age)};
+        }else{
+            // Same serial means correction, even after a packet gap.
+            current.start+=std::clamp(start-current.start,-TickMs*.25,TickMs*.25);
+            current.len=int(v+age);
+        }
+        arm=angle;observed=at;last=int(v);serial=seq;
+    }
     void observe(int v,double at,uint16_t angle=0){
         if(at<observed)return;
         if(at-observed>250.){current.reset();previous.reset();last=0;}

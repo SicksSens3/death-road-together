@@ -32,6 +32,25 @@ inline bool valid_arrival_camera(ArrivalCamera c,int columns,int rows){
     constexpr int Margin=256*4;
     return c.active()?c.x>=-Margin&&c.y>=-Margin&&c.x<=columns*64+Margin&&c.y<=rows*64+Margin:c.y==0;
 }
+// Protocol 75. Keep the host decision separate from predicted screen position.
+struct Interaction {
+    uint16_t car=0;
+    uint32_t generation=0;
+    uint8_t riders=0,total=0,board=0,edges=0,menu=0;
+    bool valid()const{
+        if(edges>15||board>1||riders>total||total>8)return false;
+        if(menu&&(!(menu&1)||menu>15||(menu&6)==6||board))return false;
+        return car?car<=Capacity&&generation:!generation&&!board&&!riders&&!total;
+    }
+};
+// The serial distinguishes consecutive attacks separated by a lost idle frame.
+// Start is in simulation ticks, including wraparound, never in wall-clock time.
+struct ActionStamp {uint32_t start=0;uint16_t serial=0;};
+struct PlayerAction {
+    ActionStamp stamp{};
+    uint16_t aim=0;
+    uint8_t ticks=0,pause=0;
+};
 struct Frame {
     uint32_t epoch, number;
     int16_t left, top;
@@ -50,6 +69,9 @@ struct Frame {
     uint8_t exit_marker_eligible=0;
     uint8_t siege_label=0;
     ArrivalCamera arrival_camera{};
+    uint32_t tick=0;
+    Interaction interaction{};
+    uint16_t precipitation=0;
 };
 constexpr unsigned ArtChangeCap=8;
 struct ArtEdit { uint8_t col=0,row=0; drtile::Art art{}; };
@@ -111,12 +133,13 @@ struct Actor {
     uint8_t zombie_gait=0; // bits 0–1 native leg step, bit 2 alternate head frame
     int8_t shake_x=0,shake_y=0; // native scale coefficients, in sixty-fourths
     uint8_t head_ticks=0;
+    ActionStamp action{};
 };
 constexpr int FlashLimit=64,FatigueLimit=100;
 // A survivor's pose (kind 1 or 4): bit 0 = inside a vehicle (native word 0x54, the vehicle's id). The game
 // hides a survivor in a car, so the guest doesn't draw one either. Zombies use pose for their animation.
 // With bit 0 set, the other bits describe that car for the guest's own car menu: CarArriving (its
-// .anim.state is -2: it just pulled in, LET'S BOOGIE), CarStopped (state 0: START THE CAR, otherwise
+// .anim.state is -2: it just pulled in, LET'S BOOGIE), CarStopped (off or cranking: START THE CAR, otherwise
 // FLOOR IT!) and CarReady (slow enough, |vel.x| <= 1, for the menu to work, as the game's own requires).
 constexpr uint8_t InVehicle=1,CarArriving=2,CarStopped=4,CarReady=8;
 inline bool in_vehicle(const Actor &a){return (a.kind==1||a.kind==4)&&(a.pose&InVehicle);}
@@ -247,6 +270,39 @@ inline PetFoot pet_foot(const Actor &a){
 // A guest's own car menu (Death Road Together): the items, as car-logic.df car-menu-setup builds them.
 // word: 0 car-get-out (LET'S BOOGIE / GET OUT), 1 car-start, 2 car-go, 3 car-honk.
 constexpr int CarWords=4;
+// Native ignition switches to 3 while trying to start. Its menu stays
+// on START THE CAR until a successful attempt changes the state to 1.
+inline uint8_t vehicle_menu_pose(int state,bool ready){
+    return uint8_t(InVehicle|(ready?CarReady:0)|(state==-2?CarArriving:0)|
+                   ((state==0||state==3)?CarStopped:0));
+}
+inline bool car_choice_allowed(uint8_t pose,int word){
+    if(!(pose&InVehicle)||!(pose&CarReady)||word<0||word>=CarWords)return false;
+    if(word==1||word==2)return word==((pose&CarStopped)?1:2);
+    return true;
+}
+// Native menurun keeps calling the chosen word while an action is held.
+// The first press is reliable. Send a sustained action on ordinary input
+// samples, so release, loss or a stall cannot leave a repeating command queued.
+struct CarButton {
+    uint64_t ready_at=0;
+    uint8_t previous=7,held=0,drive=0;
+    bool suspended(uint8_t pose,uint8_t buttons,uint64_t now)const{
+        // The car briefly lurches above the menu speed while revving.
+        // Preserve a live drive hold only. The host checks readiness on use.
+        return pose==InVehicle&&drive==2&&(held&buttons)&&now>=ready_at&&now-ready_at<=350;
+    }
+    bool poll(unsigned word,uint8_t buttons,bool navigating,uint64_t now){
+        const uint8_t down=buttons&7,edge=down&~previous;
+        previous=down;
+        if(navigating||(word!=1&&word!=2))held=0;
+        else if(edge)held=edge;
+        held&=down;
+        drive=held?uint8_t(word):0;
+        ready_at=now;
+        return edge!=0;
+    }
+};
 inline int car_menu_items(uint8_t pose,int *word,const char **label){
     if(!(pose&InVehicle)||!(pose&CarReady))return 0;
     int n=0;
@@ -302,6 +358,8 @@ struct PlayerMotion {
     ActorPose arrival_car{}; // Shares the per-tick send while the guest is in the arriving car.
     CarWheelHistory arrival_wheels{};
     WeaponPose wield[4]{};
+    uint32_t tick=0;
+    PlayerAction actions[4]{};
 };
 // Protocol 74 ActorMotion carries a host tick and the positions of moving zombies, residents and props.
 // The nearest 12 can update each native step, the wider set at 30 Hz. Poses are sorted by id. Spawns, despawns, kind and state changes stay on the reliable scene; the guest applies a
@@ -334,8 +392,9 @@ struct InputState {
     uint32_t step=0;
     uint8_t delay_ms=0,prior=0;
     TickInput history[3]{};
+    uint8_t drive=0; // held ignition (1) or acceleration (2), never get-out or honk
 };
-static_assert(sizeof(DoorSite)==4 && sizeof(DoorIntent)==11 && sizeof(Frame)==95 && sizeof(InputState)==51);
+static_assert(sizeof(DoorSite)==4 && sizeof(DoorIntent)==11 && sizeof(Frame)==112 && sizeof(InputState)==52);
 enum MenuAction:uint8_t {OpenMenu=1,CloseMenu,SwapGear,CarMenu}; // CarMenu: a guest's car menu pick (target = word)
 struct MenuCommand {uint32_t epoch,revision;uint8_t action,target,from,to,target_id=0;};
 // One local roster position, including independent gear/status data for NPCs.
@@ -347,6 +406,33 @@ struct CrewEntry {
     uint16_t weapons[3],stacks[3],carried[8];
 };
 static_assert(sizeof(CrewEntry)<=224);
+// Host tracking is keyed by the life of a thing, not by the seat observing it.
+struct ActionSource {
+    uint32_t epoch=0,generation=0,last=0;
+    uint16_t serial=0,prior=0;
+    uint8_t held=0;
+    ActionStamp capture(uint32_t ep,uint32_t gen,uint32_t tick,unsigned ticks,unsigned pause,bool zombie){
+        if(epoch!=ep||generation!=gen){*this={};epoch=ep;generation=gen;}
+        if(!ticks){prior=0;held=0;last=tick;return {};}
+        if(!prior||ticks>prior||tick-last>60){
+            if(!++serial)++serial;
+            held=0;
+        }
+        // Contact freezes a human at tick 4. Preserve the elapsed hold on
+        // subsequent samples even after the native pause counter clears.
+        if(pause)held=uint8_t(5-pause);
+        else if(held||(!zombie&&prior==4&&ticks==4&&tick!=last))held=5;
+        last=tick;prior=uint16_t(ticks);
+        const unsigned age=(zombie?std::max(ticks,60u):std::max(ticks,14u))-ticks;
+        return {tick-age-held,serial};
+    }
+};
+inline bool valid_stamp(ActionStamp stamp,uint32_t tick,unsigned count,bool zombie){
+    if(!stamp.serial)return !stamp.start&&(!count||!tick);
+    if(!count)return false;
+    const unsigned age=std::max(count,zombie?60u:14u)-count;
+    return tick-stamp.start>=age&&tick-stamp.start<=age+(zombie?0u:5u);
+}
 // Bystanders can board too. Count player seats against fielded crew owners,
 // and limit unseated riders to the number of fielded companions.
 struct CarOccupancy {unsigned boarded=0,total=0;};
@@ -517,6 +603,9 @@ struct NearActors {
 // until a real upsert, including when a moving object stops at a different position.
 inline bool streamed_change(Actor old,const Actor &a){
     if(a.kind<1||a.kind>4||(a.kind==3&&a.step))return false;
+    // Takeoff and landing are reliable state changes. Losing the last
+    // motion packet must not strand a chair above the ground.
+    if(a.kind==3&&((old.z<0)!=(a.z<0)))return false;
     old.x=a.x;old.y=a.y;old.z=a.z;
     if(a.kind!=3){old.facing=a.facing;old.step=a.step;}
     if(a.kind==2){old.zombie_gait=a.zombie_gait;old.pose=uint8_t((old.pose&~3u)|(a.pose&3u));}
@@ -534,11 +623,11 @@ inline void select_motion_candidates(MotionCandidate *p,unsigned n){
         return a.sent_us!=b.sent_us?a.sent_us<b.sent_us:closer(a,b);
     });
 }
-static_assert(sizeof(OwnMotion)==30&&sizeof(PlayerMotion)==142);
+static_assert(sizeof(OwnMotion)==30&&sizeof(PlayerMotion)==186);
 static_assert(sizeof(ActorPose)==11&&ActorMotionHeader==14&&sizeof(ActorMotion)==14+56*11);
 // Actors grew to 229 bytes with Protocol 33's flash and fatigue, and to 253 with Protocol 43's fire; a reliable
 // body may be 672 (704 - header).
-static_assert(sizeof(Actor)==53);
+static_assert(sizeof(Actor)==59);
 static_assert(sizeof(TileRow)<=672 && sizeof(TileCol)<=672 && sizeof(Actors)<=672 && sizeof(ActorRemovals)<=224);
 static_assert(sizeof(MenuState)<=224);
 constexpr uint16_t UnknownTileSprite=0xffffu;
@@ -625,7 +714,7 @@ struct Receiver {
         if(!f.epoch||!f.number||f.number<=shown.header.number||f.seat>3||f.spectator>1||(f.seat!=seat)!=bool(f.spectator)||
            !seat||seat>3||!f.room_columns||!f.room_rows||f.room_columns>512||f.room_rows>512||f.room>=200||!f.count||f.count>Capacity||
            f.exit_marker_eligible>1||f.siege_label>1||f.clock_minute>HiddenClock||f.clock_day>9999||(f.clock_minute==HiddenClock&&f.clock_day)||f.actor_delta>1)return false;
-        if(!valid_arrival_camera(f.arrival_camera,f.room_columns,f.room_rows)||
+        if(f.precipitation>1000||(f.room&&f.precipitation)||!f.interaction.valid()||!valid_arrival_camera(f.arrival_camera,f.room_columns,f.room_rows)||
            !valid_door_sites(f)||f.near_count>Batch||f.near_count>f.count||
            (f.near_count?(f.near_start>Rows-NearRows||f.spectator||f.actor_delta||f.changed_rows!=AllRows||f.changed_cols):f.near_start!=0))return false;
         bool new_room=!shown.header.number||shown.header.epoch!=f.epoch||shown.header.room!=f.room;
@@ -697,6 +786,8 @@ struct Receiver {
             if(!v.id||v.id>Capacity||!v.generation||(index && index!=split && v.id<=(i?a.values[i-1].id:upserted_actors[index-1].id))||
                v.room>=200||!v.kind||v.kind>4||v.facing>1||v.weapon>1025||v.aim_angle>3600||v.swing_ticks>15||
                v.flash<-FlashLimit||v.flash>FlashLimit||!drfire::valid_fire(v.fire,v.fire_w,v.fire_h))return false;
+            const unsigned action_count=v.kind==2?v.weapon:(v.kind==1||v.kind==4)&&!v.upper?v.swing_ticks:0;
+            if(!valid_stamp(v.action,staging.header.tick,action_count,v.kind==2))return false;
             if((v.item_dx||v.item_dy||v.item_turn)&&(v.kind!=3||v.step||fire_only(v)||dropped_ember(v)||(v.pose&LyingWeapon)))return false;
             if(!valid_weapon_pose(v.wield,((v.kind==1||v.kind==4)&&!v.upper)?v.weapon:0))return false;
             if(std::abs(int(v.shake_x))>64||std::abs(int(v.shake_y))>64||
@@ -792,6 +883,10 @@ inline bool valid_motion_wire(const PlayerMotion &m){
         if(!w.count||w.count>16||(w.bits>>w.count)||((car.anim>>1)-1)!=(w.bits&1))return false;
     }else if(w.tick||w.bits||w.count)return false;
     for(int i=0;i<4;i++){
+        const auto &a=m.actions[i];
+        if(a.aim>3600||a.ticks>15||a.pause>5||(a.pause&&a.ticks!=4)||
+           !valid_stamp(a.stamp,m.tick,a.ticks,false)||(!(m.mask&(1u<<i))&&(a.aim||a.ticks))||
+           (a.ticks&&!(m.attack_state[i]&AttackSwinging)))return false;
         if(!valid_weapon_pose(m.wield[i],m.weapon[i]))return false;
         if(m.mask&(1u<<i)){
             if((m.anim[i]&~7u)||(m.anim[i]>>1)>2)return false;
@@ -822,7 +917,8 @@ inline bool valid_motion(const PlayerMotion &m,const Receiver &r){
     return remaining==0;
 }
 inline bool valid_input_state(const InputState &v,uint64_t sequence=UINT64_MAX){
-    if(v.delay_ms>150||v.prior>3)return false;
+    if(v.delay_ms>150||v.prior>3||v.drive>2)return false;
+    if(v.drive&&(v.x||v.y||v.held||v.aim||v.door.id))return false;
     unsigned back=0;
     for(unsigned k=0;k<3;k++){
         const auto &h=v.history[k];

@@ -101,7 +101,10 @@ static uint8_t guest_road_layers_ready;
 static uint64_t road_scenery_at,guest_road_motion_at;
 static drroad::Motion road_motion_sent,guest_road_motion;
 static float road_motion_error;
+static drroad::WeatherClock road_weather_clock;
+static drroad::Rain road_rain;
 static void reset_road_scenery(){
+    road_weather_clock={};road_rain.count=0;road_rain.generation=0;
     guest_road_generation=0;guest_road_layers_ready=0;
     guest_road_motion={};guest_road_motion_at=0;road_motion_error=0.f;
 }
@@ -141,7 +144,7 @@ static void publish_road_scenery(uint64_t now){
     if(fresh&&++road_generation==0)++road_generation;
     const float trip=*(const float*)0x79db70;
     const float velocity=fresh?0.f:(trip-road_motion_sent.trip)/float(now-road_scenery_at);
-    const drroad::Motion motion{road_generation,trip,std::clamp(velocity,-4.f,4.f)};
+    const drroad::Motion motion{road_generation,*(const uint32_t*)0x530320,trip,std::clamp(velocity,-4.f,4.f)};
     if(!drroad::valid(motion))return;
     // Sample motion at 10 Hz and scan the layer array on alternating samples.
     static bool scan_next;
@@ -675,14 +678,16 @@ static void title_road_draw(){
 // Only the weather and motion come from the host. No native particle update
 // runs on the guest title screen, including during disconnect and dry-out.
 static void guest_rain(int bush_y){
-    static drroad::Rain rain;
+    auto &rain=road_rain;
     static drblood::Mrand rng{0x2545f491u};
     const float scale=*(float*)0x4d14ac;
     if(!(scale>0.f)||!std::isfinite(scale))return;
     const float w=FN(0x404e00,float,void)()/scale;
     const float scroll=guest_road_motion.generation==guest_road_generation?
         std::clamp(guest_road_motion.velocity*16.67f,-10.f,10.f):0.f;
-    rain.advance(guest_road_generation,*(uint32_t*)0x530320,road_hud.weather,w,
+    auto &clock=road_weather_clock;
+    if(!guest_road_generation||guest_road_motion.generation!=guest_road_generation)return;
+    rain.advance(guest_road_generation,clock.advance(guest_road_generation,guest_road_motion.tick,GetTickCount64()),road_hud.weather,w,
                  std::max(0.f,float(bush_y)-48.f)+54.f,scroll,rng);
     if(!rain.count||!*(void**)0x86ca3c)return;
     const int base=*(const int*)0x86c88c;

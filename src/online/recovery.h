@@ -85,6 +85,7 @@ static void begin_hold(){
 }
 static void end_hold(){
     if(hold_since&&hosting&&eventvote::ballot.id)eventvote::ballot.deadline+=GetTickCount64()-hold_since;
+    if(hold_since&&!hosting)eventvote::vote_deadline.resume(hold_since,GetTickCount64());
     if(hold_since&&eventvote::dice::roll.id)eventvote::dice::started+=GetTickCount64()-hold_since;
 #ifdef DRTC_ROAD_BENCH
     if(hold_since&&animlog::enabled())log_line("test: recovery hold ended");
@@ -183,7 +184,12 @@ static bool recovery_record(Peer &p,const drnet::Packet &packet){
         remote_generation=value;mission::invalidate_char_cache();begin_hold();return true;
     case Continue:
         if(hosting)return false;
-        if(value==remote_generation&&!host_missing)end_hold();
+        if(value==remote_generation&&!host_missing){
+            end_hold();
+            // A road or ballot recovery can have no mission snapshot.
+            if(state()==(int)(uintptr_t)mission::guest_state&&!mission::replica.shown.header.number)
+                mission::clear_view();
+        }
         return true;
     case Skip:
         if(!hosting)return false;

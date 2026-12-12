@@ -92,7 +92,11 @@ static_assert(sizeof(Rules)==6+2*MaxFeatureRules);
 struct Open {uint32_t id;uint8_t count,mode,seconds,lines,members;char title[40];};
 struct Text {uint32_t id;uint8_t index;char text[200];};
 struct Pick {uint32_t id;uint8_t choice;};
-struct Marks {uint32_t id;int8_t picks[4];};
+struct Marks {
+    uint32_t id;int8_t picks[4];
+    uint8_t voters=0;
+    uint16_t left_ms=0;
+};
 // Death Road Together roll, with elapsed time for an original-mod reconnect.
 constexpr unsigned RollDuration=2170;
 struct Roll {uint32_t id;uint8_t rolls[8],winner;uint16_t elapsed_ms;};
@@ -109,6 +113,35 @@ inline bool valid_icon(const Icon &i,unsigned sprite_count){
     if(i.kind==CardIcon)return i.image>0&&i.image<sprite_count&&!i.upper&&!i.visual;
     return !i.upper&&!i.visual&&!i.image;
 }
+inline bool valid_marks(const Marks &m,const Open &o){
+    if(!o.id||o.id!=m.id||m.voters>15||m.left_ms>60000||
+       (o.mode!=Timed&&m.left_ms))return false;
+    for(int i=0;i<4;++i)if(m.picks[i]<-1||m.picks[i]>=int(o.count)||
+                           (!(m.voters&(1u<<i))&&m.picks[i]!=-1))return false;
+    return true;
+}
+inline Marks snapshot(const Ballot &b,uint64_t now){
+    Marks m{};m.id=b.id;m.voters=b.members;
+    if(b.mode==Timed&&b.deadline>now)
+        m.left_ms=uint16_t(b.deadline-now>60000?60000:b.deadline-now);
+    for(int i=0;i<4;++i)m.picks[i]=(m.voters&(1u<<i))?b.picks[i]:-1;
+    return m;
+}
+// Project the host budget onto the local monotonic clock. Repeated marks
+// may shorten a ballot but can never extend it or restart the countdown.
+struct Deadline {
+    uint32_t id=0;
+    uint64_t end=0;
+    void resume(uint64_t paused,uint64_t now){
+        if(id&&end>paused&&now>paused)end+=now-paused;
+    }
+    void sync(const Marks &m,uint64_t now,uint32_t rtt_ms){
+        const unsigned transit=rtt_ms>500?250:rtt_ms/2;
+        const uint64_t projected=now+(m.left_ms>transit?m.left_ms-transit:0);
+        if(id!=m.id||projected<end)end=projected;
+        id=m.id;
+    }
+};
 inline bool valid_roll(const Roll &r,const Open &open,const Marks &marks){
     if(!r.id||r.id!=open.id||r.id!=marks.id||open.mode!=Timed||open.count>8||
        r.winner>=open.count||!r.rolls[r.winner]||r.elapsed_ms>RollDuration)return false;

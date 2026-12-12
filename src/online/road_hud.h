@@ -65,6 +65,27 @@ inline uint8_t portrait_mask(uint8_t visible,uint8_t gauges,uint8_t active){
 
 // A guest has no native driving simulation. Keep rain entirely in this view,
 // separate from the game's particle pool and mission state.
+struct WeatherClock {
+    uint32_t epoch=0,anchor=0,last=0;
+    uint64_t received=0;
+    uint32_t advance(uint32_t scene,uint32_t host,uint64_t now){
+        // A paused world can repeat the same tick indefinitely. Wall time
+        // alone must never rewind the pool and replay its first 12 steps.
+        if(!received||epoch!=scene||now<received){
+            epoch=scene;anchor=last=host;received=now;
+        }else if(int32_t(host-anchor)>0){
+            anchor=host;received=now;
+        }
+        // Coast for at most 12 ticks through loss. A duplicate or a
+        // jittery late sample must not generate the same drops twice.
+        const uint32_t target=anchor+uint32_t(std::min<uint64_t>(12,(now-received)*60/1000));
+        if(int32_t(target-last)>0)last=target;
+        return last;
+    }
+    static uint32_t seed(uint32_t scene,uint32_t tick){
+        return (scene*0x9e3779b9u)^(tick*0x85ebca6bu)^0x2545f491u;
+    }
+};
 struct Rain {
     struct Drop {float x,y,vx,floor;unsigned splash;};
     static constexpr unsigned Capacity=512;
@@ -80,6 +101,7 @@ struct Rain {
         const unsigned steps=std::min<uint32_t>(tick-last,4);last=tick;
         const float rate=std::clamp(weather,0,1000)*.001f;
         for(unsigned f=0;f<steps;++f){
+            rng.seed=WeatherClock::seed(scene,tick-steps+1+f);
             for(unsigned i=0;i<count;){
                 auto &d=drops[i];
                 if(d.splash){
@@ -120,9 +142,10 @@ struct SceneryLayer {
 };
 struct Motion {
     uint32_t generation=0;
+    uint32_t tick=0;
     float trip=0,velocity=0; // road pixels and road pixels per millisecond
 };
-static_assert(sizeof(SceneryTile)==20&&sizeof(SceneryLayer)==340&&sizeof(Motion)==12);
+static_assert(sizeof(SceneryTile)==20&&sizeof(SceneryLayer)==340&&sizeof(Motion)==16);
 inline bool valid(const SceneryLayer &layer,int sprites){
     if(!layer.generation||layer.index>=Layers||layer.theme>MaxTheme||layer.reserved||
        layer.base<0||layer.base>=sprites||layer.stride<0||layer.stride>=sprites||

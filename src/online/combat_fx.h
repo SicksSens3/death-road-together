@@ -1,5 +1,6 @@
 #pragma once
 #include <math.h>
+#include <algorithm>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -8,9 +9,9 @@ namespace drfx {
 enum Kind : uint8_t { Gun=1, Trail, Swoosh, Burst, Smoke, Impact, Gib, Debris };
 constexpr uint8_t LayerMask=0x03, FlipBit=0x04, BlendBit=0x08, CropBit=0x10, ShadowBit=0x20, FlagMask=0x3f;
 constexpr unsigned MaxRooms=4; // host room plus up to three distinct guest rooms
-constexpr unsigned Cap=29;           // max sprites per packet: 10 + 29*22 = 648B (+36B hdr = 684B <= 704B)
-constexpr unsigned MaxParts=3;       // up to 3 chunks per host frame
-constexpr unsigned FrameCap=Cap*MaxParts; // 87 sprites per assembled frame
+constexpr unsigned Cap=25; // 14 + 25 * 26 + 36 = 700 bytes
+constexpr unsigned MaxParts=4;
+constexpr unsigned FrameCap=Cap*MaxParts;
 constexpr unsigned BufferCap=32;     // ~533 ms at 60 Hz for remote playout alignment
 // Bridge short losses only. A stale flash must not hang around through an
 // interpolation stall or reappear when the adaptive target moves backwards.
@@ -28,6 +29,7 @@ constexpr uint64_t playback_delay(uint64_t body_ms,uint64_t rtt_ms=0){
 }
 #pragma pack(push,1)
 struct Sprite {
+    uint32_t event=0; // host particle allocation and sprite ordinal
     uint16_t id=0;
     int16_t x=0,y=0; // quarter-pixels in the room
     int16_t angle=0,sx=0,sy=0; // tenths of a degree and signed Q8 scales
@@ -45,14 +47,15 @@ struct Sprite {
 };
 struct Frame {
     uint32_t epoch=0;
+    uint32_t tick=0;
     uint16_t seq=0;
     uint8_t room=0,part=0,parts=1,count=0;
     Sprite sprites[Cap]{};
 };
 #pragma pack(pop)
-static_assert(sizeof(Sprite)==22);
+static_assert(sizeof(Sprite)==26);
 constexpr size_t Header=offsetof(Frame,sprites);
-static_assert(Header==10 && sizeof(Frame)==10+Cap*sizeof(Sprite));
+static_assert(Header==14 && sizeof(Frame)==14+Cap*sizeof(Sprite));
 
 // Native particle layers map in reverse order to the guest map pass loop (layer 1..3):
 // map pass 1 (after floor layer 0) -> particle layer 3, pass 2 -> layer 2, pass 3 -> layer 1; post-loop -> layer 0.
@@ -74,7 +77,8 @@ inline bool valid(const Frame &f,size_t bytes,int sprites){
     if(f.parts>1&&!f.count)return false;
     for(unsigned i=0;i<f.count;i++){
         const auto &s=f.sprites[i];
-        if(!s.id||s.id>=sprites||s.kind<Gun||s.kind>Debris||(s.flags&~FlagMask)!=0||
+        for(unsigned j=0;j<i;++j)if(f.sprites[j].event==s.event)return false;
+        if(!s.event||!s.id||s.id>=sprites||s.kind<Gun||s.kind>Debris||(s.flags&~FlagMask)!=0||
            s.angle<-1800||s.angle>1800||!s.sx||!s.sy||s.sx<-8192||s.sx>8192||s.sy<-8192||s.sy>8192)return false;
         if(s.cropped()){
             if(!s.cw||!s.ch||unsigned(s.cx)+unsigned(s.cw)>255u||unsigned(s.cy)+unsigned(s.ch)>255u)return false;
@@ -86,6 +90,7 @@ inline bool valid(const Frame &f,size_t bytes,int sprites){
 // One assembled host frame on the guest, holding up to MaxParts chunks (FrameCap sprites).
 struct Assembled {
     uint32_t epoch=0;
+    uint32_t tick=0;
     uint16_t seq=0;
     uint8_t room=0,parts=0,part_mask=0;
     uint16_t count=0;
@@ -126,6 +131,7 @@ struct Buffer {
             const unsigned idx=(head+BufferCap-1-i)%BufferCap;
             auto &e=entries[idx];
             if(e.seq==f.seq&&e.parts==f.parts){
+                if(f.tick!=e.tick||(e.part_mask&(1u<<f.part)))return;
                 e.part_count[f.part]=f.count;
                 if(f.count)memcpy(e.part_sprites[f.part],f.sprites,f.count*sizeof(Sprite));
                 e.part_mask=uint8_t(e.part_mask|(1u<<f.part));
@@ -141,7 +147,7 @@ struct Buffer {
         }
         auto &dst=entries[head];
         dst={};
-        dst.epoch=f.epoch;dst.seq=f.seq;dst.room=f.room;dst.parts=f.parts;
+        dst.epoch=f.epoch;dst.tick=f.tick;dst.seq=f.seq;dst.room=f.room;dst.parts=f.parts;
         dst.part_mask=uint8_t(1u<<f.part);
         dst.at_ms=now_ms;
         dst.part_count[f.part]=f.count;
@@ -168,6 +174,92 @@ struct Buffer {
     }
 };
 // Host-only helpers for split-room and off-camera CombatFx capture (no wire change).
+// A short-lived effect instance is identified by allocation serial and sprite
+// ordinal. A correction never creates a second copy of that effect. Hosts send
+// initial poses and refresh stationary effects at half rate. The guest advances
+// moving particles between samples and retires missing events after two ticks.
+struct Emitters {
+    struct Entry {
+        Sprite source{};
+        uint32_t tick=0;
+        uint16_t seq=0;
+        uint64_t at=0;
+        float vx=0,vy=0;
+    };
+    Entry live[FrameCap*2]{};
+    unsigned count=0;
+    uint32_t epoch=0;
+    uint16_t seq=0;
+    uint8_t room=0,mask=0;
+    bool started=false;
+    void reset(){count=0;started=false;mask=0;}
+    void consume(const Assembled &f){
+        if(!started||epoch!=f.epoch||room!=f.room){
+            reset();epoch=f.epoch;room=f.room;seq=f.seq;started=true;
+        }
+        if(f.seq!=seq){
+            if(uint16_t(f.seq-seq)>=0x8000)return;
+            seq=f.seq;mask=0;
+        }
+        if(mask==f.part_mask)return;
+        if(!f.count){count=0;mask=f.part_mask;return;}
+        for(unsigned p=0;p<f.parts;++p){
+            if(!(f.part_mask&(1u<<p))||(mask&(1u<<p)))continue;
+            for(unsigned i=0;i<f.part_count[p];++i){
+                const auto &s=f.part_sprites[p][i];
+                unsigned j=0;
+                while(j<count&&live[j].source.event!=s.event)++j;
+                if(j==count){
+                    if(count>=FrameCap*2)continue;
+                    live[count++]={};
+                }
+                auto &e=live[j];
+                if(e.source.event&&e.seq==f.seq)continue;
+                const uint32_t dt=f.tick-e.tick;
+                if(e.source.event&&dt>=0x80000000u)continue;
+                const bool mobile=s.kind==Smoke||s.kind==Gib||s.kind==Debris||s.kind==Trail;
+                const bool track=mobile&&e.source.id==s.id&&e.source.kind==s.kind&&dt&&dt<=4;
+                const int dx=int(s.x)-e.source.x,dy=int(s.y)-e.source.y;
+                e.vx=track&&dx>=-64&&dx<=64?float(dx)/dt:0.f;
+                e.vy=track&&dy>=-64&&dy<=64?float(dy)/dt:0.f;
+                e.source=s;e.tick=f.tick;e.seq=f.seq;e.at=f.at_ms;
+            }
+        }
+        mask=f.part_mask;
+    }
+    void advance(uint32_t ep,uint8_t rm,const Assembled *frame,uint64_t target,uint64_t now,uint32_t rtt=0){
+        if(started&&(ep!=epoch||rm!=room))reset();
+        // At high RTT spend less time repeating already displayed sprites.
+        // A newly observed frame remains eligible for its first draw.
+        const uint64_t limit=MaxArrivalAgeMs-std::min<unsigned>(12,rtt>80?(rtt-80)/6:0);
+        unsigned n=0;
+        for(unsigned i=0;i<count;++i){
+            const auto &e=live[i];
+            if(now<e.at||now-e.at>limit||target>e.at+MaxPlaybackAgeMs)continue;
+            if(n!=i)live[n]=e;
+            ++n;
+        }
+        count=n;
+        if(frame&&frame->epoch==ep&&frame->room==rm)consume(*frame);
+    }
+    template<class Fn> void render(uint64_t target,unsigned layer,Fn fn)const{
+        for(unsigned i=0;i<count;++i){
+            const auto &e=live[i];
+            if(e.source.layer()!=layer||target<e.at)continue;
+            const auto age=target-e.at;
+            if(age>MaxPlaybackAgeMs)continue;
+            Sprite drawn=e.source;
+            const float dt=float(age)*.06f;
+            auto step=[&](int v,float speed){
+                const int next=v+int(speed*dt);
+                return int16_t(next<-32768?-32768:next>32767?32767:next);
+            };
+            drawn.x=step(drawn.x,e.vx);drawn.y=step(drawn.y,e.vy);
+            if(age>18)drawn.rgba[3]=uint8_t(unsigned(drawn.rgba[3])*(35-age)/17);
+            fn(drawn,e.source,e.seq);
+        }
+    }
+};
 struct ViewerBox {
     uint8_t room=0;
     float x=0.f,y=0.f,half_w=0.f,half_h=0.f;
@@ -183,6 +275,7 @@ inline bool in_any_view(uint8_t room,float x,float y,bool cull,const ViewerBox *
     return false;
 }
 struct RoomCapture {
+    uint32_t tick=0;
     uint32_t epoch=0;
     uint8_t room=0;
     unsigned count=0;

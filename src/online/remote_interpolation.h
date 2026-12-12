@@ -16,7 +16,7 @@ struct RenderPose {
     double swing_ms=-1; // since the newest swing that started at or before the drawn time; -1: none seen
 };
 // PlayerMotion's animation fields for one seat (anim: facing | step << 1; attack: attack_state bits).
-struct PlayerAnim { uint8_t anim=0; uint16_t weapon=0; uint8_t attack=0; WeaponPose wield{}; };
+struct PlayerAnim { uint8_t anim=0; uint16_t weapon=0; uint8_t attack=0; WeaponPose wield{}; PlayerAction action{}; };
 struct CarWheelPlayback {
     uint32_t epoch=0,generation=0;
     uint16_t id=0;
@@ -158,6 +158,16 @@ struct RemoteInterpolation {
         motion_tick=tick;note_motion_packet(now);
         return uint64_t(std::max(0.,phase_ms)+.5);
     }
+    // Map the scene's host tick onto the same timeline as its poses.
+    // A stale or unrelated stream must never lend its clock to a new visit.
+    double scene_time(const Frame &f,double arrival)const{
+        if(!base_ms||epoch!=f.epoch||room!=f.room||!stream_live(uint64_t(arrival)))return arrival;
+        const int32_t dt=int32_t(f.tick-motion_tick);
+        if(dt < -12||dt>12)return arrival;
+        // A scene labels the completed update. Keep that pose through its
+        // display interval instead of rounding into the next pose early.
+        return std::clamp(phase_ms+dt*period_ms+.75*guestanim::TickMs,arrival-guestanim::TickMs,arrival+guestanim::TickMs);
+    }
     // One pose from ActorMotion. Unknown ids, other rooms or epochs and stale generations are ignored.
     bool push_motion(uint32_t ep,uint8_t rm,uint32_t fr,const ActorPose &p,uint64_t now,bool arrival=false){
         if(!last_frame||ep!=epoch||rm!=room||fr<last_frame||!p.id||p.id>Capacity){++motion_ignored;return false;}
@@ -179,7 +189,12 @@ struct RemoteInterpolation {
         if(h.number==last_frame&&h.epoch==epoch&&h.room==room&&h.seat==seat&&h.spectator==spectator)return;
         const bool discontinuous=!last_frame||h.epoch!=epoch||h.room!=room||h.seat!=seat||
                                  h.spectator!=spectator||now<last_commit_at;
-        if(discontinuous){memset(entries,0,sizeof(entries));base_ms=last_motion_at=rendered_at=0;}
+        if(discontinuous){
+            // Changing seats or following a teammate clears pose ownership,
+            // but the room's playout clock must keep moving forward.
+            if(!last_frame||epoch!=h.epoch||room!=h.room||now<last_commit_at)rendered_at=0;
+            memset(entries,0,sizeof(entries));base_ms=last_motion_at=0;
+        }
         // A long gap between scenes restarts the rate estimate; the stream may have kept poses current.
         if(discontinuous||(last_commit_at&&now-last_commit_at>350)){scene_interval_ms=50;scene_jitter_ms=0;last_commit_at=0;}
         estimate(last_commit_at,scene_interval_ms,scene_jitter_ms,now,20,200);
@@ -194,9 +209,12 @@ struct RemoteInterpolation {
             auto &e=entries[a.id];
             if(!discontinuous&&e.count>0&&e.generation==a.generation&&e.room==a.room&&e.kind==a.kind){
                 // The stream already has this actor at this frame or later; the scene's position is older.
-                if(e.motion_at&&(e.motion_frame>=h.number||
-                    (base_ms&&now<=e.motion_at+120&&!(a.kind==3&&a.step))))continue;
                 const Pose &last=e.poses[e.count-1];
+                const bool contact=a.kind==3&&!a.step&&((last.z<0)!=(a.z<0));
+                if(e.motion_at&&(e.motion_frame>=h.number||
+                    (!contact&&base_ms&&now<=e.motion_at+120&&!(a.kind==3&&a.step))))continue;
+                // Reject delayed motion from before the confirmed landing.
+                if(contact)e.motion_frame=h.number;
                 if(std::abs(a.x-last.x)<=128&&std::abs(a.y-last.y)<=128&&std::abs(a.z-last.z)<=128){
                     add_pose(e,{a.x,a.y,a.z,anim,now});
                     continue;
@@ -258,7 +276,26 @@ struct RemoteInterpolation {
         const uint64_t render_at=now>delay?now-delay:0;
         const auto [a,b,alpha]=poses_at(e,render_at);
         apply(shown,a);
-        if(&a!=&b)interpolate_pose(shown,a,b,alpha,render);
+        if(&a!=&b){
+            interpolate_pose(shown,a,b,alpha,render);
+            // Furniture uses a bounded quadratic through the preceding two
+            // host positions and the next one. Never extrapolate a landing
+            // or bend the path across a pick-up, bounce or a network gap.
+            if(raw.kind==3&&!raw.step&&a.z<0&&b.z<=0&& &a!=e.poses){
+                const Pose &prev=*(&a-1);
+                const auto before=a.at-prev.at,after=b.at-a.at;
+                if(before&&before<=65&&after&&after<=65&&prev.z<0&&
+                   int(a.z-prev.z)*int(b.z-a.z)>=0){
+                    const double ratio=double(after)/before;
+                    const double bend=((b.z-a.z)-(a.z-prev.z)*ratio)*ratio/(1.+ratio);
+                    const double linear=a.z+(b.z-a.z)*double(alpha);
+                    const double height=std::clamp(linear-std::clamp(bend,0.,8.)*alpha*(1.-alpha),
+                        double(std::min(a.z,b.z)),double(std::max(a.z,b.z)));
+                    shown.z=int16_t(std::lround(height));
+                    if(render)render->z=float(height*.25);
+                }
+            }
+        }
         return shown;
     }
 };
@@ -268,7 +305,7 @@ struct RemotePlayerInterp {
     static constexpr unsigned History=12;
     static constexpr uint8_t NoAnim=0xff;
     // anim/weapon/attack: that pose's animation, so it plays on the body's delayed timeline.
-    struct Pose {int16_t x,y,z; double at; uint8_t anim=NoAnim,attack=0; uint16_t weapon=0;WeaponPose wield{};};
+    struct Pose {int16_t x,y,z; double at; uint8_t anim=NoAnim,attack=0; uint16_t weapon=0;WeaponPose wield{};PlayerAction action{};};
     struct Slot {
         uint32_t epoch=0,tick=0,base_tick=0;
         uint8_t room=255,count=0;
@@ -348,15 +385,23 @@ struct RemotePlayerInterp {
         Pose pose{x,y,z,at};
         if(anim){
             pose.anim=anim->anim;pose.attack=anim->attack;pose.weapon=anim->weapon;pose.wield=anim->wield;
+            pose.action=anim->action;
             const bool was=last&&last->anim!=NoAnim&&(last->attack&2u);
             const bool paused=(anim->attack&AttackHitPause)!=0;
-            if((anim->attack&AttackSwinging)&&!was){
+            if((anim->attack&AttackSwinging)&&(!was||(pose.action.stamp.serial&&last->action.stamp.serial!=pose.action.stamp.serial))){
                 s.swing_at[1]=s.swing_at[0];s.swing_held[1]=s.swing_held[0];
                 s.swing_at[0]=paused?at-guestanim::HitCheckTick*guestanim::TickMs:at;
                 s.swing_held[0]=false;
             }
+            if(pose.action.stamp.serial){
+                const unsigned age=tick-pose.action.stamp.start;
+                if(age<=19){
+                    s.swing_at[0]=at-age*s.period;
+                    s.swing_held[0]=paused||int(age)+pose.action.ticks>14;
+                }
+            }
             if(paused)s.swing_held[0]=true;
-        }else if(last){pose.anim=last->anim;pose.attack=last->attack;pose.weapon=last->weapon;pose.wield=last->wield;}
+        }else if(last){pose.anim=last->anim;pose.attack=last->attack;pose.weapon=last->weapon;pose.wield=last->wield;pose.action=last->action;}
         if(s.count==History){
             std::move(s.poses+1,s.poses+History,s.poses);--s.count;
         }
@@ -383,7 +428,10 @@ struct RemotePlayerInterp {
         // The animation of the pose at or before the drawn time, not the newest motion's.
         if(a.anim!=NoAnim){
             out.facing=a.anim&1u;out.step=a.anim>>1;out.weapon=a.weapon;out.wield=a.wield;
-            out.swing_ticks=(a.attack&2u)?8:0;
+            out.swing_ticks=a.action.ticks;
+            if(!out.swing_ticks&&(a.attack&AttackSwinging))out.swing_ticks=8;
+            if(a.action.aim)out.aim_angle=a.action.aim;
+            out.hit_pause=a.action.pause;
             if(render){
                 render->anim=true;
                 for(unsigned i=0;i<2;++i)if(s.swing_at[i]>-1e17&&s.swing_at[i]<=play){

@@ -55,7 +55,9 @@ static void load_paint(){
     eval_local("particles_base_id");
     particles=FN(0x425560,int,void*)((void*)0xa3fb20);
 }
+static Deadline vote_deadline;
 static void accept_marks(const Marks &next){
+    if(!hosting)vote_deadline.sync(next,hold_since?hold_since:GetTickCount64(),peers[0].heartbeat_rtt_ms);
     auto now=GetTickCount64();
     for(int i=0;i<4;i++){
         if(next.id==marks.id&&next.picks[i]==marks.picks[i])continue;
@@ -75,25 +77,17 @@ static void sound_impacts(bool closing=false){
 static bool local_voter(unsigned mask){
     int seat=local_slot();return seat>=0&&seat<4&&(mask&(1u<<seat));
 }
-// The 3, 2, 1 once everyone has picked (vote.h SettleMs), the seconds left to show (0: none). The host counts to its
-// ballot's deadline (settle() brought it forward). A guest starts its own count when the host's marks first show every
-// voter picked, and ends it no later than the vote's own timer (from when the vote opened).
-static uint32_t settle_for;static uint64_t settle_since,prompt_since;
+// Both displays follow the host's settled deadline, including after a reconnect.
 static int settle_seconds(){
-    const auto now=GetTickCount64();
+    const auto now=hold_since?hold_since:GetTickCount64();
     uint64_t end;
     if(hosting){
         if(!ballot.id||ballot.mode!=Timed||pending_choice>=0||dice::roll.id||!all_picked(ballot.members,ballot.picks))return 0;
         end=std::min<uint64_t>(ballot.deadline,now+SettleMs); // (the tick that brings the deadline forward may not have run yet)
     }else{
-        // The host stops counting a voter whose survivor dies during the vote (its marks then show -1 for that seat), so
-        // a guest counts only the voters the host's LivingSeats still has alive.
-        const unsigned voters=prompt.members&(mission::remote_living>=0?unsigned(mission::remote_living):15u);
-        if(!prompt.id||prompt.mode!=Timed||dice::roll.id||marks.id!=prompt.id||!all_picked(voters,marks.picks)){
-            settle_for=0;return 0;
-        }
-        if(settle_for!=prompt.id){settle_for=prompt.id;settle_since=now;}
-        end=std::min<uint64_t>(settle_since+SettleMs,prompt_since+1000ull*prompt.seconds);
+        if(!prompt.id||prompt.mode!=Timed||dice::roll.id||marks.id!=prompt.id||
+           vote_deadline.id!=prompt.id||!all_picked(marks.voters,marks.picks))return 0;
+        end=vote_deadline.end;
     }
     return now<end?int((end-now+999)/1000):0;
 }
@@ -197,10 +191,16 @@ static void decorate_choices(){
         *(void**)(b+0xe4)=(void*)choice_button;
     }
 }
-static void publish_marks(){
-    Marks now{};now.id=ballot.id;
-    for(int i=0;i<4;i++)now.picks[i]=(ballot.members&(1<<i))?ballot.picks[i]:-1;
-    if(memcmp(&now,&marks,sizeof(now))){accept_marks(now);broadcast(Type::VoteMarks,(uint8_t*)&marks,sizeof(marks));}
+static void publish_marks(uint64_t at){
+    static uint64_t refresh=0;
+    const auto update=snapshot(ballot,at);
+    const bool changed=update.id!=marks.id||update.voters!=marks.voters||
+        memcmp(update.picks,marks.picks,sizeof(marks.picks));
+    if(changed||(ballot.mode==Timed&&at>=refresh)){
+        accept_marks(update);
+        broadcast(Type::VoteMarks,(uint8_t*)&marks,sizeof(marks));
+        refresh=at+1000;
+    }
 }
 static char body[5200],labels[8][80];
 static unsigned receivedParts;
@@ -595,8 +595,7 @@ static bool vote_receive(Peer &peer,const drnet::Packet &p){
     }
     if(p.type==Type::VoteMarks){
         auto v=mission_value<Marks>(p);
-        if(!prompt.id||v.id!=prompt.id)return false;
-        for(auto pick:v.picks)if(pick < -1||pick>=int(prompt.count))return false;
+        if(!valid_marks(v,prompt))return false;
         accept_marks(v);return true;
     }
     if(p.type==Type::VoteOpen){
@@ -604,7 +603,7 @@ static bool vote_receive(Peer &peer,const drnet::Packet &p){
         if(prompt.id||!o.id||o.id<=last_remote||!o.count||o.count>8||!o.seconds||o.seconds>60||
             o.members>15||o.mode>First||o.lines>26||!plain(o.title))return false;
         npcdlg::clear_guest_ui();
-        prompt=o;last_remote=o.id;prompt_since=GetTickCount64();return true;
+        prompt=o;last_remote=o.id;vote_deadline={};return true;
     }
     if(p.type==Type::VoteClose){
         if(mission_value<uint32_t>(p)!=prompt.id||!prompt.id)return false;
@@ -726,10 +725,11 @@ static void vote_tick(){
     send_icon();
     if(pending_choice<0)ballot.members=members()&living_seats();
     capture();
-    decorate_choices();if(pending_choice<0)publish_marks();
+    decorate_choices();
     auto now=GetTickCount64();
     if(pending_choice<0){
         ballot.settle(now); // everyone has picked: decided in 3 seconds (vote.h SettleMs)
+        publish_marks(now);
         pending_choice=ballot.result(now);
         if(pending_choice==Ballot::Tie){
             Roll r{};r.id=ballot.id;

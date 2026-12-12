@@ -25,12 +25,8 @@ static bool host_ui_open = false;
 
 // Guest-side (and shared local display) state for safe-area NPC menu.
 static Open local_open{};
-static Icon local_icon{};
-static char local_body[5200]{};
-static char local_labels[MaxChoices][80]{};
-static unsigned local_received = 0;
-static bool local_displayed = false;
-static bool local_icon_ready = false;
+static Page staging;
+static bool local_displayed=false,choice_sent=false;
 
 #if defined(DRTC_MISSION_QA) && !defined(DRTC_PRODUCTION_BUILD)
 static bool log_enabled() {
@@ -109,9 +105,7 @@ static void close_local_modal() {
 }
 static void clear_guest_ui() {
     if (local_displayed) close_local_modal();
-    local_open = {}; local_icon = {}; local_body[0] = 0;
-    memset(local_labels, 0, sizeof(local_labels));
-    local_received = 0; local_displayed = false; local_icon_ready = false;
+    local_open={};staging={};local_displayed=false;choice_sent=false;
 }
 static void reset() {
     if (host_ui_open) { close_local_modal(); host_ui_open = false; }
@@ -459,9 +453,9 @@ static void capture() {
         if (slot < MaxSessions && table.slots[slot].active && choice >= 0 && choice < int(table.slots[slot].count)) {
             handle_pick(0, table.slots[slot].session, table.slots[slot].rev, uint8_t(choice));
         }
-    } else if (choice >= 0 && choice < int(local_open.count)) {
+    } else if (!choice_sent && !staging.open.session && choice >= 0 && choice < int(local_open.count)) {
         Action a{local_open.epoch, local_open.session, local_open.rev, Pick, uint8_t(choice)};
-        send_packet(peers[0], Type::NpcAction, &a, sizeof(a));
+        choice_sent=send_packet(peers[0], Type::NpcAction, &a, sizeof(a));
         npc_log("test: npc-safe guest-pick session %u rev %u choice %d", local_open.session, local_open.rev, choice);
     }
 }
@@ -566,61 +560,41 @@ static bool receive(Peer &peer, const drnet::Packet &p) {
     if (p.type == Type::NpcClose) {
         const auto c = mission_value<Close>(p);
         if (!valid_close(c)) return false;
-        if (!c.session || c.session == local_open.session) clear_guest_ui();
+        if(c.epoch==local_open.epoch&&(!c.session||c.session==local_open.session))clear_guest_ui();
+        else if(c.epoch==staging.open.epoch&&(!c.session||c.session==staging.open.session))staging={};
         return true;
     }
-    if (p.type == Type::NpcOpen) {
-        const auto o = mission_value<Open>(p);
-        if (!valid_open(o)) return false;
-        if (mission::replica.shown.header.epoch && o.epoch != mission::replica.shown.header.epoch) return true;
-        // Start receiving a new safe-area NPC page (either first open or rev advance on same session).
-        local_open = o;
-        local_icon = {};
-        local_body[0] = 0;
-        memset(local_labels, 0, sizeof(local_labels));
-        local_received = 0;
-        local_icon_ready = false;
-        return true;
+    if(p.type==Type::NpcOpen){
+        const auto o=mission_value<Open>(p);
+        if(!valid_open(o))return false;
+        const auto ep=mission::replica.shown.header.epoch;
+        if(ep&&o.epoch!=ep)return true;
+        if(local_open.epoch==o.epoch&&local_open.session==o.session&&local_open.rev>o.rev)return true;
+        return staging.begin(o);
     }
-    if (p.type == Type::NpcText) {
-        const auto t = mission_value<Text>(p);
-        if (!valid_text(t)) return false;
-        if (t.session != local_open.session || t.rev != local_open.rev) return true;
-        if (t.index != local_received || local_received >= unsigned(local_open.lines) + unsigned(local_open.count)) return false;
-        const size_t len = strlen(t.text);
-        if (local_received < local_open.lines) {
-            if (strlen(local_body) + len > 4999) return false;
-            strcat(local_body, t.text);
-        } else {
-            if (len >= 80) return false;
-            memcpy(local_labels[local_received - local_open.lines], t.text, len + 1);
-        }
-        ++local_received;
-        if (local_received == unsigned(local_open.lines) + unsigned(local_open.count) && local_icon_ready) {
-            display_page(local_open, local_body, local_labels, local_icon.icon, false);
-            local_displayed = true;
-            npc_log("test: npc-safe guest-show session %u rev %u title \"%s\" choices %u",
-                    local_open.session, local_open.rev, local_open.title, local_open.count);
-        }
-        return true;
+    if(p.type==Type::NpcText){
+        const auto t=mission_value<Text>(p);
+        if(!valid_text(t))return false;
+        if(!staging.matches(t.session,t.rev))return true;
+        if(!staging.append(t))return false;
+    }else if(p.type==Type::NpcIcon){
+        const auto i=mission_value<Icon>(p);
+        const unsigned limit=unsigned(mission::sprites());
+        if(!valid_icon(i,limit))return false;
+        if(i.icon.kind==drvote::PetIcon&&!mission::pet_valid(i.icon.upper,i.icon.visual))return false;
+        if(i.icon.kind==drvote::CharacterIcon&&!engine_valid(i.icon.look))return false;
+        if(!staging.matches(i.session,i.rev))return true;
+        if(!staging.attach(i,limit))return false;
+    }else return false;
+    if(staging.ready()){
+        local_open=staging.open;
+        display_page(local_open,staging.body,staging.labels,staging.picture.icon,false);
+        local_displayed=true;choice_sent=false;
+        npc_log("test: npc-safe guest-show session %u rev %u choices %u",
+                local_open.session,local_open.rev,local_open.count);
+        staging.open={};
     }
-    if (p.type == Type::NpcIcon) {
-        const auto i = mission_value<Icon>(p);
-        if (!valid_icon(i, unsigned(mission::sprites()))) return false;
-        if (i.icon.kind == drvote::PetIcon && !mission::pet_valid(i.icon.upper, i.icon.visual)) return false;
-        if (i.icon.kind == drvote::CharacterIcon && !engine_valid(i.icon.look)) return false;
-        if (i.session != local_open.session || i.rev != local_open.rev) return true;
-        local_icon = i;
-        local_icon_ready = true;
-        if (local_received == unsigned(local_open.lines) + unsigned(local_open.count)) {
-            display_page(local_open, local_body, local_labels, local_icon.icon, false);
-            local_displayed = true;
-            npc_log("test: npc-safe guest-show session %u rev %u title \"%s\" choices %u",
-                    local_open.session, local_open.rev, local_open.title, local_open.count);
-        }
-        return true;
-    }
-    return false;
+    return true;
 }
 
 #if defined(DRTC_ROAD_BENCH) && !defined(DRTC_PRODUCTION_BUILD)

@@ -164,7 +164,7 @@ static void push_roster();
 static bool receive_rare(const drnet::Character &c);
 static bool mission_receive(Peer &,const drnet::Packet &,bool soft_dropped=false);
 static void mission_tick();
-static void mission_reset();
+static void mission_reset(bool recovering=false);
 static bool mission_install();
 static void mission_character(int,int);
 static void resume_saved_run(const char *);
@@ -775,7 +775,7 @@ static void poll_messages(Peer &peer,uint64_t now){
                 message->Release();leave();set_status("Host upgrades changed before joining. Review them again.");continue;
             }
             if(valid&&packet.type==Type::Ready&&host_missing){
-                verify_returning_run=true;end_hold();vote_reset();mission_reset();host_missing=false;
+                verify_returning_run=true;end_hold();vote_reset();mission_reset(true);host_missing=false;
             }
             if(valid&&packet.type==Type::Ready){guest_draft=seats[0].character;memset(seats,0,sizeof(seats));if(game_mode)finish_join();set_status("Joined the party.");}
             if(packet.type==Type::Recovery){valid=recovery_record(peer,packet);}
@@ -1177,7 +1177,10 @@ static bool restore_guest(Peer &peer){
         for(int i=0;i<current.lines+current.count;i++)
             if(!send_packet(peer,Type::VoteText,&host_parts[i],sizeof(Text)))return false;
         if(host_icon.id==current.id&&!send_packet(peer,Type::VoteIcon,&host_icon,sizeof(host_icon)))return false;
-        if(marks.id==ballot.id&&!send_packet(peer,Type::VoteMarks,&marks,sizeof(marks)))return false;
+        if(marks.id==ballot.id){
+            const auto current_marks=drvote::snapshot(ballot,hold_since?hold_since:GetTickCount64());
+            if(!send_packet(peer,Type::VoteMarks,&current_marks,sizeof(current_marks)))return false;
+        }
         if(dice::roll.id==ballot.id){
             auto current_roll=dice::roll;current_roll.elapsed_ms=dice::elapsed();
             if(!send_packet(peer,Type::VoteRoll,&current_roll,sizeof(current_roll)))return false;
