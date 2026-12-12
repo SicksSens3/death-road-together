@@ -128,6 +128,12 @@ inline bool valid(const Emitters& e){
     return true;
 }
 // Native edge precedence matters in the corners of a room. Direction numbers follow the room descriptor.
+// Four (destination, room) pairs in the native room descriptor.
+inline uint8_t exit_edges(const uint8_t *pairs){
+    uint8_t edges=0;
+    for(unsigned i=0;i<4;i++)if(pairs[2*i]&&!pairs[2*i+1])edges|=uint8_t(1u<<i);
+    return edges;
+}
 inline int exit_direction(unsigned edges,bool eligible,float x,float y,unsigned columns,unsigned rows){
     if(!eligible||edges>15||!columns||!rows||columns>512||rows>512)return -1;
     if((edges&1)&&y<24.f)return 0;

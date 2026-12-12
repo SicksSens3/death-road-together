@@ -10,6 +10,14 @@ Both peers must use the same build. The branch name still ends in p73. This chec
 - Guest melee and projectile queries first use live geometry. After a miss, the host may try a historical overlap on the same living zombie, bounded to 20 samples, 200 ms and 32 px. Native targeting, room, geometry, wall guards and damage still apply. This cannot recover an actor outside the native candidate set. Verify moving targets and wall edges on two PCs.
 - Run `python tools/session_monitor.py --watch 5 <profile-log-folder>` against disposable logs. To read archived bench pairs use `--pair <capture-folder>`. Set `DRTC_TEST_NET_LOG=1`, `DRTC_TEST_ANIM_LOG=1` and `DRTC_TEST_DOOR_LOG=1` only for test clients. Logs can grow quickly. The monitor reports cumulative counters for the files it reads. Use fresh logs. An absent counter may mean a feature was never exercised. A query is a collision test, not a whole attack or a confirmed damage event.
 
+### Follow-up local playtest on December 11, 2026
+
+World-edge EXIT and LEAVE AREA are now local to each controlled survivor. Native exit arrows were classified as bursts and replicated through CombatFx. Host and guest now share edge detection and prompt rendering. A spectator sees neither prompt. Door signs remain native. Attached survivors skip walking prediction. A local swing can follow the same actor generation and weapon through speculative doors. Cosmetic hit pause uses the rendered positions across the bounded actor list, including crowded rooms with more than 96 targets.
+
+The local archives under `build/playtest74-mxk0j721` include `playtest-report.md`. Compare `rest-stop/04-exits` with `rest-stop/07-exit-fix` and `rest-stop/10-exits`. In `rest-stop/08b-doors-fix`, 70 guest-first room changes matched the host in order, with 69 guest confirmations before teardown, no rollback or recovery and 25/25 swing starts matched. The comparison found no stale-room effects among 9,061 matched FX. Attack countdown agreement for zombies was only 84% with artificial lag, jitter and loss. Check those timing outliers and actual health changes on both PCs. One extra historical shot overlap is not proof of a damage event.
+
+The road-bench-only host flag `DRTC_TEST_RENDER_30=1` under fake Steam logs host-render events. It paces renders for 15 seconds after 12 seconds of normal rendering. The safe-camp run measured 29.99 FPS at 59.97 simulation ticks/s versus about 60 FPS normally. Compare natural mission exits, hit registration and real Steam performance before publishing.
+
 ### Local verification on December 11, 2026
 
 Production and road-bench builds passed 54,630 checks plus 100,000 malformed packets and 20,000 structured hostile payloads each. Both bundles matched all nine overlay hashes and six startup helpers. Binary scans of both DLL and probe pairs found zero matches for the local username, Windows profile paths, debug-symbol paths, Steam account number patterns and IPv4 literals.

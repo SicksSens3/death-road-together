@@ -93,7 +93,9 @@ struct PredictedAttack {
     bool ranged=false;
     bool pending_step=false; // the next own-prediction step carries this swing's start
     uint32_t epoch=0;
-    uint8_t room=255;
+    // A crossing changes rooms mid-swing. Only the same survivor and equipment may continue it.
+    uint32_t generation=0;
+    uint16_t id=0,weapon=0;
     uint64_t started_ms=0,cooldown_until_ms=0;
     bool hit_checked=false; // the guest ran the game's hit test at countdown 4 (guestanim::swing_lands)
     int held=0;             // and it struck: the swing holds this many ticks, as the host's does
@@ -677,7 +679,7 @@ static unsigned classify(const uint8_t *p,uintptr_t draw,uintptr_t update){
     else if((draw==0x41f860||draw==0x41f810)&&(update==0x4bd340||update==0x4bd3a0))kind=drfx::Trail;
     else if(draw==0x45a110&&update==0x4bd3a0)kind=drfx::Trail;
     else if((draw==0x4a0440||draw==0x4a04e0)&&update==0x41eec0)kind=drfx::Burst;
-    else if((draw==0x44a410&&(update==0x41ed20||update==0x44fdd0))||(draw==0x45a5f0&&update==0x41ed20))kind=drfx::Burst;
+    else if(draw==0x44a410&&(update==0x41ed20||update==0x44fdd0))kind=drfx::Burst;
     else if(draw==0x41f860&&update==0x41ed20)kind=drfx::Smoke;
     else if(draw==0x41f810&&update==0x41ed20){
         // Exclude FireSmoke puffs (already replicated by Type::FireSmoke: base+0x2c, fade_in 15, fade_out 90).
@@ -757,6 +759,8 @@ static void draw_particle(uint8_t *p){
         if(slot>=0&&slot_epoch[slot]==epoch&&host_room>=0&&host_room<200&&slot_room[slot]!=uint8_t(host_room))return;
     }
     const auto draw=*(const uintptr_t*)(p+0xd8),update=*(const uintptr_t*)(p+0xd4);
+    // _exit_draw belongs to a local HUD, never to the shared particle stream.
+    if(lobby_id&&hosting&&active&&epoch&&draw==0x45a5f0)return;
     layer=p[0xe4]==255?0:p[0xe4];kind=0;emit_shadow=false;
     cur_upd=uint32_t(update);cur_draw=uint32_t(draw);
     if(capturing&&layer<=3){
@@ -908,6 +912,7 @@ static bool patch_bytes(uintptr_t addr,const uint8_t *expected,size_t len,uint8_
     DWORD ignored;VirtualProtect(site,len,old,&ignored);
     return true;
 }
+static bool dispatch_installed=false;
 static bool hook_dispatch(){
     const uint8_t draw_exp[]={0xff,0x96,0xb8,0x3e,0x6e,0x00};
     const uint8_t slot_exp[]={0xe8,0xfb,0xf6,0xff,0xff};
@@ -920,6 +925,7 @@ static bool hook_dispatch(){
         log_line("Split-room particle alloc hook unavailable.");
     if(!patch_bytes(0x41f254,upd_exp,sizeof(upd_exp),0xe8,uintptr_t(update_particle)))
         log_line("Split-room particle update hook unavailable.");
+    dispatch_installed=ok;
     return ok;
 }
 static void draw_layer(const drfx::Assembled &frame,unsigned layer,float ox,float oy,float scale,unsigned pass_layer){
@@ -967,7 +973,30 @@ static void draw_layer(const drfx::Assembled &frame,unsigned layer,float ox,floa
     set_position(ox,oy,scale);
 }
 }
+static void draw_host_exit();
+#ifdef DRTC_ROAD_BENCH
+// Fake Steam only. Compare the same mission at normal speed, 30 renders/s, then normal
+// again. Do not change native tick frequency or the transport clock.
+static void bench_render_rate(){
+    static const bool enabled=getenv("DRTC_TEST_RENDER_30")&&getenv("DRTC_FAKE_STEAM");
+    if(!enabled||!hosting||!active||!epoch)return;
+    static uint32_t mission;
+    static uint64_t start,due;
+    uint64_t now=monotonic_us();
+    if(mission!=epoch){mission=epoch;start=now;due=0;}
+    const bool capped=now-start>=12000000&&now-start<27000000;
+    if(capped){
+        if(!due||now>due+33333)due=now;
+        while(now<due){Sleep(1);now=monotonic_us();}
+        due+=33333;
+    }
+    if(animlog::enabled())animlog::event(animlog::open(save_dir),now,"host-render",capped,*(const uint32_t*)0x7cba40);
+}
+#endif
 static void host_mission_render(){
+#ifdef DRTC_ROAD_BENCH
+    bench_render_rate();
+#endif
     const int room=*(const int*)0x9d6294;
     fx::rooms.reset();
     fx::headless=false;
@@ -991,8 +1020,10 @@ static void host_mission_render(){
         for(unsigned i=0;i<extra_n;i++)fx::capture_offscreen_room(epoch,extra[i]);
         ++fx::captured_seq;
     }
-    if(lobby_id && (net_debug_overlay || ping_enabled)){
+    const bool local_exit=hosting&&active&&epoch&&fx::dispatch_installed;
+    if(lobby_id && (net_debug_overlay || ping_enabled || local_exit)){
         uint8_t turtle[96];memcpy(turtle,(void*)0x4d10c0,96);
+        if(local_exit)draw_host_exit();
         if(net_debug_overlay)draw_net_debug_overlay();
         draw_ping_indicator(true);
         memcpy((void*)0x4d10c0,turtle,96);
@@ -1285,7 +1316,6 @@ static bool hook_sites(){
         {0x4bed3f,0x44d6c0,(uintptr_t)rewind_hits::area},{0x459e35,0x447b30,(uintptr_t)rewind_hits::overlap},
         {0x4bd88a,0x447b30,(uintptr_t)rewind_hits::overlap},{0x4bdaf3,0x447b30,(uintptr_t)rewind_hits::overlap},
         {0x41f84a,0x406460,(uintptr_t)fx::plot<0x406460>},{0x41f8b6,0x406460,(uintptr_t)fx::plot<0x406460>},
-        {0x45a670,0x406460,(uintptr_t)fx::plot<0x406460>},{0x45a69b,0x406460,(uintptr_t)fx::plot<0x406460>},
         {0x45a0ab,0x47a720,(uintptr_t)fx::plot<0x47a720>},{0x45a0f9,0x47a720,(uintptr_t)fx::plot<0x47a720>},
         {0x4a04d1,0x47a720,(uintptr_t)fx::plot<0x47a720>},{0x4a057d,0x47a720,(uintptr_t)fx::plot<0x47a720>},
         {0x44a466,0x47a720,(uintptr_t)fx::plot<0x47a720>},
@@ -1759,7 +1789,8 @@ static OwnMotion own_motion(uint8_t *t){
     // has a pet bank at 0x96: _pet_logic / _pet_walk). (t[0x74] is a running tick counter: its every-16-tick
     // stat/stamina branch at 0x466cd8 rejoins the walking path, so it does not change movement.)
     const int ch=*(int*)(t+0x148);
-    bool unsupported=!chara||(ch&&field(FN(0x428bb0,uint8_t*,int)(ch),0x96)!=0);
+    // Attached survivors follow the car, not the walking integrator.
+    bool unsupported=!chara||field(t,0x54)||(ch&&field(FN(0x428bb0,uint8_t*,int)(ch),0x96)!=0);
     if(chara)memcpy(&bonus,chara+0x1f0,4);
     // gain = clamp(1 + char speed bonus + 0.1 * effective stat 10, 0.1, 4), as _human_update computes it.
     const int stat=FN(0x45bb10,int,uint8_t*,int)(t,10);                  // _human_effective_stat
@@ -2519,11 +2550,7 @@ static bool send_static_lights(Peer& peer){
         }
         const auto* desc=FN(0x4809e0,uint8_t*,int)(room);
         if(!desc)return false;
-        out.light_exit_edges=0;
-        for(unsigned edge=0;edge<4;edge++){
-            const auto* pair=desc+0x44+2*edge;
-            if(pair[0]&&!pair[1])out.light_exit_edges|=uint8_t(1u<<edge);
-        }
+        out.light_exit_edges=drlight::exit_edges(desc+0x44);
         out.light_digest=drlight::static_digest(out.light_geometry[room],out.static_cells,out.light_exit_edges);
         out.light_room=room;
     }
@@ -3105,18 +3132,9 @@ static bool draw_mission_car_hint(const Actor *actors,unsigned n,const Actor &he
     if(boarding)draw_context_hint("USE TO GET IN",ox+x*scale,oy+(y-38.f)*scale,scale);
     return total||boarding;
 }
-static void draw_room_exit(const Frame& frame,DrawPosition hero,float ox,float oy,float scale,bool car_hint){
-    if(terrain_cache.epoch!=frame.epoch||!terrain_cache.ready(frame.room))return;
-    const auto& room=terrain_cache.rooms[frame.room];
-    if(!room.lights.ready)return;
-    int edge=drlight::exit_direction(room.lights.exit_edges,frame.exit_marker_eligible,
-                                     hero.x,hero.y,room.width,room.height);
-    if(static const char* forced=getenv("DRTC_TEST_EXIT_EDGE");forced&&*forced>='0'&&*forced<='3')
-        edge=*forced-'0'; // tests only: draw the marker for that edge wherever the survivor is
+static void draw_local_exit(int edge,DrawPosition hero,float ox,float oy,float scale,bool car_hint,uint32_t tick){
     if(edge<0)return;
-    // The guest's own clock drives the bob and blink (their phase is the guest's own). The bob read 0x7cba40 before
-    // Protocol 33, which never moves on a guest: the arrows stood still.
-    const auto m=drlight::exit_marker(edge,hero.x,hero.y,guest_tick(),*(const uint32_t*)0x530320,
+    const auto m=drlight::exit_marker(edge,hero.x,hero.y,tick,*(const uint32_t*)0x530320,
                                       (const float*)0x952720);
     const int label=*(int*)0x86c88c+m.label;
     if(label<=0||label+2>=sprites())return;
@@ -3132,7 +3150,36 @@ static void draw_room_exit(const Frame& frame,DrawPosition hero,float ox,float o
     FN(0x406460,void,void*,int,int)(arrow_sprite,0,0);
     set_position(ox+m.x*scale,oy+m.y*scale,scale);
     FN(0x406460,void,void*,int,int)(text_sprite,0,0);
-    if(!car_hint&&!frame.spectator&&!vote_showing())draw_context_hint("LEAVE AREA",ox+m.x*scale,oy+(m.y+11.f)*scale,scale);
+    // Leave room around the ring on side exits. On a top exit the caption sits above the arrow.
+    const float x=hero.x+(edge==3?-36.f:edge==1?36.f:0.f);
+    const float y=hero.y+(edge==0?-42.f:edge==2?29.f:5.f);
+    if(!car_hint)draw_context_hint("LEAVE AREA",ox+x*scale,oy+y*scale,scale);
+}
+static void draw_host_exit(){
+    auto *hero=survivor[0];
+    if(!seat_alive(hero)||field(hero,0x54)||hero[4]>=200||hero[4]!=*(const int*)0x9d6294||
+       vote_showing()||panel::opened||npcdlg::host_viewing())return;
+    const auto grid=resident_grid(hero[4]);
+    const auto *desc=FN(0x4809e0,uint8_t*,int)(hero[4]);
+    if(!desc||!grid.base)return;
+    const DrawPosition pos{*(const float*)(hero+0x2c),*(const float*)(hero+0x30)};
+    const int edge=drlight::exit_direction(drlight::exit_edges(desc+0x44),true,pos.x,pos.y,grid.w,grid.h);
+    if(edge<0)return;
+    const float scale=*(const float*)0x4d14ac;
+    const float ox=FN(0x404e00,float,void)()*.5f-*(const float*)0xa10340*scale;
+    const float oy=FN(0x404e20,float,void)()*.5f-*(const float*)0xa10344*scale;
+    draw_local_exit(edge,pos,ox,oy,scale,false,*(const uint32_t*)0x7cba40);
+}
+static void draw_room_exit(const Frame& frame,DrawPosition hero,float ox,float oy,float scale,bool car_hint){
+    if(frame.spectator||frame.seat!=local_slot()||vote_showing()||panel::opened||npcdlg::guest_viewing())return;
+    if(terrain_cache.epoch!=frame.epoch||!terrain_cache.ready(frame.room))return;
+    const auto& room=terrain_cache.rooms[frame.room];
+    if(!room.lights.ready)return;
+    int edge=drlight::exit_direction(room.lights.exit_edges,frame.exit_marker_eligible,
+                                     hero.x,hero.y,room.width,room.height);
+    if(static const char* forced=getenv("DRTC_TEST_EXIT_EDGE");forced&&*forced>='0'&&*forced<='3')
+        edge=*forced-'0'; // tests only: draw the marker for that edge wherever the survivor is
+    draw_local_exit(edge,hero,ox,oy,scale,car_hint,guest_tick());
 }
 #include "tile_render.h"
 static unsigned rendered_frames,rendered_tiles,rendered_zombies;
@@ -4240,7 +4287,7 @@ static void render(){
     const Actor raw_camera=preview?*hero:display_actor(*hero);
     const uint64_t now_us=monotonic_us(),now_ms=now_us/1000ull;
     // The guest's own survivor is drawn where its local prediction is (rebased on each PlayerMotion).
-    const bool predict_own=!preview && own_predicting();
+    const bool predict_own=!preview && !in_vehicle(raw_camera) && own_predicting();
     const auto *prediction=predicted_room?&speculative.prediction:predict_own?&own_prediction:nullptr;
     const DrawPosition center=prediction?prediction->draw_position(raw_camera,now_us,&s):
         DrawPosition{raw_camera.x*.25f,raw_camera.y*.25f};
@@ -4538,7 +4585,8 @@ static void render(){
                     *(int*)(model+0x22c)=a.swing_ticks;
                 }
                 if(!a.upper){
-                    const bool own=!preview&&raw.id==hero->id&&!s.header.spectator;
+                    const bool own=(!preview||predicted_room)&&raw.kind==1&&raw.id==hero->id&&
+                                   raw.seat==local_slot()&&!s.header.spectator;
                     uint16_t aim_enc=a.aim_angle;
                     if(own){
                         if(uint16_t local_aim=pointer_angle())aim_enc=local_aim;
@@ -4561,19 +4609,21 @@ static void render(){
                     double swing_e=-1;
                     if(own&&!ranged&&!(a.wield.flags&1)){
                         auto &pa=predicted_attack;
-                        if(pa.started_ms&&pa.epoch==s.header.epoch&&pa.room==a.room&&now_ms>=pa.started_ms){
+                        if(pa.started_ms&&pa.epoch==s.header.epoch&&pa.id==a.id&&pa.generation==a.generation&&
+                           pa.weapon==eff_weapon&&!pa.ranged&&now_ms>=pa.started_ms){
                             swing_e=double(now_ms-pa.started_ms)/guestanim::TickMs;
                             // Hit pause (guestanim::swing_lands): at countdown 4 the game's hit test on the zombies
                             // as drawn and the room's walls; a strike holds the swing 5 ticks, and its cooldown with it.
-                            if(!pa.ranged&&!pa.hit_checked&&swing_e>=guestanim::HitCheckTick){
+                            if(!preview&&!pa.hit_checked&&swing_e>=guestanim::HitCheckTick){
                                 pa.hit_checked=true;
-                                guestanim::HitTarget targets[96];int zn=0;
-                                for(unsigned j=0;j<item_count&&zn<96;j++){
+                                // Draw order is not distance order. A nearby target can be the last item.
+                                static guestanim::HitTarget targets[Capacity+1];int zn=0;
+                                for(unsigned j=0;j<item_count&&zn<Capacity+1;j++){
                                     const auto &z=items[j].a;
                                     if(z.room!=a.room)continue;
-                                    // A zombie where the newest scene has it, nearer the host's test (which runs a
-                                    // round trip after this one) than its body drawn a playout delay later.
-                                    if(z.kind==2&&zombie_tilt(z)>-45.f)targets[zn++]={items[j].raw->x*.25f,items[j].raw->y*.25f,6.f,0.f};
+                                    // The reliable baseline may lag motion updates. Test the visible body for
+                                    // cosmetic hit pause only. Actual damage remains host-authoritative.
+                                    if(z.kind==2&&zombie_tilt(z)>-45.f)targets[zn++]={items[j].xy.x,items[j].xy.y,6.f,0.f};
                                     else if(has_hit_box(z)){const auto b=hit_box(z);targets[zn++]={items[j].xy.x,items[j].xy.y,b.w,b.h};}
                                 }
                                 uint64_t unit=FN(0x41d370,uint64_t,float,float)(deg,1.f);float u[2];memcpy(u,&unit,8);
@@ -4685,7 +4735,7 @@ static void render(){
     if(blood)floats::draw(s.header.epoch,hero->room,ox,oy,scale); // the host's lines over things (Protocol 42)
     const bool car_hint=blood&&car_drawn&&!s.header.spectator&&!vote_showing()&&
         draw_mission_car_hint(actors,actor_count,*hero,center,car_hint_position,ox,oy,scale);
-    if(!cover)draw_room_exit(s.header,center,ox,oy,scale,car_hint); // over the lines, as the host draws it
+    if(!cover&&!in_vehicle(*hero))draw_room_exit(s.header,center,ox,oy,scale,car_hint); // over the lines, as the host draws it
     if(cover){
         // Flush native world sprites before clearing. The clock and network overlay draw above the cover.
         FN(0x47c7d0,void,void)();
@@ -5220,7 +5270,7 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
         // Rebase the own prediction on the host's state and replay the inputs it has not applied yet.
         {
             const Actor *self=nullptr;
-            if(own_predicting()&&(m.own.flags&OwnPresent)&&my_seat==unsigned(local_slot()))
+            if(own_predicting()&&(m.own.flags&OwnPresent)&&!(m.own.flags&OwnUnsupported)&&my_seat==unsigned(local_slot()))
                 for(int i=0;i<replica.shown.header.count;i++){
                     const auto &a=replica.shown.actors[i];
                     if(a.kind==1&&a.seat==my_seat&&a.room==m.room){self=&a;break;}
@@ -5560,7 +5610,9 @@ static void mission_tick(){
                         predicted_attack.cooldown_until_ms=now_ms+weapon_cooldown_ms(wid);
                         predicted_attack.ranged=is_ranged;
                         predicted_attack.epoch=sh.header.epoch;
-                        predicted_attack.room=hero->room;
+                        predicted_attack.id=hero->id;
+                        predicted_attack.generation=hero->generation;
+                        predicted_attack.weapon=wid;
                         predicted_attack.hit_checked=false;predicted_attack.held=0;
                         ++predicted_swings_started;
                         if(animlog::enabled())animlog::event(animlog::open(save_dir),monotonic_us(),"own_swing",is_ranged,int(wid));

@@ -318,6 +318,10 @@ int main(int argc,char **argv){
         drlight::Emitters e{};e.epoch=e.seq=1;e.count=1;e.lights[0].id=1;e.lights[0].radius=4;
         CHECK(drlight::valid(e));e.count=2;e.lights[1]=e.lights[0];CHECK(!drlight::valid(e));
         e.count=1;e.lights[0].radius=NAN;CHECK(!drlight::valid(e));e.count=17;CHECK(!drlight::valid(e));
+        const uint8_t exits[]={1,0,2,1,0,0,4,0};
+        CHECK(drlight::exit_edges(exits)==9);
+        CHECK(drlight::exit_direction(drlight::exit_edges(exits),true,18,100,20,20)==3);
+        CHECK(drlight::exit_direction(drlight::exit_edges(exits),true,120,100,20,20)==-1);
         CHECK(drlight::exit_direction(15,true,1,1,10,10)==0);
         CHECK(drlight::exit_direction(15,true,150,150,10,10)==2);
         CHECK(drlight::exit_direction(15,true,23,27,10,10)==3);
@@ -656,6 +660,12 @@ int main(int argc,char **argv){
         r.reset();
         for(unsigned k=0;k<12;++k)r.push(5,3,1,int16_t(4*k),0,0,4000+17*k,100+k,true);
         CHECK(r.draw(p2,5,true,4187).x>=37); // stable motion is drawn about 25 ms behind
+        guestanim::HitTarget dense[drmission::Capacity+1]{};
+        for(auto &z:dense)z={300,300,6,0};
+        const auto clear=[](float,float){return false;};
+        CHECK(!guestanim::swing_lands(10,10,1,0,24,dense,drmission::Capacity,clear));
+        dense[drmission::Capacity-1]={22,10,6,0};
+        CHECK(guestanim::swing_lands(10,10,1,0,24,dense,drmission::Capacity,clear));
         guestanim::HumanSwing npc;
         constexpr double tick=guestanim::TickMs;
         npc.observe(14,0,1000);
