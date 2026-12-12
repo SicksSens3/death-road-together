@@ -975,7 +975,6 @@ static void host_mission_render(){
     fx::uncaptured_count=0;fx::capture_room=uint8_t(room);
     if(native_mission_render)native_mission_render();
     fx::capturing=false;
-    auto *const captured=nullptr;
     if(hosting&&active&&epoch){
         uint8_t extra[3]{};
         unsigned extra_n=0;
