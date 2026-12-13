@@ -36,6 +36,24 @@ class EnduranceTests(unittest.TestCase):
             _, env = e.environment('crowd', n, 4, False, 60, 1, 'unused')
             self.assertIn(f'1:DRTC_TEST_EXPECT_PLAYERS={n}',env.split(';'))
 
+    def test_first_native_error_survives_early_stop(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.assertIsNone(e.first_script_error(root))
+            log = root/'dr2c_log_test.txt'
+            log.write_text('ERROR: not found at " nip " in "weapondef/Sycamore_workbench.df"\n'
+                           'ERROR: not found at " dr-title-news "')
+            self.assertEqual(e.first_script_error(root), 'workbench-nip')
+            record = dict(scenario='doors', profile=3, players=4, asymmetric=False,
+                          cap_interval=True, issues=['script_error'], seats=[],
+                          script_errors={'1':'workbench-nip'})
+            e.report(root, [record], 0, 180, 'Stopped on a critical finding', '', 'sample')
+            body = (root/'status.txt').read_text()
+            self.assertIn('0 completed of 1 attempts', body)
+            self.assertIn('workbench-nip', body)
+            log.write_text('ERROR: not found at " .overlap_id@ "')
+            self.assertEqual(e.first_script_error(root), 'overlap')
+
     def test_text_report(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

@@ -977,7 +977,9 @@ extern "C" __declspec(dllexport) void __cdecl dr_online_tick(){
     enforce_console_preference();
     uint64_t now=GetTickCount64();
     if(available){
-        p_SteamAPI_RunCallbacks();sockets->RunCallbacks();poll_lobby();bench_host();bench_eval();
+        p_SteamAPI_RunCallbacks();sockets->RunCallbacks();poll_lobby();
+        if(script_boot_failed)return;
+        bench_host();bench_eval();
         if(script_boot_failed)return;
         if(invite_code::connect_at&&now>=invite_code::connect_at){invite_code::connect_at=0;if(lobby_id&&!hosting&&!peers[0].connection)reconnect_owner();}
         if(game_mode){pump_invite();preview_tick();}
@@ -1272,7 +1274,10 @@ static bool online_scripts_ready(){
 #ifdef DRTC_ROAD_BENCH
     if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_INCOMPLETE_BOOT"))return false;
 #endif
-    for(const char *name:{"dr-party-action","dr-online-status","dr-read-shop"})
+    // Also require the ends of the two mandatory overlays. The party
+    // action stub is declared before the game loads its dictionaries.
+    for(const char *name:{"dr-party-action","dr-online-status","dr-read-shop",
+                          "dr-extra-native","dr-read-counters","dr-add-counter"})
         if(!FN(0x4252c0,void*,void*,const char*)(vm,name))return false;
     return true;
 }
@@ -1301,7 +1306,7 @@ static void bind_online_vm(){
 static int __cdecl load_online_boot(const char *path){
     int result=FN(0x48fc20,int,const char*)(path);
     // Starting a run rebuilds the VM before posting its first game event.
-    if(online_scripts_ready())bind_online_vm();
+    if(!script_boot_failed&&online_scripts_ready())bind_online_vm();
     else if(game_mode){
         online_marker_pending=false;
         script_boot_failed=true;
@@ -1325,6 +1330,7 @@ static bool install_online_boot_hook(){
 }
 extern "C" __declspec(dllexport) int __cdecl dr_online_start(const char *game,const char *save,int register_vm){
     if(register_vm&&(script_boot_failed||!online_scripts_ready())){
+        script_boot_failed=true;
         if(!started)snprintf(save_dir,sizeof(save_dir),"%s",save);
         online_marker_pending=false;
         log_line("Online disabled: incomplete game scripts at startup. Restart the game.");
@@ -1371,6 +1377,9 @@ extern "C" __declspec(dllexport) int __cdecl dr_online_start(const char *game,co
     return available;
 }
 extern "C" __declspec(dllexport) int __cdecl dr_online_key(uint8_t *event){
+    // The game bridge may still forward input after a failed initial
+    // registration or reload. Do not call console or menu words then.
+    if(script_boot_failed||!started||!game_mode)return 0;
     uint32_t type,scan;
     memcpy(&type,event,4);memcpy(&scan,event+16,4);
     // Tests only: two windows on one PC trade focus; the game pauses the road on focus loss. Hide that.

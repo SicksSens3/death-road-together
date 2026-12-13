@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import random
 import re
+import secrets
 import shutil
 import subprocess
 import time
@@ -118,13 +119,32 @@ def safe_root(root):
     return root
 
 
+def first_script_error(origin):
+    # Keep the first interpreter failure, never raw trace strings. The
+    # title and recruit errors that follow a failed dictionary are secondary.
+    for native in sorted(origin.glob('dr2c_log*.txt')):
+        with native.open(errors='ignore') as stream:
+            for line in stream:
+                if 'ERROR: not found at' not in line:
+                    continue
+                if '.overlap_id@' in line:
+                    return 'overlap'
+                if ' nip ' in line and 'Sycamore_workbench.df' in line:
+                    return 'workbench-nip'
+                if 'dr-title-news' in line:
+                    return 'title'
+                return 'missing_word'
+    return None
+
+
 def launch(root, out, kind, players, profile, asymmetric, fps, seed, seconds):
     root = safe_root(root)
     out.mkdir()
     actions, env = environment(kind, players, profile, asymmetric, fps, seed, root/'fake-clip.txt')
+    marker = secrets.token_hex(16)
     cmd = ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
            str(REPO/'tests/two_copies.ps1'), '-Root', str(root), '-Dll', str(DLL), '-Players', str(players),
-           '-Seconds', str(seconds), '-SkipTutorial', '-FailOnCrash', '-MeasureResources', '-Background',
+           '-Seconds', str(seconds), '-SkipTutorial', '-FailOnCrash', '-MeasureResources', '-Background', '-IsolateSeats', '-RunMarker', marker,
            '-Shots', str(out/'shot'), '-HostEval', actions, '-Env', env]
     proc = subprocess.run(cmd, env=dict(os.environ, SDL_AUDIODRIVER='dummy', DRTC_NO_UPDATE_CHECK='1'),
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -133,15 +153,14 @@ def launch(root, out, kind, players, profile, asymmetric, fps, seed, seconds):
                   cap_interval=fps == 30, seed=seed, seconds=seconds, exit=proc.returncode)
     for n in range(1, players+1):
         origin = root/f'profile_{n}/.madgarden/DR2C'
-        # Native script diagnostics disappear when the next disposable
-        # profile is created. Preserve only known categories, no raw paths.
-        for native in origin.glob('dr2c_log*.txt'):
-            with native.open(errors='ignore') as stream:
-                for line in stream:
-                    if 'ERROR: not found at' in line:
-                        category = 'overlap' if '.overlap_id@' in line else 'missing_word'
-                        record.setdefault('script_errors',{})[str(n)] = category
-                        break
+        # An early launcher failure may leave the previous profile intact.
+        token = root/f'profile_{n}/run.id'
+        if not token.is_file() or token.read_text(encoding='ascii').strip() != marker:
+            record.setdefault('stale_profiles', []).append(n)
+            continue
+        error = first_script_error(origin)
+        if error:
+            record.setdefault('script_errors', {})[str(n)] = error
         for name in ('online.log', 'anim_log.csv', 'net_telemetry.csv'):
             path = origin/name
             if path.exists():
@@ -181,6 +200,8 @@ def check_readiness(folder, result, issues):
 
 def inspect(folder, result):
     seats, issues = [], []
+    if result.get('stale_profiles'):
+        issues.append('stale_profile')
     if result.get('script_errors'):
         issues.append('script_error')
     if result['exit']:
@@ -229,6 +250,10 @@ def inspect(folder, result):
         counts['npc_guest'] = log.count('npc-safe guest-show')
         counts['dangerous_dialogue'] = len(re.findall(r'npc-talk seat=\d+ npc=\d+ safe=0',log))
         counts['spectator_changes'] = log.count('(spectator,')
+        counts['door_deferred'] = log.count('door preview deferred')
+        counts['door_adjustments'] = log.count('door walk realign')
+        counts['door_grace'] = log.count('door prediction grace')
+        counts['door_starts'] = log.count('door prediction start')
         counts['chair_scripts'] = log.count('dropped for P2: chair')
         counts['throws'] = log.count('dropped for P2: player .forcethrow')
         if counts.get('recovery_mismatches',0):
@@ -395,8 +420,9 @@ def schedule(seed):
 
 def report(out, rows, elapsed, goal, status, attempt, fingerprint, mirror=None):
     flagged = sum(bool(r['issues']) for r in rows)
+    completed = len(rows) - int(bool(rows) and status == 'Stopped on a critical finding')
     lines = ['# Local game endurance', '', status, '',
-             f'{elapsed} of {goal} planned game seconds recorded in {len(rows)} sessions. '
+             f'{elapsed} of {goal} planned game seconds credited. {completed} completed of {len(rows)} attempts. '
              f'{flagged} sessions need review. {attempt}', '',
              'Times exclude setup and analysis. Sessions restart from disposable profiles. '
              'Cap intervals switch from normal speed to 30 FPS and back. '
@@ -415,6 +441,18 @@ def report(out, rows, elapsed, goal, status, attempt, fingerprint, mirror=None):
         lines.append(f"| {i} | {r['scenario']} | {r['players']} | {delay} | {jitter} | {loss} | "
                      f"{r['asymmetric']} | {r['cap_interval']} | {total('door_confirmations')} | "
                      f"{total('door_rollbacks')} | {damage} | {outcome} |")
+    for index, row in enumerate(rows, 1):
+        for seat, error in row.get('script_errors', {}).items():
+            lines.append(f'Session {index}, seat {seat} failed during script loading ({error}).')
+        for seat, data in enumerate(row['seats'], 1):
+            if data.get('door_rollbacks'):
+                lines.append(f"Session {index}, seat {seat} recorded {data.get('timeouts',0)} door timeouts, "
+                             f"{data.get('refusals',0)} refusals and {data.get('spectator_changes',0)} spectator changes.")
+            for key in ('agreement', 'entry'):
+                stats = data.get(key,{})
+                if stats and stats['after'] < stats['before']:
+                    lines.append(f"Session {index}, seat {seat}, {key} lost {stats['before']-stats['after']} "
+                                 f"within-one-tick matches across {stats['samples']} samples.")
     text_report = '\n'.join(lines)+'\n'
     for name, text in [('status.md', text_report), ('status.txt', text_report),
                        ('sessions.json', json.dumps(rows, indent=2))]:
@@ -500,7 +538,7 @@ def main():
             result = launch(copy, folder, kind, players, profile, skew, cap, seed, interval)
             rows.append(playback(folder, inspect(folder, result)))
             if any(k in result['issues'] for k in ('harness','native_fault','early_exit','missing_log',
-                                                   'no_resources','duplicate_damage','incomplete_boot','admission_timeout','script_error')):
+                                                   'no_resources','duplicate_damage','incomplete_boot','stale_profile','admission_timeout','script_error')):
                 state = 'Stopped on a critical finding'
                 break
             elapsed += interval
