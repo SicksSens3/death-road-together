@@ -9,7 +9,7 @@ namespace drfx {
 enum Kind : uint8_t { Gun=1, Trail, Swoosh, Burst, Smoke, Impact, Gib, Debris };
 constexpr uint8_t LayerMask=0x03, FlipBit=0x04, BlendBit=0x08, CropBit=0x10, ShadowBit=0x20, FlagMask=0x3f;
 constexpr unsigned MaxRooms=4; // host room plus up to three distinct guest rooms
-constexpr unsigned Cap=25; // 14 + 25 * 26 + 36 = 700 bytes
+constexpr unsigned Cap=23; // 14 + 23 * 28 + 36 = 694 bytes
 constexpr unsigned MaxParts=4;
 constexpr unsigned FrameCap=Cap*MaxParts;
 constexpr unsigned BufferCap=32;     // ~533 ms at 60 Hz for remote playout alignment
@@ -36,6 +36,19 @@ struct Sprite {
     uint8_t kind=0,flags=0; // flags: bits 0..1 layer, bit 2 flip, bit 3 blend, bit 4 cropped, bit 5 debris shadow
     uint8_t rgba[4]{};
     uint8_t cx=0,cy=0,cw=0,ch=0; // sub-rect inside atlas sprite when CropBit is set; 0 otherwise
+    // Host velocity at the most recent visual sample, quarter pixels/tick.
+    // Only freely moving particles use this. Flash, impact and sweep events
+    // have a fixed native origin. Never advance their damage or lifetime.
+    int8_t vx=0,vy=0;
+    bool mobile()const{return kind==Smoke||kind==Gib||kind==Debris||kind==Trail;}
+    void track(const Sprite &prior,unsigned ticks){
+        vx=vy=0;
+        if(!ticks||ticks>2||!mobile()||prior.kind!=kind||prior.event!=event||
+           prior.id!=id||prior.flags!=flags)return;
+        const int dx=int(x)-prior.x,dy=int(y)-prior.y;
+        if(std::abs(dx)>32*int(ticks)||std::abs(dy)>32*int(ticks))return;
+        vx=int8_t(dx/int(ticks));vy=int8_t(dy/int(ticks));
+    }
     uint8_t layer() const { return flags&LayerMask; }
     uint8_t flip() const { return (flags&FlipBit)?1:0; }
     uint8_t blend() const { return (flags&BlendBit)?1:0; }
@@ -53,7 +66,7 @@ struct Frame {
     Sprite sprites[Cap]{};
 };
 #pragma pack(pop)
-static_assert(sizeof(Sprite)==26);
+static_assert(sizeof(Sprite)==28);
 constexpr size_t Header=offsetof(Frame,sprites);
 static_assert(Header==14 && sizeof(Frame)==14+Cap*sizeof(Sprite));
 
@@ -80,6 +93,7 @@ inline bool valid(const Frame &f,size_t bytes,int sprites){
         for(unsigned j=0;j<i;++j)if(f.sprites[j].event==s.event)return false;
         if(!s.event||!s.id||s.id>=sprites||s.kind<Gun||s.kind>Debris||(s.flags&~FlagMask)!=0||
            s.angle<-1800||s.angle>1800||!s.sx||!s.sy||s.sx<-8192||s.sx>8192||s.sy<-8192||s.sy>8192)return false;
+        if((s.vx||s.vy)&&(!s.mobile()||s.vx < -32||s.vx>32||s.vy < -32||s.vy>32))return false;
         if(s.cropped()){
             if(!s.cw||!s.ch||unsigned(s.cx)+unsigned(s.cw)>255u||unsigned(s.cy)+unsigned(s.ch)>255u)return false;
         }else if(s.shadow()||s.cx||s.cy||s.cw||s.ch)return false;
@@ -139,6 +153,13 @@ struct Buffer {
             auto &e=entries[idx];
             if(e.seq==f.seq&&e.parts==f.parts){
                 if(f.tick!=e.tick||(e.part_mask&(1u<<f.part)))return false;
+                // Each allocation + ordinal is a single event, even when
+                // the renderer splits a capture across many packets.
+                for(unsigned j=0;j<f.count;j++){
+                    bool duplicate=false;
+                    e.for_each([&](const Sprite &s){if(s.event&&s.event==f.sprites[j].event)duplicate=true;});
+                    if(duplicate)return false;
+                }
                 e.part_count[f.part]=f.count;
                 if(f.count)memcpy(e.part_sprites[f.part],f.sprites,f.count*sizeof(Sprite));
                 e.part_mask=uint8_t(e.part_mask|(1u<<f.part));
@@ -218,6 +239,54 @@ struct Buffer {
         if(!f||next.at_ms<f->at_ms||next.at_ms-f->at_ms>2)return nullptr;
         return f;
     }
+    // Individual effects in a validated part have complete identities.
+    // During a receive burst allow just the predecessor's observed events,
+    // once. Missing parts never serve as a clear or as motion samples.
+    const Assembled *partial_events(const Assembled &next,uint16_t last,uint64_t now)const{
+        if(!next.count||!next.part_mask||next.epoch!=epoch||next.room!=room)return nullptr;
+        for(unsigned i=1;i<size&&i<=2;i++){
+            if(&entries[(head+BufferCap-i)%BufferCap]!=&next)continue;
+            const auto &f=entries[(head+BufferCap-1-i)%BufferCap];
+            if(f.epoch!=epoch||f.room!=room||!f.count||f.part_mask==(1u<<f.parts)-1||
+               !uint16_t(f.seq-last)||uint16_t(f.seq-last)>=0x8000||uint16_t(next.seq-f.seq)!=1||
+               next.tick-f.tick>2||next.at_ms<f.at_ms||next.at_ms-f.at_ms>2||
+               now<f.at_ms||now-f.at_ms>17)return nullptr;
+            return &f;
+        }
+        return nullptr;
+    }
+    // Play a burst in order when picking its newest part would strand
+    // an earlier short effect. Never mix more than two ticks in one draw.
+    // Only the newest three consecutive, nonempty, same-room updates
+    // from one fresh arrival batch qualify. Never defer a clear.
+    const Assembled *burst_start(const Assembled *next,uint16_t last,uint64_t now)const{
+        if(!next||size<2||!next->count||!next->part_mask||
+           next!=&entries[(head+BufferCap-1)%BufferCap])return next;
+        const auto &f=entries[(head+BufferCap-2)%BufferCap];
+        if(!f.count||!f.part_mask||f.epoch!=next->epoch||f.room!=next->room||
+           uint16_t(next->seq-f.seq)!=1||!uint16_t(f.seq-last)||uint16_t(f.seq-last)>=0x8000||
+           next->at_ms<f.at_ms||next->at_ms-f.at_ms>2||now<f.at_ms||now-f.at_ms>17)return next;
+        auto brief=[](const Assembled &a){
+            bool result=false;
+            a.for_each([&](const Sprite &s){
+                if(s.kind==Gun||s.kind==Swoosh||s.kind==Impact||s.kind==Burst)result=true;
+            });
+            return result;
+        };
+        const bool partial=next->part_mask!=(1u<<next->parts)-1;
+        if(next->tick-f.tick<=2&&size>=3){
+            const auto *first=skipped_before(f,last,now);
+            if(!first)first=partial_events(f,last,now);
+            if(first&&first->at_ms<=f.at_ms&&next->at_ms-first->at_ms<=2&&
+               now-first->at_ms<=17&&brief(*first)){
+                // Existing rescue can already collect a complete, compact triple.
+                if(!partial&&skipped_before(*next,last,now)==&f&&skipped_pair(*next,f,last,now)==first)
+                    return next;
+                return &f;
+            }
+        }
+        return partial&&next->tick-f.tick==3&&f.part_mask==(1u<<f.parts)-1&&brief(f)?&f:next;
+    }
     // After a delivery gap, a fresh burst can be the only usable frame.
     // On delayed links avoid waiting an extra render to refill an empty
     // timeline. Preserve ordinary interpolation whenever a sample exists.
@@ -296,8 +365,11 @@ struct Emitters {
                 const bool mobile=s.kind==Smoke||s.kind==Gib||s.kind==Debris||s.kind==Trail;
                 const bool track=mobile&&e.source.id==s.id&&e.source.kind==s.kind&&dt&&dt<=4;
                 const int dx=int(s.x)-e.source.x,dy=int(s.y)-e.source.y;
-                e.vx=track&&dx>=-64&&dx<=64?float(dx)/dt:0.f;
-                e.vy=track&&dy>=-64&&dy<=64?float(dy)/dt:0.f;
+                // A lost allocation frame must not leave a moving event stuck
+                // in place. The host's short velocity sample survives packet loss.
+                const bool seeded=mobile&&(s.vx||s.vy);
+                e.vx=seeded?float(s.vx):track&&dx>=-64&&dx<=64?float(dx)/dt:0.f;
+                e.vy=seeded?float(s.vy):track&&dy>=-64&&dy<=64?float(dy)/dt:0.f;
                 e.source=s;e.tick=f.tick;e.seq=f.seq;e.at=f.at_ms;
             }
         }

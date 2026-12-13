@@ -54,6 +54,15 @@ class EnduranceTests(unittest.TestCase):
             log.write_text('ERROR: not found at " .overlap_id@ "')
             self.assertEqual(e.first_script_error(root), 'overlap')
 
+    def test_car_boot_does_not_relabel_missing_host(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root/'dr2c_log_a.txt').write_text('ERROR: not found at " drop " in INTERPRET on line 1, stack: [ "charmisc.df" ]')
+            self.assertEqual(e.first_script_error(root), 'charmisc-drop')
+            r = e.inspect(root, dict(exit=1,scenario='car',players=4,seconds=180))
+            self.assertEqual(len(r['seats']), 4)
+            self.assertTrue(r['seats'][0]['missing'])
+
     def test_text_report(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -134,6 +143,16 @@ class EnduranceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             with self.assertRaises(ValueError):
                 e.safe_root(Path(folder)/'sandbox')
+
+    def test_playback_limits(self):
+        stats = dict(drawn_receive_draw=dict(p95=35), reconcile_px=dict(p95=2),
+                     unseen_short_at_end=1, unseen_short_other=2)
+        pose = dict(samples=100, exact_before=92, exact_after=95, before=99, after=100)
+        self.assertEqual(e.playback_flags(stats, pose, 1),
+                         {'slow_playback','movement_review','short_effect_review','pose_review'})
+        stats.update(drawn_receive_draw=dict(p95=34.9), unseen_short_other=1)
+        self.assertFalse(e.playback_flags(stats, dict(pose, exact_after=96), 6))
+        self.assertFalse(e.playback_flags({}, {}, 6))
 
     def test_evidence(self):
         with tempfile.TemporaryDirectory() as folder:

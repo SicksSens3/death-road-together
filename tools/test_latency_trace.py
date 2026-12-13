@@ -14,6 +14,22 @@ class TraceTests(unittest.TestCase):
                 (folder / f'anim_log_p{i}.csv').write_text(rows, encoding='ascii')
             return stages(folder)
 
+    def test_unmeasured_residual_is_distinct_from_zero(self):
+        stats = self.analyze('', 'E,1000,view-correction,1000,0,0\nE,2000,view-correction,1000,0,1\n'
+                             'E,3000,view-correction,1000,0,227\n')
+        self.assertEqual(stats['residual_px'], dict(n=2, median=0, p95=0, peak=2.26))
+
+    def test_new_action_lifetime_and_wrapped_press(self):
+        stats = self.analyze('', 'E,1000,action-open,1,1,1\nE,2500,local-cue,1,1,1\n'
+                             'E,15000,local-cue,1,1,14\nE,91000,action-close,1,1,1\n'
+                             'E,92000,action-close,1,1,1\nE,120000,action-open,256,1,1\n'
+                             'E,125000,local-cue,1,1,5\nE,2200000,action-close,256,2,1\n')
+        self.assertEqual(stats['action_outcomes'],{'1':1,'2':1})
+        self.assertEqual(stats['first_cue_ms']['n'],2)
+        self.assertEqual(stats['first_cue_ms']['peak'],5)
+        self.assertEqual(stats['action_ack_ms']['n'],1)
+        self.assertEqual(stats['actions_pending'],0)
+
     def test_sampled_tick_uses_exact_record_and_counts_missing(self):
         from collections import Counter
         from types import SimpleNamespace

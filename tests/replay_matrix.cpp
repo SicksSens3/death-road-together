@@ -109,6 +109,7 @@ void play(const std::vector<Tick> &track,unsigned scenario,unsigned peer,unsigne
             }
             if(p.motion){
                 ActorPose m{};m.id=1;m.generation=1;m.x=int16_t(data.x);m.y=int16_t(data.y);
+                m.phase=attack_phase(data.attack);
                 view.push_motion(1,0,sent_frame,m,view.timestamp(tick,now));
             }
             if(p.effect||p.clear){
@@ -133,8 +134,10 @@ void play(const std::vector<Tick> &track,unsigned scenario,unsigned peer,unsigne
             const int old=z.body_value(t,timed,raw,actor.action.serial,s.header.tick,pose.pose_tick);
             const int baseline=view.attack_entry(1,now)?
                 z.tracked_value(t,timed,raw,actor.action.serial,s.header.tick,pose.pose_tick):old;
-            const int value=z.aligned_value(t,baseline,raw,actor.action.serial,s.header.tick,pose.pose_tick);
-            if(!timed&&value)++r.violations;
+            const int estimated=z.aligned_value(t,baseline,raw,actor.action.serial,s.header.tick,pose.pose_tick);
+            const int value=pose.phase?int(pose.phase)-1:estimated;
+            if(!timed&&value&&!pose.phase)++r.violations;
+            if(value<0||value>60)++r.violations;
             if(ref){
                 ++r.active;
                 r.near+=value>0&&abs(value-ref)<=1;r.prior+=baseline>0&&abs(baseline-ref)<=1;
@@ -144,10 +147,12 @@ void play(const std::vector<Tick> &track,unsigned scenario,unsigned peer,unsigne
         }
         uint64_t target=now-drfx::playback_delay(delay,rtt);
         const auto *frame=effects.for_draw(1,0,target,now,rtt);
+        if(particles.started)frame=effects.burst_start(frame,particles.seq,now);
         auto *miss=!frame?nullptr:particles.started?effects.skipped_before(*frame,particles.seq,now):
             effects.first_burst(*frame,now);
         auto *older=!miss?nullptr:particles.started?effects.skipped_pair(*frame,*miss,particles.seq,now):
             effects.first_burst(*frame,now,true);
+        if(!miss&&frame&&particles.started)miss=effects.partial_events(*frame,particles.seq,now);
         particles.advance(1,0,frame,target,now,rtt);
         if(miss)particles.rescue(*miss,target);
         if(older)particles.rescue(*older,target);

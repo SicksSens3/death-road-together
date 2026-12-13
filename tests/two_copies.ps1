@@ -27,6 +27,11 @@ foreach ($scriptText in @($HostEval, $GuestEval, $Env)) {
         throw 'Unsafe forced mission summary. Use DRTC_TEST_WALK_OUT=1 on both fake Steam clients or depart through the car menu.'
     }
 }
+# Own the sandbox before touching any cache or profile. Windows releases
+# the exclusive handle even if the test runner itself is interrupted.
+$runLock = [IO.File]::Open((Join-Path $Root 'two-copies.lock'),[IO.FileMode]::OpenOrCreate,
+                          [IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+try {
 $repo = Split-Path -Parent $PSScriptRoot
 $mod = Join-Path $Root 'Online Mod'
 $state = & (Join-Path $mod 'Launch Online.ps1') -PrepareOnly | ConvertFrom-Json
@@ -114,12 +119,49 @@ for ($n = 1; $n -le $Players; $n++) {
     $launches += $psi
 }
 try {
+    function Get-SeatFileDigest([string]$Path) {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { return [Convert]::ToBase64String($sha.ComputeHash([IO.File]::ReadAllBytes($Path))) }
+        finally { $sha.Dispose() }
+    }
+    # Do not start a guest while the host is still loading the script
+    # dictionary. Check each isolated copy against its prepared game first.
+    # Fail closed on any failure. Never recycle a failed profile or retry it.
+    if ($IsolateSeats) {
+        foreach ($relative in @('deathforth\boot.df','deathforth\charmisc.df','deathforth\weapondef.df',
+                                'deathforth\weapondef\Sycamore_workbench.df','deathforth\mods\online.df',
+                                'deathforth\mods\party.df','dr_online.dll','steam_api.dll')) {
+            $source = Join-Path $game $relative
+            if (-not (Test-Path -LiteralPath $source)) { continue }
+            $expected = Get-SeatFileDigest $source
+            foreach ($psi in $launches) {
+                if ((Get-SeatFileDigest (Join-Path $psi.WorkingDirectory $relative)) -ne $expected) {
+                    throw 'Isolated startup file mismatch'
+                }
+            }
+        }
+    }
     foreach ($psi in $launches) {
         $procs += [System.Diagnostics.Process]::Start($psi)
-        Start-Sleep -Milliseconds 1500
+        if ($IsolateSeats) {
+            $seatRoot = Join-Path $psi.EnvironmentVariables['APPDATA'] '.madgarden\DR2C'
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            do {
+                if ($procs[-1].HasExited -or $clock.Elapsed.TotalSeconds -ge 40) { throw 'Incomplete client startup' }
+                Start-Sleep -Milliseconds 100
+                $boot = Get-Content -LiteralPath (Join-Path $seatRoot 'online.log') -Raw -ErrorAction SilentlyContinue
+                if ($boot -match 'incomplete game scripts|DEATH ERROR|native access fault') { throw 'Client failed startup' }
+                $nativeLogs = Get-ChildItem -LiteralPath $seatRoot -Filter 'dr2c_log*.txt'
+                if ($nativeLogs | Select-String -SimpleMatch 'ERROR: not found at' -Quiet -ErrorAction SilentlyContinue) {
+                    throw 'Interpreter error before admission'
+                }
+            } until ($boot -match 'Steam ready')
+        } else {
+            Start-Sleep -Milliseconds 1500
+        }
     }
 } catch {
-    foreach ($client in $procs) { if (-not $client.HasExited) { $client.Kill() } }
+    foreach ($client in $procs) { if (-not $client.HasExited) { $client.Kill(); [void]$client.WaitForExit(5000) } }
     throw
 }
 Add-Type -ReferencedAssemblies System.Drawing @"
@@ -246,3 +288,5 @@ if ($FailOnCrash) {
     }
     if ($testFailures.Count) { throw ($testFailures -join [Environment]::NewLine) }
 }
+
+} finally { $runLock.Dispose() }

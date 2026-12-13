@@ -1,4 +1,4 @@
-"""Protocol 76 QA only. Rotate isolated, muted fake-Steam sessions on Windows.
+"""Protocol 77 QA only. Rotate isolated, muted fake-Steam sessions on Windows.
 A finished run is not a pass unless the summary and scenario counters agree.
 """
 import argparse
@@ -131,6 +131,8 @@ def first_script_error(origin):
                     return 'overlap'
                 if ' nip ' in line and 'Sycamore_workbench.df' in line:
                     return 'workbench-nip'
+                if ' drop ' in line and 'charmisc.df' in line:
+                    return 'charmisc-drop'
                 if 'dr-title-news' in line:
                     return 'title'
                 return 'missing_word'
@@ -217,6 +219,8 @@ def inspect(folder, result):
         if any(k in log for k in ('DEATH ERROR', 'test: native access fault', 'test: guest fault ')):
             issues.append('native_fault')
         if not path.exists() or not trace.exists():
+            # Preserve the seat index even if the host never reached the DLL.
+            seats.append({'missing': 1})
             issues.append('missing_log')
             continue
         data = Monitor(folder, f'_p{n}').read()
@@ -273,7 +277,7 @@ def inspect(folder, result):
                 issues.append('early_exit')
     else:
         issues.append('no_resources')
-    if len(seats) == result['players']:
+    if len(seats) == result['players'] and 'missing_log' not in issues:
         kind = result['scenario']
         def any_guest(key):
             return any(s.get(key) for s in seats[1:])
@@ -362,6 +366,29 @@ def moving_props(folder, guest):
     return results
 
 
+def playback_flags(stats, proof, profile):
+    flags = set()
+    if proof.get('samples',0) >= 100 and (proof['after'] < proof['before'] or
+            proof['exact_after'] < proof['exact_before']):
+        flags.add('pose_regression')
+    if stats.get('unknown_actions') or stats.get('unmatched'):
+        flags.add('unpaired')
+    if stats.get('drawn_receive_draw', {}).get('p95', 0) >= 35:
+        flags.add('slow_playback')
+    if stats.get('reconcile_px',{}).get('p95',0) > (1.5 if profile < 3 else 3):
+        flags.add('movement_review')
+    if stats.get('eligible_cues',0)>stats.get('presented_cues',0):
+        flags.add('cue_review')
+    if stats.get('first_cue_ms',{}).get('p95',0)>17:
+        flags.add('cue_delay')
+    if proof.get('samples', 0) >= 100 and (100*proof['after'] <= 99*proof['samples'] or
+            100*proof['exact_after'] <= 95*proof['samples']):
+        flags.add('pose_review')
+    if stats.get('unseen_short_other', 0) > stats.get('unseen_short_at_end', 0):
+        flags.add('short_effect_review')
+    return flags
+
+
 def playback(folder, result):
     """Separate delivery and view delays on this machine's shared clock."""
     if __package__:
@@ -388,21 +415,16 @@ def playback(folder, result):
             'draws', 'drawn_sequences', 'drawn_over_200_before_receive', 'drawn_receive_draw',
             'drawn_send_receive', 'unmatched', 'send_echo', 'unknown_actions', 'guest_actions',
             'unseen_short_away', 'unseen_short_other', 'unseen_short_at_end', 'undrawn_unknown', 'rescued_sprites',
-            'early_sprites', 'short_events') if k in stats}
+            'early_sprites', 'short_events', 'reconcile_px', 'first_cue_ms',
+            'action_ack_ms', 'actions_pending', 'actions_opened', 'action_outcomes', 'eligible_cues', 'presented_cues',
+            'blend_px_s', 'residual_px', 'buffer_ms', 'scene_age_ms') if k in stats}
         seat['seat_source'] = stats['seat_source']
         if stats['seat'] is None:
             flags.add('input_seat_unknown')
         seat['agreement'] = paired.get('actor', {})
         seat['entry'] = paired.get('actor_entry', {})
         seat['pose'] = paired.get('pose', {})
-        proof = seat['pose']
-        if proof.get('samples',0) >= 100 and (proof['after'] < proof['before'] or
-                proof['exact_after'] < proof['exact_before']):
-            flags.add('pose_regression')
-        if stats.get('unknown_actions') or stats.get('unmatched'):
-            flags.add('unpaired')
-        if stats.get('drawn_receive_draw', {}).get('p95', 0) > 50:
-            flags.add('slow_playback')
+        flags.update(playback_flags(stats, seat['pose'], result['profile']))
         for group in (seat['agreement'], seat['entry']):
             if group.get('samples',0) >= 100 and group['after'] < group['before']:
                 flags.add('attack_regression')
@@ -432,7 +454,7 @@ def report(out, rows, elapsed, goal, status, attempt, fingerprint, mirror=None):
              'Times exclude setup and analysis. Sessions restart from disposable profiles. '
              'Cap intervals switch from normal speed to 30 FPS and back. '
              'Delay is the base round trip before receive jitter. Loss applies to unreliable traffic.',
-             '', 'Create an empty file named STOP in this directory to finish after the active session.',
+             '', 'Create an empty file named STOP in the test output folder to finish after the active session.' if status=='Running' else 'No active session in this report.',
              '', 'Instrumented DLL SHA-256 `'+fingerprint+'`', '',
              '| Run | Scenario | Players | RTT ms | Jitter ms per way | Loss % | Skew | Cap | Confirmed | Rollbacks | Damage events | Result |',
              '|---|---|---|---|---|---|---|---|---|---|---|---|']
@@ -443,10 +465,17 @@ def report(out, rows, elapsed, goal, status, attempt, fingerprint, mirror=None):
         damage = sum(v for s in r['seats'] for k,v in s.items()
                      if k.endswith(('_melee_damage','_shot_damage')))
         outcome = ', '.join(r['issues']) or 'observed'
+        if r.get('script_errors'):
+            outcome = 'script load failed before play'
+            if 'native_fault' in r['issues']:
+                outcome += ', native fault'
+            # The full list of secondary symptoms stays in sessions.json.
         lines.append(f"| {i} | {r['scenario']} | {r['players']} | {delay} | {jitter} | {loss} | "
                      f"{r['asymmetric']} | {r['cap_interval']} | {total('door_confirmations')} | "
                      f"{total('door_rollbacks')} | {damage} | {outcome} |")
     for index, row in enumerate(rows, 1):
+        if row.get('script_errors'):
+            lines.append(f"Session {index} was not credited. Check interpreter initialization before diagnosing network or gameplay symptoms.")
         for seat, error in row.get('script_errors', {}).items():
             lines.append(f'Session {index}, seat {seat} failed during script loading ({error}).')
         for seat, data in enumerate(row['seats'], 1):
@@ -465,11 +494,34 @@ def report(out, rows, elapsed, goal, status, attempt, fingerprint, mirror=None):
         lines.extend(['', f"Matched host movement ticks in {score('samples')} active attack samples.",
                       f"Exact matches changed from {score('exact_before')} to {score('exact_after')}.",
                       f"Within one tick changed from {score('before')} to {score('after')}.",
+                      f"Exact agreement = {100*score('exact_after')/score('samples'):.2f}%. Within one tick = {100*score('after')/score('samples'):.2f}%.",
+                      f"Idle host samples showing an attack = {score('idle_after')} of {score('idle')}.",
                       'The attack_regression flag separately compares attacks at position-fitted delays.'])
     timing = [s['timing'] for row in rows for s in row['seats'] if s.get('timing')]
     if timing:
+        lines.extend(['', 'Review P95 correction above 1.5 pixels at 10 to 100 ms without severe jitter, '
+                      'or 3 pixels in stress profiles. Effect playback target is below 35 ms from receipt.',
+                      'Pose targets are above 95% exact and 99% within one tick for at least 100 active samples.',
+                      'Short effect reviews exclude samples cut off at trace end and track room changes separately.'])
+        for key, label in [('reconcile_px','Position correction (pixels before smoothing)'),
+                           ('residual_px','Remaining smoothing offset at render (pixels)'),
+                           ('blend_px_s','Estimated correction speed (pixels/s)'),
+                           ('first_cue_ms','First local feedback from predicted start (ms)'),
+                           ('action_ack_ms','Action response (ms)'),('buffer_ms','Playback buffer (ms)'),
+                           ('scene_age_ms','Time since last scene receipt (ms)'),
+                           ('drawn_receive_draw','Effect receipt to draw (ms)')]:
+            observed = [v[key]['p95'] for v in timing if v.get(key,{}).get('n')]
+            if observed:
+                lines.append(f'{label}, worst guest-session P95 = {max(observed):.2f}.')
         def count(key):
             return sum(t.get(key, 0) for t in timing)
+        if count('actions_opened'):
+            def outcome(code):
+                return sum(t.get('action_outcomes',{}).get(str(code),0) for t in timing)
+            lines.extend(['',f"First cues recorded for {count('presented_cues')} of {count('eligible_cues')} eligible presses.",
+                          f"Predicted actions = {count('actions_opened')}. Host accepted {outcome(1)}, declined {outcome(0)}, "
+                          f"expired or changed owner {outcome(2)}, unresolved {count('actions_pending')}.",
+                          'Host acceptance tracks the action start. Damage is measured separately.'])
         lines.extend(['', f"Of {count('drawn_sequences')} drawn effect updates, "
                       f"{count('drawn_over_200_before_receive')} already exceeded 200 ms at receipt.",
                       f"Short effects unseen around transitions totaled {count('unseen_short_away')}. "

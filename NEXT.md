@@ -1,5 +1,14 @@
 # Where we left off
 
+## Local integration - Protocol 77
+
+### December 13 local candidate
+
+- Keep the earlier P76 endurance outputs and failed profiles intact. The third run completed 17 sessions (3,420 credited seconds) before a host interpreter lookup for drop failed in charmisc.df. This preceded online initialization. Matching copies and a successful repeat with the old module do not establish why it happens. The disposable launcher now locks each sandbox, hashes selected files and waits for each Steam-ready marker. Stop on a critical finding. Never auto-retry or count a failed launch as a mission.
+- P77 sends zombie countdowns on the movement tick, attaches carried props by actor identity and seeds moving effects with bounded velocity. Observe the 704-byte limit. Actor motion has 54 slots, FX has 23 per part. Do not mix protocol versions. Local input replay uses recent contacts and swing state. Corrections received together use the previous batch as a reference. Early cues, camera damping and the interaction ring are cosmetic. The host decides damage and ownership.
+- Matched replay on the P76 recording produced 99.18% exact and 99.65% within one tick. Same PC with muted fake Steam, 50 ms crowd after the movement change reached 1.11 px P95 correction. The four-seat jitter profile still reached 5.11 px with up to 4.58 px of smoothing offset at render. The position-fitted attack estimate can worsen despite correct sampled poses. Preserve both measures and check independent visual timing. Don't infer damage from pressed, predicted or accepted swings.
+- Trial runs included 144 confirmed reversals without rollback, a five-second resume, 420 matched moving furniture points and stock changes for ranged cues. Short effects around room changes still need inspection. The final burst selector also covers a complete, partial, partial triple observed in the four-seat trace. Keep the two-tick rescue limit per draw. Review the new endurance output in build/endurance77 separately from the synthetic replay. Real relay, independent machines, cold starts and audible feedback are outstanding. Local only.
+
 ## Local integration - Protocol 76
 
 ### Isolated startup and timestamp checks

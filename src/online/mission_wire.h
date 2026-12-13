@@ -133,6 +133,10 @@ struct Actor {
     uint8_t zombie_gait=0; // bits 0–1 native leg step, bit 2 alternate head frame
     int8_t shake_x=0,shake_y=0; // native scale coefficients, in sixty-fourths
     uint8_t head_ticks=0;
+    // Reliable attachment changes. The carrier is a scene identity, never
+    // a pointer or an instruction to the native inventory code.
+    uint16_t carrier=0;
+    uint32_t carrier_generation=0;
     ActionStamp action{};
 };
 constexpr int FlashLimit=64,FatigueLimit=100;
@@ -177,6 +181,15 @@ inline void encode_hit_box(Actor &a,float w,float h){
 }
 // A rectangular blocker uses the same dimensions, even when melee skips it.
 // Its upper byte is the signed quarter-pixel difference from the drawn X to the physical center.
+inline bool valid_attachment(const Actor &a){
+    if(!a.carrier)return !a.carrier_generation;
+    return a.kind==3&&!a.step&&!a.pose&&a.carrier<=Capacity&&a.carrier!=a.id&&a.carrier_generation;
+}
+inline bool follows(const Actor &a,const Actor &carrier){
+    return valid_attachment(a)&&a.carrier&&a.carrier==carrier.id&&a.carrier_generation==carrier.generation&&
+        a.room==carrier.room&&carrier.kind==1&&carrier.seat<4&&!in_vehicle(carrier)&&
+        std::abs(int(a.x)-carrier.x)<=96&&std::abs(int(a.y)-carrier.y)<=96;
+}
 inline bool prop_blocks(const Actor &a){return a.kind==3&&(a.pose&PropBlocker);}
 inline bool has_hit_box(const Actor &a){return a.kind==3&&!a.step&&(a.pose==0||a.pose==PropBlocker)&&a.seat;}
 inline HitBox hit_box(const Actor &a){return has_hit_box(a)?HitBox{a.seat*.5f,a.aim_angle*.1f}:HitBox{};}
@@ -339,7 +352,10 @@ enum OwnFlag:uint8_t {
 // guest can tell a host tick that repeated or skipped an input packet from a real difference.
 struct OwnMotion { float x=0,y=0,vx=0,vy=0,gain=0,damp=0; uint8_t flags=0; uint32_t ticks=0; uint8_t radius=0; };
 constexpr float MaxOwnSpeed=64.f,MinOwnGain=0.1f,MaxOwnGain=4.f;
-struct ActorPose { uint16_t id, generation; int16_t x,y,z; uint8_t anim; };
+// Protocol 77. 0 means no countdown sample. 1..61 encode native
+// zombie countdown 0..60, so a positively observed idle is unambiguous.
+struct ActorPose { uint16_t id, generation; int16_t x,y,z; uint8_t anim; uint8_t phase=0; };
+inline uint8_t attack_phase(int value){return value>=0&&value<=60?uint8_t(value+1):0;}
 struct CarWheelHistory {
     uint32_t tick=0; // Newest native game tick. Bit 0 is its wheel frame.
     uint16_t bits=0;
@@ -365,7 +381,7 @@ struct PlayerMotion {
 // The nearest 12 can update each native step, the wider set at 30 Hz. Poses are sorted by id. Spawns, despawns, kind and state changes stay on the reliable scene; the guest applies a
 // pose only to an actor it already has with the same generation (low 16 bits) and ignores the rest.
 // anim: bit 0 facing, bits 1..2 walk step (0..2), bits 3..4 zombie pose.
-constexpr int ActorMotionMax=56;
+constexpr int ActorMotionMax=54, MotionNearest=39; // 15 rotation slots, at most five sweeps for 112 actors
 struct ActorMotion { uint32_t epoch, frame, tick; uint8_t room, count; ActorPose poses[ActorMotionMax]; };
 constexpr size_t ActorMotionHeader=offsetof(ActorMotion,poses);
 // Host-side applied control state (and the guest's local sample). Not sent on the wire since Protocol 24.
@@ -614,7 +630,7 @@ inline bool streamed_change(Actor old,const Actor &a){
 struct MotionCandidate { int64_t distance;uint64_t sent_us;uint16_t i; };
 inline void select_motion_candidates(MotionCandidate *p,unsigned n){
     if(n<=ActorMotionMax)return;
-    constexpr unsigned nearest=ActorMotionMax*3/4;
+    constexpr unsigned nearest=MotionNearest;
     auto closer=[](const MotionCandidate &a,const MotionCandidate &b){
         return a.distance!=b.distance?a.distance<b.distance:a.i<b.i;
     };
@@ -623,11 +639,11 @@ inline void select_motion_candidates(MotionCandidate *p,unsigned n){
         return a.sent_us!=b.sent_us?a.sent_us<b.sent_us:closer(a,b);
     });
 }
-static_assert(sizeof(OwnMotion)==30&&sizeof(PlayerMotion)==186);
-static_assert(sizeof(ActorPose)==11&&ActorMotionHeader==14&&sizeof(ActorMotion)==14+56*11);
+static_assert(sizeof(OwnMotion)==30&&sizeof(PlayerMotion)==187);
+static_assert(sizeof(ActorPose)==12&&ActorMotionHeader==14&&sizeof(ActorMotion)==14+ActorMotionMax*12);
 // Actors grew to 229 bytes with Protocol 33's flash and fatigue, and to 253 with Protocol 43's fire; a reliable
 // body may be 672 (704 - header).
-static_assert(sizeof(Actor)==59);
+static_assert(sizeof(Actor)==65);
 static_assert(sizeof(TileRow)<=672 && sizeof(TileCol)<=672 && sizeof(Actors)<=672 && sizeof(ActorRemovals)<=224);
 static_assert(sizeof(MenuState)<=224);
 constexpr uint16_t UnknownTileSprite=0xffffu;
@@ -783,6 +799,7 @@ struct Receiver {
         for(int i=0;i<a.count;i++){
             const auto &v=a.values[i];
             const unsigned index=upserted_recv+i;
+            if(!valid_attachment(v))return false;
             if(!v.id||v.id>Capacity||!v.generation||(index && index!=split && v.id<=(i?a.values[i-1].id:upserted_actors[index-1].id))||
                v.room>=200||!v.kind||v.kind>4||v.facing>1||v.weapon>1025||v.aim_angle>3600||v.swing_ticks>15||
                v.flash<-FlashLimit||v.flash>FlashLimit||!drfire::valid_fire(v.fire,v.fire_w,v.fire_h))return false;
@@ -869,7 +886,7 @@ inline bool valid_actor_motion(const ActorMotion &m,size_t bytes){
     for(int i=0;i<m.count;i++){
         const auto &p=m.poses[i];
         if(!p.id||p.id>Capacity||(i&&p.id<=m.poses[i-1].id))return false;
-        if(((p.anim>>5)&3u)>2||((p.anim>>1)&3u)>2)return false;
+        if(p.phase>61||((p.anim>>5)&3u)>2||((p.anim>>1)&3u)>2)return false;
     }
     return true;
 }
@@ -877,6 +894,7 @@ inline bool valid_motion_wire(const PlayerMotion &m){
     if(!m.epoch||!m.frame||m.room>=200||!m.mask||(m.mask&~15))return false;
     if(!valid_own_motion(m.own))return false;
     const auto &car=m.arrival_car;
+    if(car.phase)return false;
     if(car.id?(car.id>Capacity||car.anim<2||car.anim>5):(car.generation||car.x||car.y||car.z||car.anim))return false;
     const auto &w=m.arrival_wheels;
     if(car.id){

@@ -2,6 +2,7 @@
 #include "../src/online/light_governor.h"
 #include "../src/online/content.h"
 #include "../src/online/own_prediction.h"
+#include "../src/online/action_feedback.h"
 #include "../src/online/speculative_room.h"
 #include "../src/online/room_wait.h"
 #include "../src/online/road_bench_gate.h"
@@ -27,6 +28,41 @@ using namespace drnet;
 static int checks;
 #define CHECK(x) do{checks++;if(!(x)){printf("FAIL line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 int main(int argc,char **argv){
+    {
+        using namespace drmission;
+        ActionFeedback q{};
+        int closed=0;auto close=[&](const auto &,auto result){closed+=1+int(result);};
+        q.begin(1,9,2,255,100);q.begin(1,9,2,1,120);
+        q.observe(1,9,2,255,true,130,close);q.observe(1,9,2,255,true,140,close);
+        CHECK(closed==2);
+        q.observe(1,9,3,1,true,150,close);CHECK(closed==5);
+        q.begin(1,9,3,2,160);q.observe(1,9,3,2,false,200,close);CHECK(closed==6);
+        q.interaction.sent(1,2,10,220);
+        CHECK(q.interaction.amount(1,2,230)>0&&q.interaction.amount(1,3,230)==0);
+        q.interaction.acknowledge(1,2,9,250);CHECK(!q.interaction.echo);
+        q.interaction.acknowledge(1,2,11,270);CHECK(!q.interaction.amount(1,2,350));
+        CameraOffset c{};c.update(1,2,3,4,50,0,0);c.update(1,2,3,4,66,8,-8);
+        CHECK(c.x>0&&c.x<=1.25f&&c.y<0);c.update(1,3,3,4,82,2,2);CHECK(!c.x&&!c.y);
+    }
+    {
+        using namespace drmission;
+        static Scene world{};world.header.count=1;
+        Actor &z=world.actors[0];z.kind=2;z.id=9;z.generation=2;z.x=100;z.y=100;
+        ContactHistory h{};world.header.tick=30;h.observe(world,{25,25});
+        z.x=120;world.header.tick=34;h.observe(world,{25,25});
+        CHECK(h.at(31)&&h.at(31)->find(z)->x==100&&h.at(34)->find(z)->x==120);
+        CHECK(!h.at(38)&&!h.at(29));
+        ++z.generation;CHECK(!h.at(31)->find(z));
+        world.header.room_columns=world.header.room_rows=16;
+        world.tiles[1].solid=1ull<<2;
+        OwnPrediction p{};p.valid=true;p.id=z.id;p.generation=z.generation;
+        p.params.flags=OwnPresent;p.state={31,25};p.err_x=6.f;
+        CHECK(p.draw_position(z,0,&world).x<32.f);
+        p.reconcile(world,z,{20,25},{1,.9f,OwnPresent},0,1,100,true,34,4,5);
+        CHECK(p.state.swing==9);
+        p.reconcile(world,z,{20,25},{1,.9f,OwnPresent},0,2,101,true,35,3,0);
+        CHECK(p.state.swing==3);
+    }
     { // Burning things (fire.h): the fire byte, the spread, and the flames _thing_burn_effect makes.
         CHECK(drfire::encode_fire(0,50,0,0)==0&&drfire::encode_fire(-3,50,0,0)==0);
         CHECK(drfire::encode_fire(1,0,0,0)==1&&drfire::encode_fire(1,-20,0,0)==1&&drfire::encode_fire(1,127,0,0)==127);
@@ -84,7 +120,7 @@ int main(int argc,char **argv){
     }
     {
         using namespace drmission;
-        CHECK(Version==76);
+        CHECK(Version==77);
         {
             guestanim::LocalAction pred;
             pred.begin(7,500);
@@ -1364,6 +1400,18 @@ int main(int argc,char **argv){
             CHECK(stopped.blend_ms==OwnPrediction::RestBlendMs && stopped.draw(self,80000).x==400);
             CHECK(OwnPrediction::correction_ms(4,true)==65.f&&OwnPrediction::correction_ms(4,false)==100.f);
             CHECK(OwnPrediction::correction_ms(8,true)==80.f&&OwnPrediction::correction_ms(25,true)==100.f);
+            auto burst=stopped;
+            burst.reconcile(s,self,host,walk,2,35050);
+            CHECK(burst.still_anchors==2 && burst.blend_ms==OwnPrediction::RestBlendMs);
+            burst.reconcile(s,self,host,walk,2,35100);
+            CHECK(burst.still_anchors==2 && burst.blend_ms==OwnPrediction::RestBlendMs);
+            burst.reconcile(s,self,{101,100,0,0},walk,2,35110);
+            CHECK(!burst.still_anchors && burst.blend_ms==OwnPrediction::BlendMs);
+            burst.reconcile(s,self,host,walk,2,35120);
+            CHECK(burst.still_anchors==2);
+            burst.reconcile(s,self,host,walk,2,200000);
+            burst.reconcile(s,self,host,walk,2,200050);
+            CHECK(!burst.still_anchors && burst.blend_ms==OwnPrediction::BlendMs);
             auto pending=stopped;pending.step(s,127,0,3);
             pending.reconcile(s,self,host,walk,2,52000);CHECK(pending.blend_ms==OwnPrediction::BlendMs);
             auto moving=stopped;host.x+=1.f;
@@ -1740,7 +1788,7 @@ int main(int argc,char **argv){
         for(float v:{nan,inf,-0.01f,1.01f}){bad=ok;bad.own.damp=v;CHECK(!valid_motion_wire(bad));}
         bad=ok;bad.own.x=8191.99f;bad.own.vx=64.f;bad.own.vy=-64.f;bad.own.gain=4.f;bad.own.damp=1.f;CHECK(valid_motion_wire(bad));
         bad.own.gain=0.1f;bad.own.damp=0.f;bad.own.x=0.f;CHECK(valid_motion_wire(bad));
-        CHECK(UnreliableHeaderBytes+sizeof(PlayerMotion)==222&&sizeof(OwnMotion)==30);
+        CHECK(UnreliableHeaderBytes+sizeof(PlayerMotion)==223&&sizeof(OwnMotion)==30);
     }
     {
         using namespace drmission;
@@ -1780,7 +1828,7 @@ int main(int argc,char **argv){
         m.attack_state[1]=1;CHECK(valid_motion(m,r));
         m.attack_state[0]=1;CHECK(!valid_motion(m,r));m.attack_state[0]=0;
         m.attack_ack[0]=1;CHECK(!valid_motion(m,r));m.attack_ack[0]=0;
-        CHECK(UnreliableHeaderBytes+sizeof(m)==222&&UnreliableHeaderBytes+sizeof(m)<1100);
+        CHECK(UnreliableHeaderBytes+sizeof(m)==223&&UnreliableHeaderBytes+sizeof(m)<1100);
     }
     // Step 4: Unreliable PlayerMotion 64-bit counter, replay/out-of-order rejection, domain-separated nonce, and malformed flood kick.
     {
@@ -1960,7 +2008,7 @@ int main(int argc,char **argv){
             for(unsigned i=0;i<112;i++)p[i]={int64_t(i),sent[i],uint16_t(i)};
             select_motion_candidates(p,112);
             for(unsigned i=0;i<ActorMotionMax;i++)sent[p[i].i]=tick;
-            for(unsigned i=0;i<42;i++)CHECK(sent[i]==tick);
+            for(unsigned i=0;i<MotionNearest;i++)CHECK(sent[i]==tick);
             if(tick>=5)for(auto t:sent)CHECK(t && tick-t<5);
         }
     }
@@ -1977,7 +2025,19 @@ int main(int argc,char **argv){
         RemoteInterpolation::apply(replay,{0,0,0,am.poses[0].anim,1});
         CHECK(replay.step==1&&replay.zombie_gait==6);
         const size_t body3=ActorMotionHeader+3*sizeof(ActorPose);
-        CHECK(body3==47&&valid_actor_motion(am,body3));
+        am.poses[0].phase=attack_phase(60);
+        CHECK(body3==50&&valid_actor_motion(am,body3));
+        {auto bad=am;bad.poses[0].phase=62;CHECK(!valid_actor_motion(bad,body3));}
+        CHECK(attack_phase(0)==1&&attack_phase(61)==0&&attack_phase(-1)==0);
+        RemoteInterpolation::Pose a{},b{};
+        a.tick=0xfffffffeu;b.tick=1;a.phase=41;b.phase=38;
+        CHECK(RemoteInterpolation::phase_at(a,b,0)==39);
+        b.phase=21;CHECK(!RemoteInterpolation::phase_at(a,b,0));
+        CHECK(RemoteInterpolation::phase_at(a,b,1)==21);
+        static RemoteInterpolation cadence{};
+        cadence.timestamp(1,1000);cadence.timestamp(2,1060);
+        CHECK(cadence.reserve>0&&cadence.reserve<=16);
+        cadence.timestamp(3,1450);CHECK(cadence.reserve==0);
         CHECK(!valid_actor_motion(am,body3+1)&&!valid_actor_motion(am,body3-sizeof(ActorPose))&&!valid_actor_motion(am,sizeof(am)));
         {auto b=am;b.epoch=0;CHECK(!valid_actor_motion(b,body3));}
         {auto b=am;b.frame=0;CHECK(!valid_actor_motion(b,body3));}
@@ -2003,7 +2063,7 @@ int main(int argc,char **argv){
             auto *poses=reinterpret_cast<ActorPose*>(big+ActorMotionHeader);
             for(int i=0;i<=ActorMotionMax;i++)poses[i]={uint16_t(1+i),1,int16_t(i),0,0,0};
             CHECK(!valid_actor_motion(over,ActorMotionHeader+size_t(ActorMotionMax+1)*sizeof(ActorPose)));
-            CHECK(UnreliableHeaderBytes+sizeof(full)==666&&UnreliableHeaderBytes+sizeof(full)<1100);
+            CHECK(UnreliableHeaderBytes+sizeof(full)==698&&UnreliableHeaderBytes+sizeof(full)<1100);
         }
         CHECK(actor_anim(Actor{1,1,0,0,0,2,2,1,1,0,0,7,3})==uint8_t(1|(2<<1)|(3<<3)));
         // Framing: only whole poses, at most ActorMotionMax; the declared length must match the datagram.
@@ -2928,7 +2988,16 @@ int main(int argc,char **argv){
              bs.values[1].fire=0;{Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}
              bs.values[1].fire=drfire::FireTwice;bs.values[1].fire_w=bs.values[1].fire_h=0; // bit 7 alone isn't a fire
              {Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}}
-            CHECK(sizeof(Actor)==59&&sizeof(Actors)==477);
+            CHECK(sizeof(Actor)==65&&sizeof(Actors)==525);
+            {
+                Actor chair{},parent{};chair.kind=3;chair.id=6;chair.carrier=1;chair.carrier_generation=33;
+                parent.kind=1;parent.id=1;parent.generation=33;
+                CHECK(follows(chair,parent));parent.generation++;
+                CHECK(!follows(chair,parent));parent.generation=33;parent.room=1;
+                CHECK(!follows(chair,parent));chair.carrier=6;
+                CHECK(!valid_attachment(chair));chair.carrier=0;CHECK(!valid_attachment(chair));
+                chair.carrier=1;chair.pose=PropBlocker;CHECK(!valid_attachment(chair));
+            }
             {Frame b2=bf;b2.count=2;Actors bs=batch;bs.number=2;
              auto &pet=bs.values[1];pet.upper=1;pet.pet_pose=7;pet.pet_tilt=-29;
              {Receiver tmp=r;CHECK(tmp.begin(b2,1));CHECK(tmp.actors(bs,33));
@@ -3767,6 +3836,66 @@ int main(int argc,char **argv){
             f.parts=2;f.part=2;CHECK(!drfx::valid(f,bytes,16000));f.parts=1;f.part=0;
             f.count=drfx::Cap+1;CHECK(!drfx::valid(f,sizeof(f),16000));
             f.count=1;
+            {
+                auto test=f;auto &sprite=test.sprites[0];
+                auto older=sprite;older.x-=12;older.y+=4;
+                sprite.track(older,1);CHECK(sprite.vx==12&&sprite.vy==-4);
+                CHECK(drfx::valid(test,bytes,16000));
+                sprite.vx=-33;CHECK(!drfx::valid(test,bytes,16000));
+                sprite.vx=1;sprite.kind=drfx::Impact;CHECK(!drfx::valid(test,bytes,16000));
+                sprite.track(older,1);CHECK(!sprite.vx&&!sprite.vy);
+                sprite.kind=drfx::Debris;older.event++;sprite.track(older,1);
+                CHECK(!sprite.vx&&!sprite.vy);
+            }
+            {
+                static drfx::Buffer mixed;mixed.reset();
+                auto a=f;a.seq=870;a.tick=1230;a.sprites[0].kind=drfx::Impact;
+                auto b=a;b.seq++;b.tick+=2;b.parts=2;b.part=1;b.sprites[0].event++;
+                auto c=b;c.seq++;c.tick+=2;c.part=0;c.sprites[0].event++;
+                CHECK(mixed.push(a,700)&&mixed.push(b,700)&&mixed.push(c,701));
+                const auto *last=mixed.sample(f.epoch,f.room,701,701);
+                const auto *mid=mixed.burst_start(last,869,701);
+                CHECK(mid&&mid->seq==871);
+                const auto *old=mixed.skipped_before(*mid,869,701);
+                CHECK(old&&old->seq==870);
+                drfx::Emitters stream;stream.consume(*mid);
+                CHECK(stream.rescue(*old,701)==1&&!stream.rescue(*old,701));
+                CHECK(mixed.burst_start(last,871,702)==last&&mixed.burst_start(last,869,718)==last);
+                c.part=1;c.sprites[0].event++;CHECK(mixed.push(c,702));
+                CHECK(mixed.burst_start(last,869,702)==mid);
+                c.part=0;c.parts=1;c.count=0;c.seq++;c.tick++;
+                CHECK(mixed.push(c,702));
+                const auto *clear=mixed.sample(f.epoch,f.room,702,702);
+                CHECK(clear&&!clear->count&&mixed.burst_start(clear,869,702)==clear);
+            }
+            {
+                static drfx::Buffer pair;pair.reset();
+                auto prior=f;prior.seq=824;prior.tick=100;prior.sprites[0].kind=drfx::Impact;
+                auto later=prior;later.seq++;later.tick+=3;later.parts=2;
+                CHECK(pair.push(prior,700)&&pair.push(later,701));
+                const auto *part=pair.sample(f.epoch,f.room,702,702);
+                CHECK(part&&part->seq==825);
+                CHECK(pair.burst_start(part,823,702)->seq==824);
+                CHECK(pair.burst_start(part,824,702)==part&&pair.burst_start(part,823,720)==part);
+                later.part=1;later.sprites[0].event++;
+                CHECK(pair.push(later,703)&&pair.burst_start(part,823,703)==part);
+            }
+            {
+                static drfx::Buffer partial;partial.reset();
+                auto part=f;part.parts=3;part.seq=1172;part.tick=50;part.sprites[0].kind=drfx::Impact;
+                CHECK(partial.push(part,1000));part.part=1;CHECK(!partial.push(part,1000));
+                part.seq++;part.tick+=2;part.sprites[0].event++;CHECK(partial.push(part,1000));
+                part.seq++;part.tick++;part.sprites[0].event++;CHECK(partial.push(part,1000));
+                const auto *last=partial.sample(f.epoch,f.room,1001,1001);
+                const auto *middle=partial.burst_start(last,1171,1001);
+                CHECK(middle&&middle->seq==1173);
+                const auto *earlier=partial.partial_events(*middle,1171,1001);
+                CHECK(earlier&&earlier->seq==1172&&!partial.partial_events(*middle,1172,1001));
+                CHECK(!partial.partial_events(*middle,1171,1020));
+                drfx::Emitters e;e.consume(*middle);CHECK(e.rescue(*earlier,1001)==1);
+                CHECK(!e.rescue(*earlier,1001)&&e.count==2);
+                e.advance(part.epoch,part.room,last,1016,1016);CHECK(e.count==2);
+            }
             // Wire round-trip + Session unreliable stream acceptance
             {
                 drnet::Session guest{};uint8_t nonce[16]={3},fp[32]{},wire[drnet::MaxPacketBytes],domain[16];

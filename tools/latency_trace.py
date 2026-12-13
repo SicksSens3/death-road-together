@@ -46,6 +46,12 @@ def stages(folder, player=2):
     spans, transient, drawn = {}, {}, set()
     fresh_wait, transient_wait, facing, repeats = [], [], [], 0
     ambiguous = set()
+    corrections, cue_times, ack_times, blends, buffers, ages = [], [], [], [], [], []
+    residuals = []
+    launches, first_cues, resolved = {}, set(), set()
+    eligible, presented, live_press = set(), set(), {}
+    press_age = []
+    outcomes = collections.Counter()
     for side in (1, player):
         path = Path(folder) / f'anim_log_p{side}.csv'
         with path.open(encoding='ascii') as trace:
@@ -62,6 +68,44 @@ def stages(folder, player=2):
                 if line[:2] not in ('X,', 'F,', 'Z,', 'E,', 'Y,'):
                     continue
                 if line.startswith('E,'):
+                    if side != 1:
+                        _, stamp, name, a, b, c = line.strip().split(',')
+                        if name == 'own-reconcile':
+                            corrections.append(int(a)/100)
+                        elif name == 'local-cue':
+                            # Legacy traces have only an eight-bit sequence and age.
+                            number = live_press.get(a)
+                            if number in eligible and number not in presented:
+                                delay = int(stamp)-launches[number]
+                                if 0 <= delay < 100000:
+                                    press_age.append(delay/1000)
+                                    presented.add(number)
+                            if a not in first_cues:
+                                cue_times.append(int(c))
+                                first_cues.add(a)
+                        elif name == 'press-state':
+                            first_cues.discard(a)
+                        elif name == 'action-open':
+                            launches[a] = int(stamp)
+                            live_press[b] = a
+                            if int(c):
+                                eligible.add(a)
+                            first_cues.discard(b)
+                        elif name == 'action-close' and a in launches and a not in resolved:
+                            dt = int(stamp)-launches[a]
+                            if 0 <= dt <= 3000000:
+                                resolved.add(a)
+                                outcomes[b] += 1
+                                if b in ('0','1'):
+                                    ack_times.append(dt/1000)
+                        elif name == 'view-correction':
+                            blends.append(int(a)/100)
+                            if int(c) > 0:
+                                residuals.append((int(c)-1)/100)
+                        elif name == 'playout':
+                            buffers.append(int(b))
+                        elif name == 'presentation-age' and int(a) >= 0:
+                            ages.append(int(a)/1000)
                     if ',fx-rescue,' in line:
                         counts['rescued_sprites'] += int(line.split(',')[4])
                         continue
@@ -236,6 +280,12 @@ def stages(folder, player=2):
     out['receive_draw'] = delta(spans, first)
     for a, b in [('sample', 'render'), ('send', 'render'), ('send', 'submitted'), ('send', 'arrive'), ('arrive', 'apply'), ('apply', 'echo'), ('send', 'echo')]:
         out[a+'_'+b] = distribution((x[b]-x[a])/1000 for x in inputs.values() if a in x and b in x and x[b] >= x[a])
+    out.update(reconcile_px=distribution(corrections), first_cue_ms=distribution(press_age if launches else cue_times),
+               eligible_cues=len(eligible), presented_cues=len(presented),
+               action_ack_ms=distribution(ack_times), actions_opened=len(launches),
+               actions_pending=len(launches)-len(resolved), action_outcomes=dict(outcomes),
+               blend_px_s=distribution(blends), residual_px=distribution(residuals), buffer_ms=distribution(buffers),
+               scene_age_ms=distribution(ages))
     return out
 
 

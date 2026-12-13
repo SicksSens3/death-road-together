@@ -342,11 +342,22 @@ struct DoorWindows {
             e.left==left&&e.top==top&&e.width==r.width&&e.height==r.height)return &e;
         return nullptr;
     }
-    void warm(const TerrainCache &cache,const Frame &f){
+    void warm(const TerrainCache &cache,const Frame &f,const Actor *walker=nullptr,int dx=0,int dy=0){
         if(cache.epoch!=f.epoch||!cache.ready(f.room))return;
         unsigned seen=0;
-        for(unsigned i=0;i<std::min<unsigned>(f.door_count,DoorSites);++i){
-            const auto &d=f.doors[i];
+        const unsigned n=std::min<unsigned>(f.door_count,DoorSites);
+        unsigned order[DoorSites]{};
+        for(unsigned i=0;i<n;i++)order[i]=i;
+        if(walker&&!f.spectator&&walker->room==f.room&&walker->seat==f.seat){
+            const int x=int(walker->x)/64-f.left+dx*2/127;
+            const int y=int(walker->y)/64-f.top+dy*2/127;
+            std::sort(order,order+n,[&](unsigned a,unsigned b){
+                const int da=door_distance(f.doors[a],x,y),db=door_distance(f.doors[b],x,y);
+                return da!=db?da<db:a<b;
+            });
+        }
+        for(unsigned k=0;k<n;++k){
+            const auto &d=f.doors[order[k]];
             const auto *l=cache.link(f.room,f.left+d.column,f.top+d.row,f.links_digest);
             if(!l||!l->resolved||!cache.ready(l->destination))continue;
             const auto &r=cache.rooms[l->destination];

@@ -15,6 +15,7 @@ struct RenderPose {
     // Local renderer data only. A zero tick is usable only when explicitly marked.
     uint32_t pose_tick=0;
     bool tick_valid=false;
+    uint8_t phase=0;
     // RemotePlayerInterp only: the teammate's animation at the drawn time (one clock with its body).
     bool anim=false;
     double swing_ms=-1; // since the newest swing that started at or before the drawn time; -1: none seen
@@ -71,9 +72,10 @@ struct RemoteInterpolation {
     static constexpr int History=8;
     static constexpr uint64_t MinDelayMs=25,MaxDelayMs=150,StreamLiveMs=250;
     static constexpr uint8_t NoAnim=0xff;
-    struct Pose { int16_t x=0,y=0,z=0; uint8_t anim=NoAnim; uint64_t at=0; uint32_t tick=0; };
+    struct Pose { int16_t x=0,y=0,z=0; uint8_t anim=NoAnim; uint64_t at=0; uint32_t tick=0; uint8_t phase=0; };
     struct Entry {
-        uint32_t generation=0,motion_frame=0;
+        uint32_t generation=0,motion_frame=0,carrier_generation=0;
+        uint16_t carrier=0;
         uint8_t room=0,kind=0,count=0;
         uint64_t motion_at=0;
         Pose poses[History]{};
@@ -91,6 +93,22 @@ struct RemoteInterpolation {
     unsigned motion_applied=0,motion_ignored=0;
     uint64_t rendered_at=0;
     double display_delay=0;
+    // Add a bounded reserve only when the motion stream actually starves.
+    // Constant high RTT without delivery gaps needs no extra buffer.
+    double reserve=0;
+    uint64_t reserve_at=0;
+    void observe_gap(uint64_t now,uint32_t ticks){
+        if(!last_motion_at||now<last_motion_at||now-last_motion_at>350||ticks>24){
+            reserve=0;reserve_at=now;return;
+        }
+        const double elapsed=double(now-last_motion_at);
+        const double late=elapsed-std::max(period_ms*double(ticks),16.);
+        if(ticks&&ticks<=6&&late>24.&&elapsed>display_delay)
+            reserve=std::min(16.,reserve+std::min(6.,late*.1));
+        else if(now>=reserve_at)
+            reserve=std::max(0.,reserve-double(now-reserve_at)*.02);
+        reserve_at=now;
+    }
     // A short door preview interrupts actor ownership, not link cadence.
     // Carry only a bounded scalar from a recent healthy motion stream.
     uint32_t warm_epoch=0,warm_delay=0;
@@ -136,7 +154,7 @@ struct RemoteInterpolation {
         // slow or interrupted streams and for severe jitter.
         const bool fast_stream=stream_live(now)&&motion_interval_ms<=34&&motion_jitter_ms<=28;
         const uint64_t margin=fast_stream?std::min<uint64_t>(target,(motion_interval_ms*5+2)/4+motion_jitter_ms):target;
-        return uint32_t(std::clamp<uint64_t>(margin,MinDelayMs,MaxDelayMs));
+        return uint32_t(std::clamp<uint64_t>(margin+(fast_stream?uint64_t(reserve+.5):0),MinDelayMs,MaxDelayMs));
     }
     // Choose one playout time per render, shared by animation, pose, car,
     // camera and FX. Burst arrivals change the target immediately, but a
@@ -181,6 +199,7 @@ struct RemoteInterpolation {
     // and the horizon so burst delivery and tick wrap cannot poison the history.
     uint64_t timestamp(uint32_t tick,uint64_t now){
         const uint32_t dt=tick-motion_tick;
+        observe_gap(now,dt);
         if(!base_ms||!last_motion_at||now<last_motion_at||now-last_motion_at>350||dt>24){
             base_ms=now;base_tick=tick;phase_ms=double(now);period_ms=1000./60.;
         }else if(dt){
@@ -225,10 +244,11 @@ struct RemoteInterpolation {
         if(!e.count||(e.generation&0xffffu)!=p.generation||e.room!=rm){++motion_ignored;return false;}
         const Pose &last=e.poses[e.count-1];
         if(arrival!=(e.kind==3&&last.anim!=NoAnim)||(e.kind==3&&!arrival&&p.anim)){++motion_ignored;return false;}
+        if(p.phase>61||(p.phase&&e.kind!=2))return false;
         if((e.kind!=2&&(p.anim>>5))||(e.kind==2&&((p.anim>>1)&3u)>1)||now<last.at)return false;
         // A jump of more than 32 px is a teleport: restart the history at the new pose.
         if(std::abs(p.x-last.x)>128||std::abs(p.y-last.y)>128||std::abs(p.z-last.z)>128)e.count=0;
-        add_pose(e,{p.x,p.y,p.z,e.kind==3&&!arrival?NoAnim:p.anim,now,motion_tick});
+        add_pose(e,{p.x,p.y,p.z,e.kind==3&&!arrival?NoAnim:p.anim,now,motion_tick,p.phase});
         e.motion_at=now;e.motion_frame=fr;++motion_applied;
         return true;
     }
@@ -257,9 +277,11 @@ struct RemoteInterpolation {
             const Actor &a=scene.actors[i];
             if(a.kind==1||!a.id||a.id>Capacity||a.room!=h.room)continue;
             const uint8_t anim=a.kind==2||(a.kind==3&&a.step)?actor_anim(a):NoAnim;
+            const uint8_t phase=a.kind==2?attack_phase(a.weapon):0;
             seen[a.id]=true;
             auto &e=entries[a.id];
-            if(!discontinuous&&e.count>0&&e.generation==a.generation&&e.room==a.room&&e.kind==a.kind){
+            if(!discontinuous&&e.count>0&&e.generation==a.generation&&e.room==a.room&&e.kind==a.kind&&
+               e.carrier==a.carrier&&e.carrier_generation==a.carrier_generation){
                 // The stream already has this actor at this frame or later; the scene's position is older.
                 const Pose &last=e.poses[e.count-1];
                 const bool contact=a.kind==3&&!a.step&&((last.z<0)!=(a.z<0));
@@ -268,13 +290,14 @@ struct RemoteInterpolation {
                 // Reject delayed motion from before the confirmed landing.
                 if(contact)e.motion_frame=h.number;
                 if(std::abs(a.x-last.x)<=128&&std::abs(a.y-last.y)<=128&&std::abs(a.z-last.z)<=128){
-                    add_pose(e,{a.x,a.y,a.z,anim,now,h.tick});
+                    add_pose(e,{a.x,a.y,a.z,anim,now,h.tick,phase});
                     continue;
                 }
             }
             e={};
             e.generation=a.generation;e.room=a.room;e.kind=a.kind;e.count=1;
-            e.poses[0]={a.x,a.y,a.z,anim,now,h.tick};
+            e.carrier=a.carrier;e.carrier_generation=a.carrier_generation;
+            e.poses[0]={a.x,a.y,a.z,anim,now,h.tick,phase};
         }
         // Clear despawned or absent slots immediately so future ID reuse starts clean.
         for(int id=1;id<=Capacity;id++)if(!seen[id])entries[id]={};
@@ -290,6 +313,17 @@ struct RemoteInterpolation {
                 shown.zombie_gait=p.anim>>5;
             }
         }
+    }
+    // Observed endpoints take priority, including a cut to recovery and
+    // the first idle after an attack. Interpolate only proven continuity.
+    static uint8_t phase_at(const Pose &a,const Pose &b,uint32_t tick){
+        if(tick==a.tick)return a.phase;
+        if(tick==b.tick)return b.phase;
+        const unsigned span=b.tick-a.tick,dt=tick-a.tick;
+        if(!a.phase||!b.phase||span>6||dt>=span)return 0;
+        if(a.phase==1&&b.phase==1)return 1;
+        if(a.phase!=b.phase+span||b.phase==1)return 0;
+        return uint8_t(a.phase-dt);
     }
     struct PoseSpan { const Pose &from,&to; float alpha; };
     static PoseSpan poses_at(const Entry &e,uint64_t at){
@@ -324,13 +358,27 @@ struct RemoteInterpolation {
             // A single stream pose (after a teleport) is newer than the scene: show it.
             if(e.motion_at)apply(shown,e.poses[0]);
             if(render&&raw.kind==2&&now>=e.poses[0].at&&now-e.poses[0].at<=50){
-                render->pose_tick=e.poses[0].tick;render->tick_valid=true;
+                render->pose_tick=e.poses[0].tick;render->tick_valid=true;render->phase=e.poses[0].phase;
             }
             return shown;
         }
         const uint64_t render_at=now>delay?now-delay:0;
         const auto [a,b,alpha]=poses_at(e,render_at);
         apply(shown,a);
+        // Bridge at most one tick of a confirmed airborne throw. Never
+        // anticipate a launch, bounce, landing, attachment or blocked tile.
+        if(render && &a==&b&&raw.kind==3&&!raw.step&&!raw.pose&&!raw.carrier&&
+           a.z < -8&&render_at>a.at&&render_at-a.at<=17&& &a!=e.poses){
+            const auto &prev=*(&a-1);
+            const auto dt=a.at-prev.at;
+            if(prev.z < -8&&dt>=10&&dt<=50&&std::abs(a.x-prev.x)<=32&&std::abs(a.y-prev.y)<=32){
+                const float u=std::min(1.f,float(render_at-a.at)/float(dt));
+                const float x=a.x+(a.x-prev.x)*u,y=a.y+(a.y-prev.y)*u;
+                if(int(x)/64==a.x/64&&int(y)/64==a.y/64){
+                    render->blended=true;render->x=x*.25f;render->y=y*.25f;render->z=a.z*.25f;
+                }
+            }
+        }
         if(&a!=&b){
             interpolate_pose(shown,a,b,alpha,render);
             // Furniture uses a bounded quadratic through the preceding two
@@ -357,6 +405,7 @@ struct RemoteInterpolation {
         if(render&&raw.kind==2&&span<=6&&b.at-a.at<=100&&
            render_at<=b.at+35&&render_at+100>=a.at){
             render->pose_tick=a.tick+uint32_t(std::lround(alpha*span));
+            render->phase=phase_at(a,b,render->pose_tick);
             render->tick_valid=true;
         }
         return shown;
@@ -472,7 +521,7 @@ struct RemotePlayerInterp {
         s.epoch=epoch;s.room=room;s.tick=tick;s.received=now;
         if(motion)s.motion_at=now;
     }
-    Actor draw(const Actor &raw,uint32_t epoch,bool enabled,uint64_t now,RenderPose *render=nullptr)const{
+    Actor draw(const Actor &raw,uint32_t epoch,bool enabled,uint64_t now,RenderPose *render=nullptr,uint32_t shared_delay=0)const{
         if(!enabled||raw.kind!=1||raw.seat>=4)return raw;
         const auto &s=slots[raw.seat];
         if(!s.count||s.epoch!=epoch||s.room!=raw.room)return raw;
@@ -481,7 +530,10 @@ struct RemotePlayerInterp {
         const bool fresh=s.motion_at&&now>=s.motion_at&&now-s.motion_at<150;
         const double delay=fresh&&s.arrival_samples>=8?std::clamp(s.period*1.5+2.*s.arrival_jitter,25.,100.):
             std::clamp(s.period*3.,45.,90.);
-        const double play=double(now)-delay;
+        // Use the room timeline when both streams are current. Keep a
+        // bounded seat-specific fallback if teammate updates go sparse.
+        const double play=double(now)-(fresh&&shared_delay?std::clamp(double(shared_delay),
+            std::max(25.,delay-12.),delay+12.):delay);
         unsigned k=0;
         while(k+1<s.count && s.poses[k+1].at<=play)++k;
         const auto &a=s.poses[k],&b=s.poses[std::min<unsigned>(k+1,s.count-1)];
