@@ -131,7 +131,8 @@ void play(const std::vector<Tick> &track,unsigned scenario,unsigned peer,unsigne
             const auto raw=actor.weapon;
             const int ref=track[(pose.pose_tick-100)%track.size()].attack;
             const int old=z.body_value(t,timed,raw,actor.action.serial,s.header.tick,pose.pose_tick);
-            const int value=z.tracked_value(t,timed,raw,actor.action.serial,s.header.tick,pose.pose_tick);
+            const int value=view.attack_entry(1,now)?
+                z.tracked_value(t,timed,raw,actor.action.serial,s.header.tick,pose.pose_tick):old;
             if(!timed&&value)++r.violations;
             if(ref){
                 ++r.active;

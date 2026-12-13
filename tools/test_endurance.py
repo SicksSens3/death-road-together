@@ -10,6 +10,44 @@ from tools.replay_matrix import extract
 
 
 class EnduranceTests(unittest.TestCase):
+    def test_incomplete_boot_before_telemetry(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root/'online_p1.log').write_text('Online disabled: incomplete game scripts at startup.')
+            r = e.inspect(root, dict(exit=1, scenario='crowd', players=2, seconds=180))
+            self.assertIn('incomplete_boot', r['issues'])
+            self.assertIn('missing_log', r['issues'])
+            self.assertIn('harness', r['issues'])
+
+    def test_fault_before_telemetry(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root/'online_p1.log').write_text('test: native access fault')
+            r = e.inspect(root, dict(exit=1, scenario='crowd', players=2, seconds=180, script_errors={'1':'overlap'}))
+            self.assertTrue({'script_error','missing_log','native_fault'} <= set(r['issues']))
+
+    def test_blocked_join(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root/'online_p1.log').write_text('test: admission timeout, start cancelled')
+            r = e.inspect(root, dict(exit=1, scenario='crowd', players=2, seconds=180))
+            self.assertIn('admission_timeout', r['issues'])
+        for n in (2, 4):
+            _, env = e.environment('crowd', n, 4, False, 60, 1, 'unused')
+            self.assertIn(f'1:DRTC_TEST_EXPECT_PLAYERS={n}',env.split(';'))
+
+    def test_text_report(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            copy = root/'copy.txt'
+            copy.write_text('# Local game endurance')
+            e.report(root, [], 0, 180, 'Running', '', 'sample', copy)
+            self.assertEqual(copy.read_bytes(), (root/'status.md').read_bytes())
+            copy.write_text('different file')
+            e.report(root, [], 0, 180, 'Running', '', 'sample', copy)
+            self.assertEqual(copy.read_text(), 'different file')
+            self.assertEqual((root/'status.md').read_bytes(), (root/'status.txt').read_bytes())
+
     def test_grid(self):
         first = list(itertools.islice(e.schedule(123), 56))
         self.assertEqual(first, list(itertools.islice(e.schedule(123), 56)))

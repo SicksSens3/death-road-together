@@ -6,6 +6,7 @@ import hashlib
 import io
 import os
 from pathlib import Path
+import runpy
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -50,9 +51,11 @@ def main():
     exe = folder/'replay-matrix.exe'
     env = dict(os.environ, ZIG_GLOBAL_CACHE_DIR=str(ROOT/'build/zig-cache'),
                ZIG_LOCAL_CACHE_DIR=str(ROOT/'build/zig-local'), SOURCE_DATE_EPOCH='0')
-    subprocess.run([args.zig.resolve(), 'c++', '-target', 'x86-windows-gnu', '-O2', '-g0',
+    subprocess.run([args.zig.resolve(), 'c++', '-target', 'x86-windows-gnu', '-O2', '-g0', '-s', '-Wl,--strip-all',
                     '-std=c++17', '-fno-exceptions', '-fno-rtti', '-ffile-prefix-map='+str(ROOT)+'=.',
                     ROOT/'tests/replay_matrix.cpp', '-o', exe], cwd=folder, env=env, check=True)
+    # Use the same PE cleanup as the game build even for this QA-only tool.
+    runpy.run_path(str(ROOT/'build.py'))['strip_pe_debug_dir'](exe)
     def run():
         return subprocess.run([exe, str(args.seconds)], cwd=folder, input=data, stdout=subprocess.PIPE)
     first = run()

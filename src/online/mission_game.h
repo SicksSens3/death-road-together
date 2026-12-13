@@ -4036,6 +4036,7 @@ static void process_speculative_motion(const PlayerMotion &m,bool proved,const d
         const bool recorded=s.prediction.inputs_from(m.input_ack,[&](int8_t x,int8_t y){if(s.lease.toward(x,y))toward=true;});
         return toward || !recorded;
     };
+    const auto before_limit=l.limit_us;
     DoorDecision result=DoorDecision::Wait;
     if(chained && l.waiting()){
         // The forward crossing decides first: refused or elsewhere ends both. The room it entered keeps the
@@ -4067,6 +4068,8 @@ static void process_speculative_motion(const PlayerMotion &m,bool proved,const d
             default:break;
         }
     }
+    if(before_limit!=l.limit_us&&l.limit_us>SpeculativeRoom::MaxLimitUs)
+        speculation_event("grace",0,"approach");
     const float err=follow_display_motion(d,m,proved,proof,now_us,seat);
     if(result==DoorDecision::Confirm){
         speculation_event("confirmed",std::max(0.f,err),chained?"chained":"motion");
@@ -4720,12 +4723,14 @@ static void render(){
         const auto *skipped=frame&&blood&&!hold_since&&!peers[0].repairing_scene&&
             fx::emitters.started&&fx::emitters.epoch==s.header.epoch&&fx::emitters.room==s.header.room?
             fx::buffer.skipped_before(*frame,fx::emitters.seq,now_ms):nullptr;
+        const auto *older=skipped?fx::buffer.skipped_pair(*frame,*skipped,fx::emitters.seq,now_ms):nullptr;
         fx::emitters.advance(s.header.epoch,s.header.room,frame,fx_target_ms,now_ms,rtt);
-        if(skipped){
-            [[maybe_unused]] const auto added=fx::emitters.rescue(*skipped,fx_target_ms);
+        if(skipped)for(const auto *miss:{skipped,older}){
+            if(!miss)break;
+            [[maybe_unused]] const auto added=fx::emitters.rescue(*miss,fx_target_ms);
 #ifdef DRTC_ROAD_BENCH
             if(added&&animlog::enabled())animlog::event(animlog::open(save_dir),monotonic_us(),
-                "fx-rescue",skipped->seq,added,frame->seq);
+                "fx-rescue",miss->seq,added,frame->seq);
 #endif
         }
         if(interp_active&&fx_target_ms<now_ms){
@@ -4992,13 +4997,18 @@ static void render(){
                     const int timed=c.attack.value(drawn_ms);
                     const auto &body=items[k].remote;
                     const bool can_track=body.tick_valid&&interp_active&&!hold_since&&!peers[0].repairing_scene;
-                    const int attack=can_track?
-                        c.attack.tracked_value(drawn_ms,timed,raw.weapon,raw.action.serial,s.header.tick,body.pose_tick):timed;
+                    int attack=timed;
+                    if(can_track){
+                        attack=remote_interpolation.attack_entry(s.header.epoch,now_ms)?
+                            c.attack.tracked_value(drawn_ms,timed,raw.weapon,raw.action.serial,s.header.tick,body.pose_tick):
+                            c.attack.body_value(drawn_ms,timed,raw.weapon,raw.action.serial,s.header.tick,body.pose_tick);
+                    }
 #ifdef DRTC_ROAD_BENCH
                     if(animlog::enabled()){
                         const int old=c.arrival_attack.value(drawn_ms);
+                        // Compare the old unconditional second correction with the gated one.
                         const int baseline=can_track?
-                            c.attack.body_value(drawn_ms,timed,raw.weapon,raw.action.serial,s.header.tick,body.pose_tick):timed;
+                            c.attack.tracked_value(drawn_ms,timed,raw.weapon,raw.action.serial,s.header.tick,body.pose_tick):timed;
                         if(timed||attack)animlog::event(animlog::open(save_dir),monotonic_us(),"z-body",a.id,baseline,attack);
                         if(old||attack)animlog::event(animlog::open(save_dir),monotonic_us(),"z-phase",a.id,old,attack);
                     }
@@ -6307,6 +6317,11 @@ static void mission_tick(){
 #ifdef DRTC_ROAD_BENCH
         if(animlog::enabled()){
             auto *log=animlog::open(save_dir);
+            static int logged_seat=-1;
+            const int seat=local_slot();
+            if(seat>0&&seat<4&&logged_seat!=seat){
+                animlog::event(log,sampled_us,"local-seat",seat,0,0);logged_seat=seat;
+            }
             animlog::event(log,sampled_us,"input-sample",v.epoch,input_seq,v.buttons);
             animlog::event(log,send_us,"input-send",v.epoch,input_seq,v.buttons);
             animlog::event(log,monotonic_us(),"input-submitted",v.epoch,input_seq,wire.attack_seq);

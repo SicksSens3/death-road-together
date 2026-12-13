@@ -196,6 +196,15 @@ struct Buffer {
         }
         return nullptr;
     }
+    // A burst of three complete consecutive packets can hide two separate
+    // first appearances. Require the same two-tick budget across the whole
+    // burst. A gap could stand for a lost clear, so never reach across one.
+    const Assembled *skipped_pair(const Assembled &next,const Assembled &middle,uint16_t last_seq,uint64_t now)const{
+        if(uint16_t(next.seq-middle.seq)!=1)return nullptr;
+        const auto *first=skipped_before(middle,last_seq,now);
+        if(!first||uint16_t(middle.seq-first->seq)!=1||next.tick-first->tick>2)return nullptr;
+        return first;
+    }
     // After a delivery gap, a fresh burst can be the only usable frame.
     // On delayed links avoid waiting an extra render to refill an empty
     // timeline. Preserve ordinary interpolation whenever a sample exists.

@@ -85,6 +85,24 @@ class TraceTests(unittest.TestCase):
         self.assertEqual(r['unseen_short_away'], 1)
         self.assertEqual(r['unseen_short_other'], 0)
 
+    def test_spectator_switch_is_not_an_input_seat_change(self):
+        guest = ('G,100,1,100,1,3,0,0\nG,200,1,101,1,0,0,0\n'
+                 'G,300,1,102,1,2,0,0\nE,1000,input-send,1,5,0\n')
+        r = self.analyze('E,2000,input-arrive,1,5,3\n', guest)
+        self.assertEqual((r['seat'], r['seat_source']), (3, 'initial'))
+        self.assertEqual(r['send_arrive']['median'], 1)
+        r = self.analyze('E,4000,input-arrive,1,5,2\n', 'E,50,local-seat,2,0,0\n'+guest)
+        self.assertEqual((r['seat'], r['seat_source']), (2, 'explicit'))
+        self.assertEqual(r['send_arrive']['median'], 3)
+
+    def test_ambiguous_owner_keeps_independent_effect_analysis(self):
+        guest = ('E,100,local-seat,1,0,0\nE,200,local-seat,3,0,0\n'
+                 'E,1000,input-send,1,5,0\nX,G,1000,1,0,7,12,0,1,1,1\n')
+        r = self.analyze('E,2000,input-arrive,1,5,3\n', guest)
+        self.assertIsNone(r['seat'])
+        self.assertEqual(r['send_arrive'], {})
+        self.assertEqual(r['never_drawn'], 1)
+
     def test_trace_end(self):
         r = self.analyze('', 'X,G,5000,1,4,1,1,0,1,1,1\n'
                              'C,G,5100,1,4,0,0,100,100,1,0\n')

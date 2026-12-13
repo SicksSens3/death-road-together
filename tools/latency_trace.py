@@ -18,16 +18,22 @@ def stages(folder, player=2):
         raise ValueError("Expected a guest number from 2 through 4")
     # Connection order can differ from the window number, especially in a
     # four-player lobby. Only the locally owned survivor identifies this seat.
-    seats = set()
+    # A spectator camera can follow several OTHER survivors after death.
+    # New captures explicitly mark the input owner. Older captures start
+    # with the controlled survivor. Never infer a new owner from a camera.
+    owners = set()
+    first = None
     with (Path(folder) / f'anim_log_p{player}.csv').open(encoding='ascii') as trace:
         for row in trace:
-            if row.startswith("G,"):
+            if row.startswith('E,') and ',local-seat,' in row:
+                owners.add(int(row.split(',')[3]))
+            elif first is None and row.startswith('G,'):
                 cols = row.split(',', 7)
                 if cols[4] == '1' and cols[6] == '0':
-                    seats.add(int(cols[5]))
-    if len(seats) > 1:
-        raise ValueError("Multiple local seats. Split the sessions before matching.")
-    seat = next(iter(seats), 1 if player == 2 and not (Path(folder)/'anim_log_p3.csv').exists() else None)
+                    first = int(cols[5])
+    seat = next(iter(owners)) if len(owners)==1 else first if not owners else None
+    if seat not in (1,2,3):
+        seat = 1 if player == 2 and not (Path(folder)/'anim_log_p3.csv').exists() and not owners else None
     sent, received, sampled, first, inputs = {}, {}, {}, {}, collections.defaultdict(dict)
     counts = collections.Counter()
     host_z, guest_z = set(), set()
@@ -138,7 +144,7 @@ def stages(folder, player=2):
                     counts['draws'] += 1
     for key in ambiguous:
         del inputs[key]
-    out = dict(counts, seat=seat, preview_delta_ticks=distribution(preview_deltas))
+    out = dict(counts, seat=seat, seat_source="explicit" if owners and seat else "initial" if seat else "unknown", preview_delta_ticks=distribution(preview_deltas))
     out.update(reused_inputs=len(ambiguous), repeat_draws=repeats,
                transient_wait=distribution(transient_wait), early_wait=distribution(fresh_wait),
                local_facing=distribution(facing))

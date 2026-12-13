@@ -188,7 +188,7 @@ if ($FailOnCrash) {
         $log = Join-Path $Root "profile_$n\.madgarden\DR2C\online.log"
         if (-not (Test-Path -LiteralPath $log -PathType Leaf)) {
             $testFailures += "Copy $n produced no log"
-        } elseif (Select-String -LiteralPath $log -SimpleMatch -Pattern 'DEATH ERROR','test: native access fault','test: guest fault ' -Quiet) {
+        } elseif (Select-String -LiteralPath $log -SimpleMatch -Pattern 'DEATH ERROR','test: native access fault','test: guest fault ','Online disabled: incomplete game scripts','admission timeout, start cancelled' -Quiet) {
             $testFailures += "Copy $n reported a native failure"
         }
     }

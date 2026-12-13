@@ -863,6 +863,7 @@ static bool init_steam(){
     netutils->InitRelayNetworkAccess();sockets->InitAuthentication();
     set_status("Steam ready. Invite a friend or open the lobby.");return true;
 }
+static bool script_boot_failed;
 static void finish_vm_binding();
 // Tests only (two copies on one PC, tests/two_copies.ps1): DRTC_TEST_HOST creates a lobby and invites
 // everyone; DRTC_TEST_EVAL="ms:script|ms:script" runs game script at those times. Off unless set.
@@ -905,6 +906,30 @@ static void enter_run();static void enter_town();static bool at_title();
 namespace npcdlg { static bool bench_cmd(const char *cmd); }
 #endif
 static void bench_eval(){
+#ifdef DRTC_ROAD_BENCH
+    // Keep all scripted actions on the same relative clock. Never enter
+    // the run through a raw script while any guest is awaiting admission.
+    static uint64_t joined_at;
+    if(const char *count=getenv("DRTC_TEST_EXPECT_PLAYERS");count&&getenv("DRTC_FAKE_STEAM")){
+        static const uint64_t opened=GetTickCount64();
+        static bool aborted;
+        if(aborted)return;
+        if(!joined_at){
+            const int wanted=atoi(count);
+            int participants=1;
+            for(const auto &peer:peers)
+                if(peer.connection&&peer.session.phase==drnet::Phase::Ready)++participants;
+            const auto now=GetTickCount64();
+            if(now-opened>35000){
+                log_line("test: admission timeout, start cancelled");aborted=true;return;
+            }
+            if(wanted<2||wanted>4||!game_mode||!hosting||!lobby_id||participants!=wanted||
+               !at_title()||party_active||now-opened<16000)return;
+            joined_at=now;
+            log_line("test: all expected guests ready");
+        }
+    }
+#endif
     if(static const char *ht=getenv("DRTC_TEST_HOST_TOWN");ht&&game_mode&&hosting&&lobby_id){ // tests only: UNLOCKS after <ms>
         static uint64_t at;static bool pressed;if(!at)at=GetTickCount64();
         if(!pressed&&GetTickCount64()-at>=strtoull(ht,nullptr,10)&&at_title()){pressed=true;log_line("test: host UNLOCKS");enter_town();}
@@ -916,6 +941,9 @@ static void bench_eval(){
     static const char *spec=getenv("DRTC_TEST_EVAL");static uint64_t start;static int done;
     if(!spec||!game_mode)return;
     if(!start)start=GetTickCount64();
+#ifdef DRTC_ROAD_BENCH
+    if(joined_at)start=joined_at-16000;
+#endif
     int i=0;
     for(const char *p=spec;*p;i++){
         const char *bar=strchr(p,'|');size_t len=bar?size_t(bar-p):strlen(p);
@@ -942,15 +970,15 @@ static void bench_eval(){
     }
 }
 static void enforce_console_preference();
-static void enforce_console_preference();
-static void enforce_console_preference();
 extern "C" __declspec(dllexport) void __cdecl dr_online_tick(){
     if(!started||GetCurrentThreadId()!=main_thread)return;
+    if(script_boot_failed)return;
     finish_vm_binding();
     enforce_console_preference();
     uint64_t now=GetTickCount64();
     if(available){
         p_SteamAPI_RunCallbacks();sockets->RunCallbacks();poll_lobby();bench_host();bench_eval();
+        if(script_boot_failed)return;
         if(invite_code::connect_at&&now>=invite_code::connect_at){invite_code::connect_at=0;if(lobby_id&&!hosting&&!peers[0].connection)reconnect_owner();}
         if(game_mode){pump_invite();preview_tick();}
         SteamNetAuthenticationStatus_t auth{};SteamRelayNetworkStatus_t relay{};
@@ -1237,6 +1265,17 @@ static void finish_vm_binding(){
 }
 static void ui_update_label(void *vm){FN(0x424b80,void,void*,const char*)(vm,update::menu_label());}
 static void ui_update_now(void *){update::menu_choose();}
+// A failed boot can still reach the extension callback with a partial
+// dictionary. Never run Online script, start networking or host from it.
+static bool online_scripts_ready(){
+    void *vm=(void*)0xa3fb20;
+#ifdef DRTC_ROAD_BENCH
+    if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_INCOMPLETE_BOOT"))return false;
+#endif
+    for(const char *name:{"dr-party-action","dr-online-status","dr-read-shop"})
+        if(!FN(0x4252c0,void*,void*,const char*)(vm,name))return false;
+    return true;
+}
 static void bind_online_vm(){
     void *vm=(void*)0xa3fb20;
     bind_party();
@@ -1262,8 +1301,12 @@ static void bind_online_vm(){
 static int __cdecl load_online_boot(const char *path){
     int result=FN(0x48fc20,int,const char*)(path);
     // Starting a run rebuilds the VM before posting its first game event.
-    if(FN(0x4252c0,void*,void*,const char*)((void*)0xa3fb20,"dr-party-action"))
-        bind_online_vm();
+    if(online_scripts_ready())bind_online_vm();
+    else if(game_mode){
+        online_marker_pending=false;
+        script_boot_failed=true;
+        log_line("Online disabled: incomplete game scripts during reload. Restart the game.");
+    }
     return result;
 }
 static bool install_online_boot_hook(){
@@ -1281,6 +1324,12 @@ static bool install_online_boot_hook(){
     return true;
 }
 extern "C" __declspec(dllexport) int __cdecl dr_online_start(const char *game,const char *save,int register_vm){
+    if(register_vm&&(script_boot_failed||!online_scripts_ready())){
+        if(!started)snprintf(save_dir,sizeof(save_dir),"%s",save);
+        online_marker_pending=false;
+        log_line("Online disabled: incomplete game scripts at startup. Restart the game.");
+        return 0;
+    }
     if(register_vm)dr_install_mouse(game,getenv("APPDATA"));
     if(started){
         if(register_vm&&!FN(0x4252c0,void*,void*,const char*)((void*)0xa3fb20,"dr-online-status-native")){

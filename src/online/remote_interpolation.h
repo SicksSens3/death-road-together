@@ -98,13 +98,21 @@ struct RemoteInterpolation {
     bool warm(uint32_t ep,uint64_t now)const{
         return ep&&ep==warm_epoch&&warm_at&&now>=warm_at&&now-warm_at<=1200;
     }
+    // A long or lossy preview can invalidate the last room's clock.
+    // Anchor the attack correction to the new committed view itself.
+    // tracked_value still requires continuity of this specific swing.
+    bool attack_entry(uint32_t ep,uint64_t now)const{
+        return ep&&epoch==ep&&entered_at&&now>=entered_at&&now-entered_at<150&&!spectator;
+    }
     void preview_reset(uint32_t ep,uint64_t now){
         if(!last_frame)return;
         const bool fresh=epoch==ep&&rendered_at&&stream_live(now)&&now>=rendered_at&&
             now-rendered_at<=100&&motion_jitter_ms<=28&&motion_interval_ms<=34;
         const auto delay=current_delay_ms(now);
         reset();
-        if(fresh&&delay<=60){warm_at=now;warm_epoch=ep;warm_delay=std::max(25u,delay);}
+        if(fresh&&delay<=60){
+            warm_at=now;warm_epoch=ep;warm_delay=std::max(25u,delay);
+        }
     }
 
     void reset(){

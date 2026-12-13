@@ -2,6 +2,14 @@
 
 ## Local integration - Protocol 76
 
+### Endurance interruption and local retest
+
+- Preserve latency-audit76/soak8 and its original profiles. Session 32 failed before gameplay at 5,940 credited seconds. The host script lookup failed in weapondef.df on line 6251. The host had zero unlock definitions, the guest did not join and the timed test start ran anyway. Six access faults followed. Identical copied script hashes do not explain the initial lookup failure.
+- Require the party, status and shop definitions before startup or VM rebinding. The endurance driver waits for the full ready roster before starting its clock and cancels after 35 seconds. Injecting a partial boot or blocking the join prevented the scripted start without access faults. Multiple normal reruns with the same settings loaded both players. Never auto-retry a critical finding.
+- Use separate recheck profiles. The text and Markdown status files refresh between sessions. An optional --report-copy accepts a new local text file. A locked viewer must not interrupt session data. Native script errors are retained as categories. Explicit input seats avoid mistaking spectated survivors for participants. Older traces use the first seat. All nine missing analyses recovered.
+- Limit the extra countdown adjustment to 150 ms after committing a view. The correction no longer depends on the previous room clock. Give a slow door up to 1.3 seconds only on advancing input acknowledgments near the doorway. A silent peer still has at most one second. A third packet in a delivery burst can now preserve a second skipped transient within two ticks, never through a received clear or across rooms.
+- Matched four-player camp dialogue, furniture and the indoor walk-out through the vote and summary on reruns. Replay repeated 168 conditions with 128,978 effects shown, zero duplicate flags or door timeouts. The replay is a looped recording with synthetic delivery, not an eight-hour playtest. Check real relay, audio, intermittent startup and guest transitions independently. High-loss door timeouts, entry timing and brief missed effects remain under review. Local only.
+
 ### Repeated local playback and game sessions
 
 - Run tools/replay_matrix.py with a host animation CSV, --zig, --seconds 600 and --out. It extracts one continuous actor, builds the standalone C++ driver, repeats all 168 conditions and checks identical outputs. The 3,487 tick recording produced 7,660,840 active samples. Within one tick went from 96.75% to 96.82%, with all gains in the varying-delay group (83.84% to 84.32%). These are 28 simulated hours per pass with a looped track, separate from wall time.

@@ -39,7 +39,7 @@ def environment(kind, players, profile, asymmetric, fps, seed, clipboard):
     randomizer = random.Random(seed)
     rtt, loss, jitter = PROFILES[profile]
     actions = START
-    env = ['1:DRTC_QA_ROAD_AUTOPICK=1', '1:DRTC_QA_ROAD_PICK_MS=2000']
+    env = [f'1:DRTC_TEST_EXPECT_PLAYERS={players}', '1:DRTC_QA_ROAD_AUTOPICK=1', '1:DRTC_QA_ROAD_PICK_MS=2000']
     for n in range(1, players+1):
         prefix = str(n)+':DRTC_'
         lag = rtt//2 if not asymmetric else (rtt//4 if n == 1 else rtt-rtt//4)
@@ -64,6 +64,10 @@ def environment(kind, players, profile, asymmetric, fps, seed, clipboard):
             env.append(prefix+'TEST_WALK_OUT=1')
         if kind == 'trader':
             env += [prefix+'TEST_PROP_PATH=1', prefix+'TEST_NPC_CLICK=0:leave']
+    if kind == 'trip':
+        # Use an indoor opening with a walkable entrance. Vehicle departures
+        # have their own driver. Leave all subsequent road choices natural.
+        actions += '|21500:road{ "events/stomach/multistory.df" $load-region to-mission }'
     if kind == 'combat':
         env.append('2:DRTC_TEST_PRESS_ONLY=1')
     if kind in ('combat', 'crowd'):
@@ -121,7 +125,7 @@ def launch(root, out, kind, players, profile, asymmetric, fps, seed, seconds):
     cmd = ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
            str(REPO/'tests/two_copies.ps1'), '-Root', str(root), '-Dll', str(DLL), '-Players', str(players),
            '-Seconds', str(seconds), '-SkipTutorial', '-FailOnCrash', '-MeasureResources', '-Background',
-           '-Shots', str(out/'shot'), '-ShotEvery', '60', '-HostEval', actions, '-Env', env]
+           '-Shots', str(out/'shot'), '-HostEval', actions, '-Env', env]
     proc = subprocess.run(cmd, env=dict(os.environ, SDL_AUDIODRIVER='dummy', DRTC_NO_UPDATE_CHECK='1'),
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                           creationflags=subprocess.CREATE_NO_WINDOW)
@@ -129,6 +133,15 @@ def launch(root, out, kind, players, profile, asymmetric, fps, seed, seconds):
                   cap_interval=fps == 30, seed=seed, seconds=seconds, exit=proc.returncode)
     for n in range(1, players+1):
         origin = root/f'profile_{n}/.madgarden/DR2C'
+        # Native script diagnostics disappear when the next disposable
+        # profile is created. Preserve only known categories, no raw paths.
+        for native in origin.glob('dr2c_log*.txt'):
+            with native.open(errors='ignore') as stream:
+                for line in stream:
+                    if 'ERROR: not found at' in line:
+                        category = 'overlap' if '.overlap_id@' in line else 'missing_word'
+                        record.setdefault('script_errors',{})[str(n)] = category
+                        break
         for name in ('online.log', 'anim_log.csv', 'net_telemetry.csv'):
             path = origin/name
             if path.exists():
@@ -168,15 +181,23 @@ def check_readiness(folder, result, issues):
 
 def inspect(folder, result):
     seats, issues = [], []
+    if result.get('script_errors'):
+        issues.append('script_error')
     if result['exit']:
         issues.append('harness')
     for n in range(1, result['players']+1):
         path = folder/f'online_p{n}.log'
         trace = folder/f'anim_log_p{n}.csv'
+        log = path.read_text(errors='replace') if path.exists() else ''
+        if 'Online disabled: incomplete game scripts' in log:
+            issues.append('incomplete_boot')
+        if 'admission timeout, start cancelled' in log:
+            issues.append('admission_timeout')
+        if any(k in log for k in ('DEATH ERROR', 'test: native access fault', 'test: guest fault ')):
+            issues.append('native_fault')
         if not path.exists() or not trace.exists():
             issues.append('missing_log')
             continue
-        log = path.read_text(errors='replace')
         data = Monitor(folder, f'_p{n}').read()
         counts = {k: v for k, v in data.items() if k.startswith(('door_', 'restored_scenes', 'recovery_mismatches', 'max_hold', 'peak_snap', 'input_echo_p',
                   'reconcile_max', 'recoveries', 'resume_countdowns', 'damage_', 'p2_', 'p3_', 'p4_'))}
@@ -185,12 +206,12 @@ def inspect(folder, result):
                             ('Joined the party', 'joined'), ('test: panel modal 1', 'ballots'),
                             ('test: car menu', 'car_menu'), ('door walk crossing', 'crossings')]:
             counts[key] = log.count(marker)
-        if any(k in log for k in ('DEATH ERROR', 'test: native access fault', 'test: guest fault ')):
-            issues.append('native_fault')
         if n > 1 and not counts['joined']:
             issues.append('join')
         if any(v for k,v in counts.items() if k.endswith('_duplicate_damage')):
             issues.append('duplicate_damage')
+        counts['timeouts'] = log.count('(timeout,')
+        counts['refusals'] = log.count('(input_ack,')
         if counts.get('peak_snap_counter',0) or counts.get('door_rollbacks',0):
             issues.append('correction')
         body = trace.read_bytes()
@@ -206,6 +227,7 @@ def inspect(folder, result):
         tail = log.partition('test: guest view room')[2]
         counts['after_car'] = int('guest road rain drawing' in tail and 'test: panel modal 1' in tail)
         counts['npc_guest'] = log.count('npc-safe guest-show')
+        counts['dangerous_dialogue'] = len(re.findall(r'npc-talk seat=\d+ npc=\d+ safe=0',log))
         counts['spectator_changes'] = log.count('(spectator,')
         counts['chair_scripts'] = log.count('dropped for P2: chair')
         counts['throws'] = log.count('dropped for P2: player .forcethrow')
@@ -235,6 +257,8 @@ def inspect(folder, result):
         if kind == 'trip' and not all(s['summary_lines'] and s['leaving_lines'] for s in seats):
             issues.append('no_exit_vote_and_summary')
         if kind == 'trader':
+            if seats[0].get('dangerous_dialogue'):
+                issues.append('dangerous_camp')
             if not (seats[0]['dialogs'] and seats[0]['closed'] and any_guest('npc_guest')):
                 issues.append('dialogue_incomplete')
             if not (seats[0]['throws'] and seats[0]['chair_scripts'] >= 2 and any_guest('props')):
@@ -331,7 +355,8 @@ def playback(folder, result):
                 seat['moving_props'] = traces
                 if not traces or any(t['matched'] < .8*t['moving'] or t.get('p95_px', 0) > 5 for t in traces):
                     flags.add('check_trajectories')
-        except (ValueError, IndexError, KeyError, OSError):
+        except (ValueError, IndexError, KeyError, OSError) as exc:
+            seat['analysis_error'] = type(exc).__name__
             flags.add('trace_incomplete')
             continue
         seat['timing'] = {k: stats[k] for k in (
@@ -339,6 +364,9 @@ def playback(folder, result):
             'drawn_send_receive', 'unmatched', 'send_echo', 'unknown_actions', 'guest_actions',
             'unseen_short_away', 'unseen_short_other', 'undrawn_unknown', 'rescued_sprites',
             'early_sprites', 'short_events') if k in stats}
+        seat['seat_source'] = stats['seat_source']
+        if stats['seat'] is None:
+            flags.add('input_seat_unknown')
         seat['agreement'] = paired.get('actor', {})
         seat['entry'] = paired.get('actor_entry', {})
         if stats.get('unknown_actions') or stats.get('unmatched'):
@@ -365,7 +393,7 @@ def schedule(seed):
             yield kind, *item, rng.randrange(1, 2**31)
 
 
-def report(out, rows, elapsed, goal, status, attempt, fingerprint):
+def report(out, rows, elapsed, goal, status, attempt, fingerprint, mirror=None):
     flagged = sum(bool(r['issues']) for r in rows)
     lines = ['# Local game endurance', '', status, '',
              f'{elapsed} of {goal} planned game seconds recorded in {len(rows)} sessions. '
@@ -387,10 +415,31 @@ def report(out, rows, elapsed, goal, status, attempt, fingerprint):
         lines.append(f"| {i} | {r['scenario']} | {r['players']} | {delay} | {jitter} | {loss} | "
                      f"{r['asymmetric']} | {r['cap_interval']} | {total('door_confirmations')} | "
                      f"{total('door_rollbacks')} | {damage} | {outcome} |")
-    for name, text in [('status.md', '\n'.join(lines)+'\n'), ('sessions.json', json.dumps(rows, indent=2))]:
+    text_report = '\n'.join(lines)+'\n'
+    for name, text in [('status.md', text_report), ('status.txt', text_report),
+                       ('sessions.json', json.dumps(rows, indent=2))]:
         tmp = out/(name+'.tmp')
         tmp.write_text(text, encoding='utf8')
-        tmp.replace(out/name)
+        # A viewer can hold the last report open on Windows. Preserve the
+        # replacement alongside it and keep the independent outputs current.
+        try:
+            tmp.replace(out/name)
+        except PermissionError:
+            if name == 'sessions.json':
+                raise
+
+    # A workspace copy can still be opened if the worktree viewer fails.
+    # An open viewer or unavailable destination must not stop the test.
+    if mirror is not None:
+        try:
+            if not mirror.is_symlink() and mirror.is_file():
+                with mirror.open('r+', encoding='utf8') as stream:
+                    if stream.read(128).startswith('# Local game endurance'):
+                        stream.seek(0)
+                        stream.write(text_report)
+                        stream.truncate()
+        except (OSError, UnicodeError):
+            pass
 
 
 def main():
@@ -402,6 +451,7 @@ def main():
     parser.add_argument('--seed', type=int, default=7612)
     parser.add_argument('--plan', help='Comma-separated scenarios, one pass for pilot runs')
     parser.add_argument('--interval', type=int, default=180)
+    parser.add_argument('--report-copy', type=Path, help='New .txt file for a second local status view')
     args = parser.parse_args()
     if not 70 <= args.interval <= 900 or not 70 <= args.seconds <= 86400:
         parser.error('Use 70 to 900 seconds per run and up to one day total')
@@ -412,6 +462,11 @@ def main():
     out = args.out.resolve()
     if out.parent != root.parent or root == tour or out.exists():
         parser.error('Choose a fresh sibling of the first sandbox and distinct game copies')
+    if args.report_copy:
+        if args.report_copy.suffix.lower() != '.txt' or not args.report_copy.parent.is_dir():
+            parser.error('Choose a fresh text report under an existing directory')
+        with args.report_copy.open('x', encoding='utf8') as f:
+            f.write('# Local game endurance\n')
     out.mkdir()
     marker = digest(DLL)
     pin = digest(FAKE)
@@ -440,12 +495,12 @@ def main():
                 if goal-elapsed-interval < 70:
                     interval = goal-elapsed
             folder = out/f'{i+1:03}-{kind}'
-            report(out, rows, elapsed, goal, state, f'Active session {i+1} is {kind} for {interval} s.', marker)
+            report(out, rows, elapsed, goal, state, f'Active session {i+1} is {kind} for {interval} s.', marker, args.report_copy)
             copy = tour if kind in ('trip','trader','readiness','car') else root
             result = launch(copy, folder, kind, players, profile, skew, cap, seed, interval)
             rows.append(playback(folder, inspect(folder, result)))
             if any(k in result['issues'] for k in ('harness','native_fault','early_exit','missing_log',
-                                                   'no_resources','duplicate_damage')):
+                                                   'no_resources','duplicate_damage','incomplete_boot','admission_timeout','script_error')):
                 state = 'Stopped on a critical finding'
                 break
             elapsed += interval
@@ -454,7 +509,7 @@ def main():
                 break
     except Exception as exc:
         state = 'Stopped on '+type(exc).__name__
-    report(out, rows, elapsed, goal, state, '', marker)
+    report(out, rows, elapsed, goal, state, '', marker, args.report_copy)
     print(state, elapsed, flush=True)
     return 0 if state == 'Finished' else 1
 

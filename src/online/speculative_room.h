@@ -56,7 +56,8 @@ struct SpeculativeRoom {
     uint8_t destination=0,facing=0;
     uint64_t started_us=0,limit_us=MinLimitUs;
     float dx=0,dy=0;
-    bool extended=false;
+    bool extended=false,slow=false;
+    uint32_t extension_ack=0;
     // Presentation only. The living mask can retire the survivor one scene
     // before the spectator camera arrives. Keep only an already visible
     // destination during that gap, never control, prompts or a longer lease.
@@ -78,7 +79,7 @@ struct SpeculativeRoom {
     bool start(const Frame &frame,const DoorIntent &door,const TerrainLink &link,uint32_t input_seq,uint64_t now_us,
                int8_t x,int8_t y,uint32_t round_trip_ms=0){
         if(active() || !input_seq || !door.id)return false;
-        retired_us=0;intent=door;epoch=frame.epoch;seq=input_seq;source_frame=frame.number;facing=link.facing;
+        retired_us=0;extended=false;slow=round_trip_ms>=500;extension_ack=0;confirmed_frame=0;intent=door;epoch=frame.epoch;seq=input_seq;source_frame=frame.number;facing=link.facing;
         source_links_digest=frame.links_digest;destination=link.destination;started_us=now_us;
         // The input travels to the host before its confirming motion or scene travels back.
         limit_us=std::clamp(uint64_t(round_trip_ms)*1000+ApplyAndReplyUs,MinLimitUs,MaxLimitUs);
@@ -90,22 +91,34 @@ struct SpeculativeRoom {
     // Still at the doorway: within reach of the predicted door tile or of either neighbour across the doorway.
     // At a double door the seam between two door tiles is a fraction of a pixel, so the host can take the
     // neighbouring tile of the same doorway a few ticks later; its own crossing then decides.
-    bool at_door(const PlayerMotion &motion)const{
-        if(touches_door(motion.own.x,motion.own.y,dx,dy,intent.x,intent.y,16.f))return true;
+    bool at_door(const PlayerMotion &motion,float reach=16.f)const{
+        if(touches_door(motion.own.x,motion.own.y,dx,dy,intent.x,intent.y,reach))return true;
         const bool across=std::fabs(dy)>=std::fabs(dx);
         for(int s=-1;s<=1;s+=2){
             const int nx=int(intent.x)+(across?s:0),ny=int(intent.y)+(across?0:s);
-            if(nx>=0 && ny>=0 && touches_door(motion.own.x,motion.own.y,dx,dy,unsigned(nx),unsigned(ny),16.f))return true;
+            if(nx>=0 && ny>=0 && touches_door(motion.own.x,motion.own.y,dx,dy,unsigned(nx),unsigned(ny),reach))return true;
         }
         return false;
     }
     bool expired(uint64_t now_us)const{return waiting() && now_us>=started_us && now_us-started_us>=limit_us;}
-    // The peer may still be walking into the door after applying our input.
-    // Allow one last reply only with recent source-room evidence at the door.
-    // Never prolong a silent link, a reversal, or the one-second hard limit.
+    // Slow links sometimes report the approach just outside normal reach
+    // before delivering the crossing. An extra 10 px (one native probe)
+    // qualifies for waiting only. Never change which tile is enterable.
     void allow_door_reply(const PlayerMotion &motion,uint64_t now_us,bool heading){
-        if(extended||!heading||motion.input_ack<seq||limit_us<=MinLimitUs||
-           now_us<started_us||now_us-started_us<limit_us-100000||!at_door(motion))return;
+        if(!heading||motion.input_ack<seq||limit_us<=MinLimitUs||
+           now_us<started_us||expired(now_us))return;
+        const bool late=now_us-started_us>=limit_us-100000;
+        if(slow && at_door(motion,26.f)){
+            // Require an advancing ack in the final window. Silence or a
+            // replayed ack cannot extend the normal one-second ceiling.
+            if(late && extension_ack && motion.input_ack>extension_ack){
+                extended=true;
+                limit_us=MaxLimitUs+300000;
+                return;
+            }
+            extension_ack=std::max(extension_ack,motion.input_ack);
+        }
+        if(!late||extended||!at_door(motion))return;
         extended=true;
         limit_us=std::min(MaxLimitUs,limit_us+std::min<uint64_t>(200000,limit_us-ApplyAndReplyUs));
     }
@@ -117,7 +130,7 @@ struct SpeculativeRoom {
         // by the host. Keep pointing inputs until the original deadline.
         // Turn-away, another room and an expired lease still decide at once.
         if(!extended&&limit_us>MinLimitUs&&!expired(now_us))return false;
-        return !at_door(motion);
+        return !at_door(motion,limit_us>MaxLimitUs?26.f:16.f);
     }
     // heading: the input the host applied last (motion.input_ack), which drives its ticks until a newer one
     // arrives, or a newer input points into the door. Otherwise the host cannot cross before the player turns
