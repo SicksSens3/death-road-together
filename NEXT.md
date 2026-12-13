@@ -1,5 +1,9 @@
 # Where we left off
 
+## 2.7.0 release preparation - Protocol 77
+
+All players must update together. Production and instrumented builds passed 55,096 checks each. The first four-seat endurance session passed. Verify the rest of the run separately. Real two-PC Steam and audio testing remain open. Severe jitter can still produce noticeable corrections. Keep the 2.6.0 update test on disposable copies.
+
 ## Local integration - Protocol 77
 
 ### December 13 local candidate

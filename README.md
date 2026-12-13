@@ -35,7 +35,9 @@ closes, installs the update and starts again by itself. Running the installer ag
 
 ## Playing together
 
-**The lobby is on the title screen.** The leader presses **INVITE FRIENDS** and picks Steam friends; friends accept the Steam invite. Each player picks their own survivor in their slot. **OPEN LOBBY** lets any Steam friend join without an invite. The leader picks the mode with **GAME MODE**, then everyone presses **READY UP**; when all are ready, the run starts after a 5 second countdown.
+**The lobby is on the title screen.** The leader presses **INVITE FRIENDS** and picks Steam friends; friends accept the Steam invite. Each player picks their own survivor in their slot. **OPEN LOBBY** lets any Steam friend join without an invite. The host picks a mode with **START GAME** to start the countdown.
+
+For a friend code, choose **COPY FRIEND CODE** and share it privately with your group. The guest copies the code and chooses **JOIN WITH FRIEND CODE**. **REFRESH FRIEND CODE** invalidates the previous code. Everyone needs **2.7.0 (Protocol 77)**.
 
 ![The title screen lobby](docs/images/title-lobby.png)
 
