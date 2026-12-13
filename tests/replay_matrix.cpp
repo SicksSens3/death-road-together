@@ -131,19 +131,26 @@ void play(const std::vector<Tick> &track,unsigned scenario,unsigned peer,unsigne
             const auto raw=actor.weapon;
             const int ref=track[(pose.pose_tick-100)%track.size()].attack;
             const int old=z.body_value(t,timed,raw,actor.action.serial,s.header.tick,pose.pose_tick);
-            const int value=view.attack_entry(1,now)?
+            const int baseline=view.attack_entry(1,now)?
                 z.tracked_value(t,timed,raw,actor.action.serial,s.header.tick,pose.pose_tick):old;
+            const int value=z.aligned_value(t,baseline,raw,actor.action.serial,s.header.tick,pose.pose_tick);
             if(!timed&&value)++r.violations;
             if(ref){
                 ++r.active;
-                r.near+=value>0&&abs(value-ref)<=1;r.prior+=old>0&&abs(old-ref)<=1;
+                r.near+=value>0&&abs(value-ref)<=1;r.prior+=baseline>0&&abs(baseline-ref)<=1;
                 r.exact+=value==ref;r.missing+=!value;
             }
             ++r.draws;
         }
         uint64_t target=now-drfx::playback_delay(delay,rtt);
         const auto *frame=effects.for_draw(1,0,target,now,rtt);
+        auto *miss=!frame?nullptr:particles.started?effects.skipped_before(*frame,particles.seq,now):
+            effects.first_burst(*frame,now);
+        auto *older=!miss?nullptr:particles.started?effects.skipped_pair(*frame,*miss,particles.seq,now):
+            effects.first_burst(*frame,now,true);
         particles.advance(1,0,frame,target,now,rtt);
+        if(miss)particles.rescue(*miss,target);
+        if(older)particles.rescue(*older,target);
         particles.present_pending(effects,1,0,view.motion_tick,target,now);
         particles.render(target,0,[&](const auto &sp,const auto&,uint16_t){
             if(sp.event!=prior_display){

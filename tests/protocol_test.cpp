@@ -2283,7 +2283,15 @@ int main(int argc,char **argv){
             buffered.host_sample(43,20,8,17,4950.);
             CHECK(buffered.tracked_value(4950.,43,43,8,100,103)==41);
             CHECK(buffered.tracked_value(4950.,43,43,7,100,103)==43);
+            CHECK(buffered.aligned_value(4950.,43,43,8,100,101)==42);
+            CHECK(buffered.aligned_value(4950.,43,43,8,100,99)==44);
+            CHECK(buffered.aligned_value(4950.,43,43,7,100,101)==43);
+            CHECK(buffered.aligned_value(4950.,0,43,8,100,101)==0);
+            CHECK(buffered.aligned_value(5050.,43,43,8,100,101)==43);
+            CHECK(buffered.aligned_value(4950.,43,43,8,100,106)==43);
+            CHECK(buffered.aligned_value(4950.,40,43,8,100,100)==40);
             buffered.host_sample(20,20,8,40,5000.);
+            CHECK(buffered.aligned_value(5000.,21,20,8,100,100)==21);
             CHECK(buffered.tracked_value(5000.,20,20,8,103,106)==19);
             CHECK(pose.body_value(5000.,40,40,8,101,102)==40);
             CHECK(pose.body_value(5000.,40,40,8,101,103)==39);
@@ -3917,7 +3925,15 @@ int main(int argc,char **argv){
                     CHECK(!burst.skipped_before(*burst.sample(10,1,1125,1126),0,1126));
                     a.seq=3;a.tick=15;a.parts=2;
                     CHECK(burst.push(a,1126));
-                    CHECK(!burst.skipped_before(*burst.sample(10,1,1126,1127),1,1127));
+                    const auto *partial=burst.sample(10,1,1126,1127);
+                    const auto *intact=burst.skipped_before(*partial,1,1127);
+                    CHECK(intact&&intact->seq==2);
+                    CHECK(!burst.skipped_pair(*partial,*intact,0,1127));
+                    CHECK(!burst.skipped_before(*partial,2,1127));
+                    a.seq=4;a.parts=1;a.tick=16;CHECK(burst.push(a,1128));
+                    CHECK(!burst.skipped_before(*burst.sample(10,1,1128,1129),1,1129));
+                    a.seq=6;a.tick=17;CHECK(burst.push(a,1129));
+                    CHECK(!burst.skipped_before(*burst.sample(10,1,1129,1130),2,1130));
                     burst.reset();
                     a.parts=1;a.seq=65535;a.tick=20;a.sprites[0].event=4;
                     CHECK(burst.push(a,1200));
@@ -3930,6 +3946,11 @@ int main(int argc,char **argv){
                     CHECK(middle&&middle->seq==0);
                     const auto *first=burst.skipped_pair(*now,*middle,65534,1203);
                     CHECK(first&&first->seq==65535);
+                    CHECK(burst.first_burst(*now,1203)==middle);
+                    CHECK(burst.first_burst(*now,1203,true)==first);
+                    CHECK(!burst.first_burst(*now,1220));
+                    CHECK(!burst.first_burst(*now,1201));
+                    CHECK(!burst.first_burst(*now,1220,true));
                     CHECK(!burst.skipped_pair(*now,*middle,65535,1203));
                     CHECK(!burst.skipped_pair(*now,*middle,65534,1235));
                     repair.reset();repair.consume(*now);
@@ -3946,6 +3967,11 @@ int main(int argc,char **argv){
                     now=burst.sample(10,1,1205,1205);
                     middle=burst.skipped_before(*now,1,1205);
                     CHECK(middle&&!burst.skipped_pair(*now,*middle,1,1205));
+                    CHECK(!burst.first_burst(*now,1205,true));
+                    a.seq=5;a.tick=26;CHECK(burst.push(a,1210));
+                    CHECK(!burst.first_burst(*burst.sample(10,1,1210,1210),1210));
+                    a.room=2;a.seq=6;a.tick=27;CHECK(burst.push(a,1211));
+                    CHECK(!burst.first_burst(*burst.sample(10,2,1211,1211),1211));
                 }
                 {
                     static drfx::Buffer queue;
@@ -4116,6 +4142,18 @@ int main(int argc,char **argv){
         Frame f{};f.epoch=4;f.number=90;f.room=1;f.seat=1;f.links_digest=123;
         f.door_count=1;f.doors[0]={10,12,1,DoorEnterable};
         const DoorIntent door{7,9,10,12,1};
+        {
+            OwnMotion host{};host.x=173.5f;host.y=197.f;
+            const DoorIntent north{7,9,10,11,1};
+            CHECK(!door_preview_aligned(north,0,171.f,202.f,0,-127,host,453));
+            CHECK(door_preview_aligned(north,0,171.f,202.f,0,-127,host,100));
+            CHECK(door_preview_aligned(north,0,171.f,202.f,-64,-127,host,453));
+            host.x=176.6f;
+            CHECK(!door_preview_aligned(north,0,168.f,198.f,0,-127,host,453));
+            host.x=168;CHECK(door_preview_aligned(north,0,168.f,198.f,0,-127,host,453));
+            CHECK(!door_preview_aligned(door,1,153.f,197.f,127,0,host,450));
+            host.y=200;CHECK(door_preview_aligned(door,1,153.f,200.f,127,0,host,450));
+        }
         TerrainCache cache;cache.epoch=4;cache.rooms[2].complete=true;
         auto &links=cache.rooms[1].links;links.digest=f.links_digest;links.count=1;
         links.entries[0]={10,12,2,3,2,1,1};

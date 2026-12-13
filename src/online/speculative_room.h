@@ -23,6 +23,21 @@ inline DoorCandidate speculative_link(const TerrainCache &cache,const Frame &fra
     }
     return {};
 }
+// A straight approach can look in bounds on the predicted client while
+// crowd movement already carried the host past the near tile edge. On a
+// delayed link, defer the camera only. Never alter the input or widen a door.
+inline bool door_preview_aligned(const DoorIntent &door,uint8_t facing,float x,float y,
+                                  int8_t ix,int8_t iy,const OwnMotion &own,unsigned rtt){
+    if(rtt<=250)return true;
+    const bool vertical=(facing&1)==0;
+    const float center=16.f*(vertical?door.x:door.y)+8.f;
+    const float local=(vertical?x:y)-center,host=(vertical?own.x:own.y)-center;
+    const float side=float(vertical?ix:iy)/127.f;
+    // Do not hide a deliberate diagonal approach aimed back into the tile.
+    if(side*host<0.f&&std::abs(side)>.2f)return true;
+    if(std::abs(host)>=7.f || std::abs(local)>=7.f)return false;
+    return !(std::abs(local)>2.f && std::abs(host)>2.f && local*host>0.f);
+}
 enum class DoorDecision { Wait, Confirm, Refused, Timeout, OtherRoom };
 // A single low heartbeat can understate the return trip through a busy
 // doorway. Remember a few recent crossings in this mission only. Budget one

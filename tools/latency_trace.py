@@ -210,7 +210,13 @@ def stages(folder, player=2):
                 short.add(identity)
         unseen = events.keys()-visible_events
         hidden = {e for e in unseen if events[e] <= (away | transition)}
-        out.update(sprite_events=len(events), unseen_events=len(unseen),
+        # A test can stop mid-burst, before the next draw. Preserve the
+        # gross "other" count while identifying truncated observations.
+        truncated = {event for event in ((unseen-hidden) & short) if cameras and
+                     all(k in spans and k not in sampled and cameras[-1][0]-spans[k] <= 40000
+                         for k in events[event])}
+        out.update(unseen_short_at_end=len(truncated),
+                   sprite_events=len(events), unseen_events=len(unseen),
                    unseen_only_at_door=len(hidden), short_events=len(short),
                    unseen_short=len(unseen & short), unseen_short_away=len(hidden & short),
                    unseen_short_other=len((unseen-hidden) & short))
@@ -233,6 +239,26 @@ def stages(folder, player=2):
     return out
 
 
+def pose_pair(track, tick, old, new, totals):
+    """Compare a live draw with the host tick used to interpolate its feet."""
+    i = bisect.bisect_left(track.tick, tick)
+    if i == len(track.tick) or track.tick[i] != tick or (
+            i+1 < len(track.tick) and track.tick[i+1] == tick):
+        totals['missing_tick'] += 1
+        return
+    ref = int(track.f['attack22c'][i])
+    if not ref:
+        totals['idle'] += 1
+        totals['idle_before'] += int(old != 0)
+        totals['idle_after'] += int(new != 0)
+        return
+    totals['samples'] += 1
+    totals['before'] += int(old > 0 and abs(old-ref) <= 1)
+    totals['after'] += int(new > 0 and abs(new-ref) <= 1)
+    totals['exact_before'] += int(old == ref)
+    totals['exact_after'] += int(new == ref)
+
+
 def paired_attacks(folder, player=2):
     """Compare baseline and body-aware countdowns on identical live draws."""
     if __package__:
@@ -246,21 +272,31 @@ def paired_attacks(folder, player=2):
     common, _ = tracks.global_offset(host, guest)
     if common is None:
         return {}
-    baseline = {}
-    marker = None
+    baseline, poses = {}, {}
+    marker = pose = None
     with guest_path.open(encoding='ascii') as trace:
         for line in trace:
-            if line.startswith('E,') and ',z-body,' in line:
+            if line.startswith('E,') and ',z-tick,' in line:
+                pose = tuple(map(int, line.split(',')[3:6]))
+            elif line.startswith('E,') and ',z-body,' in line:
                 marker = tuple(map(int, line.split(',')[3:6]))
-            elif marker and line.startswith('G,'):
+            elif (marker or pose) and line.startswith('G,'):
                 row = line.split(',')
                 if row[4] == '2' and row[6] != '3':
+                    if pose:
+                        actor, tick, generation = pose
+                        if int(row[3]) != actor or int(row[42]) != generation:
+                            raise ValueError('Zombie pose marker mismatch')
+                        poses[int(row[1]), actor] = tick
+                        pose = None
+                    if marker is None:
+                        continue
                     actor, old, new = marker
                     if int(row[3]) != actor or int(row[26]) != new:
                         raise ValueError("Zombie timing row does not match the draw")
                     baseline[int(row[1]), actor] = old
                     marker = None
-    if not baseline:
+    if not baseline and not poses:
         return {}
     starts, last = [], None
     for c in cameras:
@@ -276,7 +312,10 @@ def paired_attacks(folder, player=2):
         delay, _ = tracks.actor_offset(h, g, common)
         for i, t in enumerate(g.t):
             new = int(g.f['attack22c'][i])
-            old = baseline.get((round(t*1000), identity[2]), 0)
+            key = (round(t*1000), identity[2])
+            old = baseline.get(key, 0)
+            if key in poses:
+                pose_pair(h, poses[key], old, new, groups['pose'])
             start = bisect.bisect_right(starts, t)-1
             early = start >= 0 and t-starts[start] < 150
             for label, lag in [('actor', delay), ('common', common)]:

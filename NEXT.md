@@ -2,6 +2,15 @@
 
 ## Local integration - Protocol 76
 
+### Isolated startup and timestamp checks
+
+- Work locally on Protocol 76. Preserve the two previous failed profiles and reports in latency-audit76/soak8 and recheck/soakFixed. The second run finished 32 sessions then stopped on attempt 33 at 6,120 credited seconds. This host reported a missing nip inside the workbench load before online initialization. Script hashes matched the other copies. No repeated native fault. Do not assume this is a bad source line, cache race or network fault.
+- Tests in latency-audit76/lab reached Steam readiness on five single starts and twenty starts each sharing or separating the game cache. The negative test blocked an incomplete VM before run start. Require the ends of the mandatory overlays and stop online input after a bad load. The endurance harness gives each seat its own game and config, checks launch markers and waits for initialization before timing. Preserve any new failing sandbox. The first native error category is in sessions.json. Never credit or retry a critical stop.
+- In the old session 31 the host applied input 2944 on receipt. Its survivor drifted outside the tile while the walker held straight forward. The guest now defers risky delayed previews without changing native inputs, hitboxes or host validation. The test walker recenters. The rerun confirmed 84 with zero rollbacks. DOR telemetry pairs native position and applied input using the same monotonic clock as the animation trace.
+- Use tools/latency_trace.py --paired and inspect both pose and actor results. The pose join uses the tick sampled for the feet with the same epoch, room, actor and generation. The fitted delay is a separate time estimate that can select an older tick. Preserve both metrics. Only continuous swings with a matching serial get the extra one-tick correction. In two four-seat runs, exact matches on 44,949 active sampled ticks changed from 11,060 to 39,573. Within one tick stayed unchanged. Position-fitted timing varied and regressed in the high-loss reversals.
+- Recover a complete immediate predecessor even if the nonempty selected successor is partial. First draws use only a fresh, consecutive burst in the current room buffer or a validated destination prefix. Do not extend the two-tick bound. Original gross unseen totals include samples cut off at trace end. Check the breakdown before calling a missing sprite a defect.
+- Replayed 168 conditions twice. All 128,978 received effects displayed without a duplicate, timeout or invariant violation. This does not model real Steam. Local verification still needs a full uninterrupted test run, cold real-client loads, real relay queues and audio. No release.
+
 ### Endurance interruption and local retest
 
 - Preserve latency-audit76/soak8 and its original profiles. Session 32 failed before gameplay at 5,940 credited seconds. The host script lookup failed in weapondef.df on line 6251. The host had zero unlock definitions, the guest did not join and the timed test start ran anyway. Six access faults followed. Identical copied script hashes do not explain the initial lookup failure.

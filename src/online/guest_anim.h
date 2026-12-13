@@ -293,6 +293,21 @@ struct ZombieAttack {
             return first-1;
         return first;
     }
+    // The movement pair can identify the precise tick of a continuous
+    // swing even when a rounded receive-time clock is a tick off. Do not
+    // create attacks, cross a contact cut or extend recovery into idle.
+    int aligned_value(double t,int prior,unsigned raw,uint16_t seq,
+                      uint32_t scene_tick,uint32_t pose_tick)const{
+        if(!continuous||prior<=2||prior>=60||!raw||raw>60||!seq||seq!=serial||
+           last!=int(raw)||&at(t)!=&current||t<current.start||t<cut_at||
+           std::abs(t-observed)>80.)return prior;
+        const auto gap=int32_t(pose_tick-scene_tick);
+        if(gap < -3||gap>3)return prior;
+        const int target=int(raw)-gap;
+        if(target<=2||target>=60||(target>20)!=(prior>20)||
+           (target>20)!=(raw>20)||std::abs(target-prior)!=1)return prior;
+        return target;
+    }
     uint16_t aim_at(double t)const{
         const auto &pose=at(t);
         return pose.running(t)?(&pose==&previous?previous_arm:arm):0;

@@ -477,10 +477,12 @@ static bool get_in_car(int seat,uint8_t *t){
 // script as P2's survivor (so `player` is P2), e.g. "pistol player .pos lt .pos!" drops a pistol at their feet.
 // DRTC_TEST_INTERACT_LOG: the host logs P2's presses and every change to what P2 holds or carries.
 static void test_guest_items(int seat,uint8_t *t,unsigned pressed){
-    if(static const bool dl=getenv("DRTC_TEST_DOOR_LOG")!=nullptr;dl&&seat==1){ // tests only: when the host moves P2 to a room
-        static int last_room=-1;
-        if(t[4]!=last_room){char l[80];snprintf(l,sizeof(l),"test: host P2 room %d -> %d at %llu",last_room,t[4],(unsigned long long)GetTickCount64());
-            log_line(l);last_room=t[4];}
+    if(static const bool dl=getenv("DRTC_TEST_DOOR_LOG")!=nullptr;dl&&seat>=1&&seat<4){
+        static int last_room[4]={-1,-1,-1,-1};
+        if(t[4]!=last_room[seat]){
+            char l[92];snprintf(l,sizeof(l),"test: host P%d room %d -> %d at %llu",seat+1,last_room[seat],t[4],(unsigned long long)GetTickCount64());
+            log_line(l);last_room[seat]=t[4];
+        }
     }
     static const char *drops=getenv("DRTC_TEST_GUEST_DROPS");
     static const bool log=getenv("DRTC_TEST_INTERACT_LOG")!=nullptr;
@@ -620,6 +622,14 @@ static void read_human_input(uint8_t *t){
                 tx=door.x;ty=door.y;requested=true;
             }
         }
+#ifdef DRTC_ROAD_BENCH
+        if(door.id&&getenv("DRTC_TEST_DOOR_LOG")&&animlog::enabled()){
+            if(auto *log=animlog::open(save_dir))
+                fprintf(log,"DOR,%llu,%d,%u,%u,%u,%u,%.2f,%.2f,%d,%d,%d\n",
+                    (unsigned long long)monotonic_us(),int(seat),unsigned(p.applied_input),unsigned(t[4]),
+                    unsigned(door.x),unsigned(door.y),*(float*)(t+0x2c),*(float*)(t+0x30),int(v.x),int(v.y),int(requested));
+        }
+#endif
         if(tx>=0&&ty>=0&&tx<width&&ty<height){
             auto tile=FN(0x47d730,uint8_t*,int,int)(tx,ty);
             if(tile[0]==15||tile[0]==16){
@@ -3721,7 +3731,19 @@ static void test_door_walk(const Scene &s,Input &v){
                                          tx,ty,facing,int(enterable),px,py,s.header.room,s.header.door_count);log_line(l);
     }
     float mx=tx-px,my=ty-py;
-    if(best<20.f*20.f){constexpr int fx[]={0,1,0,-1},fy[]={-1,0,1,0};mx=float(fx[facing]);my=float(fy[facing]);} // push through
+    if(best<20.f*20.f){
+        constexpr int fx[]={0,1,0,-1},fy[]={-1,0,1,0};
+        // Stay aimed at the actual doorway if a crowd nudges the walker
+        // sideways. A pure forward push outside the tile can last seconds.
+        const float side=fx[facing]?my:mx;
+        if(std::abs(side)>2.f){
+            const float steer=std::clamp(side/9.f,-1.f,1.f);
+            mx=fx[facing]?float(fx[facing]):steer;
+            my=fy[facing]?float(fy[facing]):steer;
+            static uint64_t note;
+            if(now-note>400){log_line("test: door walk realign");note=now;}
+        }else{mx=float(fx[facing]);my=float(fy[facing]);}
+    }
     const float len=std::sqrt(mx*mx+my*my);if(len<=0)return;
     v.x=int8_t(mx/len*127);v.y=int8_t(my/len*127);v.buttons=0;
 }
@@ -4720,10 +4742,14 @@ static void render(){
         if(frame&&fx_target_ms+fx_delay_ms>now_ms&&animlog::enabled())
             animlog::event(animlog::open(save_dir),monotonic_us(),"fx-refill",frame->seq,frame->count,rtt);
 #endif
-        const auto *skipped=frame&&blood&&!hold_since&&!peers[0].repairing_scene&&
-            fx::emitters.started&&fx::emitters.epoch==s.header.epoch&&fx::emitters.room==s.header.room?
-            fx::buffer.skipped_before(*frame,fx::emitters.seq,now_ms):nullptr;
-        const auto *older=skipped?fx::buffer.skipped_pair(*frame,*skipped,fx::emitters.seq,now_ms):nullptr;
+        const auto &queue=prefix_fx?fx::prefix:fx::buffer;
+        const bool same=fx::emitters.started&&fx::emitters.epoch==s.header.epoch&&
+                        fx::emitters.room==s.header.room;
+        const bool eligible=frame&&!hold_since&&!peers[0].repairing_scene;
+        const auto *skipped=!eligible?nullptr:same?queue.skipped_before(*frame,fx::emitters.seq,now_ms):
+            queue.first_burst(*frame,now_ms);
+        const auto *older=!skipped?nullptr:same?queue.skipped_pair(*frame,*skipped,fx::emitters.seq,now_ms):
+            queue.first_burst(*frame,now_ms,true);
         fx::emitters.advance(s.header.epoch,s.header.room,frame,fx_target_ms,now_ms,rtt);
         if(skipped)for(const auto *miss:{skipped,older}){
             if(!miss)break;
@@ -4997,18 +5023,19 @@ static void render(){
                     const int timed=c.attack.value(drawn_ms);
                     const auto &body=items[k].remote;
                     const bool can_track=body.tick_valid&&interp_active&&!hold_since&&!peers[0].repairing_scene;
-                    int attack=timed;
+                    int baseline=timed;
                     if(can_track){
-                        attack=remote_interpolation.attack_entry(s.header.epoch,now_ms)?
+                        baseline=remote_interpolation.attack_entry(s.header.epoch,now_ms)?
                             c.attack.tracked_value(drawn_ms,timed,raw.weapon,raw.action.serial,s.header.tick,body.pose_tick):
                             c.attack.body_value(drawn_ms,timed,raw.weapon,raw.action.serial,s.header.tick,body.pose_tick);
                     }
+                    const int attack=can_track?c.attack.aligned_value(drawn_ms,baseline,raw.weapon,
+                        raw.action.serial,s.header.tick,body.pose_tick):baseline;
 #ifdef DRTC_ROAD_BENCH
                     if(animlog::enabled()){
                         const int old=c.arrival_attack.value(drawn_ms);
-                        // Compare the old unconditional second correction with the gated one.
-                        const int baseline=can_track?
-                            c.attack.tracked_value(drawn_ms,timed,raw.weapon,raw.action.serial,s.header.tick,body.pose_tick):timed;
+                        if(can_track)animlog::event(animlog::open(save_dir),monotonic_us(),"z-tick",
+                            a.id,int(body.pose_tick),int(a.generation));
                         if(timed||attack)animlog::event(animlog::open(save_dir),monotonic_us(),"z-body",a.id,baseline,attack);
                         if(old||attack)animlog::event(animlog::open(save_dir),monotonic_us(),"z-phase",a.id,old,attack);
                     }
@@ -6292,7 +6319,22 @@ static void mission_tick(){
                         const auto candidate=retry_blocked(decision_frame,intent,x,y)
                             ? DoorCandidate{nullptr,DoorFallback::RetryBlocked}
                             : speculative_link(terrain_cache,decision_frame,intent,ready);
-                        if(candidate.link){entry_link=candidate.link;entry_actor=&a;wire.door=intent;}
+                        if(candidate.link){
+                            wire.door=intent;
+                            if(door_preview_aligned(intent,candidate.link->facing,x,y,v.x,v.y,m.own,
+                                                    peers[0].heartbeat_rtt_ms)){
+                                entry_link=candidate.link;entry_actor=&a;
+                            }
+#ifdef DRTC_ROAD_BENCH
+                            else if(getenv("DRTC_TEST_DOOR_LOG")){
+                                static uint64_t last_defer;
+                                if(send_us-last_defer>=200000){
+                                    last_defer=send_us;
+                                    log_line("test: door preview deferred for alignment");
+                                }
+                            }
+#endif
+                        }
                     }
                 }
                 break;

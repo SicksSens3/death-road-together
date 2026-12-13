@@ -14,6 +14,20 @@ class TraceTests(unittest.TestCase):
                 (folder / f'anim_log_p{i}.csv').write_text(rows, encoding='ascii')
             return stages(folder)
 
+    def test_sampled_tick_uses_exact_record_and_counts_missing(self):
+        from collections import Counter
+        from types import SimpleNamespace
+        from tools.latency_trace import pose_pair
+        host = SimpleNamespace(tick=[10, 11, 13, 13, 15], f={'attack22c':[41, 40, 38, 38, 0]})
+        result = Counter()
+        for tick, old, new in [(10, 42, 41), (11, 42, 40), (12, 1, 1), (13, 38, 38), (15, 3, 0)]:
+            pose_pair(host, tick, old, new, result)
+        self.assertEqual(result['samples'], 2)
+        self.assertEqual((result['before'], result['after']), (1, 2))
+        self.assertEqual((result['exact_before'], result['exact_after']), (0, 2))
+        self.assertEqual(result['missing_tick'], 2)
+        self.assertEqual((result['idle_before'], result['idle_after']), (1, 0))
+
     def test_fx(self):
         host = ('X,H,1000,1,2,30,111,0,2,20,1\n'
                 'X,H,1100,1,2,30,111,1,2,10,1\n'
@@ -102,6 +116,15 @@ class TraceTests(unittest.TestCase):
         self.assertIsNone(r['seat'])
         self.assertEqual(r['send_arrive'], {})
         self.assertEqual(r['never_drawn'], 1)
+
+    def test_unseen_burst_at_end_still_in_gross_total(self):
+        data = ('X,G,5000,1,4,1,1,0,1,1,1\nW,1,4,1,1,91,3\n'
+                'X,G,5010,1,4,2,2,0,1,1,1\nW,1,4,2,2,92,3\n'
+                'C,G,5100,1,4,0,0,100,100,1,0\n')
+        r = self.analyze('', data)
+        self.assertEqual((r['unseen_short_other'], r['unseen_short_at_end']), (2, 2))
+        r = self.analyze('', data + 'C,G,51000,1,4,0,0,100,100,1,0\n')
+        self.assertEqual((r['unseen_short_other'], r['unseen_short_at_end']), (2, 0))
 
     def test_trace_end(self):
         r = self.analyze('', 'X,G,5000,1,4,1,1,0,1,1,1\n'

@@ -387,13 +387,18 @@ def playback(folder, result):
         seat['timing'] = {k: stats[k] for k in (
             'draws', 'drawn_sequences', 'drawn_over_200_before_receive', 'drawn_receive_draw',
             'drawn_send_receive', 'unmatched', 'send_echo', 'unknown_actions', 'guest_actions',
-            'unseen_short_away', 'unseen_short_other', 'undrawn_unknown', 'rescued_sprites',
+            'unseen_short_away', 'unseen_short_other', 'unseen_short_at_end', 'undrawn_unknown', 'rescued_sprites',
             'early_sprites', 'short_events') if k in stats}
         seat['seat_source'] = stats['seat_source']
         if stats['seat'] is None:
             flags.add('input_seat_unknown')
         seat['agreement'] = paired.get('actor', {})
         seat['entry'] = paired.get('actor_entry', {})
+        seat['pose'] = paired.get('pose', {})
+        proof = seat['pose']
+        if proof.get('samples',0) >= 100 and (proof['after'] < proof['before'] or
+                proof['exact_after'] < proof['exact_before']):
+            flags.add('pose_regression')
         if stats.get('unknown_actions') or stats.get('unmatched'):
             flags.add('unpaired')
         if stats.get('drawn_receive_draw', {}).get('p95', 0) > 50:
@@ -448,11 +453,28 @@ def report(out, rows, elapsed, goal, status, attempt, fingerprint, mirror=None):
             if data.get('door_rollbacks'):
                 lines.append(f"Session {index}, seat {seat} recorded {data.get('timeouts',0)} door timeouts, "
                              f"{data.get('refusals',0)} refusals and {data.get('spectator_changes',0)} spectator changes.")
-            for key in ('agreement', 'entry'):
+            for key in ('agreement', 'entry', 'pose'):
                 stats = data.get(key,{})
-                if stats and stats['after'] < stats['before']:
+                if stats.get('samples') and stats['after'] < stats['before']:
                     lines.append(f"Session {index}, seat {seat}, {key} lost {stats['before']-stats['after']} "
                                  f"within-one-tick matches across {stats['samples']} samples.")
+    poses = [s['pose'] for r in rows for s in r['seats'] if s.get('pose',{}).get('samples')]
+    if poses:
+        def score(key):
+            return sum(s.get(key,0) for s in poses)
+        lines.extend(['', f"Matched host movement ticks in {score('samples')} active attack samples.",
+                      f"Exact matches changed from {score('exact_before')} to {score('exact_after')}.",
+                      f"Within one tick changed from {score('before')} to {score('after')}.",
+                      'The attack_regression flag separately compares attacks at position-fitted delays.'])
+    timing = [s['timing'] for row in rows for s in row['seats'] if s.get('timing')]
+    if timing:
+        def count(key):
+            return sum(t.get(key, 0) for t in timing)
+        lines.extend(['', f"Of {count('drawn_sequences')} drawn effect updates, "
+                      f"{count('drawn_over_200_before_receive')} already exceeded 200 ms at receipt.",
+                      f"Short effects unseen around transitions totaled {count('unseen_short_away')}. "
+                      f"Other unseen effects totaled {count('unseen_short_other')}, including "
+                      f"{count('unseen_short_at_end')} near the end of a recording."])
     text_report = '\n'.join(lines)+'\n'
     for name, text in [('status.md', text_report), ('status.txt', text_report),
                        ('sessions.json', json.dumps(rows, indent=2))]:

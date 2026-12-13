@@ -180,18 +180,20 @@ struct Buffer {
         if(target_ms>chosen->at_ms&&target_ms-chosen->at_ms>max_playback_age_ms)return nullptr;
         return chosen;
     }
-    // Only the immediate predecessor of a newly selected frame can be
-    // rescued. Never cross an empty clear, a long gap, or a visit.
+    // The newest frame may have lost a part. A received non-empty part
+    // rules out a clear for that sequence. Recover only from a complete
+    // consecutive predecessor, never from the partial update itself.
     const Assembled *skipped_before(const Assembled &next,uint16_t last_seq,uint64_t now)const{
         if(size<2||next.epoch!=epoch||next.room!=room||!next.count||next.seq==last_seq||
-           next.part_mask!=(1u<<next.parts)-1||uint16_t(next.seq-last_seq)>=0x8000)return nullptr;
+           !next.part_mask||uint16_t(next.seq-last_seq)>=0x8000)return nullptr;
         for(unsigned i=1;i<size&&i<5;++i){
             const auto &later=entries[(head+BufferCap-i)%BufferCap];
             if(&later!=&next)continue;
             const auto &f=entries[(head+BufferCap-1-i)%BufferCap];
             if(f.epoch!=epoch||f.room!=room||!f.count||f.part_mask!=(1u<<f.parts)-1||
                !uint16_t(f.seq-last_seq)||uint16_t(f.seq-last_seq)>=0x8000||
-               next.tick-f.tick>2||now<f.at_ms||now-f.at_ms>MaxPlaybackAgeMs)return nullptr;
+               uint16_t(next.seq-f.seq)!=1||next.tick-f.tick>2||
+               now<f.at_ms||now-f.at_ms>MaxPlaybackAgeMs)return nullptr;
             return &f;
         }
         return nullptr;
@@ -200,10 +202,21 @@ struct Buffer {
     // first appearances. Require the same two-tick budget across the whole
     // burst. A gap could stand for a lost clear, so never reach across one.
     const Assembled *skipped_pair(const Assembled &next,const Assembled &middle,uint16_t last_seq,uint64_t now)const{
-        if(uint16_t(next.seq-middle.seq)!=1)return nullptr;
+        if(next.part_mask!=(1u<<next.parts)-1||uint16_t(next.seq-middle.seq)!=1)return nullptr;
         const auto *first=skipped_before(middle,last_seq,now);
         if(!first||uint16_t(middle.seq-first->seq)!=1||next.tick-first->tick>2)return nullptr;
         return first;
+    }
+    // The first draw in a fresh destination has no prior emitter sequence.
+    // Only recover from the same delivery burst in its scoped buffer. Never
+    // carry an older visit across a reset, gap, clear or a delayed first draw.
+    const Assembled *first_burst(const Assembled &next,uint64_t now,bool earlier=false)const{
+        if(now<next.at_ms||now-next.at_ms>17)return nullptr;
+        const uint16_t lower=uint16_t(next.seq-3);
+        const auto *f=skipped_before(next,lower,now);
+        if(earlier&&f)f=skipped_pair(next,*f,lower,now);
+        if(!f||next.at_ms<f->at_ms||next.at_ms-f->at_ms>2)return nullptr;
+        return f;
     }
     // After a delivery gap, a fresh burst can be the only usable frame.
     // On delayed links avoid waiting an extra render to refill an empty
