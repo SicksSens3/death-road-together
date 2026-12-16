@@ -720,7 +720,7 @@ static uint8_t *dialogue_target(uint8_t *hero){
         auto car=thing(id);
         if(field(car,0)!=id||car[2]!=3||car[3]!=3||car[4]!=hero[4]||
            (mission_car_epoch==epoch&&mission_car==id)||field(car,0x54)||
-           !*(void**)(car+0x94)||!(*(float*)(car+0xcc)>0.f))continue;
+           !*(void**)(car+0x94)||hidden_prop(car[0x13],*(float*)(car+0xcc)))continue;
         const float dx=*(float*)(car+0x2c)-*(float*)(hero+0x2c);
         const float dy=*(float*)(car+0x30)-*(float*)(hero+0x30);
         const float distance=dx*dx+dy*dy;
@@ -2287,7 +2287,19 @@ static int collect(){
             // Protocol 43: an invisible thing that burns (a fire patch, things.df burnpatch) is sent for its
             // flames only (FireOnly).
             if(field(t,0x54))continue;
-            const bool unseen=!(*(const float*)(t+0xcc)>0.f);
+            // _game_draw_things skips .invisible at +0x13 in both passes,
+            // even at full alpha (e.g. the sewer's time-zomber triggers).
+            const bool unseen=hidden_prop(t[0x13],*(const float*)(t+0xcc));
+#ifdef DRTC_ROAD_BENCH
+            if(t[0x13]&&getenv("DRTC_TEST_PROP_PATH")&&animlog::enabled()){
+                static uint32_t logged_epoch[Capacity+1],logged_generation[Capacity+1];
+                if(logged_epoch[id]!=epoch||logged_generation[id]!=a.generation){
+                    logged_epoch[id]=epoch;logged_generation[id]=a.generation;
+                    animlog::event(animlog::open(save_dir),monotonic_us(),"prop-invisible",
+                                   id,field(t,0xd8),*(const int*)(t+0x68)>0);
+                }
+            }
+#endif
             if(unseen&&!(*(const int*)(t+0x68)>0))continue;
             a.kind=3;
 #ifdef DRTC_ROAD_BENCH
@@ -2486,7 +2498,7 @@ static void host_anim_log(){
                         life[id]?life[id]:1,*(float*)(t+0x2c),*(float*)(t+0x30),*(float*)(t+0x34),unsigned(field(t,0x54)),carrier);
             }
 #endif
-            if(t[2]==3&&t[3]!=2&&!field(t,0x54)&&*(float*)(t+0xcc)>0){
+            if(t[2]==3&&t[3]!=2&&!field(t,0x54)&&!hidden_prop(t[0x13],*(float*)(t+0xcc))){
 #ifdef DRTC_ROAD_BENCH
                 // Hold each of two adjacent frames for half a second so both copies
                 // exercise a complete cycle even if a random room has no active animation.
@@ -3474,7 +3486,7 @@ template<bool Follow> static void test_route_input(uint8_t *hero,Input *intent){
                 }
                 float rx=*(float*)(t+0xac),ry=*(float*)(t+0xb0);
                 if(spare){
-                    if(t[2]!=3||t[3]!=3||field(t,0x54)||!(*(float*)(t+0xcc)>0.f)||
+                    if(t[2]!=3||t[3]!=3||field(t,0x54)||hidden_prop(t[0x13],*(float*)(t+0xcc))||
                        (mission_car_epoch==epoch&&mission_car==id))continue;
                 }else if(route==SplitExit::Garage?(rx!=8||ry!=26):(rx!=4||ry!=4))continue;
                 goal=t[4];object=id;break;
@@ -3630,7 +3642,7 @@ template<bool Follow> static void test_route_input(uint8_t *hero,Input *intent){
                 auto car=thing(object);
                 if(field(car,0)==object&&car[2]==3&&car[3]==3&&car[4]==here&&
                    !(mission_car_epoch==epoch&&mission_car==object)&&!field(car,0x54)&&
-                   !field(hero,0x54)&&!field(hero,0x200)&&*(float*)(car+0xcc)>0.f&&*(void**)(car+0x94)&&
+                   !field(hero,0x54)&&!field(hero,0x200)&&!hidden_prop(car[0x13],*(float*)(car+0xcc))&&*(void**)(car+0x94)&&
                    std::hypot(*(float*)(car+0x2c)-px,*(float*)(car+0x30)-py)<40.f&&
                    FN(0x45b800,int,void*,void*,int,int)(hero,car,8,0)){
                     log_line("test: spare car native reach confirmed");

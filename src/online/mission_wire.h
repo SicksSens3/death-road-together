@@ -215,6 +215,11 @@ inline bool follows(const Actor &a,const Actor &carrier){
 inline bool prop_blocks(const Actor &a){return a.kind==3&&(a.pose&PropBlocker);}
 inline bool has_hit_box(const Actor &a){return a.kind==3&&!a.step&&(a.pose==0||a.pose==PropBlocker)&&a.seat;}
 inline HitBox hit_box(const Actor &a){return has_hit_box(a)?HitBox{a.seat*.5f,a.aim_angle*.1f}:HitBox{};}
+// Host scenery visibility. A script can hide a fully opaque timer or
+// trigger independently of colour. Fire still has its own presentation.
+inline bool hidden_prop(uint8_t invisible,float alpha){
+    return invisible!=0||!(alpha>0.f);
+}
 inline bool fire_only(const Actor &a){return a.kind==3&&a.pose==FireOnly;}
 inline bool dropped_ember(const Actor &a){return a.kind==3&&a.pose==DroppedEmber;}
 // The first native things pass is a black, displaced silhouette. The

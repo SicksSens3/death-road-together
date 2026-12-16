@@ -1,5 +1,13 @@
 # Where we left off
 
+## P86 | Invisible props, wall patterns and crowd retest
+
+The .invisible word used by time-zomber in zombies.df sets the byte at +0x13. Native _game_draw_things checks that byte before either pass, even for fully opaque objects. Byte +0x14 independently skips the shadow pass. The guest drew the spawner sprite as a white disc. Apply the same invisible-or-zero-opacity rule to scenery, visible prop telemetry and spare-car fallback. Keep the host timers and the flame-only path intact. Never blacklist an atlas ID. If a prop with only .noshadow differs, measure it separately before changing the wire format.
+
+The original sewer capture had nine distinct trigger IDs drawn on the guest. Use DRTC_TEST_PROP_PATH and compare the host prop-invisible records with guest P rows. The bench now averages 4 by 4 blocks for burst capture. Sampling just one pixel could make wall grilles disappear as the camera moved. The first-view palette repeat covered 4,800 garage and sewer frames with zero alternating sequences or missing guest lighting samples.
+
+The four-seat A1 repeat had 18 selected contacts, 18 damage callbacks and 18 health losses. No repeat positive pair. One other overlap had a different target at query end. All 327 eligible cues drew. Four smoke identities across 24,057 guest effect observations had no matched draw. No short effect was missed. No shared 50 ms event gap overlapped all seats. The slowest input echo took 219.66 ms. Preserve higher-latency testing, detached hats and the remaining external checks.
+
 ## P86 | Split-room flicker, first light and trader reports
 
 Reproduced the strobe on BOTH screens. During indoor splits, the native map reset wrote gloom 5 and scripted weather restored 0.9 on alternating draws. A garage diagnostic had 158 host transitions and 108 guest transitions. Bridge short resets during scripted splits and reunions, with an epoch reset and hard tick limit. Restore native state after rendering. Send the same light to guests. Prime the palette after a terrain head before the dictionary and door links. One extra first-view sample can race the first scene on the existing terrain lane. Only a matching visible scene can use it, for at most 750 ms. It grants no terrain or interaction authority. Protocol remains 86.

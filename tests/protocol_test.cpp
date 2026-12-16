@@ -4268,6 +4268,9 @@ int main(int argc,char **argv){
              prop.step=1;CHECK(!prop_style_valid(prop));prop.step=0;
              prop.prop_flags=6;CHECK(!prop_style_valid(prop));}
             {
+                CHECK(hidden_prop(1,1.f)&&hidden_prop(255,.5f));
+                CHECK(hidden_prop(0,0.f)&&hidden_prop(0,NAN));
+                CHECK(!hidden_prop(0,1.f)&&!hidden_prop(0,.1f));
                 Actor prop{};prop.kind=3;prop.visual=7;
                 CHECK(scenery_shadow(prop)==.75f);
                 prop.prop_flags=4;CHECK(scenery_shadow(prop)==.75f);

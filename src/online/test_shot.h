@@ -42,12 +42,22 @@ static void save_frame(unsigned burst=0){
     const unsigned long long since=GetTickCount64()-first_ms;
 #ifdef DRTC_ROAD_BENCH
     if(burst){
-        // Save every presented frame in a bounded window. Decimate the
-        // back buffer in place to keep test I/O below one full shot per 16 frames.
+        // Keep every frame in the window. Average each block before
+        // shrinking so a one-pixel pan cannot hide an entire grille.
         if(w<4||h<4)return;
         const int pitch=((w/4)*3+3)&~3;
-        for(int y=0;y<h/4;y++)for(int x=0;x<w/4;x++)
-            for(int c=0;c<3;c++)pixels[y*pitch+x*3+c]=pixels[4*y*stride+12*x+c];
+        for(int y=0;y<h/4;y++){
+            auto *row=pixels.data()+y*pitch;
+            for(int x=0;x<w/4;x++){
+                unsigned sum[3]={8,8,8};
+                for(int dy=0;dy<4;dy++){
+                    const auto *p=pixels.data()+(4*y+dy)*stride+12*x;
+                    for(int c=0;c<3;c++)sum[c]+=p[c]+p[3+c]+p[6+c]+p[9+c];
+                }
+                for(int c=0;c<3;c++)row[3*x+c]=uint8_t(sum[c]>>4);
+            }
+            for(int i=(w/4)*3;i<pitch;i++)row[i]=0;
+        }
         snprintf(path,sizeof(path),"%s_b%04u_%llu.bmp",prefix,burst,(unsigned long long)GetTickCount64());
         write_bmp(path,w/4,h/4,pixels.data(),pitch);
         return;
