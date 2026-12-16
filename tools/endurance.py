@@ -521,7 +521,10 @@ def recovery_issues(proof):
     if not proof.get('restored'):
         flags.append('no_recovery')
     for seat in proof.get('seats', []):
-        if seat.get('control_restored') and not seat['verified']:
+        if seat.get('covered_by_ballot'):
+            flags.append('recovery_vote_occlusion')
+        if seat.get('control_restored') and not seat['verified'] and (
+                not seat.get('covered_by_ballot') or seat.get('unresolved') or seat.get('unpolled')):
             flags.append('recovery_press_review')
         if seat.get('duplicate') or seat.get('orphan'):
             flags.append('recovery_input_mismatch')
@@ -558,6 +561,41 @@ def retained_ballot_timing(data, cut, start, stop):
     return dict(ballot=vote, closed_after_resume_ms=closed-stop,
                 scene_after_close_ms=matches[0]-closed,
                 guest_clicks=sum(stop <= t < closed for t in picks))
+
+
+def expiry_context(samples, identity, expired):
+    """Nearest own-motion snapshot only. Never score an expired press as applied."""
+    counts = dict(blocked=0, clear=0, unknown=0)
+    for at in expired:
+        nearest = min(samples, key=lambda r: abs(r[0]-at), default=None)
+        if not nearest or abs(nearest[0]-at) > 17000 or nearest[1] != identity or not nearest[2] & 16:
+            counts['unknown'] += 1
+        else:
+            counts['blocked' if nearest[2] & 4 else 'clear'] += 1
+    return counts
+
+
+def ballot_window(data, cut, stop, owner=False):
+    """Only use a single continuously displayed vote spanning the hold."""
+    field = 'ballot' if owner else 'prompt'
+    rows = [(int(t), int(on), int(v), int(show)) for t, on, v, show in re.findall(
+        r'(?m)^(\d+) test: panel modal ([01]) .*? '+field+r' (\d+) displayed ([01])', data)]
+    before = [r for r in rows if r[0] < cut]
+    if not before:
+        return None
+    opened, active, vote, shown = before[-1]
+    if not active or not vote or (not owner and not shown):
+        return None
+    for t, on, v, visible in rows:
+        if t < cut:
+            continue
+        if v and v != vote:
+            return None
+        if not on or (not owner and not visible):
+            if stop < t and (owner or not v):
+                return vote, opened, t
+            return None
+    return None
 
 
 def vehicle_context(host, seat, rejected):
@@ -622,7 +660,12 @@ def recovery_proof(folder, players):
     # Use the middle of the freeze as a boundary, away from in-flight
     # packets and the quantization of GetTickCount64 in the text logs.
     boundary = (start+stop)*500
+    windows = [ballot_window(log(n), cuts[0], clocks[n-1][1], n == 1)
+               for n in range(1, players+1)]
+    shared_vote = (all(windows) and len({v[0] for v in windows}) == 1 and
+                   all(abs(v[2]-windows[0][2]) <= 1000 for v in windows))
     poses, inputs, starts = {}, {}, {}
+    input_flags = {}
     # A pending decision can span a simulation freeze. Preserve evidence
     # of a matching pre-cut input until its first terminal disposition.
     pending, delayed, rejects = {}, {}, {}
@@ -630,6 +673,8 @@ def recovery_proof(folder, players):
         if row[0] == 'IM' and row[1] == 'H':
             t, seat = int(row[2]), int(row[4])
             poses.setdefault(seat, []).append((t, tuple(map(int, row[3:8])), int(row[8])))
+            if len(row) > 15:
+                input_flags.setdefault(seat, []).append((t, tuple(map(int, row[3:8])), int(row[15])))
         elif row[0] == 'E' and row[2] in ('host-edge', 'host-start', 'edge-unpolled'):
             t, key, accepted = int(row[1]), int(row[3]), int(row[5])
             seat, press = (key >> 8)-1, key & 255
@@ -685,15 +730,21 @@ def recovery_proof(folder, players):
         seat = result['seat'] = owners.pop()
         if seat not in range(1, players):
             continue
+        vote = windows[n-1] if shared_vote else None
         if seat == 1:
             guest_log = log(n)
             retained = retained_ballot_timing(guest_log, cuts[0], *clocks[n-1])
             if retained:
                 result['retained_ballot'] = retained
             matches = times(guest_log, 'recovery scene matched')
-            if len(matches) != 1 or not cuts[0] <= matches[0] <= clocks[n-1][0]:
-                continue
-            result['restore_ms'] = matches[0]-cuts[0]
+            if vote:
+                if not retained or retained['ballot'] != vote[0] or retained['scene_after_close_ms'] > 1000:
+                    continue
+                result['restore_after_vote_ms'] = retained['scene_after_close_ms']
+            else:
+                if len(matches) != 1 or not cuts[0] <= matches[0] <= clocks[n-1][0]:
+                    continue
+                result['restore_ms'] = matches[0]-cuts[0]
 
         def edges(samples):
             left = next((r for r in reversed(samples) if r[0] < boundary), None)
@@ -709,8 +760,10 @@ def recovery_proof(folder, players):
         result['camera'] = recovery_camera(cameras, new[1][0], new[1][2], cuts[0], clocks[n-1][1])
         if not (0 <= after[2]-before[2] <= 1 and old[2] <= new[2] and
                 0 <= new[2]-after[2] <= 60 and
-                abs(before[0]-cuts[0]*1000) <= 500000 and abs(after[0]-stop*1000) <= 500000 and
-                abs(old[0]-cuts[0]*1000) <= 1000000 and abs(new[0]-stop*1000) <= 1000000):
+                abs(before[0]-(windows[0][1] if vote else cuts[0])*1000) <= 500000 and
+                abs(after[0]-(windows[0][2] if vote else stop)*1000) <= 500000 and
+                abs(old[0]-(vote[1] if vote else cuts[0])*1000) <= 1000000 and
+                abs(new[0]-(vote[2] if vote else stop)*1000) <= 1000000):
             continue
 
         # An ack repeated by playback is not a second application of an
@@ -722,11 +775,16 @@ def recovery_proof(folder, players):
             path = inputs.get((seat, ep, seq), {})
             arrive, apply = path.get('input-arrive'), path.get('input-apply')
             echo = echoes.get((ep, seq))
+            if vote and stamps[0] < vote[2]*1000:
+                continue
             if arrive and apply and echo and stamps[0] <= arrive <= apply <= echo:
                 chains.append((apply, echo))
         result['control_chains'] = len(chains)
         if not chains:
             continue
+        if vote:
+            result['covered_by_ballot'] = vote[0]
+            result['first_apply_after_vote_ms'] = round(min(chains)[0]/1000-vote[2], 3)
         result['first_apply_ms'] = round(min(chains)[0]/1000-stop, 3)
         # The press counter is eight bits. Match by time and seat, never
         # across the reconnect or across a later wrap of that counter.
@@ -762,10 +820,14 @@ def recovery_proof(folder, players):
                 expired.append(at)
         if expired:
             result['unpolled_vehicle_context'] = vehicle_context(host, seat, expired)
+            result['unpolled_input_context'] = expiry_context(input_flags.get(seat, []), new[1], expired)
         result.update(presses=len(presses), evaluated=len(seen), duplicate=duplicate, orphan=orphan,
                       unpolled=len(dropped), unresolved=len(presses)-len(seen)-len(dropped))
-        result['control_restored'] = -16 <= result['first_apply_ms'] <= 2000
-        result['verified'] = bool(result['control_restored'] and seen and len(seen) == len(presses)
+        latency = result['first_apply_after_vote_ms'] if vote else result['first_apply_ms']
+        result['control_restored'] = -16 <= latency <= 2000
+        # A panel hides the camera. Post-vote control evidence alone must
+        # never grant a full unobstructed recovery pass.
+        result['verified'] = bool(not vote and result['control_restored'] and seen and len(seen) == len(presses)
                                   and not orphan and not duplicate)
     seats = proof['seats']
     proof['restored'] = (all(x.get('control_restored') for x in seats) and

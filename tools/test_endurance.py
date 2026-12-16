@@ -123,6 +123,21 @@ Save-SeatFailure 'duplicate'
                 self.assertNotIn(b'private', result.stdout+result.stderr)
                 self.assertTrue(native.exists())
 
+    def test_press_expiry_context_is_bounded_to_the_same_body(self):
+        samples = [(100, 1, 20), (200, 1, 16), (300, 2, 20), (400, 1, 4)]
+        self.assertEqual(e.expiry_context(samples, 1, [99, 208, 300, 406, 50000]),
+                         dict(blocked=1, clear=1, unknown=3))
+
+    def test_vote_interval_requires_one_uninterrupted_ballot(self):
+        trace = ('10 test: panel modal 1 title x prompt 7 displayed 1\n'
+                 '125 test: panel modal 1 title x prompt 0 displayed 0\n')
+        self.assertEqual(e.ballot_window(trace, 20, 100), (7, 10, 125))
+        self.assertIsNone(e.ballot_window(trace, 20, 130))
+        self.assertIsNone(e.ballot_window(trace.replace('prompt 0', 'prompt 8'), 20, 100))
+        self.assertIsNone(e.ballot_window(trace.replace('displayed 1', 'displayed 0'), 20, 100))
+        host = trace.replace('prompt', 'ballot').replace('125 test: panel modal 1', '125 test: panel modal 0')
+        self.assertEqual(e.ballot_window(host, 20, 100, True), (7, 10, 125))
+
     def test_retained_ballot_does_not_imply_world_recovery(self):
         trace = ('10 test: panel modal 1 title "V" prompt 2 displayed 1\n'
                  '30 test: retained ballot on reconnect\n'
