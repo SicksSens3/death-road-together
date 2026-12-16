@@ -39,6 +39,26 @@ def compile_local_access(recipe):
             raise ValueError("Conflicting local variable compiler edits")
 
 
+def bind_upgrade_back(recipe):
+    """Route native Escape to the existing exit choice, never an unlock."""
+    leave = 'choice( "Leave for now" )choice'
+    back = 'choice( "BACK" )choice <- exit cyoa-choice-handler!'
+    for page, choices in (
+        ('perk1', (leave,)), ('perk2', (leave,)), ('perk3', (leave,)),
+        ('trait1', (leave,)), ('perktrait', (leave, back)),
+        ('gnome', ('choice( "Leave this thing be" )choice', back)),
+    ):
+        path = f'deathforth/events/unlock/{page}.df'
+        edits = recipe['patches'].setdefault(path, [])
+        for choice in choices:
+            change = {'old': choice, 'new': choice + ' back-esc'}
+            existing = [edit for edit in edits if edit['old'] == choice]
+            if not existing:
+                edits.append(change)
+            elif existing != [change]:
+                raise ValueError(f'Conflicting upgrade escape choice in {path}')
+
+
 def defer_vehicle_loss(recipe):
     # The stock word opens a second choice and immediately clears the car.
     # In co-op only the confirmed departure may schedule a lost vehicle.
@@ -230,6 +250,7 @@ def main():
         compile_local_access(recipe)
         confirm_car_departure(recipe)
         defer_vehicle_loss(recipe)
+        bind_upgrade_back(recipe)
         for name in ("online.df", "party.df"):
             script = (overlay / name).read_bytes().replace(b"\r\n", b"\n")
             recipe["added"]["deathforth/mods/" + name] = script.decode("latin1")

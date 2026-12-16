@@ -1085,6 +1085,22 @@ static void bench_eval(){
         if(colon&&i>=done&&GetTickCount64()-start>=strtoull(item,nullptr,10)){
             done=i+1;log_line("test: eval");
 #ifdef DRTC_ROAD_BENCH
+            if(!strcmp(colon+1,"!qa-town")){
+                if(getenv("DRTC_FAKE_STEAM")&&hosting&&at_title()&&!party_active)enter_town();
+                return;
+            }
+            if(!strcmp(colon+1,"!qa-escape")){
+                // Only queue events on the disposable game's own SDL queue.
+                if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_VM_TRACE")){
+                    if(auto push=resolve<int(__cdecl*)(void*)>(GetModuleHandleA("SDL2.dll"),"SDL_PushEvent")){
+                        uint32_t key[14]{};
+                        key[0]=0x300;key[3]=1;key[4]=41;key[5]=27;
+                        if(push(key)==1)log_line("test: queued Escape");
+                        key[0]=0x301;key[3]=0;push(key);
+                    }
+                }
+                return;
+            }
             if(!strcmp(colon+1,"!new-game")){bench_start_choice(0);return;}
             if(!strcmp(colon+1,"!empty-slot")){bench_start_choice(1);return;}
             if(!strcmp(colon+1,"!setup-start")){bench_start_choice(2);return;}
