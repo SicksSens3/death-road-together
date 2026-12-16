@@ -3830,7 +3830,9 @@ static void send_vehicle_light(Peer &peer,int seat,uint8_t *watch){
             // sampled grid. The existing connection budget gates every send.
             if(x<0||y<0||x>=map.w*16||y>=map.h*16)s.next=now+33;
             int ix=-1,iy=-1;
-            float peak=.039f;
+            // The red tail can move the apparent peak by a whole tile.
+            // Locate the warm beam in green, then validate every channel.
+            float peak=.039f*.7f;
             auto read=[&](int i,int j,float (&rgb)[3]){
                 if(i<0||j<0||i>=map.w||j>=map.h)return false;
                 const auto tile=map.at(i,j);
@@ -3840,13 +3842,13 @@ static void send_vehicle_light(Peer &peer,int seat,uint8_t *watch){
             for(int j=std::max(1,int(y/16)-7);j<std::min(map.h-1,int(y/16)+8);j++)
             for(int i=std::max(1,int(x/16)-7);i<std::min(map.w-1,int(x/16)+8);i++){
                 float rgb[3];
-                if(read(i,j,rgb)&&rgb[0]>peak){peak=rgb[0];ix=i;iy=j;}
+                if(read(i,j,rgb)&&rgb[1]>peak){peak=rgb[1];ix=i;iy=j;}
             }
             if(ix>=1){
                 float samples[3][3][3]{};
                 for(int i=0;i<3;i++)for(int j=0;j<3;j++)read(ix+i-1,iy+j-1,samples[i][j]);
                 auto &lamp=out.lights[0];
-                if(drlight::single_light(samples,ix,iy,lamp)&&lamp.rgb[0]>lamp.rgb[1]&&
+                if(drlight::vehicle_beam(samples,ix,iy,lamp)&&lamp.rgb[0]>lamp.rgb[1]&&
                    lamp.rgb[1]>lamp.rgb[2]&&std::hypot(x-lamp.x,y-lamp.y)<100.f){
                     lamp.id=mission_car;out.count=1;
                     if(drlight::rear_light(lamp,x,read,out.lights[1]))out.count=2;

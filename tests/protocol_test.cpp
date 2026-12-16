@@ -690,6 +690,28 @@ int main(int argc,char **argv){
             CHECK(drlight::single_light(patch,23,18,lamp));
             CHECK(std::abs(lamp.x-cx*16)<.01f&&std::abs(lamp.y-cy*16)<.01f);
             CHECK(std::abs(lamp.radius-radius)<.01f&&std::abs(lamp.rgb[0]-.93f)<.001f);
+            // Half-tile alignment on a compact car used to make the
+            // combined red profile fall outside the single-light fit.
+            float compact[3][3][3]{};
+            for(int x=0;x<3;x++)for(int y=0;y<3;y++){
+                float u=(20+x)*16-343.4f,v=(15+y)*16-264.f;
+                float p=.93f*std::pow(1+(u*u+v*v)/(105.f*105.f),-5.f);
+                u+=78.f;
+                compact[x][y][0]=p+.5f*std::pow(1+(u*u+v*v)/2500,-5.f);
+                compact[x][y][1]=.7f*p;compact[x][y][2]=.4f*p;
+            }
+            drlight::Emitter beam{};
+            CHECK(drlight::vehicle_beam(compact,21,16,beam));
+            CHECK(std::abs(beam.x-343.4f)<.01f&&std::abs(beam.radius-105.f)<.01f);
+            compact[0][1][0]=NAN;
+            CHECK(!drlight::vehicle_beam(compact,21,16,beam));
+            float shake[3][3][3]={
+                {{.71651f,.50049f,.286f},{.88064f,.61497f,.35141f},{.88064f,.61497f,.35141f}},
+                {{.71616f,.50104f,.28631f},{.88001f,.61566f,.35181f},{.88001f,.61566f,.35181f}},
+                {{.56607f,.39625f,.22643f},{.69002f,.48301f,.27601f},{.69002f,.48301f,.27601f}}
+            };
+            CHECK(!drlight::single_light(shake,22,16,beam));
+            CHECK(drlight::vehicle_beam(shake,22,16,beam)&&std::abs(beam.x-343.39f)<.05f);
             auto front=lamp;
             front.x=258;front.y=432;front.id=17;
             float separation=-84.f,red_peak=.5f,car_x=front.x-50.f;

@@ -120,7 +120,7 @@ inline uint32_t static_digest(uint32_t terrain,const std::vector<StaticCell>&cel
 // For colour C, the engine evaluates C * (r^2/(r^2+d^2))^5. Its inverse
 // fifth root is quadratic in tile coordinates. Only emit a matching
 // neighbourhood. Overlapping or clipped samples can be ambiguous.
-inline bool single_light(const float (&sample)[3][3][3],int x,int y,Emitter &out){
+inline bool single_light(const float (&sample)[3][3][3],int x,int y,Emitter &out,float center_limit=.51f){
     const auto &center=sample[1][1];
     int channel=0;
     for(int c=1;c<3;c++)if(center[c]>center[channel])channel=c;
@@ -136,7 +136,7 @@ inline bool single_light(const float (&sample)[3][3][3],int x,int y,Emitter &out
     if(!(k>.0001f))return false;
     const float dx=(z[0][1]-z[2][1])/(4*k),dy=(z[1][0]-z[1][2])/(4*k);
     const float r2=a/k-dx*dx-dy*dy;
-    if(!(r2>=.5f&&r2<=256.f&&std::abs(dx)<=.51f&&std::abs(dy)<=.51f))return false;
+    if(!(r2>=.5f&&r2<=256.f&&std::abs(dx)<=center_limit&&std::abs(dy)<=center_limit))return false;
     Emitter result{};
     result.id=1;result.x=(x+dx)*16;result.y=(y+dy)*16;result.radius=std::sqrt(r2)*16;
     const float scale=std::pow(a/(k*r2),5.f);
@@ -150,6 +150,24 @@ inline bool single_light(const float (&sample)[3][3][3],int x,int y,Emitter &out
             if(!(std::abs(sample[i][j][c]-result.rgb[c]*f2*f2*f)<=.005f+.02f*peak))return false;
     }
     out=result;return true;
+}
+// On short cars the red lamp overlaps the beam enough to shift its
+// fitted centre. Its contribution is absent from green and blue.
+// Only separate the measured warm profile. Other lights retain the
+// original full-colour check.
+inline bool vehicle_beam(const float (&sample)[3][3][3],int x,int y,Emitter &out){
+    float beam[3][3][3]{};
+    bool warm=true;
+    for(int i=0;i<3;i++)for(int j=0;j<3;j++){
+        const auto &v=sample[i][j];
+        const float r=v[1]/.7f;
+        if(!(v[0]>=r-.0001f&&v[0]<=r+.035f&&std::abs(v[2]-.4f*r)<.0001f))warm=false;
+        beam[i][j][0]=r;beam[i][j][1]=v[1];beam[i][j][2]=v[2];
+    }
+    // The brightest tile can straddle a half-tile boundary during
+    // engine shake. Allow one extra pixel only for this measured beam.
+    if(warm&&single_light(beam,x,y,out,.5625f))return true;
+    return single_light(sample,x,y,out);
 }
 // The smaller red lamp is visible through the warm beam. Cancel only
 // the matching colour in the measured rear patch, then require a separate
