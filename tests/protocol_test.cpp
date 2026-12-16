@@ -749,6 +749,21 @@ int main(int argc,char **argv){
             CHECK(drlight::exit_marker(-1,1,1,0,0,ramp).label==0&&drlight::exit_marker(4,1,1,0,0,ramp).label==0&&
                   drlight::exit_marker(1,1,1,0,0,nullptr).label==0);
         }
+        drlight::GloomBridge bridge;
+        CHECK(bridge.sample(4,10,true,false,.9f)==.9f);
+        for(unsigned tick=11;tick<31;tick++)CHECK(bridge.sample(4,tick,true,true,tick%2?5.f:.9f)==.9f);
+        CHECK(bridge.sample(4,33,true,true,5.f)==.9f);
+        CHECK(bridge.sample(4,34,true,false,5.f)==.9f);
+        CHECK(bridge.sample(4,36,true,false,5.f)==5.f);
+        bridge={};
+        CHECK(bridge.sample(4,34,true,false,.25f)==.25f);
+        CHECK(bridge.sample(4,35,true,false,5.f)==5.f);
+        CHECK(bridge.sample(5,35,true,true,5.f)==5.f);
+        CHECK(bridge.sample(5,36,true,true,.9f)==.9f);
+        CHECK(bridge.sample(5,37,false,true,5.f)==5.f);
+        CHECK(bridge.sample(5,38,true,true,5.f)==5.f);
+        CHECK(bridge.sample(5,39,true,true,1.f)==1.f);
+        CHECK(std::isnan(bridge.sample(5,40,true,true,NAN)));
         drlight::RoomTint tint{};
         tint.epoch=9;tint.room=2;tint.size=100;tint.gloom=1;tint.second=86399;
         tint.tile_near[0]=1;tint.tile_far[1]=1;tint.actor_near[2]=.5f;
@@ -797,6 +812,15 @@ int main(int argc,char **argv){
         drmission::TerrainCache cache;cache.reset(9);cache.rooms[2].complete=true;
         CHECK(cache.set_tint(tint)&&cache.rooms[2].tint.second==86399);
         {
+            static drmission::TerrainOut out;
+            out.reset(tint.epoch);CHECK(out.pending_palette==-1);
+            out.pending_palette=2;
+            auto other=tint;other.room=1;out.finish_palette(other);CHECK(out.pending_palette==2);
+            other=tint;other.epoch++;out.finish_palette(other);CHECK(out.pending_palette==2);
+            out.finish_palette(tint);CHECK(out.pending_palette==-1&&!out.last_tint.epoch);
+            out.pending_palette=2;out.reset(tint.epoch+1);CHECK(out.pending_palette==-1);
+        }
+        {
             drmission::Frame f{};f.epoch=9;f.room=2;f.number=12;f.seat=1;f.room_columns=20;f.room_rows=22;
             auto &room=cache.rooms[2];room.width=20;room.height=22;
             drlight::Snapshot grid;grid.head.epoch=9;grid.head.room=2;
@@ -818,6 +842,25 @@ int main(int argc,char **argv){
         }
         wrong=tint;wrong.epoch=8;wrong.second=20;CHECK(cache.set_tint(wrong)&&cache.rooms[2].tint.second==86399);
         wrong=tint;wrong.room=3;CHECK(cache.set_tint(wrong)&&!cache.rooms[3].tint.epoch);
+        {
+            drmission::ArrivalLight start;
+            drmission::Frame first{};first.epoch=tint.epoch;first.room=tint.room;first.number=1;
+            CHECK(!start.match(first,100));
+            auto bad=tint;bad.gloom=NAN;start.remember(bad,100);
+            CHECK(!start.match(first,100));
+            start.remember(tint,100);
+            CHECK(start.match(first,101)&&!start.room.complete&&!start.room.loading);
+            CHECK(!start.match(first,850));
+            first.room++;CHECK(!start.match(first,101));
+            first.room--;first.epoch++;CHECK(!start.match(first,101));
+            first.epoch--;first.number=0;CHECK(!start.match(first,101));
+            drmission::TerrainCache pending;pending.reset(tint.epoch);
+            drmission::TerrainHead h{};h.epoch=tint.epoch;h.room=2;h.width=h.height=h.cells=h.runs=1;
+            CHECK(pending.head(h)&&pending.set_tint(tint)&&!pending.ready(2));
+            CHECK(pending.rooms[2].tint.epoch==tint.epoch);
+            ++h.epoch;CHECK(pending.head(h)&&!pending.rooms[2].tint.epoch);
+            CHECK(pending.set_tint(tint)&&!pending.rooms[2].tint.epoch);
+        }
         wrong=tint;wrong.epoch=0;CHECK(!cache.set_tint(wrong));
         wrong=tint;wrong.room=200;CHECK(!cache.set_tint(wrong));
         wrong=tint;wrong.water[1]=-.01f;CHECK(!drlight::valid(wrong));wrong.water[1]=16.01f;CHECK(!drlight::valid(wrong));
@@ -3647,6 +3690,14 @@ int main(int argc,char **argv){
             CHECK(test_effect(Type::FloatText,line)==0);
             {
                 drfloat::ReportOrder order;
+                auto icon=line;memset(icon.text,0,sizeof(icon.text));icon.text[0]=char(0xbb);icon.length=1;
+                CHECK(drfloat::refresh_trader(icon,3,2,1,250));
+                CHECK(!drfloat::refresh_trader(icon,3,2,1,249));
+                CHECK(!drfloat::refresh_trader(icon,3,2,1,751));
+                CHECK(!drfloat::refresh_trader(icon,3,2,2,260));
+                CHECK(!drfloat::refresh_trader(icon,3,3,1,260));
+                CHECK(!drfloat::refresh_trader(icon,4,2,1,260));
+                drfloat::blank(icon);CHECK(!drfloat::refresh_trader(icon,3,2,1,300));
                 CHECK(!order.accept(0,1)&&!order.accept(600,1)&&!order.accept(12,0));
                 CHECK(order.accept(12,91)&&!order.accept(12,90)&&!order.accept(12,91));
                 CHECK(order.accept(11,89)&&order.accept(12,92));
@@ -5710,6 +5761,26 @@ int main(int argc,char **argv){
         m.room=1;m.input_ack=87;
         CHECK(no_reply.observe(m,1,400000,false)==DoorDecision::Refused);
 
+        {
+            SpeculativeRoom pending{};
+            CHECK(pending.start(f,door,links.entries[0],1518,10000,127,0,63));
+            auto reply=m;reply.room=1;reply.frame=91;reply.input_ack=1516;
+            reply.own.x=145;reply.own.y=198;
+            auto off=pending;
+            CHECK(off.observe(reply,1,280000,false)==DoorDecision::Wait&&off.expired(323000));
+            reply.input_ack=1500;
+            CHECK(off.observe(reply,1,290000)==DoorDecision::Wait&&off.expired(323000));
+            reply.input_ack=1516;reply.frame=90;
+            CHECK(off.observe(reply,1,290000)==DoorDecision::Wait&&off.expired(323000));
+            reply.frame=91;reply.own.x=60;
+            CHECK(off.observe(reply,1,290000)==DoorDecision::Wait&&off.expired(323000));
+            reply.own.x=145;
+            CHECK(off.observe(reply,1,344000)==DoorDecision::Timeout);
+            CHECK(pending.observe(reply,1,275000)==DoorDecision::Wait&&pending.limit_us==438000);
+            CHECK(pending.observe(reply,1,344000)==DoorDecision::Wait&&pending.expired(448000));
+            reply.frame=92;reply.room=2;
+            CHECK(pending.observe(reply,1,378000)==DoorDecision::Confirm);
+        }
         SpeculativeRoom late{};
         CHECK(late.start(f,door,links.entries[0],84,10000,127,0,203));
         auto silent=late;

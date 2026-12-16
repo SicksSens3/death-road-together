@@ -69,6 +69,12 @@ static Character describe(const uint8_t *src,bool rare=false,unsigned *resident_
     if(resident_mask)*resident_mask=content_catalog.resident_defaults(c);
     return engine_valid(c)?c:unavailable_character();
 }
+// Only game-owned models. Keep character selection, custom files, rare
+// unlocks and received data on the strict path.
+static Character describe_world(const uint8_t *src){
+    unsigned defaults=0;
+    return describe(src,false,&defaults);
+}
 static void apply_character(uint8_t *dest,const Character &c,bool full){
     if(!dest||!c.name[0]||!engine_valid(c))return;
     if(full&&c.rare){

@@ -129,6 +129,12 @@ struct TerrainOut {
     uint32_t light_first=0,light_digest=0;
     uint8_t light_exit_edges=0;
     drlight::RoomTint last_tint{};
+    // Send the initial palette after the validated terrain head, before the
+    // door links that let a guest predict a crossing. No extra lane.
+    int pending_palette=-1;
+    void finish_palette(const drlight::RoomTint& sent){
+        if(sent.epoch==epoch&&sent.room==pending_palette)pending_palette=-1;
+    }
     std::vector<drlight::StaticCell> static_cells;
     int sign_room=-1;
     size_t sign_next=0;
@@ -153,6 +159,21 @@ struct TerrainRoom {
     const TerrainCell *cell(int x,int y)const{
         if(!complete||x<0||y<0||x>=width||y>=height)return nullptr;
         return &dict[index[size_t(y)*width+x]];
+    }
+};
+// The low-priority terrain stream can arrive on either side of the
+// first visible scene. One palette may precede its terrain head. It
+// never establishes a location, populates geometry or authorizes a door.
+struct ArrivalLight {
+    TerrainRoom room;
+    uint64_t until=0;
+    void remember(const drlight::RoomTint &v,uint64_t now){
+        if(!drlight::valid(v))return;
+        room.tint=v;until=now+750;
+    }
+    const TerrainRoom* match(const Frame& h,uint64_t now)const{
+        return h.number&&h.epoch&&h.epoch==room.tint.epoch&&h.room==room.tint.room&&now<until
+            ?&room:nullptr;
     }
 };
 // The host pauses terrain delivery during reconnect. Keep only the last
@@ -193,7 +214,10 @@ struct TerrainCache {
     void reset(uint32_t e){for(auto &r:rooms)r=TerrainRoom{};epoch=e;tiles=0;completed=0;}
     bool set_tint(const drlight::RoomTint& tint){
         if(!drlight::valid(tint))return false;
-        if(tint.epoch==epoch && ready(tint.room))rooms[tint.room].tint=tint;
+        // Lighting is independent of the sprite dictionary. An accepted
+        // head establishes room identity. This does not make tiles ready.
+        if(tint.epoch==epoch&&(ready(tint.room)||rooms[tint.room].loading))
+            rooms[tint.room].tint=tint;
         return true;
     }
     // A room's signs follow its terrain on the same ordered stream. Index 0 restarts the room's list; a sign

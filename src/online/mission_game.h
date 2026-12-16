@@ -59,6 +59,7 @@ static Scene patch_scene{};
 static uint32_t visit_frame=0,visit_epoch=0,draw_ticket=0;
 // Guest: the current location's terrain (Protocol 27) and the destination window it proved for a door crossing.
 static TerrainCache terrain_cache;
+static ArrivalLight arrival_light;
 static RecoveryLighting recovery_lighting;
 static drlight::Receiver live_grid;
 static drlight::LiveActivity live_activity;
@@ -1354,6 +1355,17 @@ static void bench_render_rate(){
 }
 #endif
 static void send_fx();
+static drlight::GloomBridge room_gloom;
+static float display_gloom(){
+    const float raw=*(float*)0x9d62c0;
+    if(!hosting||!active||!epoch)return raw;
+    const int room=*(int*)0x9d6294;
+    bool split=false;
+    for(unsigned seat=0;seat<4;seat++)
+        if(seats[seat].id&&survivor[seat]&&survivor[seat][4]!=room)split=true;
+    return room_gloom.sample(epoch,*(const uint32_t*)0x7cba40,*(int*)0x9d62cc!=0,
+                             split&&room>0&&room<200,raw);
+}
 static void host_mission_render(){
 #ifdef DRTC_ROAD_BENCH
     bench_render_rate();
@@ -1365,7 +1377,14 @@ static void host_mission_render(){
     fx::raw_count=0;
     fx::capturing=captured!=nullptr;
     fx::uncaptured_count=0;fx::capture_room=uint8_t(room);
+    // Use the same presentation sample that goes on the terrain lane.
+    // Restore the engine value before simulation or script callbacks resume.
+    auto& gloom=*(float*)0x9d62c0;
+    const float original=gloom,shown=display_gloom();
+    const bool bridge=shown!=original&&original==5.f;
+    if(bridge)gloom=shown;
     if(native_mission_render)native_mission_render();
+    if(bridge&&gloom==shown)gloom=original;
     fx::capturing=false;
     if(captured)fx::finalize_capture(*captured);
     if(hosting&&active&&epoch){
@@ -1518,9 +1537,26 @@ constexpr float RingDrop=5.f;
 static int seat_alive(const uint8_t *t){return t&&t[2]==1&&FN(0x45c800,int,const void*)(t)>0;}
 // The host's rings, under every thing: _base_render (0x44be9b) draws the things right after the floor's sprites,
 // from the turtle at the camera, each at (x, -y) from there (_game_draw_things 0x44b030).
+#ifdef DRTC_ROAD_BENCH
+static void trace_room_light(char phase,int room){
+    static const bool enabled=getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_BURST_MS");
+    if(!enabled||!animlog::enabled())return;
+    if(auto f=animlog::open(save_dir)){
+        const float *p=(float*)0x9d62d0;
+        fprintf(f,"QAlight,%c,%llu,%d,%d,%d,%d,%d,%.3f,%d,%.4f,%.4f,%.4f,%.4f,%d,%d,%d,%u\n",
+            phase,(unsigned long long)monotonic_us(),room,*(int*)0x9d6294,*(int*)0x86dba4,
+            *(int*)0x9d62c8,*(int*)0x9d62cc,*(float*)0x9d62c0,*(int*)0x9d62c4,
+            p[0],p[3],p[6],p[9],*(int*)0x9d6364,survivor[0]?survivor[0][4]:-1,
+            survivor[1]?survivor[1][4]:-1,*(unsigned*)0x7cba40);
+    }
+}
+#endif
 static void host_draw_things(){
     if(active&&hosting){
         const float cx=*(float*)0xa10340,cy=*(float*)0xa10344;const int view=*(int*)0x9d6294;
+#ifdef DRTC_ROAD_BENCH
+        trace_room_light('H',view);
+#endif
         for(int seat=0;seat<4;seat++){
             auto t=survivor[seat];
             if(!t||(seat&&!seats[seat].id)||t[4]!=view||field(t,0x54)||!seat_alive(t))continue;
@@ -1537,7 +1573,7 @@ static void host_draw_things(){
 namespace float_host {
 struct Pending {uint8_t *particle;uint16_t id;bool clear;};
 static Pending pending[32];static unsigned pending_count;
-struct Sent {uint32_t epoch=0,tick=0,generation=0;uint8_t room=0,length=0;char text[drfloat::MaxText]{};};
+struct Sent : drfloat::Text {uint32_t tick=0;uint64_t refreshed=0;};
 static Sent sent[drfloat::Capacity+1];
 struct Thrown {uint16_t id;uint8_t room,glyph;int8_t push;float x,y;};
 static Thrown thrown[8];static unsigned thrown_count;
@@ -2924,6 +2960,21 @@ static void send_floats(){
     using namespace float_host;
     const auto now=monotonic_ms();
     dump_particles();
+    auto publish=[&](const drfloat::Text& m,bool clear){
+        (void)clear;
+        for(int seat=1;seat<4;seat++){
+            auto &peer=peers[seat-1];const auto &pa=published_actors[seat];
+            if(peer.session.phase!=drnet::Phase::Ready||!peer.has_view||peer.mission_epoch!=epoch||pa.epoch!=epoch||pa.room!=m.room)continue;
+            peer.lines.add(m,now);
+#ifdef DRTC_ROAD_BENCH
+            if(animlog::enabled()&&getenv("DRTC_TEST_NPC_LOG")&&(clear||drfloat::trader_label(m.text,m.length)))
+                animlog::event(animlog::open(save_dir),monotonic_us(),"trader-queue",m.id,m.generation,
+                    (seat+1)*256+(clear?0:uint8_t(m.text[m.length-1])));
+            if(drfloat::death_label(m.text,m.length)&&animlog::enabled())
+                animlog::event(animlog::open(save_dir),monotonic_us(),"skull-queued",m.id,m.generation,seat+1);
+#endif
+        }
+    };
     const unsigned n=std::min(pending_count,32u);pending_count=0;
     const uint32_t tick=*(const uint32_t*)0x530320;
     for(unsigned i=0;i<n;i++){
@@ -2965,18 +3016,23 @@ static void send_floats(){
         }
         if(!drfloat::valid(m))continue;
         if(same&&last.length==m.length&&!memcmp(last.text,m.text,m.length)&&tick-last.tick<10)continue;
-        last.epoch=epoch;last.tick=tick;last.generation=m.generation;last.room=m.room;last.length=m.length;memcpy(last.text,m.text,sizeof(m.text));
-        for(int seat=1;seat<4;seat++){
-            auto &peer=peers[seat-1];const auto &pa=published_actors[seat];
-            if(peer.session.phase!=drnet::Phase::Ready||!peer.has_view||peer.mission_epoch!=epoch||pa.epoch!=epoch||pa.room!=m.room)continue;
-            peer.lines.add(m,now);
-#ifdef DRTC_ROAD_BENCH
-            if(animlog::enabled()&&getenv("DRTC_TEST_NPC_LOG")&&(pe.clear||drfloat::trader_label(m.text,m.length)))
-                animlog::event(animlog::open(save_dir),monotonic_us(),"trader-queue",m.id,m.generation,
-                    (seat+1)*256+(pe.clear?0:uint8_t(m.text[m.length-1])));
-            if(drfloat::death_label(m.text,m.length)&&animlog::enabled())
-                animlog::event(animlog::open(save_dir),monotonic_us(),"skull-queued",m.id,m.generation,seat+1);
-#endif
+        static_cast<drfloat::Text&>(last)=m;
+        last.tick=tick;last.refreshed=now;
+        publish(m,pe.clear);
+    }
+    if(npcdlg::host_viewing()){
+        // A participant can be trading, a camper may have left or its
+        // actor slot may already have been reused. Never revive those.
+        for(unsigned id=1;id<=drfloat::Capacity;++id){
+            auto &last=sent[id];
+            if(!last.id||last.epoch!=epoch||!drfloat::trader_label(last.text,last.length))continue;
+            auto *actor=thing(id);
+            const uint32_t gen=life[id]?life[id]:1;
+            if(!drfloat::refresh_trader(last,epoch,gen,actor[4],now-last.refreshed)||
+               field(actor,0)!=id||actor[2]!=1||!*(void**)(actor+0x94)||seat_of(actor)>=0||
+               npcdlg::has_session(epoch,uint16_t(id),gen)||!seat_alive(actor))continue;
+            last.refreshed=now;
+            publish(last,false);
         }
     }
     // Protocol 45: the pain glyphs thrown since, each to the guests in its room.
@@ -3648,7 +3704,7 @@ static drlight::RoomTint read_room_tint(int room){
     if(!*(int*)0x9d62cc && !*(int*)0xa11650 && (room!=0)!=(*(int*)0x9d6294!=0)){
         size=drlight::light_size(room!=0,FN(0x4487e0,float,void)());
     }
-    t.size=uint32_t(size);t.gloom=*(float*)0x9d62c0;
+    t.size=uint32_t(size);t.gloom=display_gloom();
     for(int i=0;i<3;i++){
         t.tile_near[i]=((float*)0x9d62d0)[i];t.tile_far[i]=((float*)0x9d62dc)[i];
         t.actor_near[i]=((float*)0x9d62e8)[i];t.actor_far[i]=((float*)0x9d62f4)[i];
@@ -3828,10 +3884,13 @@ static void send_location_terrain(){
                 }
 #endif
                 if(!room)send_vehicle_light(p,seat,survivor[watched]);
+#ifdef DRTC_ROAD_BENCH
+                trace_room_light('T',room);
+#endif
                 const auto tint=read_room_tint(room);
                 const bool changed=drlight::valid(tint)&&drlight::tint_changed(tint,o.last_tint);
                 if(changed && send_terrain(p,Type::RoomTint,&tint,sizeof(tint))){
-                    o.last_tint=tint;sent_tint=1;
+                    o.last_tint=tint;o.finish_palette(tint);sent_tint=1;
                 }
                 // A sign restyled since its list was sent (an empty list included) is sent again, whole.
                 const uint32_t now=*(const uint32_t*)0x530320;
@@ -3845,6 +3904,16 @@ static void send_location_terrain(){
             }
         }
         for(unsigned k=sent_tint;k<2;++k){
+            if(o.pending_palette>=0){
+                const auto seed=read_room_tint(o.pending_palette);
+                if(drlight::valid(seed)){
+                    if(!send_terrain(p,Type::RoomTint,&seed,sizeof(seed)))break;
+                    o.finish_palette(seed);
+                    continue;
+                }
+                // Never stall terrain delivery on an unusable native tint.
+                o.pending_palette=-1;
+            }
             if(o.room<0){
                 // Publish ready door links before encoding another unrelated room.
                 if(send_next_link_table(p))continue;
@@ -3860,7 +3929,7 @@ static void send_location_terrain(){
             bool sent;
             if(!o.head_sent){
                 sent=send_terrain(p,Type::TerrainHead,&o.enc.head,sizeof(o.enc.head));
-                if(sent)o.head_sent=true;
+                if(sent){o.head_sent=true;o.pending_palette=o.room;}
             }else if(o.next_dict<o.enc.dict.size()){
                 TerrainDict d{};d.epoch=epoch;d.room=uint8_t(o.room);d.first=uint16_t(o.next_dict);
                 d.count=uint8_t(std::min<size_t>(TerrainDictBatch,o.enc.dict.size()-o.next_dict));
@@ -4084,6 +4153,12 @@ static bool publish(Peer &p,int seat,int n){
     ArtFrame payload{};payload.frame=h;
     auto &history=p.terrain_out.history[h.room];
     const unsigned edits=collect_art_changes(history,h,limit,payload.edits);
+    // Queue a single validated sample ahead of the first keyframe.
+    // The ordinary head and palette still follow on the terrain lane.
+    if(p.patch_lane&&(!p.has_view||p.mission_epoch!=epoch)){
+        const auto arrival=read_room_tint(h.room);
+        if(drlight::valid(arrival))send_terrain(p,Type::RoomTint,&arrival,sizeof(arrival));
+    }
     bool ok=send_packet(p,Type::MissionFrame,&payload,sizeof(Frame)+edits*sizeof(ArtEdit));
     if(ok)for(unsigned i=0;i<edits;++i){
         auto &e=payload.edits[i];
@@ -5244,8 +5319,8 @@ static void process_speculative_motion(const PlayerMotion &m,bool proved,const d
             default:break;
         }
     }
-    if(before_limit!=l.limit_us&&l.limit_us>SpeculativeRoom::MaxLimitUs)
-        speculation_event("grace",0,"approach");
+    if(before_limit!=l.limit_us)
+        speculation_event("grace",0,m.input_ack<l.seq?"input_pending":"approach");
     const float err=follow_display_motion(d,m,proved,proof,now_us,seat);
     if(result==DoorDecision::Confirm){
         speculation_event("confirmed",std::max(0.f,err),chained?"chained":"motion");
@@ -5840,6 +5915,11 @@ static void render(){
     const bool full_room_preview=predicted_room||cache_room;
     const auto *actors=near_rows?replica.upserted_actors:s.actors;
     const unsigned actor_count=near_rows?replica.staging.header.near_count:s.header.count;
+#ifdef DRTC_ROAD_BENCH
+    if(animlog::enabled()&&getenv("DRTC_TEST_BURST_MS"))
+        animlog::event(animlog::open(save_dir),monotonic_us(),"room-source",s.header.number,s.header.room,
+            (waiting?1:0)|(predicted_room?2:0)|(cache_room?4:0)|(nearby?8:0)|(cached?16:0));
+#endif
     if(!s.header.number){
         return;
     }
@@ -5989,12 +6069,26 @@ static void render(){
         &terrain_cache.rooms[s.header.room]:nullptr;
     const auto* tint=lightroom && lightroom->tint.epoch==s.header.epoch && lightroom->tint.room==s.header.room?
         &lightroom->tint:nullptr;
+    const auto *lit_surface=lightroom;
+    if(!tint&&!preview&&!cover){
+        if(const auto* early=arrival_light.match(s.header,GetTickCount64())){
+            lit_surface=early;tint=&early->tint;
+        }
+    }
     const bool retained=!preview&&!cover&&recovery_lighting.use(s.header,tint!=nullptr,GetTickCount64());
     if(retained)tint=&recovery_lighting.room.tint;
+#ifdef DRTC_ROAD_BENCH
+    if(getenv("DRTC_TEST_BURST_MS")&&animlog::enabled())if(auto f=animlog::open(save_dir))
+        fprintf(f,"QAlight,G,%llu,%u,%u,%u,%u,%u,%.3f,%u,%.4f,%.4f,%.4f,%.4f,%u,%u,%u,%u\n",
+            (unsigned long long)now_us,s.header.room,replica.shown.header.room,preview?1u:0u,
+            tint?tint->size:0,tint?1u:0u,tint?tint->gloom:0.f,lightroom&&lightroom->lights.ready?1u:0u,
+            tint?tint->tile_near[0]:0.f,tint?tint->tile_far[0]:0.f,tint?tint->actor_near[0]:0.f,tint?tint->actor_far[0]:0.f,
+            live_grid.shown.head.room,live_emitters.room,live_emitters.count,s.header.tick);
+#endif
     uint32_t tile_draw_rng=*(const uint32_t*)0x567f60;
     for(int c=0;c<3;++c)render_water[c]=tint?tint->water[c]:1.f;
     tile_lights.width=tile_lights.height=0;
-    if(!cover&&tint)prepare_tile_lighting(s.header,retained?recovery_lighting.room:*lightroom,
+    if(!cover&&tint)prepare_tile_lighting(s.header,retained?recovery_lighting.room:*lit_surface,
                                          retained,light_cx,light_cy,x0,y0,x1,y1);
     else sign_light_count=0;
     // Blood belongs to the shown room: a preview of another room hides it.
@@ -6656,6 +6750,9 @@ static void render(){
         seed=saved;
     }
     if(cover){
+#ifdef DRTC_ROAD_BENCH
+        if(animlog::enabled())animlog::event(animlog::open(save_dir),monotonic_us(),"room-cover",s.header.number,s.header.room,waiting);
+#endif
         // Flush native world sprites before clearing. The clock and network overlay draw above the cover.
         FN(0x47c7d0,void,void)();
         glPushAttrib(GL_COLOR_BUFFER_BIT|GL_SCISSOR_BIT);
@@ -6926,7 +7023,7 @@ static void activate_resumed_run(){
     for(int i=0;i<4;i++)if(seats[i].id){
         seats[i].character={};
         if(character[i]){
-            const auto loaded=describe(FN(0x428ae0,uint8_t*,int)(character[i]));
+            const auto loaded=describe_world(FN(0x428ae0,uint8_t*,int)(character[i]));
             if(engine_valid(loaded))seats[i].character=loaded;
         }
     }
@@ -6963,6 +7060,7 @@ static bool mission_owned(int id){
 static void mission_reset(bool recovering){
     resume_pending=false;mission::death_fade_at=0;
     mission::active=false;mission::clear_view(recovering);mission::fx::reset_host();
+    mission::arrival_light={};
     memset(mission::crew,0,sizeof(mission::crew));mission::next_crew=0;
     for(auto &p:peers)memset(p.last_crew,0,sizeof(p.last_crew));
     memset(mission::character,0,sizeof(mission::character));
@@ -6986,7 +7084,7 @@ static void cycle_survivor(int seat){
             auto ch=FN(0x428ae0,uint8_t*,int)(id);
             if(*(int*)(ch+320)<=0)continue;
             if(!pet_bank_bodies(field(ch,0x96))){
-                auto look=describe(ch);if(!look.name[0]||!engine_valid(look))continue;
+                auto look=describe_world(ch);if(!look.name[0]||!engine_valid(look))continue;
             }
             character[seat]=id;find_survivors();
             if(!seat){
@@ -7155,7 +7253,12 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
     if(drnet::terrain_type(packet.type)){
         const uint32_t record_epoch=drnet::rd32(packet.body);
         if(p.mission_epoch&&record_epoch<p.mission_epoch)return record_epoch!=0;
-        if(packet.type==Type::RoomTint)return terrain_cache.set_tint(mission_value<drlight::RoomTint>(packet));
+        if(packet.type==Type::RoomTint){
+            const auto sample=mission_value<drlight::RoomTint>(packet);
+            if(!terrain_cache.set_tint(sample))return false;
+            if(sample.epoch>terrain_cache.epoch)arrival_light.remember(sample,GetTickCount64());
+            return true;
+        }
         if(packet.type==Type::RoomSigns){
             const auto sign=mission_value<drtile::Sign>(packet);
             const bool ok=terrain_cache.set_sign(sign);
@@ -7868,7 +7971,7 @@ static void mission_tick(){
         if(idle_slot || due[first_ready])record_scene_rate(now_us/1000ull);
         sent_at=now;++frame;int count=collect();
         for(int i=0;i<4;i++)if(survivor[i]){
-            auto look=describe(FN(0x428ae0,uint8_t*,int)(character[i]));
+            auto look=describe_world(FN(0x428ae0,uint8_t*,int)(character[i]));
             if(look.name[0]&&engine_valid(look)&&memcmp(&look,&appearance[i],sizeof(look))){
                 uint8_t wire[sizeof(look)+1];wire[0]=uint8_t(i);memcpy(wire+1,&look,sizeof(look));
                 broadcast(Type::Appearance,wire,sizeof(wire));appearance[i]=look;

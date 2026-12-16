@@ -1,5 +1,15 @@
 # Where we left off
 
+## P86 | Split-room flicker, first light and trader reports
+
+Reproduced the strobe on BOTH screens. During indoor splits, the native map reset wrote gloom 5 and scripted weather restored 0.9 on alternating draws. A garage diagnostic had 158 host transitions and 108 guest transitions. Bridge short resets during scripted splits and reunions, with an epoch reset and hard tick limit. Restore native state after rendering. Send the same light to guests. Prime the palette after a terrain head before the dictionary and door links. One extra first-view sample can race the first scene on the existing terrain lane. Only a matching visible scene can use it, for at most 750 ms. It grants no terrain or interaction authority. Protocol remains 86.
+
+Use DRTC_TEST_BURST_MS on muted fake Steam copies with animation logs, then run tools/frame_audit.py on the shot folder. Review each seat, gaps and QAlight records. The garage and lagged sewer controls showed 13 repeating sequences across 4,789 frames. A first retest showed zero across 4,786, with no missing tints on door entry. The first 3 to 4 mission draws still lacked tint, which prompted the additional first-view sample. Check both arrival and split again on new maps. An intermediate run also caught a short guest rollback. The host ack stayed at 1516 until just after the 1518 crossing lease expired. Allow one 125 ms grace for a fresh near-door approach with a small ack deficit on short leases. Keep silence, reversal, rejection and death handling.
+
+In the unprotected garage and sewer routes both actors crossed six rooms and reached the next mission. Guest controls use ordinary network input after scripted setup. A controlled blue head covering stayed blue through death. Continue detached hat, shadow, spectator and contact checks. No evidence here for changing damage rules or closing the historical crowd stall. Hardware audio, physical controllers, Cloud switching and existing account migration remain external. Capture script faults on recurrence.
+
+Apply local resident cosmetic defaults to game-owned appearance, roster, resume and event paths. Custom choices and received characters retain strict validation. In three-seat camp tests the two unrelated vendors disappeared during host dialogue. Refresh only current live, idle traders with matching identity and recent reports. Both guests kept both icons in the repeat. Test other shop types and longer sessions. No stable release qualification yet.
+
 ## P86 | Trader reports, model changes and guest navigation
 
 Local tests only. Keep Protocol 86. The native trader script clears a symbol when approached. Forward that clear for the same room and actor lifetime, and reject old reports per actor. Normalize unsupported local NPC parts before encoding. The incoming validators remain strict. The catalog order is head, hair, hat, glasses, beard, torso and legs. The save calls the beard facetype. Use that order in the Current Run preview too.

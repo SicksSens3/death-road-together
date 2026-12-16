@@ -56,6 +56,31 @@ inline int light_size(bool inside,float daylight){
     const double d=double(daylight)*2000.0;
     return int(inside?(d+d+2000.0)*0.75:2000.0+d*4.0);
 }
+// Changing the native map resets indoor gloom to 5. Scripted weather
+// reapplies its override on the next tick. During split-room simulation
+// these two writes can alternate. Bridge only the transient default.
+// A sustained default, a new epoch or normal lighting always wins.
+struct GloomBridge {
+    uint32_t epoch=0,at=0,last_split=0;
+    float prior=0.f;
+    bool armed=false,seen_split=false;
+    float sample(uint32_t e,uint32_t tick,bool scripted,bool split,float value){
+        if(!e||!scripted||!(value>=0.f&&value<=4096.f)){
+            *this={};return value;
+        }
+        if(epoch!=e){*this={};epoch=e;}
+        if(split){seen_split=true;last_split=tick;}
+        // The final map reset may occur on the exact tick P2 catches
+        // up. A missed render tick should not let that reset flash.
+        if(seen_split&&tick-last_split>3)seen_split=false;
+        if(value!=5.f){
+            at=tick;prior=value;armed=true;
+        }else if(seen_split&&armed&&tick-at<=5){
+            return prior;
+        }else armed=false;
+        return value;
+    }
+};
 #pragma pack(push,1)
 // The integer clock is the time within the day. Colours are linear native renderer inputs.
 struct RoomTint {

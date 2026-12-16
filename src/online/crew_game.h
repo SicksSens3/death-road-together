@@ -25,7 +25,7 @@ static CrewEntry read_crew(int slot){
         if(body>255)return entry;
         entry.pet=uint8_t(bank);entry.pet_body=uint8_t(body);
         portable_text(look.name,sizeof(look.name),(const char*)c+28);
-    }else look=describe(c);
+    }else look=describe_world(c);
     if(!look.name[0]||!engine_valid(look))return entry;
     memcpy(entry.look,&look,sizeof(entry.look));
     entry.revision=active?panel::view.revision:0;

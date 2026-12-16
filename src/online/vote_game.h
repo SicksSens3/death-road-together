@@ -393,7 +393,7 @@ static Icon read_icon(uint32_t id,uintptr_t handler,int value){
             const unsigned bank=field(c,0x96),bodies=mission::pet_bank_bodies(bank);
             if(bodies){i.kind=PetIcon;i.upper=uint8_t(bank);i.visual=uint16_t(field(c,0xbc)%bodies);}
         }else{
-            auto look=describe(c);
+            auto look=describe_world(c);
             if(look.name[0]&&engine_valid(look)&&drnet::valid_character(look)){i.kind=CharacterIcon;i.look=look;}
         }
     }

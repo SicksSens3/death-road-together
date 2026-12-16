@@ -39,6 +39,13 @@ inline bool trader_label(const char *s,unsigned n){
     const uint8_t glyph=uint8_t(s[n-1]);
     return n==1&&glyph>=0xb6&&glyph<=0xbc; // native loot windows, indices 1 through 7
 }
+// During P1's local trader dialogue native report timers can stop while
+// other players keep exploring. Only bridge a recently refreshed symbol.
+inline bool refresh_trader(const Text &line,uint32_t epoch,uint32_t generation,
+                           unsigned room,uint64_t elapsed){
+    return elapsed>=250&&elapsed<=750&&epoch&&line.epoch==epoch&&
+        line.generation==generation&&line.room==room&&trader_label(line.text,line.length);
+}
 // Reports replace each other per actor. The packet replay window also
 // admits unseen older packets so unrelated actors can recover from loss.
 struct ReportOrder {

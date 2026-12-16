@@ -338,7 +338,7 @@ static void host_road_hud(){
         }
         const int id=*(const int*)0x79db78;
         if(id>0&&id<=255){
-            const auto look=describe(FN(0x428ae0,uint8_t*,int)(id));
+            const auto look=describe_world(FN(0x428ae0,uint8_t*,int)(id));
             if(look.name[0]&&engine_valid(look)){hud.special_id=uint8_t(id);memcpy(hud.special_look,&look.female,sizeof(hud.special_look));}
         }
     }

@@ -141,9 +141,19 @@ struct SpeculativeRoom {
     // before delivering the crossing. An extra 10 px (one native probe)
     // qualifies for waiting only. Never change which tile is enterable.
     void allow_door_reply(const PlayerMotion &motion,uint64_t now_us,bool heading){
-        if(!heading||motion.input_ack<seq||limit_us<=MinLimitUs||
-           now_us<started_us||expired(now_us))return;
+        if(!heading||now_us<started_us||expired(now_us))return;
         const bool late=now_us-started_us>=limit_us-100000;
+        // A short native input stall can leave the host at the door with
+        // the last pre-crossing ack. One new motion close to that door
+        // buys one reply window. Never grant this on silence or after expiry.
+        if(motion.input_ack<seq){
+            if(late&&!extended&&limit_us<500000&&motion.frame>source_frame&&motion.input_ack&&
+               seq-motion.input_ack<=AckGrace&&at_door(motion,26.f)){
+                extended=true;limit_us+=125000;
+            }
+            return;
+        }
+        if(limit_us<=MinLimitUs)return;
         if(slow && at_door(motion,26.f)){
             // Require an advancing ack in the final window. Silence or a
             // replayed ack cannot extend the normal one-second ceiling.
