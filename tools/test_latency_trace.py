@@ -246,6 +246,15 @@ class TraceTests(unittest.TestCase):
         self.assertEqual(r['send_arrive'], {})
         self.assertEqual(r['never_drawn'], 1)
 
+    def test_debris_after_last_selection_is_not_credited_as_drawn(self):
+        first = 'X,P,4000,1,4,1,1,0,1,1,1\n'
+        last = 'X,G,5000,1,4,2,2,0,1,1,1\nW,1,4,2,2,91,8\n'
+        r = self.analyze('', first+last)
+        self.assertEqual((r['unseen_events'], r['unseen_after_last_selection']), (1, 1))
+        self.assertEqual(self.analyze('', last)['unseen_after_last_selection'], 0)
+        prior = 'X,G,3000,1,4,1,1,0,1,1,1\nW,1,4,1,1,91,8\n'
+        self.assertEqual(self.analyze('', prior+first+last)['unseen_after_last_selection'], 0)
+
     def test_unseen_burst_at_end_still_in_gross_total(self):
         data = ('X,G,5000,1,4,1,1,0,1,1,1\nW,1,4,1,1,91,3\n'
                 'X,G,5010,1,4,2,2,0,1,1,1\nW,1,4,2,2,92,3\n'

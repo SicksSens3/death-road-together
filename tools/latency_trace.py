@@ -275,7 +275,14 @@ def stages(folder, player=2):
         truncated = {event for event in ((unseen-hidden) & short) if cameras and
                      all(k in spans and k not in sampled and cameras[-1][0]-spans[k] <= 40000
                          for k in events[event])}
+        # A shutdown can cut off moving effects too. Report only identities
+        # with every receipt strictly after the final selection. This is
+        # timing evidence, never credit for a successful draw.
+        after_last = sum(bool(selections) and all(
+            k in spans and spans[k] > selections[-1][0] for k in events[e])
+            for e in unseen)
         out.update(unseen_short_at_end=len(truncated),
+                   unseen_after_last_selection=after_last,
                    sprite_events=len(events), unseen_events=len(unseen),
                    smoke_events=len(smoke), unseen_smoke=len(unseen & smoke),
                    unseen_smoke_burst=sum(events[e] <= bursts for e in unseen & smoke),
