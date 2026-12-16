@@ -26,19 +26,35 @@ static bool write_bmp(const char *path,int w,int h,const uint8_t *bgr,int stride
     const bool ok=fwrite(head,1,54,f)==54&&fwrite(bgr,1,image,f)==image;
     fclose(f);return ok;
 }
-static void save_frame(){
+static void save_frame(unsigned burst=0){
     HDC dc=wglGetCurrentDC();HWND window=dc?WindowFromDC(dc):nullptr;RECT r{};
     if(!window||!GetClientRect(window,&r))return;
     const int w=r.right-r.left,h=r.bottom-r.top;
     if(w<=0||h<=0||w>8192||h>8192)return;
     const int stride=(w*3+3)&~3;
     std::vector<uint8_t> pixels(size_t(stride)*size_t(h));
-    GLint pack=4;glGetIntegerv(GL_PACK_ALIGNMENT,&pack);
+    GLint pack=4,buffer=GL_BACK;glGetIntegerv(GL_PACK_ALIGNMENT,&pack);
+    glGetIntegerv(GL_READ_BUFFER,&buffer);
     glPixelStorei(GL_PACK_ALIGNMENT,4);glReadBuffer(GL_BACK);
     glReadPixels(0,0,w,h,0x80E0 /* GL_BGR */,GL_UNSIGNED_BYTE,pixels.data());
-    glPixelStorei(GL_PACK_ALIGNMENT,pack);
+    glPixelStorei(GL_PACK_ALIGNMENT,pack);glReadBuffer(buffer);
     char path[MAX_PATH+32];
     const unsigned long long since=GetTickCount64()-first_ms;
+#ifdef DRTC_ROAD_BENCH
+    if(burst){
+        // Save every presented frame in a bounded window. Decimate the
+        // back buffer in place to keep test I/O below one full shot per 16 frames.
+        if(w<4||h<4)return;
+        const int pitch=((w/4)*3+3)&~3;
+        for(int y=0;y<h/4;y++)for(int x=0;x<w/4;x++)
+            for(int c=0;c<3;c++)pixels[y*pitch+x*3+c]=pixels[4*y*stride+12*x+c];
+        snprintf(path,sizeof(path),"%s_b%04u_%llu.bmp",prefix,burst,(unsigned long long)GetTickCount64());
+        write_bmp(path,w/4,h/4,pixels.data(),pitch);
+        return;
+    }
+#else
+    (void)burst;
+#endif
     if(by_ms)snprintf(path,sizeof(path),"%s_m%06llu.bmp",prefix,since);
     else snprintf(path,sizeof(path),"%s_t%llu.bmp",prefix,since/1000);
     write_bmp(path,w,h,pixels.data(),stride);
@@ -46,6 +62,16 @@ static void save_frame(){
 static void __cdecl swap(void *window){
     const uint64_t now=GetTickCount64();
     if(!first_ms){first_ms=now;next_ms=now+every_ms;}
+#ifdef DRTC_ROAD_BENCH
+    static const int from=[](){
+        const auto *p=getenv("DRTC_TEST_BURST_MS");
+        return p&&getenv("DRTC_FAKE_STEAM")?atoi(p):0;
+    }();
+    static unsigned frames=0;
+    if(from>0&&from<=300000&&now-first_ms>=unsigned(from)&&now-first_ms<unsigned(from)+20000u&&frames<1250)
+        save_frame(++frames);
+    else
+#endif
     if(now>=next_ms){next_ms+=every_ms;if(next_ms<=now)next_ms=now+every_ms;save_frame();}
     original_swap(window);
 }
