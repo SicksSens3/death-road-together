@@ -412,6 +412,15 @@ struct CarButton {
         return edge!=0;
     }
 };
+// The optional arrival row precedes the same three actions. Keep the
+// driver's selection on the same action as that row appears or leaves.
+// A suspended drive can resume at the accelerator without a new press.
+inline int car_selection(int old_count,int selected,int count,uint8_t drive){
+    if(count!=3&&count!=4)return 0;
+    if(drive==1||drive==2)return count-3;
+    if((old_count!=3&&old_count!=4)||selected<0||selected>=old_count)return 0;
+    return std::max(0,selected+count-old_count);
+}
 inline int car_menu_items(uint8_t pose,int *word,const char **label){
     if(!(pose&InVehicle)||!(pose&CarReady))return 0;
     int n=0;

@@ -4084,6 +4084,21 @@ int main(int argc,char **argv){
              CHECK(!button.poll(3,1,true,700)&&!button.poll(2,1,false,800)&&button.drive==0);
              CHECK(!button.poll(3,0,false,820)&&button.poll(3,1,false,850));
              CHECK(!button.poll(3,1,false,950)&&!button.poll(0,1,false,1000));
+             CHECK(car_selection(0,0,4,0)==0);
+             CHECK(car_selection(4,0,3,0)==0);
+             for(int index=0;index<3;++index){
+                 CHECK(car_selection(4,index+1,3,0)==index);
+                 CHECK(car_selection(3,index,4,0)==index+1);
+             }
+             CHECK(car_selection(0,0,4,2)==1&&car_selection(4,0,3,1)==0);
+             CHECK(car_selection(3,2,0,2)==0);
+             CarButton gas;
+             gas.poll(1,0,false,100);
+             CHECK(gas.poll(1,1,false,130));
+             CHECK(car_selection(4,1,4,gas.drive)==1);
+             CHECK(!gas.poll(2,1,false,155)&&gas.drive==2);
+             CHECK(car_selection(4,1,3,gas.drive)==0);
+             CHECK(!gas.poll(3,1,true,165)&&!gas.drive);
              const auto ignition=vehicle_menu_pose(3,true),running=vehicle_menu_pose(1,true);
              CHECK(car_menu_items(ignition,word,label)==3&&word[0]==1);
              CHECK(car_choice_allowed(ignition,1)&&!car_choice_allowed(ignition,2));

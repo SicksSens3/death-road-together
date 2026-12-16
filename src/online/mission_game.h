@@ -4982,9 +4982,12 @@ static bool car_menu_input(const Scene &s,Input &v,bool blocked){
         if(!riding)for(int j=0;j<n;++j)if(car_menu.word[j]==2)car_menu.label[j]="WAIT FOR P1";
     }
     const uint64_t now=monotonic_us()/1000;
-    if(!car_menu.shown&&!car_menu.button.held){car_menu.sel=0;car_menu.since=now;}
+    if(!car_menu.shown&&!car_menu.button.held)car_menu.since=now;
+    car_menu.sel=car_selection(car_menu.shown,car_menu.sel,n,car_menu.button.drive);
 #ifdef DRTC_ROAD_BENCH
-    const bool hold_drive=getenv("DRTC_TEST_HOLD_CAR")&&getenv("DRTC_FAKE_STEAM");
+    const bool campaign=getenv("DRTC_TEST_AFTER_EXIT")&&getenv("DRTC_FAKE_STEAM");
+    const bool hold_drive=getenv("DRTC_TEST_HOLD_CAR")&&getenv("DRTC_FAKE_STEAM")&&
+        (!campaign||s.header.epoch==1);
     // The initial ride has an extra exit option ahead of the drive action.
     if(hold_drive&&(n>=3||pose==InVehicle)){
         if(n>=3)car_menu.sel=(car_menu.word[0]==0)?1:0;
@@ -5018,7 +5021,9 @@ static bool car_menu_input(const Scene &s,Input &v,bool blocked){
     if(pressed){
         MenuCommand c{s.header.epoch,0,CarMenu,uint8_t(car_menu.word[car_menu.sel]),0,0};
         if(!send_packet(peers[0],Type::MenuCommand,&c,sizeof(c)))leave();
-        car_menu.sel=0;
+        // A held accelerator must not become LET'S BOOGIE on the next
+        // poll. Other one-shot actions retain their normal reset.
+        if(!car_menu.button.drive)car_menu.sel=0;
     }
     car_menu.y=v.y;
     v.x=v.y=0;v.buttons=0;v.aim=0;
@@ -8059,7 +8064,14 @@ static void mission_tick(){
         int buttons=FN(0x44c9e0,int,int,int,float*)(0,2,axes);
         Input v{replica.shown.header.epoch,int8_t(std::clamp(axes[0],-1.f,1.f)*127),
             int8_t(std::clamp(axes[1],-1.f,1.f)*127),uint8_t(buttons&7)};
-        if(static const char *walk=getenv("DRTC_TEST_GUEST_WALK");walk){ // tests only (DRTC_TEST_GUEST_WALK=ms): walk a square, swing (DRTC_TEST_GUEST_MELEE), tap the other buttons
+        bool allow_walk=true;
+#ifdef DRTC_ROAD_BENCH
+        // Leave the initial vehicle test in control. Exercise ordinary
+        // movement only after the survivors enter the next playable stop.
+        if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_AFTER_EXIT"))
+            allow_walk=v.epoch>1&&!(replica.shown.header.interaction.menu&InVehicle);
+#endif
+        if(static const char *walk=getenv("DRTC_TEST_GUEST_WALK");walk&&allow_walk){
             uint64_t ms=strtoull(walk,nullptr,10);if(!ms)ms=1500;uint64_t t=GetTickCount64(),ph=(t/ms)%4;
             if(walk[0]!='s'){v.x=ph==0?127:ph==2?-127:0;v.y=ph==1?127:ph==3?-127:0;} // "still": only the button taps
 #ifdef DRTC_ROAD_BENCH
