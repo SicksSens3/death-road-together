@@ -1,5 +1,17 @@
 # Where we left off
 
+## Post-2.8.0 | Local only, Protocol 86
+
+On the local follow-up stack through moki/tail-lamp, the driver keeps the same action through arrival menu changes. Press age no longer counts the road as a receive gap. Reject retired mission inputs and still reject genuinely stale presses. After P1 died the other two players reached the next playable mission. All 41 P2 presses there reached host polling in sequence. Both garage exits and sewer traversal reached matching summaries. Four-way competing equipment releases preserved the items. The lagged roster swap cleared all holds.
+
+Four-seat B2 (450 ms round trip, 35 ms jitter each way, 10% loss) drew 14332/14332 received smoke and 3030/3030 short effects after bounded recovery. Six debris observations came after the last selection. Keep them in the gross totals. All 35 selected contacts reached damage, with 19 health losses and 16 zero requests. Three P4 selections on an earlier run had no application. New QAswingGate evidence records obstacle presence only, never override the native decision. No shared 50 ms gap in four separate B2 runs. The additional A1 four-player crowd repeat drew all 10537 received effects and had 8/8 callbacks, with no 50 ms shared gap. Both live runs were before the final compact beam correction.
+
+The vehicle lighting sender now uses the watched room, samples beams reaching the map before the car centre, and derives rear position from the actual vehicle. A compact spare exposed overlap between red and warm lights at a half-tile boundary. The corrected fitting code reproduced all 48 measured samples from five vehicles offline. Retest a compact car live after that last correction. Camera-aligned spectator samples matched 986/986 shadows and averaged 0.203 RGB error in the rainy follow-up stop. Still verify loose headwear after detachment and additional lighting transitions.
+
+The isolated production build passed 70486 checks, 100000 malformed and 20000 structured payloads, plus 104 Python tests. All nine hashes matched. Regenerate the tracked overlay before any future push. Follow up with longer uninterrupted play, especially the shared stall, contact evidence, real Steam, physical controllers, sound, and Cloud switching and migration. External tests remain unverified. No new release.
+
+Published 2026-12-16 | Both v2.8.0 tags are live, Protocol 86. Production main ff7d234 and DR2C Online df0f08f passed CI. Mirror PR #3 needs one independent approval. Both public ZIPs matched and an isolated 2.7.0 update from the production URL passed. Four-seat B2 at 450 ms RTT had 21/21 callbacks, zero unmatched short effects and 661/7993 smoke identities without a matched draw. Trace burst selection before widening smoke playback.
+
 ## 2.8.0 | Protocol 86
 
 Everyone must update together. Changes since 2.7.0 include shared equipment and roster handling, player colours, departure and recovery safeguards, presentation fixes and host-guest admission hardening. The release candidate includes the full local stack through 152f32b. The active shop viewer mask now controls icon suppression. A saved idle conversation is not busy. Keep unrelated icons in a separate bounded bank. In the four-seat muted repeat all three observers received all three clears and drew 9 of 9 changes each. Compare shop icons while the world is visible, since a local NPC panel replaces it.
