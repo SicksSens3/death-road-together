@@ -28,6 +28,18 @@ struct ContentCatalog {
         for(size_t i=40;i<size;i++)if(bytes[i]>7)return false;
         memcpy(rare,bytes+40,sizeof(rare));ready=true;return true;
     }
+    // Local NPC profiles can retain unused accessories from a different
+    // model. Substitute the sheet default before encoding. Never use on input.
+    unsigned resident_defaults(Character &c)const{
+        if(!ready||c.female>1||!c.name[0])return 0;
+        unsigned mask=0;
+        for(unsigned i=0;i<7;++i)if(!part_in_pack(i,c.parts[i],parts[c.female][i])){
+            c.parts[i]=0;mask|=1u<<i;
+        }
+        if(c.skin>=skin){c.skin=0;mask|=128;}
+        if(c.hair>=hair){c.hair=0;mask|=256;}
+        return mask;
+    }
     bool appearance(const Character &c)const{
         if(!valid_character(c))return false;
         if(!c.name[0])return true;

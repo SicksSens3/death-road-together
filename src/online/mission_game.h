@@ -2203,7 +2203,19 @@ static int collect(){
                 a.wield=native_weapon_pose(t,a.weapon);
             }
             if(!a.upper&&seat<0){
-                auto look=describe(c);if(!look.name[0]||!engine_valid(look))continue;
+                unsigned defaults=0;
+                auto look=describe(c,false,&defaults);
+#ifdef DRTC_ROAD_BENCH
+                if((defaults||!look.name[0])&&animlog::enabled()&&getenv("DRTC_TEST_NPC_LOG")){
+                    static uint32_t seen[Capacity+1],mission[Capacity+1];
+                    if(seen[id]!=a.generation||mission[id]!=epoch){
+                        seen[id]=a.generation;mission[id]=epoch;
+                        animlog::event(animlog::open(save_dir),monotonic_us(),"resident-look",id,a.generation,
+                            defaults|(!look.name[0]?512:0)|(!c[28]?1024:0));
+                    }
+                }
+#endif
+                if(!look.name[0]||!engine_valid(look))continue;
                 auto &r=residents[id];
                 if(r.epoch!=epoch||r.generation!=a.generation||memcmp(&look,&r.look,sizeof(look))){
                     r={epoch,a.generation,look};

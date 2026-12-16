@@ -3798,6 +3798,14 @@ int main(int argc,char **argv){
     catalog[41]=7;catalog[42]=4;catalog[297]=7;
     ContentCatalog content;CHECK(!content.appearance(pick));CHECK(content.load(catalog,sizeof(catalog)));
     CHECK(content.appearance(pick));
+    bad=pick;bad.female=1;bad.parts[4]=1;bad.parts[0]=2;
+    CHECK(!content.appearance(bad));CHECK(content.resident_defaults(bad)==16);
+    CHECK(content.appearance(bad)&&bad.parts[4]==0&&bad.parts[0]==2);
+    CHECK(!content.resident_defaults(bad));
+    bad.skin=27;bad.hair=24;bad.parts[5]=3;
+    CHECK(content.resident_defaults(bad)==(128|256|32)&&content.appearance(bad));
+    bad.female=2;CHECK(!content.resident_defaults(bad)&&!content.appearance(bad));
+    bad=pick;bad.specialHead=255;CHECK(!content.resident_defaults(bad)&&!content.appearance(bad));
     bad=pick;bad.specialHead=1;CHECK(content.appearance(bad));
     bad.headLarge=1;CHECK(content.appearance(bad));bad.specialHead=2;CHECK(!content.appearance(bad));
     bad=pick;bad.specialHead=2;CHECK(!content.appearance(bad));

@@ -18,6 +18,14 @@ def collect(rows, side, seat):
                 raise ValueError('Unexpected cosmetic sample')
             t, epoch, room, actor, life, *values = map(int, a[2:])
             looks[epoch, room, actor, life].append((t, tuple(values)))
+        elif line.startswith('E,') and ',trader-' in line:
+            _, t, stage, actor, life, value = line.strip().split(',')
+            seat_id, glyph = divmod(int(value), 256)
+            if side == 'H' and (stage != 'trader-queue' or seat_id != seat):
+                continue
+            if side == 'G' and stage not in ('trader-receive', 'trader-draw'):
+                continue
+            labels[int(actor), int(life), 'trader'].append((int(t), stage, glyph))
         elif line.startswith('E,') and ',skull-' in line:
             _, t, stage, actor, life, value = line.strip().split(',')
             if side == 'H' and (stage != 'skull-queued' or int(value) != seat):
@@ -26,6 +34,41 @@ def collect(rows, side, seat):
                 continue
             labels[int(actor), int(life), stage].append(int(t))
     return looks, labels
+
+
+def trader_counts(queued, events, stats):
+    # Native refreshes repeat the same label. Only transitions require a
+    # new receipt. A clear must be received and never draws a visible icon.
+    changes = []
+    for at, _, glyph in sorted(queued):
+        if not changes or glyph != changes[-1][1]:
+            changes.append((at, glyph))
+    received, drawn = [], []
+    latest = None
+    for at, stage, glyph in sorted(events, key=lambda e: e[0]):
+        if stage == 'trader-receive':
+            latest = glyph
+            received.append((at, glyph))
+        elif not latest or latest != glyph:
+            stats['trader_stale_draws'] += 1
+        else:
+            drawn.append((at, glyph))
+    for i, (at, glyph) in enumerate(changes):
+        end = min(at+2000000, changes[i+1][0]) if i+1 < len(changes) else at+2000000
+        stats['trader_icons' if glyph else 'trader_clears'] += 1
+        pos = bisect_left(received, (at,))
+        while pos < len(received) and received[pos][0] < end and received[pos][1] != glyph:
+            pos += 1
+        if pos == len(received) or received[pos][0] >= end:
+            stats['trader_no_receipt'] += 1
+            continue
+        if not glyph:
+            continue
+        j = bisect_left(drawn, (received[pos][0],))
+        if j < len(drawn) and drawn[j][0] < end and drawn[j][1] == glyph:
+            stats['trader_drawn'] += 1
+        else:
+            stats['trader_no_draw'] += 1
 
 
 def compare(host, guest, seat):
@@ -55,7 +98,10 @@ def compare(host, guest, seat):
                 stats['tints_differ'] += 1
     # Require a queue, receipt and draw in order. Do not count a redraw or
     # use a repeated notification as evidence for another generation.
-    for (actor, life, _), times in sent.items():
+    for (actor, life, stage), times in sent.items():
+        if stage == 'trader':
+            trader_counts(times, seen[actor, life, 'trader'], stats)
+            continue
         receipts = sorted(seen[actor, life, 'skull-received'])
         draws = sorted(seen[actor, life, 'skull-drawn'])
         times.sort()

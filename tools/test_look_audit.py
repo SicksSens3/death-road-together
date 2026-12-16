@@ -12,6 +12,18 @@ class Looks(unittest.TestCase):
         with self.assertRaises(ValueError):
             compare([h], [g], 1)
 
+    def test_trader_refresh_clear_and_missing_actor(self):
+        h = ['E,100,trader-queue,7,2,548', 'E,120,trader-queue,7,2,548',
+             'E,130,trader-queue,7,2,512', 'E,200,trader-queue,7,2,699',
+             'E,210,trader-queue,8,1,548', 'E,240,trader-queue,7,3,804']
+        g = ['E,110,trader-receive,7,2,36', 'E,111,trader-draw,7,2,36',
+             'E,140,trader-receive,7,2,0', 'E,150,trader-draw,7,2,36',
+             'E,220,trader-receive,7,2,187', 'E,230,trader-draw,7,2,36',
+             'E,240,trader-receive,8,2,36']
+        self.assertEqual(compare(h, g, 2), dict(trader_icons=3, trader_drawn=1,
+                         trader_stale_draws=2, trader_no_draw=1, trader_no_receipt=1,
+                         trader_clears=1))
+
     def test_label_match(self):
         host = ['E,100,skull-queued,7,2,3', 'E,103,skull-queued,7,2,4',
                 'E,9000,skull-queued,7,2,3', 'E,9100,skull-queued,7,3,3']

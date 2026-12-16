@@ -40,7 +40,7 @@ static bool engine_valid(const Character &c){
     return true;
 }
 static Character unavailable_character(){Character c{};c.female=2;return c;}
-static Character describe(const uint8_t *src,bool rare=false){
+static Character describe(const uint8_t *src,bool rare=false,unsigned *resident_mask=nullptr){
     Character c{};if(!src||!src[28])return c;
     uint8_t image[0x2e0];memcpy(image,src,sizeof(image));if(resolve_appearance)resolve_appearance(image);
     // Profile cosmetics use 16-bit values (including private collection references).
@@ -66,6 +66,7 @@ static Character describe(const uint8_t *src,bool rare=false){
             c.stacks[2*i]=uint8_t(v);c.stacks[2*i+1]=uint8_t(v>>8);c.bound[i]=*(const int*)(src+696+12*i)!=0;}
         memcpy(c.flags,src+504,16);
     }
+    if(resident_mask)*resident_mask=content_catalog.resident_defaults(c);
     return engine_valid(c)?c:unavailable_character();
 }
 static void apply_character(uint8_t *dest,const Character &c,bool full){
