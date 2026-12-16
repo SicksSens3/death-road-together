@@ -22,9 +22,10 @@ constexpr uint64_t MaxArrivalAgeMs=40;
 // Reserve one 60 Hz frame for that work, without holding a transient
 // through a long increase in the body buffer.
 constexpr uint64_t playback_delay(uint64_t body_ms,uint64_t rtt_ms=0){
-    // On a delayed link reclaim up to half a frame from cosmetic playback.
-    // Taper the limit so RTT noise cannot switch it by a full frame.
-    const uint64_t budget=rtt_ms<=100?17:rtt_ms>=172?8:17-(rtt_ms-100)/8;
+    // At high RTT even an 8 ms hold can cost the next render. Taper to
+    // the newest complete sample, retaining room, age and sequence checks.
+    const uint64_t budget=rtt_ms<=100?17:rtt_ms<172?17-(rtt_ms-100)/8:
+                          rtt_ms>=268?0:8-(rtt_ms-172)/12;
     return body_ms<=17?0:body_ms-17>budget?budget:body_ms-17;
 }
 #pragma pack(push,1)
@@ -327,6 +328,10 @@ struct Emitters {
     static bool transient(const Sprite &s){
         return s.kind==Gun||s.kind==Swoosh||s.kind==Impact||s.kind==Burst;
     }
+    // A steady fragment is refreshed every second simulation tick. Hold
+    // its host opacity through a normal gap, with one tick of jitter.
+    static bool fragment(const Sprite &s){return s.kind==Gib||s.kind==Debris;}
+    static constexpr uint64_t FragmentAgeMs=68;
     void remember(const Sprite &s){
         if(!s.event||!transient(s))return;
         recent[cursor]=s.event;
@@ -383,7 +388,9 @@ struct Emitters {
         unsigned n=0;
         for(unsigned i=0;i<count;++i){
             const auto &e=live[i];
-            if(e.once||now<e.at||now-e.at>limit||target>e.at+MaxPlaybackAgeMs)continue;
+            const bool piece=fragment(e.source);
+            if(e.once||now<e.at||now-e.at>(piece?FragmentAgeMs+16:limit)||
+               target>e.at+(piece?FragmentAgeMs:MaxPlaybackAgeMs))continue;
             if(n!=i)live[n]=e;
             ++n;
         }
@@ -449,15 +456,16 @@ struct Emitters {
             const auto &e=live[i];
             if(e.source.layer()!=layer||target<e.at)continue;
             const auto age=target-e.at;
-            if(age>MaxPlaybackAgeMs)continue;
+            const uint64_t life=fragment(e.source)?FragmentAgeMs:MaxPlaybackAgeMs;
+            if(age>life)continue;
             Sprite drawn=e.source;
-            const float dt=float(age)*.06f;
+            const float dt=float(std::min(age,MaxPlaybackAgeMs))*.06f;
             auto step=[&](int v,float speed){
                 const int next=v+int(speed*dt);
                 return int16_t(next<-32768?-32768:next>32767?32767:next);
             };
             drawn.x=step(drawn.x,e.vx);drawn.y=step(drawn.y,e.vy);
-            if(age>18)drawn.rgba[3]=uint8_t(unsigned(drawn.rgba[3])*(35-age)/17);
+            if(age>life-16)drawn.rgba[3]=uint8_t(unsigned(drawn.rgba[3])*(life+1-age)/17);
             fn(drawn,e.source,e.seq);
         }
     }

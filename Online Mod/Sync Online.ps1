@@ -25,24 +25,19 @@ function Online-Child([string]$Parent,[string]$Relative) {
 function Online-Lock {
     # The launcher keeps this lock for a moment after the game closes; the updater runs setup right then.
     # Wait for it (up to 30 s) instead of failing the update's last step.
-    # A launcher from before 1.3.2 waits for every process the game started (the updater too), so it never
-    # lets go once its game has closed: after a few seconds with no game running, end that stuck launcher.
-    $deadline=(Get-Date).AddSeconds(30);$freed=$false;$started=Get-Date
+    $deadline=(Get-Date).AddSeconds(30)
     while($true){
-        try{return [IO.File]::Open((Join-Path $onlineRoot 'cache.lock'),'OpenOrCreate','ReadWrite','None')}
-        catch{
-            if((Get-Date) -ge $deadline){throw 'Online setup or launch is already in progress.'}
-            if(!$freed -and ((Get-Date)-$started).TotalSeconds -ge 3){
-                $freed=$true
-                $gameRoot=Split-Path -Parent $onlineRoot
-                $running=Get-Process -Name drtc-game -ErrorAction SilentlyContinue | Where-Object {$_.Path -and $_.Path.StartsWith($gameRoot,[StringComparison]::OrdinalIgnoreCase)}
-                if(!$running){
-                    $launch=Join-Path $onlineRoot 'Launch Online.ps1'
-                    Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
-                        Where-Object {$_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Contains($launch)} |
-                        ForEach-Object {Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue}
-                }
+        try{
+            $handle=[IO.File]::Open((Join-Path $onlineRoot 'cache.lock'),'OpenOrCreate','ReadWrite','None')
+            if(Test-Path -LiteralPath (Join-Path $onlineRoot 'update.pending')){
+                $handle.Dispose()
+                throw 'Interrupted update. Recover the previous package before launching.'
             }
+            return $handle
+        }
+        catch{
+            if(Test-Path -LiteralPath (Join-Path $onlineRoot 'update.pending')){throw}
+            if((Get-Date) -ge $deadline){throw 'Online setup or launch is already in progress.'}
             Start-Sleep -Milliseconds 500
         }
     }
@@ -357,3 +352,132 @@ function Sync-OnlineGame([string]$GameFolder,[switch]$Verify,[switch]$Vanilla) {
     }finally{Online-RemoveOwnedCache $stage}
 }
 
+# The native compiler can fail before the extension binds. Keep diagnostics
+# in the local profile, outside the Cloud file set. Never export raw log text.
+function New-OnlineIncidentWatch([string]$Save,[string]$Game) {
+    $now=[DateTime]::UtcNow
+    $watch=@{
+        Save=$Save; Game=$Game; Start=$now; Cursors=@{}; Events=[ordered]@{}
+        Id=('startup-'+$now.ToString('yyyyMMddTHHmmssfff')+'-'+[guid]::NewGuid().ToString('N'))
+        Report=[ordered]@{format=1; startedUtc=$now.ToString('o'); reload='none'; exitCode=$null}
+    }
+    Update-OnlineIncidentWatch $watch -Baseline
+    return $watch
+}
+
+function Read-OnlineIncidentMarkers($Watch,[string]$Source,[string]$Text) {
+    $events=$Watch.Events
+    if($Source -eq 'online.log'){
+        foreach($mark in [regex]::Matches($Text,'VM reload (begin|returned)')){
+            $Watch.Report.reload=$mark.Groups[1].Value
+        }
+        if($Text -match 'VM failure phase=(startup|reload) missing=(dr-party-action|dr-online-status|dr-read-shop|dr-extra-native|dr-read-counters|dr-add-counter|unknown) reloads=(\d{1,10}) protocol=(\d{1,5}) peers=([0-3]) role=(offline|host|guest)\b'){
+            $events.vm=[ordered]@{phase=$Matches[1]; missing=$Matches[2]; reloads=[long]$Matches[3]
+                protocol=[int]$Matches[4]; peers=[int]$Matches[5]; role=$Matches[6]}
+        }
+        if($Text -match 'Online disabled: incomplete game scripts'){$events.incomplete=$true}
+        if($Text -match 'DEATH ERROR'){$events.deathError=$true}
+    }elseif($Source -eq 'dr-rare-unlocks.log'){
+        if($Text -match 'Collection ready: [0-9]+ rare characters, 0 perks, 0 traits'){$events.emptyTables=$true}
+    }else{
+        if($Text -match 'RISKY CODE'){$events.riskyCode=$true}
+        if($Text -match 'ERROR:|word not found|not found at\s+"|DEATH ERROR'){$events.nativeError=$true}
+        if($Text -match '(?:word not found|not found at)\s*"?\s*(drop|nip)\b'){$events.word=$Matches[1]}
+        if($Text -match 'ERROR:|not found|RISKY CODE'){
+            if($Text -match 'on line ([0-9]{1,7})\b'){$events.line=[int]$Matches[1]}
+            if($Text -match '\b(charmisc|locals|boot|party|online)\.df\b'){$events.script=$Matches[1]+'.df'}
+        }
+    }
+}
+
+function Save-OnlineIncident($Watch) {
+    $dir=Join-Path $Watch.Save 'OnlineDiagnostics'
+    [void][IO.Directory]::CreateDirectory($dir)
+    if((Get-Item -Force -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint){return}
+    $report=$Watch.Report
+    if(!$report.Contains('firstSeenUtc')){
+        $report.firstSeenUtc=[DateTime]::UtcNow.ToString('o')
+        $report.hashes=[ordered]@{}
+        foreach($name in @('dr_online.dll','deathforth\locals.df','deathforth\charmisc.df')){
+            try{
+                $item=Get-Item -LiteralPath (Join-Path $Watch.Game $name) -ErrorAction Stop
+                if($item.Length -le 16MB -and !($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+                    $report.hashes[$item.Name]=Online-Hash $item.FullName
+                }
+            }catch{}
+        }
+    }
+    $report.events=$Watch.Events
+    $path=Join-Path $dir ($Watch.Id+'.json')
+    $tmp=Join-Path $dir ([guid]::NewGuid().ToString('N')+'.tmp')
+    $bytes=[Text.Encoding]::UTF8.GetBytes(($report | ConvertTo-Json -Depth 5))
+    $file=[IO.File]::Open($tmp,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try{
+        try{$file.Write($bytes,0,$bytes.Length)}finally{$file.Dispose()}
+        if([IO.File]::Exists($path)){
+            if((Get-Item -Force -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint){return}
+            [IO.File]::Replace($tmp,$path,[NullString]::Value)
+        }else{[IO.File]::Move($tmp,$path)}
+    }finally{if([IO.File]::Exists($tmp)){[IO.File]::Delete($tmp)}}
+    Get-ChildItem -LiteralPath $dir -File -Filter 'startup-*.json' |
+        Where-Object {$_.Name -cmatch '^startup-[0-9]{8}T[0-9]{9}-[a-f0-9]{32}\.json$' -and
+            !($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $_.Name -ne ($Watch.Id+'.json')} |
+        Sort-Object LastWriteTimeUtc -Descending | Select-Object -Skip 11 |
+        ForEach-Object {[IO.File]::Delete($_.FullName)}
+}
+
+function Update-OnlineIncidentWatch($Watch,[switch]$Baseline,[Nullable[int]]$ExitCode) {
+    if(!$Watch){return}
+    $dirty=$false
+    $files=@(Get-ChildItem -LiteralPath $Watch.Save -File -Filter 'dr2c_log*.txt' |
+        Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 8)
+    foreach($name in @('online.log','dr-rare-unlocks.log')){
+        $path=Join-Path $Watch.Save $name
+        if([IO.File]::Exists($path)){$files+=Get-Item -LiteralPath $path}
+    }
+    foreach($item in $files){
+        if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){continue}
+        $old=$Watch.Cursors[$item.Name]
+        if(!$old -and !$Baseline -and $item.LastWriteTimeUtc -lt $Watch.Start.AddSeconds(-2)){continue}
+        if($old -and $old.Size -eq $item.Length -and $old.Time -eq $item.LastWriteTimeUtc){continue}
+        try{
+            $stream=[IO.File]::Open($item.FullName,'Open','Read',([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+            try{
+                $size=$stream.Length
+                $start=[math]::Max([long]0,$size-128KB)
+                if($Baseline){$start=[math]::Max([long]0,$size-128)}
+                elseif($old -and $old.Size -le $size){$start=[math]::Max($start,($old.Size-$old.Edge.Length))}
+                $stream.Position=$start
+                $buf=New-Object byte[] ($size-$start)
+                $n=0
+                while($n -lt $buf.Length){
+                    $read=$stream.Read($buf,$n,$buf.Length-$n)
+                    if(!$read){break}
+                    $n+=$read
+                }
+                if($n -ne $buf.Length){continue}
+                $tail=[Text.Encoding]::GetEncoding(28591).GetString($buf)
+            }finally{$stream.Dispose()}
+            $offset=0
+            $carry=''
+            if($old -and $start -eq ($old.Size-$old.Edge.Length) -and $tail.StartsWith($old.Edge,[StringComparison]::Ordinal)){
+                $offset=$old.Edge.Length
+                $carry=$old.Carry
+            }
+            $text=if($Baseline){''}else{$carry+$tail.Substring($offset)}
+            if($text){Read-OnlineIncidentMarkers $Watch $item.Name $text; $dirty=$true}
+            $Watch.Cursors[$item.Name]=@{Size=$size; Time=$item.LastWriteTimeUtc
+                Edge=$tail.Substring([math]::Max(0,$tail.Length-128))
+                Carry=$text.Substring([math]::Max($text.LastIndexOf([char]10)+1,$text.Length-512))}
+        }catch{continue} # Retry a sharing violation on the next poll.
+    }
+    if($null -ne $ExitCode){
+        $Watch.Report.exitCode=$ExitCode
+        if($ExitCode -ne 0){$Watch.Events.abnormalExit=$true}
+        $dirty=$true
+    }
+    if($dirty -and $Watch.Events.Count){
+        $signature=($Watch.Events | ConvertTo-Json -Depth 4 -Compress)+'/'+$Watch.Report.reload+'/'+$Watch.Report.exitCode
+        if($signature -ne $Watch.Saved){Save-OnlineIncident $Watch; $Watch.Saved=$signature}
+    }
+}

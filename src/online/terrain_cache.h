@@ -129,6 +129,12 @@ struct TerrainOut {
     uint32_t light_first=0,light_digest=0;
     uint8_t light_exit_edges=0;
     drlight::RoomTint last_tint{};
+    // Send the initial palette after the validated terrain head, before the
+    // door links that let a guest predict a crossing. No extra lane.
+    int pending_palette=-1;
+    void finish_palette(const drlight::RoomTint& sent){
+        if(sent.epoch==epoch&&sent.room==pending_palette)pending_palette=-1;
+    }
     std::vector<drlight::StaticCell> static_cells;
     int sign_room=-1;
     size_t sign_next=0;
@@ -155,6 +161,51 @@ struct TerrainRoom {
         return &dict[index[size_t(y)*width+x]];
     }
 };
+// The low-priority terrain stream can arrive on either side of the
+// first visible scene. One palette may precede its terrain head. It
+// never establishes a location, populates geometry or authorizes a door.
+struct ArrivalLight {
+    TerrainRoom room;
+    uint64_t until=0;
+    void remember(const drlight::RoomTint &v,uint64_t now){
+        if(!drlight::valid(v))return;
+        room.tint=v;until=now+750;
+    }
+    const TerrainRoom* match(const Frame& h,uint64_t now)const{
+        return h.number&&h.epoch&&h.epoch==room.tint.epoch&&h.room==room.tint.room&&now<until
+            ?&room:nullptr;
+    }
+};
+// The host pauses terrain delivery during reconnect. Keep only the last
+// validated lighting for drawing until the replacement room tint arrives.
+// Never put old terrain, actors or sequence counters into the new receiver.
+struct RecoveryLighting {
+    TerrainRoom room;
+    drlight::Snapshot grid;
+    drlight::Emitters sources{};
+    uint64_t until=0;
+    uint8_t seat=0;
+    void capture(const Frame& h,const TerrainRoom& prior,const drlight::Snapshot& snap,
+                 const drlight::Emitters& lights,const drlight::LiveActivity& activity,uint64_t now){
+        *this={};
+        if(!h.number||!h.epoch||!prior.complete||prior.width!=h.room_columns||prior.height!=h.room_rows||
+           prior.tint.epoch!=h.epoch||prior.tint.room!=h.room||!drlight::valid(prior.tint))return;
+        room.width=prior.width;room.height=prior.height;room.tint=prior.tint;
+        if(prior.lights.ready)room.lights=prior.lights;
+        if(activity.grid(now)&&snap.head.epoch==h.epoch&&snap.head.room==h.room)grid=snap;
+        if(activity.emitters(now)&&lights.epoch==h.epoch&&lights.room==h.room)sources=lights;
+        seat=h.seat;until=now+10000;
+    }
+    bool use(const Frame& h,bool fresh,uint64_t now){
+        if(!until)return false;
+        if(fresh||now>=until||!h.number||h.epoch!=room.tint.epoch||h.room!=room.tint.room||
+           h.room_columns!=room.width||h.room_rows!=room.height||h.seat!=seat){
+            *this={};return false;
+        }
+        return true;
+    }
+};
+
 struct TerrainCache {
     uint32_t epoch=0;
     size_t tiles=0;
@@ -163,7 +214,10 @@ struct TerrainCache {
     void reset(uint32_t e){for(auto &r:rooms)r=TerrainRoom{};epoch=e;tiles=0;completed=0;}
     bool set_tint(const drlight::RoomTint& tint){
         if(!drlight::valid(tint))return false;
-        if(tint.epoch==epoch && ready(tint.room))rooms[tint.room].tint=tint;
+        // Lighting is independent of the sprite dictionary. An accepted
+        // head establishes room identity. This does not make tiles ready.
+        if(tint.epoch==epoch&&(ready(tint.room)||rooms[tint.room].loading))
+            rooms[tint.room].tint=tint;
         return true;
     }
     // A room's signs follow its terrain on the same ordered stream. Index 0 restarts the room's list; a sign

@@ -3,6 +3,10 @@
 static int cloud_storage(int argc,char **argv){
     constexpr char key[]="drtc_online_profile_v1.bin";
     constexpr int max_bytes=8*1024*1024;
+    if(!strcmp(argv[1],"--cloud-local-account")){
+        if(!init_steam(true))return 10;
+        printf("%llu\n",self_id);return 0;
+    }
     if(!init_steam())return 10;
     if(!strcmp(argv[1],"--cloud-account")){printf("%llu\n",self_id);return 0;}
     bool status=!strcmp(argv[1],"--cloud-status");
@@ -29,8 +33,18 @@ static int cloud_storage(int argc,char **argv){
     const char *config=getenv("DRTC_ONLINE_CONFIG");
     char remote[MAX_PATH],local[MAX_PATH];
     if(!config)config="..\\config";
-    if(snprintf(remote,sizeof(remote),"%s\\..\\cloud\\remote.bin",config)>=int(sizeof(remote))||
-       snprintf(local,sizeof(local),"%s\\..\\cloud\\local.bin",config)>=int(sizeof(local)))return 11;
+    char label[48],keypath[65]{};
+    int n=snprintf(label,sizeof(label),"profile-v2/%llu",self_id);
+    uint8_t hash[32]{};BCRYPT_ALG_HANDLE alg=nullptr;BCRYPT_HASH_HANDLE h=nullptr;
+    bool hashed=n>0&&n<int(sizeof(label))&&BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA256_ALGORITHM,nullptr,0)>=0&&
+        BCryptCreateHash(alg,&h,nullptr,0,nullptr,0,0)>=0&&BCryptHashData(h,(PUCHAR)label,n,0)>=0&&
+        BCryptFinishHash(h,hash,32,0)>=0;
+    if(h)BCryptDestroyHash(h);
+    if(alg)BCryptCloseAlgorithmProvider(alg,0);
+    if(!hashed)return 11;
+    for(int i=0;i<16;i++)snprintf(keypath+2*i,3,"%02X",unsigned(hash[i]));
+    if(snprintf(remote,sizeof(remote),"%s\\..\\cloud\\%s\\remote.bin",config,keypath)>=int(sizeof(remote))||
+       snprintf(local,sizeof(local),"%s\\..\\cloud\\%s\\local.bin",config,keypath)>=int(sizeof(local)))return 11;
     if(!strcmp(argv[1],"--cloud-pull")){
         if(!present)return 2;
         auto f=fopen(remote,"wb");

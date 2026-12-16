@@ -55,7 +55,11 @@ class Track:
         self.kind = self.seat = self.src = None
 
 
-def load(path, side):
+def load(path, side, *, view_states=None):
+    # Only the live attack comparison opts in. Keep raw logs, older traces
+    # and the full animation audit unchanged.
+    backdrop = None
+    annotated = view_states is not None and side == "G"
     tracks, events, cameras, fx_rows = defaultdict(Track), [], [], []
     with open(path, newline="") as fh:
         r = csv.reader(fh)
@@ -70,6 +74,12 @@ def load(path, side):
             tag = row[0]
             if tag == "E":
                 events.append((int(row[1]) / 1000.0, row[2], [int(v) for v in row[3:6]]))
+                if annotated and row[2] == "guest-view-state":
+                    epoch, room, phase = events[-1][2]
+                    if phase not in (0, 1, 2):
+                        raise ValueError("Unexpected guest view state")
+                    view_states[("live_frames", "fade_frames", "backdrop_frames")[phase]] += 1
+                    backdrop = (epoch, room, int(row[1])) if phase == 2 else None
                 continue
             if tag == "C" and len(row) >= 11 and row[1] == side:
                 cameras.append({
@@ -94,6 +104,12 @@ def load(path, side):
                 continue  # previews of another room are not the live view
             # Older logs have no generation or room. Keep their original ID-based comparison.
             identity = tuple(int(row[col[n]]) for n in ("epoch", "room", "id", "generation", "kind", "pet_bank") if n in col)
+            if (backdrop and "epoch" in col and "room" in col and identity[:2] == backdrop[:2]
+                    and 0 <= int(row[col["t_us"]]) - backdrop[2] < 100000):
+                if int(row[col["kind"]]) == 2:
+                    view_states["backdrop_zombies"] += 1
+                    view_states["backdrop_active"] += int(int(row[col["attack22c"]]) > 0)
+                continue
             key = (identity, side == "G" and src == 0)
             tr = tracks[key]
             tr.kind, tr.seat, tr.src = int(row[col["kind"]]), int(row[col["seat"]]), src

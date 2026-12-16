@@ -3,6 +3,11 @@
 #include <cmath>
 
 namespace drexit {
+// Shared by the roadside layer, fallback button renderer and fixed hit area.
+constexpr float sign_scale = 1.5f;
+constexpr float board_offset = 5.f * sign_scale;
+constexpr float hover_scale = 1.07f;
+constexpr float hover_lift = 1.5f;
 struct Geometry {
     float scene_x, scene_y, sign_scale;
     float box_x, box_y, box_w, box_h; // normalized screen fractions [0..1] for button hit-box
@@ -21,13 +26,13 @@ inline Geometry layout(float screen_w, float screen_h, float native_scale, float
     const float bush_y = bush_y_override >= 0.f ? bush_y_override : (road_line + 53.f);
     // Sprite 0x86c888 + 0x18 (dr2c_particles32.png tile 24) is 32x30 px:
     // rows 0..20 are the green EXIT board; rows 21..29 are the two signpost legs.
-    g.sign_scale = 1.25f;
-    g.scene_x = std::max(scaled_w * 0.5f + 24.f, scaled_w - 28.f);
-    // Place sign center at bush_y + 36 so the green board stays readable above
-    // the bush ridge while the signpost legs tuck behind the foreground bushes.
-    g.scene_y = bush_y + 36.f;
+    g.sign_scale = sign_scale;
+    // Preserve the eight-pixel right gutter. Lift the board above the tallest
+    // foreground bushes while leaving the posts behind the moving foliage.
+    g.scene_x = scaled_w - (16.f * sign_scale + 8.f);
+    g.scene_y = bush_y + 33.f;
     g.box_x = (g.scene_x * road_scale) / screen_w;
-    g.box_y = ((g.scene_y - 4.f * g.sign_scale) * road_scale) / screen_h;
+    g.box_y = ((g.scene_y - board_offset) * road_scale) / screen_h;
     g.box_w = (32.f * g.sign_scale * road_scale) / screen_w;
     g.box_h = (22.f * g.sign_scale * road_scale) / screen_h;
     return g;

@@ -6,6 +6,7 @@
 // game again through Steam. The game then shows its own QUIT? prompt.
 // Tests: DRTC_UPDATE_API=<url of a "latest release" JSON>; DRTC_NO_UPDATE_CHECK=1 turns the check off.
 #include <winhttp.h>
+#include "release_tag.h"
 namespace update {
 static SRWLOCK lock=SRWLOCK_INIT;
 static char latest[48],zip_url[512],sha256[65],installed[48];
@@ -71,7 +72,11 @@ static DWORD WINAPI check_now(void *){
     if(!json_string(json,"tag_name",nullptr,tag,sizeof(tag))||!asset||
        !json_string(json,"browser_download_url",asset,link,sizeof(link))||!json_string(json,"digest",asset,digest,sizeof(digest))){
         log_line("Update check: the newest release isn't complete yet (no Online-Mod.zip or checksum); try again in a minute.");return 0;}
-    if(strncmp(digest,"sha256:",7)||strlen(digest)!=71||strncmp(link,"https://",8)&&!(api&&*api)){log_line("Update check: the release's download or checksum looks wrong; ignored.");return 0;}
+    char expected[512];
+    snprintf(expected,sizeof(expected),"https://github.com/SicksSens3/death-road-together/releases/download/%s/Online-Mod.zip",tag);
+    if(!release_tag_valid(tag)||
+       strncmp(digest,"sha256:",7)||strlen(digest)!=71||strspn(digest+7,"0123456789abcdef")!=64||
+       (strcmp(link,expected)&&!(api&&*api))){log_line("Update check: the release's download or checksum looks wrong; ignored.");return 0;}
     if(compare(tag,installed)<=0){InterlockedExchange(&last_outcome,1);char t[128];snprintf(t,sizeof(t),"Update check: up to date (installed %s, newest %s).",installed,tag);log_line(t);return 0;}
     AcquireSRWLockExclusive(&lock);
     snprintf(latest,sizeof(latest),"%s",tag);snprintf(zip_url,sizeof(zip_url),"%s",link);snprintf(sha256,sizeof(sha256),"%s",digest+7);
@@ -103,16 +108,20 @@ static void clicked(){
     strcat(ps,"\\WindowsPowerShell\\v1.0\\powershell.exe");
     char command[2048];
     AcquireSRWLockShared(&lock);
-    snprintf(command,sizeof(command),"\"%s\" -NoProfile -ExecutionPolicy Bypass -File \"%s\" -Url \"%s\" -Sha256 %s -Version \"%s\" -WaitPid %lu%s",
+    if(!release_tag_valid(latest)){
+        ReleaseSRWLockShared(&lock);set_status("Invalid update version.");return;
+    }
+    const int length=snprintf(command,sizeof(command),"\"%s\" -NoProfile -ExecutionPolicy Bypass -File \"%s\" -Url \"%s\" -Sha256 %s -Version \"%s\" -WaitPid %lu%s",
              ps,script,zip_url,sha256,latest,GetCurrentProcessId(),getenv("DRTC_UPDATE_NO_RESTART")?" -NoRestart":""); // (tests: no restart)
     ReleaseSRWLockShared(&lock);
+    if(length<0||size_t(length)>=sizeof(command)){set_status("Update path is too long.");return;}
     STARTUPINFOA si{};si.cb=sizeof(si);PROCESS_INFORMATION pi{};
     // outlive the game: leave its job when allowed (a launcher may close the job with the game)
     if(!CreateProcessA(ps,command,nullptr,nullptr,FALSE,CREATE_NO_WINDOW|CREATE_BREAKAWAY_FROM_JOB,nullptr,full,&si,&pi)&&
        !CreateProcessA(ps,command,nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,full,&si,&pi)){set_status("Could not start the updater.");return;}
     CloseHandle(pi.hThread);CloseHandle(pi.hProcess);
     AcquireSRWLockExclusive(&lock);started_script=true;ReleaseSRWLockExclusive(&lock);
-    log_line("Updater started; it installs when the game closes.");log_line(command);
+    log_line("Updater started. Installation begins when the game closes.");
     set_status("The update installs when you quit. The game restarts by itself.");
     // the game's own quit: SDL_QUIT, which shows its QUIT? prompt
     if(auto push=resolve<int(__cdecl*)(void*)>(GetModuleHandleA("SDL2.dll"),"SDL_PushEvent")){uint8_t e[56]{};uint32_t type=0x100;memcpy(e,&type,4);push(e);}

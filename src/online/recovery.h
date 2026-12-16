@@ -22,13 +22,15 @@ static void draw(){
         memcpy((void*)0x4d10c0,saved,sizeof(saved));FN(0x47c7d0,void,void)();
         return;
     }
-    mission::set_position(20*scale,24*scale,scale);
+    // Leave the first line of the modal clear, including at 2x UI scale.
+    const float top=eventvote::modal()?6.f:24.f;
+    mission::set_position(20*scale,top*scale,scale);
     if((GetTickCount64()/450)%2)FN(0x409d20,void,float,float,float,float)(1,.2f,.2f,1);
     FN(0x474b80,void,const char*,int)("GAME PAUSED",0);
     char line[96];auto elapsed=(GetTickCount64()-hold_since)/1000;
     if(hold_limit)snprintf(line,sizeof(line),"Reconnect: %u s   Esc: Skip wait",elapsed<unsigned(hold_limit)?unsigned(hold_limit-elapsed):0);
     else strcpy(line,"Waiting for reconnect   Esc: Skip wait");
-    mission::set_position(20*scale,37*scale,scale);
+    mission::set_position(20*scale,(top+13)*scale,scale);
     FN(0x474b80,void,const char*,int)(line,0);
     memcpy((void*)0x4d10c0,saved,sizeof(saved));FN(0x47c7d0,void,void)();
 }
@@ -92,9 +94,14 @@ static bool recovery_expired(){return drnet::recovery_wire::expired(hold_since,h
 static void begin_hold(){
     if(hold_since)return;
     hold_limit=hosting?wait_option(0):remote_wait;hold_since=GetTickCount64();
+    if(!hosting)mission::hold_view.begin(mission::own_prediction,mission::monotonic_us(),host_missing);
+    // Invalidate every pending page, including those on still-connected seats.
+    // An old reliable pick arriving after resume must have no session to mutate.
+    if(game_mode&&mission::active)npcdlg::close_all();
     recovery::freeze();
 }
 static void end_hold(){
+    if(!hosting&&eventvote::held_panel.prior.id)eventvote::end_linger();
     if(hold_since&&hosting&&eventvote::ballot.id)eventvote::ballot.deadline+=GetTickCount64()-hold_since;
     if(hold_since&&!hosting)eventvote::vote_deadline.resume(hold_since,GetTickCount64());
     if(hold_since&&eventvote::dice::roll.id)eventvote::dice::started+=GetTickCount64()-hold_since;
@@ -105,6 +112,7 @@ static void end_hold(){
         log_line(l);
     }
 #endif
+    mission::hold_view={};
     recovery::unfreeze();hold_since=0;waiting_seats=0;skip_wait=false;
     recovery::confirmed=0;resume_countdown={};restored_connection=false;
     mission::invalidate_char_cache();
@@ -218,6 +226,17 @@ static bool recovery_record(Peer &p,const drnet::Packet &packet){
     case Continue:
         if(hosting)return false;
         if(value==remote_generation&&!host_missing){
+            // Only the first matching Continue ends this hold. A duplicate
+            // must not erase fresh inputs that were sent after resuming.
+            if(hold_since&&mission::replica.shown.header.number){
+#ifdef DRTC_ROAD_BENCH
+                if(animlog::enabled())animlog::event(animlog::open(save_dir),mission::monotonic_us(),
+                    "resume-rebase",int(mission::own_prediction.count),int(mission::own_prediction.valid),
+                    int(mission::replica.shown.header.tick));
+#endif
+                mission::own_prediction.resume_after_hold();
+                mission::own_clock3=0;
+            }
             end_hold();
             // A road or ballot recovery can have no mission snapshot.
             if(state()==(int)(uintptr_t)mission::guest_state&&!mission::replica.shown.header.number)

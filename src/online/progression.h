@@ -40,7 +40,7 @@ static void join(){
 }
 static void compare(const Shop &remote){
     Shop own=local_shop();offer=remote;
-    bool warn=warnings()&&memcmp(&own,&offer,sizeof(Shop));
+    bool warn=rewards_allowed()&&warnings()&&memcmp(&own,&offer,sizeof(Shop));
 #ifdef DRTC_ROAD_BENCH
     if(getenv("DRTC_TEST_CONFIRM_JOIN")&&getenv("DRTC_FAKE_STEAM"))warn=true;
 #endif
@@ -94,17 +94,22 @@ static void finish_join(){
     using namespace progression;
     if(stage!=Joining||target!=lobby_id||hosting)return;
     auto own=local_shop();
-    for(size_t i=0;i<sizeof(Shop);i++)if(offer.level[i]>own.level[i]){eval_local("dr-merge-shop");break;}
+    for(size_t i=0;i<sizeof(Shop);i++)if(offer.level[i]>own.level[i]&&rewards_allowed()){eval_local("dr-merge-shop");break;}
     if(remember_off)warning(false);
     clear_preview();
 }
 static const char *warning_label(){
     return progression::warnings()?"Upgrade warning: ON":"Upgrade warning: OFF";
 }
+static bool rewards_allowed(){
+    eventvote::settings();
+    return GetPrivateProfileIntA("Progress","ReceiveRewards",0,eventvote::config)==1;
+}
 static constexpr int run_achievements=50;
 static bool shared_progress(const drnet::Packet &packet){
     int key=packet.body[0];auto delta=drnet::rd32(packet.body+1);
-    if(hosting||!delta||delta>1000000)return false;
+    if(hosting||!delta||delta>1000000||!(key<=34||(key>=64&&key<114&&delta==1)))return false;
+    if(!rewards.stat(key,delta))return true;
     if(key>=64&&key<64+run_achievements&&delta==1){
         if(party_active&&guest_on_road){char cmd[54];snprintf(cmd,sizeof(cmd),"%d dr-earned-achievement",key-64);eval_local(cmd);}
         return true;

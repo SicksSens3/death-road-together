@@ -1,4 +1,4 @@
-param([string]$GameFolder,[switch]$Verify,[switch]$Remove)
+param([string]$GameFolder,[switch]$Verify,[switch]$Remove,[IO.FileStream]$UpdateLock)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'Sync Online.ps1')
 if(!$GameFolder -and (Test-Path -LiteralPath (Join-Path $directGame 'prog.exe'))){$GameFolder=$directGame}
@@ -6,7 +6,10 @@ if(-not $GameFolder){
     try{$GameFolder=Online-Source}
     catch{if($Verify){throw};$GameFolder=Read-Host 'Paste the clean UVULA or feature-mod game folder containing prog.exe'}
 }
-$lock=Online-Lock
+if($UpdateLock){
+    if(!$UpdateLock.CanWrite -or $UpdateLock.Name -ne (Join-Path $onlineRoot 'cache.lock')){throw 'Invalid installation lock.'}
+    $lock=$UpdateLock
+}else{$lock=Online-Lock}
 try{
     $direct=(Online-Source $GameFolder) -eq $directGame
     if($Remove){Online-Detach;Write-Host 'Online overlay removed. Steam Play starts the underlying game.';return}
@@ -22,5 +25,5 @@ try{
     }
     if($direct){Online-InstallDirect $state;Write-Host 'Online co-op installed. Launch Death Road to Canada with Steam Play.';return}
     Write-Host 'Online prototype verified. Use Play Online Prototype.cmd to launch it.'
-}finally{$lock.Dispose()}
+}finally{if(!$UpdateLock){$lock.Dispose()}}
 

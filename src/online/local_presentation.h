@@ -9,6 +9,17 @@ namespace drlocal {
 inline float spectator_row(float native,float ui,bool ping){
     return ping&&16.f*ui<28.f*native?28.f*native:16.f*ui;
 }
+// The native camera stays in the mission for about 60 ticks between the
+// final death and the start of its fade. Allow two extra render intervals
+// for a capped host. Never extend a view by observing a corpse again.
+struct FinalCamera {
+    uint32_t tick=0,generation=0;
+    int character=0;
+    bool bridge(uint32_t now,uint32_t life,int current,bool dead,bool no_survivors)const{
+        return dead&&no_survivors&&character>0&&character<=255&&current==character&&
+               generation==life&&now-tick<=64;
+    }
+};
 inline bool spectator_header(bool terminal,bool ballot,bool native_dialog){
     return !terminal && !ballot && !native_dialog;
 }

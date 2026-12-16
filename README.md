@@ -6,6 +6,8 @@
 
 The host runs the game; everyone else sees their own view of the same run, with their own camera and controls, so you can split up and explore different rooms.
 
+By default, joining another host leaves your permanent progress alone. To accept rewards and shop upgrades from a trusted host, add `ReceiveRewards=1` under `[Progress]` in `config/multiplayer.ini` before starting the game. The host decides which rewards you earned. Remove the setting to opt out again.
+
 ## Install (one click)
 
 1. **Close the game.**
@@ -37,7 +39,9 @@ closes, installs the update and starts again by itself. Running the installer ag
 
 **The lobby is on the title screen.** The leader presses **INVITE FRIENDS** and picks Steam friends; friends accept the Steam invite. Each player picks their own survivor in their slot. **OPEN LOBBY** lets any Steam friend join without an invite. The host picks a mode with **START GAME** to start the countdown.
 
-For a friend code, choose **COPY FRIEND CODE** and share it privately with your group. The guest copies the code and chooses **JOIN WITH FRIEND CODE**. **REFRESH FRIEND CODE** invalidates the previous code. Everyone needs **2.7.0 (Protocol 77)**.
+For a friend code, choose **COPY FRIEND CODE** and share it privately with your group. The guest copies the code and chooses **JOIN WITH FRIEND CODE**. Check who sent the code before selecting **TRUST HOST AND JOIN**. The host may be outside your Steam friends. Codes expire after ten minutes and **REFRESH FRIEND CODE** invalidates the previous code. Repeated incorrect codes temporarily pause code admission. The game still supports four players. Everyone needs **2.8.0 (Protocol 86)**.
+
+For optional Windows Data Execution Prevention, close the game and set `EnableDEP=1` under `[Security]` in `Online Mod/config/access.ini`. Restart the game and check online.log for `Process DEP enabled.` This applies to the game process when the online module loads. It does not change the Windows global policy or rebuild the original executable. If a third-party mod is incompatible, remove the entry and restart.
 
 ![The title screen lobby](docs/images/title-lobby.png)
 
@@ -56,6 +60,15 @@ For a friend code, choose **COPY FRIEND CODE** and share it privately with your 
 **Ties roll a d20.** Any tie for the most votes is settled by a d20 per tied choice: the dice spin and land, the winner is blessed by a beam of light, the losers crack and shatter.
 
 ![The d20 tie-break](docs/images/d20.png)
+
+## Local diagnostics
+
+If the game shows a script error or closes unexpectedly, check
+`Online Mod\Profile\accounts\<profile>\.madgarden\DR2C\OnlineDiagnostics`.
+The launcher keeps up to 12 local JSON reports per profile. Reports can include the time,
+error category, known script and word, reload stage, peer count, file hashes and exit code.
+They exclude raw log text and stay out of Cloud sync. If you report a problem, review
+the latest JSON first and share only that file. Keep your saves and full logs private.
 
 ## Removing it
 

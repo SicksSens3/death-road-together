@@ -32,6 +32,15 @@ jobs:
           if (-not (Test-Path "$env:RUNNER_TEMP\sdk\public\steam\steam_api.h")) { throw 'Steamworks headers missing' }
       - name: Build (runs the protocol tests first)
         run: python build.py --zig "$RUNNER_TEMP/zig-x86_64-windows-0.14.1/zig.exe" --headers "$RUNNER_TEMP/sdk/public/steam"
+      - name: Verify the committed production overlay against a fresh build
+        run: |
+          git diff --exit-code HEAD -- 'Online Mod/overlay/dr_online.dll' 'Online Mod/overlay/online-probe.exe' 'Online Mod/overlay/steam-entry.exe' 'Online Mod/overlay/script-edits.json' 'Online Mod/overlay-manifest.json'
+      - name: Reject release tree contamination
+        run: |
+          python tools/test_package.py
+          version=$(python -c 'import json; print(json.load(open("Online Mod/overlay-manifest.json"))["version"])')
+          python tools/package.py "$version" target/online/Online-Mod.zip
+          sha256sum target/online/Online-Mod.zip
       - uses: actions/upload-artifact@v4
         with:
           name: dr_online.dll

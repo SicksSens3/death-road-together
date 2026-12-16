@@ -1,9 +1,9 @@
 # Only durable progression belongs in the account's online Cloud snapshot.
 function Online-CloudFile([string]$name) {
-    $name -cmatch '^(?:[0-9]{1,3}\.(?:slot|save)|(?:gstats|cheevos|custchars)\.save|dr-rare-unlocks\.v1\.data|online-rares-v1\.dat)$'
+    $name -cmatch '^(?:[0-9]{1,3}\.(?:slot|save)|(?:gstats|cheevos|custchars)\.save|dr-rare-unlocks\.v1\.data|online-rares-v1\.dat)\z'
 }
 function Online-CloudWrite([string]$path,[byte[]]$bytes) {
-    $temp="$path.tmp"
+    $temp=Join-Path (Split-Path -Parent $path) ([IO.Path]::GetRandomFileName())
     [IO.File]::WriteAllBytes($temp,$bytes)
     if([IO.File]::Exists($path)){[IO.File]::Replace($temp,$path,[System.Management.Automation.Language.NullString]::Value)}
     else{[IO.File]::Move($temp,$path)}
@@ -52,13 +52,95 @@ function Online-CloudRead([string]$path) {
         return $files
     }finally{$reader.Dispose();$stream.Dispose()}
 }
-function Online-CloudRestore([string]$save,[string]$journal) {
+function Online-AccountPaths([string]$root,[string]$id) {
+    if($id -cnotmatch '\A[0-9]{17}\z'){throw 'A verified Steam account is required.'}
+    $key=[BitConverter]::ToString((Online-CloudDigest ([Text.Encoding]::ASCII.GetBytes("profile-v2/$id")))).Replace('-','')
+    $key=$key.Substring(0,32)
+    $profile=Join-Path $root "Profile\accounts\$key"
+    $save=Join-Path $profile '.madgarden\DR2C'
+    $dir=Join-Path $root "cloud\$key"
+    foreach($path in @($save,$dir)){
+        $here=$path
+        while($here -and $here -ne $root){
+            if((Test-Path -LiteralPath $here) -and ((Get-Item -Force -LiteralPath $here).Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Profile link refused.'}
+            $here=Split-Path -Parent $here
+        }
+        [void][IO.Directory]::CreateDirectory($path)
+    }
+    return @{Profile=$profile;Save=$save;Dir=$dir;Key=$key}
+}
+function Online-ProfileId([string]$game) {
+    Push-Location -LiteralPath $game
+    try{
+        $id=[string](& (Join-Path $game 'online-probe.exe') --cloud-local-account)
+        if($LASTEXITCODE -ne 0 -or $id -cnotmatch '\A[0-9]{17}\z'){throw 'Steam could not identify the active profile. No saves were changed.'}
+        return $id
+    }finally{Pop-Location}
+}
+function Online-BeginRestore($paths,[string]$remote) {
+    $null=Online-CloudRead $remote
+    $dir=$paths.Dir
+    $journal=Join-Path $dir 'restore-pending.bin'
+    if(Test-Path -LiteralPath $journal){throw 'A restore is already pending.'}
+    Online-CloudPack $paths.Save (Join-Path $dir 'before-restore.bin')
+    $tag='DRTC2/'+$paths.Key+'/'+(Online-Hash $remote)
+    Online-CloudWrite (Join-Path $dir 'restore-owner.txt') ([Text.Encoding]::ASCII.GetBytes($tag))
+    Online-CloudWrite $journal ([IO.File]::ReadAllBytes($remote))
+}
+function Online-CloudRestore($paths) {
+    $save=$paths.Save
+    $journal=Join-Path $paths.Dir 'restore-pending.bin'
+    if(!(Test-Path -LiteralPath $journal)){return}
+    $tag=[IO.File]::ReadAllText((Join-Path $paths.Dir 'restore-owner.txt'))
+    if($tag -cne ('DRTC2/'+$paths.Key+'/'+(Online-Hash $journal))){throw 'Cloud recovery owner or digest mismatch.'}
+    $null=Online-CloudRead (Join-Path $paths.Dir 'before-restore.bin')
     $files=Online-CloudRead $journal
     foreach($name in $files.Keys){Online-CloudWrite (Join-Path $save $name) $files[$name]}
     foreach($file in Get-ChildItem -LiteralPath $save -File){
         if((Online-CloudFile $file.Name) -and !$files.ContainsKey($file.Name)){[IO.File]::Delete($file.FullName)}
     }
     [IO.File]::Delete($journal)
+}
+# Explicit, one-account migration. Never infer the owner of old saves
+# during launch. Only durable data from this install's previous layout.
+function Import-OnlineLegacyProfile([string]$root,[string]$game,[string]$account){
+    $paths=Online-AccountPaths $root $account
+    $source=Join-Path $root 'Profile\.madgarden\DR2C'
+    $claim=Join-Path $root 'Profile\legacy-import.owner'
+    $archive=Join-Path $paths.Dir 'legacy-import.bin'
+    foreach($node in @((Split-Path -Parent $source),$source,$claim,$archive)){
+        if((Test-Path -LiteralPath $node) -and ((Get-Item -LiteralPath $node -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)){
+            throw 'Legacy import link refused.'
+        }
+    }
+    if(!(Test-Path -LiteralPath $source -PathType Container)){throw 'No previous online profile found.'}
+    if((Test-Path -LiteralPath $claim) -and [IO.File]::ReadAllText($claim) -cne $paths.Key){
+        throw 'The previous profile has already been claimed.'
+    }
+    if((Test-Path -LiteralPath (Join-Path $paths.Dir 'restore-pending.bin')) -or
+       (Test-Path -LiteralPath (Join-Path $paths.Dir 'base.txt')) -or
+       (Get-ChildItem -LiteralPath $paths.Save -Force | Where-Object {Online-CloudFile $_.Name})){
+        throw 'Import requires an empty local account with no pending restore or sync history.'
+    }
+    $eligible=$false
+    foreach($file in Get-ChildItem -LiteralPath $source -Force){
+        if(!$file.PSIsContainer -and (Online-CloudFile $file.Name)){$eligible=$true}
+        if((Online-CloudFile $file.Name) -and ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+            throw 'Legacy save link refused.'
+        }
+    }
+    if(!$eligible){throw 'No previous online saves found.'}
+    if((Online-ProfileId $game) -cne $account){throw 'Account changed before import.'}
+    # Claim before staging to avoid leaving another account a readable
+    # snapshot if interrupted. A failed attempt can retry on this account.
+    if(!(Test-Path -LiteralPath $claim)){Online-CloudWrite $claim ([Text.Encoding]::ASCII.GetBytes($paths.Key))}
+    Online-CloudPack $source $archive
+    if(!(Online-CloudRead $archive).Count){
+        throw 'No eligible progression in the previous profile.'
+    }
+    if((Online-ProfileId $game) -cne $account){throw 'Account changed while staging progress.'}
+    Online-BeginRestore $paths $archive
+    Online-CloudRestore $paths
 }
 function Online-CloudChoice {
     Add-Type -AssemblyName System.Windows.Forms
@@ -67,10 +149,13 @@ function Online-CloudChoice {
 }
 function Online-CloudSync([string]$root,[string]$save,[string]$account,[bool]$after,[scriptblock]$transfer) {
     if($account -cnotmatch '^[0-9]{17}$'){throw 'Invalid Cloud account.'}
-    $dir=Join-Path $root 'cloud'
+    $paths=Online-AccountPaths $root $account
+    if($save -ne $paths.Save){throw 'Refusing Cloud sync for another profile.'}
+    Online-CloudRestore $paths
+    $dir=$paths.Dir
     [void][IO.Directory]::CreateDirectory($dir)
     $local=Join-Path $dir 'local.bin';$remote=Join-Path $dir 'remote.bin'
-    $journal=Join-Path $dir 'restore-pending.bin';$base=Join-Path $dir "base-$account.txt"
+    $base=Join-Path $dir 'base.txt'
     $previous=if(Test-Path -LiteralPath $base){[IO.File]::ReadAllText($base)}else{''}
     Online-CloudPack $save $local
     $localHash=Online-Hash $local
@@ -92,8 +177,8 @@ function Online-CloudSync([string]$root,[string]$save,[string]$account,[bool]$af
         }
         if($choice -eq 'Cancel'){return $false}
         if($choice -eq 'Yes'){
-            Online-CloudWrite $journal ([IO.File]::ReadAllBytes($remote))
-            Online-CloudRestore $save $journal
+            Online-BeginRestore $paths $remote
+            Online-CloudRestore $paths
             $wanted=$remoteHash
         }
         else{$wanted=$localHash}

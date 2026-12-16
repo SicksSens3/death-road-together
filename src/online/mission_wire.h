@@ -28,6 +28,9 @@ struct ArrivalCamera {
     int16_t x=INT16_MIN,y=0; // Quarter pixels. The missing value leaves the camera on the guest's survivor.
     bool active()const{return x!=INT16_MIN;}
 };
+inline bool use_vehicle_camera(ArrivalCamera c,bool preview,bool aboard){
+    return !preview&&aboard&&c.active();
+}
 inline bool valid_arrival_camera(ArrivalCamera c,int columns,int rows){
     constexpr int Margin=256*4;
     return c.active()?c.x>=-Margin&&c.y>=-Margin&&c.x<=columns*64+Margin&&c.y<=rows*64+Margin:c.y==0;
@@ -130,6 +133,13 @@ struct Actor {
     WeaponPose wield{};
     int16_t item_dx=0,item_dy=0; // local translation before the selected item sprite is plotted, quarter pixels
     uint8_t item_turn=0;
+    // P85. Presentation only. Inverse RGBA and signed deviations from
+    // unit scale keep the ordinary, unmodified actor all zero here.
+    uint8_t dim[4]{};
+    int8_t size_x=0,size_y=0;
+    // Bit zero bypasses the corner shader (thing +0x6f). Bits 1..2
+    // optionally select a parked wheel frame without setting vehicle state.
+    uint8_t prop_flags=0;
     uint8_t zombie_gait=0; // bits 0–1 native leg step, bit 2 alternate head frame
     int8_t shake_x=0,shake_y=0; // native scale coefficients, in sixty-fourths
     uint8_t head_ticks=0;
@@ -139,6 +149,18 @@ struct Actor {
     uint32_t carrier_generation=0;
     ActionStamp action{};
 };
+inline void capture_prop_style(Actor &a,const float *v){
+    for(unsigned c=0;c<4;++c)a.dim[c]=std::isfinite(v[c])?
+        uint8_t(255-std::lround(std::clamp(v[c],0.f,1.f)*255.f)):0;
+    auto size=[](float s){return int8_t(s>0&&std::isfinite(s)?
+        std::lround(std::clamp(s,.03125f,4.f)*32.f)-32:0);};
+    a.size_x=size(v[4]);a.size_y=size(v[5]);
+}
+inline bool prop_style_valid(const Actor &a){
+    if(!a.prop_flags&&!a.size_x&&!a.size_y&&!(a.dim[0]|a.dim[1]|a.dim[2]|a.dim[3]))return true;
+    if(a.prop_flags>5||((a.prop_flags>>1)&&(a.step||a.pose||a.carrier)))return false;
+    return a.kind==3&&a.size_x>=-31&&a.size_x<=96&&a.size_y>=-31&&a.size_y<=96;
+}
 constexpr int FlashLimit=64,FatigueLimit=100;
 // A survivor's pose (kind 1 or 4): bit 0 = inside a vehicle (native word 0x54, the vehicle's id). The game
 // hides a survivor in a car, so the guest doesn't draw one either. Zombies use pose for their animation.
@@ -193,8 +215,21 @@ inline bool follows(const Actor &a,const Actor &carrier){
 inline bool prop_blocks(const Actor &a){return a.kind==3&&(a.pose&PropBlocker);}
 inline bool has_hit_box(const Actor &a){return a.kind==3&&!a.step&&(a.pose==0||a.pose==PropBlocker)&&a.seat;}
 inline HitBox hit_box(const Actor &a){return has_hit_box(a)?HitBox{a.seat*.5f,a.aim_angle*.1f}:HitBox{};}
+// Host scenery visibility. A script can hide a fully opaque timer or
+// trigger independently of colour. Fire still has its own presentation.
+inline bool hidden_prop(uint8_t invisible,float alpha){
+    return invisible!=0||!(alpha>0.f);
+}
 inline bool fire_only(const Actor &a){return a.kind==3&&a.pose==FireOnly;}
 inline bool dropped_ember(const Actor &a){return a.kind==3&&a.pose==DroppedEmber;}
+// The first native things pass is a black, displaced silhouette. The
+// regular scenery path does not cover active vehicles or inventory icons.
+constexpr float PropShadowDrop=.99f;
+inline float scenery_shadow(const Actor &a){
+    if(a.kind!=3||a.step||!a.visual||fire_only(a)||dropped_ember(a)||
+       (a.pose&LyingWeapon)||(a.prop_flags&1))return 0.f;
+    return .75f*(1.f-a.dim[3]/255.f);
+}
 inline uint8_t encode_ember_green(float green){
     if(!std::isfinite(green))return 0;
     return uint8_t(std::lround((std::clamp(green,.1f,.6f)-.1f)*510.f));
@@ -286,8 +321,69 @@ constexpr int CarWords=4;
 // Native ignition switches to 3 while trying to start. Its menu stays
 // on START THE CAR until a successful attempt changes the state to 1.
 inline uint8_t vehicle_menu_pose(int state,bool ready){
-    return uint8_t(InVehicle|(ready?CarReady:0)|(state==-2?CarArriving:0)|
+    // State 2 is committed driveout, including the first slow frames.
+    return uint8_t(InVehicle|((ready&&state!=2)?CarReady:0)|(state==-2?CarArriving:0)|
                    ((state==0||state==3)?CarStopped:0));
+}
+// The native menu is built on arrival and outlives the drive-in animation.
+// Remember the initial attachment per seat, without changing the vehicle
+// animation, available drive actions or the authoritative ignition state.
+struct ArrivalMenu {
+    unsigned vehicle=0,owner=0;
+    bool initial=false;
+    void observe(unsigned car,unsigned character,int state){
+        if(!car||!character){*this={};return;}
+        if(vehicle!=car||owner!=character){
+            vehicle=car;owner=character;initial=state==-2;
+        }
+        if(state==0||state==2||state==3)initial=false;
+    }
+    uint8_t project(uint8_t pose)const{
+        return initial&&pose==(InVehicle|CarReady)?uint8_t(pose|CarArriving):pose;
+    }
+};
+// A Stay ballot belongs to the whole car. Ignore sustained drive commands
+// until the host observes a short quiet interval in active play. Never
+// count a paused frame, a duplicate tick or time spent on another map.
+struct DepartureHold {
+    uint32_t visit=0,last=0;
+    unsigned quiet=0;
+    bool blocked=false;
+    void stay(uint32_t epoch,uint32_t tick){visit=epoch;last=tick;quiet=0;blocked=true;}
+    void advance(uint32_t epoch,uint32_t tick){
+        if(!blocked)return;
+        if(epoch!=visit){blocked=false;return;}
+        if(tick!=last){
+            last=tick;
+            if(++quiet>=8)blocked=false;
+        }
+    }
+    bool suppress(uint32_t epoch,uint32_t tick){
+        if(!blocked||epoch!=visit)return false;
+        last=tick;quiet=0;return true;
+    }
+};
+// Local host state only. Bridge short delivery gaps for a held accelerator.
+// Never replay boarding, start, honk or exit. No queue or catch-up bursts.
+struct DriveSample {
+    uint64_t at=0;
+    uint32_t epoch=0,car=0,generation=0;
+    int character=0;
+    void receive(unsigned word,uint64_t now,uint32_t visit,unsigned id,uint32_t life,int rider){
+        *this={};
+        if(word==2&&visit&&id&&id<=Capacity&&rider)
+            *this={now,visit,id,life,rider};
+    }
+    bool live(uint64_t now,uint32_t visit,unsigned id,uint32_t life,int rider,bool enabled){
+        if(!enabled||!car||epoch!=visit||car!=id||generation!=life||character!=rider||
+           now<at||now-at>=84){
+            *this={};return false;
+        }
+        return true;
+    }
+};
+inline bool driver_can_depart(bool host_alive,bool host_aboard){
+    return !host_alive||host_aboard;
 }
 inline bool car_choice_allowed(uint8_t pose,int word){
     if(!(pose&InVehicle)||!(pose&CarReady)||word<0||word>=CarWords)return false;
@@ -420,8 +516,12 @@ struct CrewEntry {
     uint8_t look[offsetof(drnet::Character,rare)];
     int8_t stats[13];
     uint16_t weapons[3],stacks[3],carried[8];
+    uint16_t default_action; // native fallback label, never an inventory cell
 };
 static_assert(sizeof(CrewEntry)<=224);
+inline bool valid_default_action(unsigned id,unsigned limit){
+    return !id||(id<=1025&&id<limit);
+}
 // Host tracking is keyed by the life of a thing, not by the seat observing it.
 struct ActionSource {
     uint32_t epoch=0,generation=0,last=0;
@@ -451,7 +551,11 @@ inline bool valid_stamp(ActionStamp stamp,uint32_t tick,unsigned count,bool zomb
 }
 // Bystanders can board too. Count player seats against fielded crew owners,
 // and limit unseated riders to the number of fielded companions.
-struct CarOccupancy {unsigned boarded=0,total=0;};
+struct CarOccupancy {
+    unsigned boarded=0,total=0;
+    bool show_count()const{return boarded&&boarded<=total;}
+    bool full()const{return boarded&&boarded==total;}
+};
 inline CarOccupancy car_occupancy(const Actor *actors,unsigned n,uint8_t room,const CrewEntry (&roster)[8]){
     unsigned owners=0,riders=0,companions=0,others=0;
     CarOccupancy result;
@@ -627,6 +731,20 @@ inline bool streamed_change(Actor old,const Actor &a){
     if(a.kind==2){old.zombie_gait=a.zombie_gait;old.pose=uint8_t((old.pose&~3u)|(a.pose&3u));}
     return !memcmp(&old,&a,sizeof(a));
 }
+// ActorMotion updates the renderer, but own movement collides with the
+// committed scene. Refresh a nearby pushed prop before its old box can
+// straddle the player. Compare against the last reliable box so small
+// movements accumulate. Include props moving both into and out of reach.
+inline bool refresh_blocker(const Actor &old,const Actor &a,uint8_t room,float x,float y){
+    if(!prop_blocks(a)||a.room!=room)return false;
+    const int dx=int(a.x)-old.x,dy=int(a.y)-old.y;
+    if(std::abs(dx)<=2&&std::abs(dy)<=2&&dx*dx+dy*dy<=4)return false;
+    const auto near_player=[&](const Actor &v){
+        const float cx=(v.x+int8_t(v.upper))*.25f;
+        return std::abs(cx-x)<=v.seat*.5f+32.f&&std::abs(v.y*.25f-y)<=v.aim_angle*.1f+32.f;
+    };
+    return near_player(old)||near_player(a);
+}
 struct MotionCandidate { int64_t distance;uint64_t sent_us;uint16_t i; };
 inline void select_motion_candidates(MotionCandidate *p,unsigned n){
     if(n<=ActorMotionMax)return;
@@ -643,7 +761,7 @@ static_assert(sizeof(OwnMotion)==30&&sizeof(PlayerMotion)==187);
 static_assert(sizeof(ActorPose)==12&&ActorMotionHeader==14&&sizeof(ActorMotion)==14+ActorMotionMax*12);
 // Actors grew to 229 bytes with Protocol 33's flash and fatigue, and to 253 with Protocol 43's fire; a reliable
 // body may be 672 (704 - header).
-static_assert(sizeof(Actor)==65);
+static_assert(sizeof(Actor)==72);
 static_assert(sizeof(TileRow)<=672 && sizeof(TileCol)<=672 && sizeof(Actors)<=672 && sizeof(ActorRemovals)<=224);
 static_assert(sizeof(MenuState)<=224);
 constexpr uint16_t UnknownTileSprite=0xffffu;
@@ -799,7 +917,7 @@ struct Receiver {
         for(int i=0;i<a.count;i++){
             const auto &v=a.values[i];
             const unsigned index=upserted_recv+i;
-            if(!valid_attachment(v))return false;
+            if(!valid_attachment(v)||!prop_style_valid(v))return false;
             if(!v.id||v.id>Capacity||!v.generation||(index && index!=split && v.id<=(i?a.values[i-1].id:upserted_actors[index-1].id))||
                v.room>=200||!v.kind||v.kind>4||v.facing>1||v.weapon>1025||v.aim_angle>3600||v.swing_ticks>15||
                v.flash<-FlashLimit||v.flash>FlashLimit||!drfire::valid_fire(v.fire,v.fire_w,v.fire_h))return false;
@@ -914,6 +1032,19 @@ inline bool valid_motion_wire(const PlayerMotion &m){
     }
     return true;
 }
+// A ballot suspends the normal motion stream. Return a newly declined
+// attack on the last complete pose for this recipient. Never synthesize
+// an input acknowledgement or a motion tick from a partial scene anchor.
+inline bool ballot_decline(PlayerMotion &pose,unsigned seat,uint32_t epoch,uint8_t room,
+                           uint8_t press,uint64_t sent_us,uint64_t reply_us,uint64_t now_us){
+    if(!seat||seat>=4||!press||!sent_us||now_us<sent_us||now_us-sent_us>1000000||
+       (reply_us&&(now_us<reply_us||now_us-reply_us<50000))||
+       pose.epoch!=epoch||pose.room!=room||!(pose.own.flags&OwnPresent)||
+       !valid_motion_wire(pose)||!own_motion_matches(pose,seat)||pose.attack_ack[seat]==press)return false;
+    pose.attack_ack[seat]=press;
+    pose.attack_state[seat]&=uint8_t(~4u);
+    return true;
+}
 inline bool motion_applicable(const PlayerMotion &m,const Receiver &r){
     const auto &s=r.shown;
     if(!s.header.number||m.epoch!=s.header.epoch||m.room!=s.header.room||m.frame<s.header.number)return false;
@@ -972,6 +1103,45 @@ struct InputCounters {
         wheel_out=std::clamp(wd,-MaxWheelPerPacket,MaxWheelPerPacket);
         wheel=uint16_t(v.wheel_total);
         return true;
+    }
+};
+// The host may render several times without running human_update. Only
+// expire unpolled edges after two simulation ticks. A melee contact can
+// suspend human_input for five ticks while the world clock keeps running.
+// Contact can leave 2, 3 or 4 on the swing clock. Never extend a stun or a
+// blocked input, and never restart the wall-clock limit on repeat hits.
+struct AttackPollWindow {
+    uint32_t first=0;
+    uint64_t since=0;
+    bool active=false,contact=false;
+    bool expired(uint32_t tick,uint64_t now,int swing=0,unsigned freeze=0,bool blocked=false){
+        if(!active){first=tick;since=now;active=true;}
+        if(blocked||swing<2||swing>4)contact=false;
+        else if(freeze&&freeze<=5)contact=true;
+        return tick-first>=(contact?6u:2u)||now<since||now-since>=100;
+    }
+};
+// A held input can begin its native animation a few ticks after the edge.
+// Only defer the answer. Never synthesize an input or extend a released tap.
+struct AttackEvaluation {
+    uint32_t epoch=0,life=0,world=0,step=0;
+    uint16_t actor=0,weapon=0;
+    uint8_t room=0;
+    uint64_t since=0;
+    enum Result { Reject, Await, Accept };
+    Result check(uint32_t tick,uint32_t input_tick,uint64_t now,unsigned cooldown,
+                 int previous,int current,bool same_actor,bool held,bool blocked)const{
+        if(!same_actor||blocked)return Reject;
+        const unsigned age=tick-world,steps=input_tick-step;
+        const bool started=current>=13&&current>previous;
+        // Keep immediate native decisions, including a final use that
+        // changes the equipped item. Never accept a continuing old swing.
+        if(now<since||now-since>150)return Reject;
+        if(!steps&&age<=1&&started)return Accept;
+        if(previous||cooldown==0||cooldown>6||!held||age>cooldown+1||
+           steps>cooldown+1)return Reject;
+        if(started)return Accept;
+        return age<cooldown+1&&steps<cooldown+1?Await:Reject;
     }
 };
 // Applies a guest's state to the host's native input, one tick at a time. Each counted press becomes
@@ -1040,6 +1210,15 @@ struct HostInputLatch {
         if(queued[PressAttack]){id=attack_seq_tail;queued[PressAttack]=0;}
         pending_attack_seq=0;
         return id;
+    }
+    // The vote opened after admission, before a native input read. Only
+    // cancel unpolled edges. A polled press still owns its evaluation.
+    uint8_t cancel_ballot_queue(Input &current){
+        if(!queued[PressAttack])return 0;
+        queued[PressAttack]=0;
+        input.buttons&=uint8_t(~1u);
+        current.buttons&=uint8_t(~1u);
+        return attack_seq_tail;
     }
     bool consume_tab(){
         if(!queued[PressTab])return false;

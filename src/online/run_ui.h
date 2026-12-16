@@ -247,6 +247,22 @@ static void draw_host_road(void (*draw)()){
         if(*(uintptr_t*)(b+0xe4)==uintptr_t(host_road_blurb))*(uintptr_t*)(b+0xe4)=0x4b6c00;
     }
 }
+#ifdef DRTC_ROAD_BENCH
+// Compare the exact rendered supply label without logging its text.
+static void audit_road_label(const drroad::Hud &hud){
+    static const bool enabled=getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_ROAD_LABEL");
+    if(!enabled||!hud.seq||!hud.supplies[0])return;
+    static uint32_t previous;
+    if(previous==hud.seq)return;
+    previous=hud.seq;
+    uint32_t hash=2166136261u;
+    for(unsigned char c:hud.supplies){if(!c)break;hash=(hash^c)*16777619u;}
+    char l[100];
+    snprintf(l,sizeof(l),"test: road label seq=%u hash=%08x gas=%u portraits=%u",
+             unsigned(hud.seq),unsigned(hash),unsigned(hud.gas),unsigned(hud.portraits));
+    log_line(l);
+}
+#endif
 static void host_road_hud(){
     const uint64_t now=GetTickCount64();road_drawn_at=now;publish_road_scenery(now);if(now-road_hud_at<32)return;road_hud_at=now;
     const float h=FN(0x404e20,float,void)(),sw=FN(0x404e00,float,void)();if(h<=0||sw<=0)return;
@@ -322,7 +338,7 @@ static void host_road_hud(){
         }
         const int id=*(const int*)0x79db78;
         if(id>0&&id<=255){
-            const auto look=describe(FN(0x428ae0,uint8_t*,int)(id));
+            const auto look=describe_world(FN(0x428ae0,uint8_t*,int)(id));
             if(look.name[0]&&engine_valid(look)){hud.special_id=uint8_t(id);memcpy(hud.special_look,&look.female,sizeof(hud.special_look));}
         }
     }
@@ -333,7 +349,10 @@ static void host_road_hud(){
     if(const uint32_t theme=*(uint32_t*)0x9d62ac;theme<=drroad::MaxTheme)hud.theme=uint8_t(theme);
     hud.weather=mission::native_weather();
 #ifdef DRTC_ROAD_BENCH
-    if(getenv("DRTC_TEST_ROAD_RAIN"))hud.weather=1000;
+    if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_ROAD_RAIN")){
+        *(float*)0x9d62b0=1.f;
+        hud.weather=mission::native_weather();
+    }
 #endif
     hud.colour_phase=road_hud_sent.colour_phase;
     hud.seq=road_hud_sent.seq;
@@ -341,6 +360,9 @@ static void host_road_hud(){
     hud.colour_phase=uint16_t(*(const uint32_t*)0x7cba3c%360);
     hud.seq=road_hud_sent.seq+1;if(!hud.seq)hud.seq=1;
     if(!road_hud_sent.backdrop&&getenv("DRTC_TEST_HUD_LOG")){char l[64];snprintf(l,sizeof(l),"test: backdrop on, state %x",state());log_line(l);} // tests only
+#ifdef DRTC_ROAD_BENCH
+    audit_road_label(hud);
+#endif
     road_hud_sent=hud;broadcast(Type::RoadHud,(const uint8_t*)&hud,sizeof(hud));
 }
 // Protocol 38: once the host's screen leaves its road (the event screen draws black behind its panel), the guests
@@ -354,6 +376,9 @@ static void host_road_backdrop(){
     if(hud.backdrop==road_hud_sent.backdrop&&hud.away==road_hud_sent.away)return;
     hud.seq=road_hud_sent.seq+1;if(!hud.seq)hud.seq=1;
     if(getenv("DRTC_TEST_HUD_LOG")){char l[80];snprintf(l,sizeof(l),"test: backdrop %d away %d, state %x",hud.backdrop,hud.away,state());log_line(l);} // tests only
+#ifdef DRTC_ROAD_BENCH
+    audit_road_label(hud);
+#endif
     road_hud_sent=hud;broadcast(Type::RoadHud,(const uint8_t*)&hud,sizeof(hud));
 }
 static uint32_t road_palette_tick;
@@ -367,6 +392,14 @@ static bool receive_road_hud(const drnet::Packet &p){
     if(hosting||p.size!=sizeof(drroad::Hud))return false;
     drroad::Hud hud;memcpy(&hud,p.body,sizeof(hud));
     if(!drroad::valid(hud)||(hud.special_id&&!engine_valid(road_special_look(hud))))return false;
+#ifdef DRTC_ROAD_BENCH
+    if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_ROAD_LABEL")){
+        char line[120];
+        snprintf(line,sizeof(line),"test: road receipt seq=%u active=%d backdrop=%u away=%u weather=%d",
+            unsigned(hud.seq),int(party_active&&guest_on_road),unsigned(hud.backdrop),unsigned(hud.away),int(hud.weather));
+        log_line(line);
+    }
+#endif
     if(party_active&&guest_on_road){road_hud=hud;road_palette_tick=*(const uint32_t*)0x530320;eventvote::host_away=hud.away!=0;}
     return true;
 }
@@ -434,6 +467,9 @@ static void guest_road_hud(){
             if(road_hud.supplies[0]){
                 mission::set_position(w*.5f,h*road_hud.supplies_y*.001f,native);FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
                 FN(0x474b80,void,const char*,int)(road_hud.supplies,1);
+#ifdef DRTC_ROAD_BENCH
+                audit_road_label(road_hud);
+#endif
             }
             // Only the rainbow glyph palette uses the remote clock. Keep the
             // guest's simulation tick and its other UI colours local.
@@ -494,6 +530,7 @@ static void guest_road_hud(){
         mission::set_position(x,portrait_y,native);
         FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
         FN(0x4b1bb0,int,void*,int)(portrait,7);
+        if(e.owner)shared_drag::pip(e.owner-1,x-w*.078125f+2*native,portrait_y+w*.025f-6*native,native);
         memcpy((void*)0x4d10c0,keep,sizeof(keep));
     }
     memcpy(ch,original,sizeof(original));
@@ -729,7 +766,15 @@ static void guest_rain(int bush_y){
 // Under a panel the host's road shows only while its screen is a road screen (Protocol 38 backdrop); the event
 // screen is black behind its panel.
 #include "title_run.h"
+#include "shared_drag_draw.h"
+#include "road_order_game.h"
+#include "owner_mark.h"
 static void __cdecl title_scenery(){
+    // A safe trader opens a native event panel over the guest's mission.
+    // The title road is still resident, but is not this panel's backdrop.
+    if(npcdlg::guest_viewing()&&eventvote::modal())return;
+    // The guest title road can still be resident behind the inventory tabs.
+    if(!hosting&&party_active&&state()==0x4d14ec)return;
     const bool victory_road=!hosting&&party_active&&run_ending==3&&road_hud.seq;
     if(!guest_road_view()&&!victory_road){
         FN(0x4512c0,void,void)();
@@ -788,8 +833,8 @@ __attribute__((regparm(2))) static void title_bushes_with_exit_sign(int layer,in
             const float sw=FN(0x404e00,float,void)(),sh=FN(0x404e20,float,void)();
             const auto g=drexit::layout(sw,sh,road_scale/1.05f,float(y_off));
             const bool hovered=FN(0x478f80,int,void*)(title_exit_button)!=0;
-            const float scale=road_scale*g.sign_scale*(hovered?1.07f:1.f);
-            const float lift=hovered?1.5f*road_scale:0.f;
+            const float scale=road_scale*g.sign_scale*(hovered?drexit::hover_scale:1.f);
+            const float lift=hovered?drexit::hover_lift*road_scale:0.f;
             auto *t=(double*)0x4d10c0;
             t[0]=g.scene_x*road_scale;
             t[1]=g.scene_y*road_scale-lift;
@@ -804,7 +849,20 @@ __attribute__((regparm(2))) static void title_bushes_with_exit_sign(int layer,in
                     std::clamp(.55f+.45f*amb[1],0.f,1.f),
                     std::clamp(.55f+.45f*amb[2],0.f,1.f),1.f);
             }
-            FN(0x47a720,void,void*,int,int)((void*)(atlas+id*32),0,0);
+            // Low points in the animated hedge can expose a gap. Extend
+            // just the posts behind it, keeping the board and hit area fixed.
+            const auto *sign=atlas+id*32;
+            const unsigned height=*(const uint16_t*)(sign+6);
+            if(*(const uint16_t*)(sign+4)==32&&height>=29&&height<=32){
+                alignas(4) uint8_t posts[32];memcpy(posts,sign,sizeof(posts));
+                *(uint16_t*)(posts+2)+=uint16_t(height-6);
+                *(uint16_t*)(posts+6)=6;
+                const double y=t[1];
+                t[1]=y+(height*.5+1.)*scale;
+                FN(0x47a720,void,void*,int,int)(posts,0,0);
+                t[1]=y;
+            }
+            FN(0x47a720,void,void*,int,int)((void*)sign,0,0);
             memcpy((void*)0x4d10c0,saved_turtle,sizeof(saved_turtle));
             memcpy((void*)0x4d1110,saved_color,sizeof(saved_color));
         }
@@ -859,6 +917,7 @@ template<uintptr_t State> static void render(){
     }else if((State==0x4d1364||State==0x4d1374)&&hosting&&lobby_id&&party_active&&in_shared_run){
         draw_host_road(original<State>);host_road_hud();
     }else original<State>();
+    if(state()==int(State)){owner_mark::native_cards();shared_drag::draw();road_order::draw();}
     if(State!=0x4d1400 && lobby_id && ping_enabled){
         uint8_t saved[96];memcpy(saved,(void*)0x4d10c0,sizeof(saved));
         mission::draw_ping_indicator(false);
@@ -983,8 +1042,10 @@ static void layout(const char *title){
 #include "../../tests/road_autopick.h"
 #endif
 static void update_online_ui(){
+    shared_drag::tick();road_order::tick();
 #if defined(DRTC_ROAD_BENCH) && defined(DRTC_MISSION_QA)
-    road_bench::tick();
+    shared_drag::test();
+    if(!road_order::bench())road_bench::tick();
 #endif
     text_size::load();
     host_road_backdrop();
@@ -1004,6 +1065,7 @@ static void update_online_ui(){
     if(!hooked){
         hooked=true;
         using namespace native_spectator;
+        install<0x4d14ec>();install<0x4d14fc>();
         install<0x4d1400>();install<0x4d1364>();install<0x4d1374>();
         install<0x4d1354>();install<0x4d1344>();install<0x4d147c>();install<0x4d145c>();
         if(!install_title_scenery())log_line("Guest road scenery hook unavailable.");

@@ -1,5 +1,7 @@
+#include <array>
 #include "../src/online/protocol.h"
 #include "../src/online/light_governor.h"
+#include "../src/online/trunk_layout.h"
 #include "../src/online/content.h"
 #include "../src/online/own_prediction.h"
 #include "../src/online/action_feedback.h"
@@ -11,6 +13,8 @@
 #include "../src/online/hiccup.h"
 #include "../src/online/line_vary.h"
 #include "../src/online/invite_code_format.h"
+#include "../src/online/private_status.h"
+#include "../src/online/release_tag.h"
 #include "../src/online/title_exit.h"
 #include "../src/online/vote_paint_math.h"
 #include "../src/online/vote_splat_sfx.h"
@@ -29,7 +33,201 @@ static int checks;
 #define CHECK(x) do{checks++;if(!(x)){printf("FAIL line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 int main(int argc,char **argv){
     {
+        using namespace drtrunk;
+        Grid want{};
+        want.slots[0]={94,1};want.slots[5]={95,3};want.slots[12]={94,1};want.slots[13]={43,2};
+        const auto note=encode(want);
+        CHECK(strlen(note.text)==Length);
+        std::string save=std::string("other data\r\n")+note.text+"\r\n// other comment";
+        Grid packed{{{43,2},{94,1},{94,1},{95,3}}};
+        auto g=packed;
+        CHECK(restore(save.c_str(),g)&&!memcmp(&g,&want,sizeof(g)));
+        CHECK(restore(note.text,g)&&!memcmp(&g,&want,sizeof(g)));
+        auto unchanged=[&](const std::string &text,Grid grid){
+            auto original=grid;
+            return !restore(text.c_str(),grid)&&!memcmp(&grid,&original,sizeof(grid));
+        };
+        CHECK(unchanged("// legacy",packed)&&unchanged(std::string("prefix ")+note.text,packed));
+        CHECK(unchanged(save+"\n"+note.text,packed));
+        CHECK(unchanged(std::string(note.text)+"x",packed));
+        for(unsigned n=0;n<Length;n++)CHECK(unchanged(std::string(note.text,n),packed));
+        for(unsigned i=Prefix;i<Length;i++){
+            auto bad=note;bad.text[i]='Q';CHECK(unchanged(bad.text,packed));
+        }
+        g=packed;g.slots[0].count=1;CHECK(unchanged(save,g));
+        g=packed;g.slots[2]={};CHECK(unchanged(save,g));
+        g=packed;g.slots[4]={95,1};CHECK(unchanged(save,g));
+        g=packed;g.slots[0]={1026,1};CHECK(!*encode(g).text);
+        g.slots[0]={0,1};CHECK(!*encode(g).text);
+        g.slots[0]={43,256};CHECK(!*encode(g).text);
+        for(int i=0;i<Slots;i++)g.slots[i]={1025-i,255-i};
+        auto full=encode(g);
+        for(int i=0;i<Slots;i++){
+            auto rotated=g;
+            std::rotate(rotated.slots,rotated.slots+i,rotated.slots+Slots);
+            CHECK(restore(full.text,rotated)&&!memcmp(&rotated,&g,sizeof(g)));
+        }
+    }
+    {
+        CHECK(road_bench::summary_driver("1",1,"MISSION SUMMARY"));
+        CHECK(road_bench::summary_driver("observe",1,"MISSION SUMMARY"));
+        CHECK(!road_bench::summary_driver(nullptr,1,"MISSION SUMMARY"));
+        CHECK(!road_bench::summary_driver("1",1,nullptr));
+        CHECK(!road_bench::summary_driver("1",2,"MISSION SUMMARY"));
+        CHECK(!road_bench::summary_driver("1",1,"The Way Out"));
+        using Case=road_bench::ExitCase;
+        using Exit=road_bench::SplitExit;
+        CHECK(road_bench::exit_case(nullptr)==Case::Default);
+        CHECK(road_bench::exit_case("1")==Case::Default);
+        CHECK(road_bench::exit_case("stay")==Case::Stay);
+        CHECK(road_bench::exit_case("split")==Case::Split);
+        CHECK(road_bench::exit_case("spare")==Case::Spare);
+        for(bool host:{true,false}){
+            CHECK(road_bench::scripted_pick(Case::Stay,Exit::Garage,"OH NO!",host)==0);
+            CHECK(road_bench::scripted_pick(Case::Split,Exit::Garage,"OH NO!",host)==int(host));
+            CHECK(road_bench::scripted_pick(Case::Stay,Exit::Garage,"The Way Out",host)==1);
+            CHECK(road_bench::scripted_pick(Case::Stay,Exit::Sewer,"The Way Out",host)==0);
+            CHECK(road_bench::scripted_pick(Case::Spare,Exit::Garage,"Let's Roll!",host)==0);
+            CHECK(road_bench::scripted_pick(Case::Default,Exit::Garage,"Let's Roll!",host)==-1);
+            CHECK(road_bench::scripted_pick(Case::Spare,Exit::Sewer,"Let's Roll!",host)==-1);
+            CHECK(road_bench::scripted_pick(Case::Stay,Exit::Off,"OH NO!",host)==-1);
+            CHECK(road_bench::scripted_pick(Case::Default,Exit::Garage,"OH NO!",host)==1);
+        }
+        road_bench::Trail trail;
+        road_bench::Trail::Point point{};
+        CHECK(!trail.target({0,0},point));
+        trail.observe({0,0});trail.observe({3,0});
+        CHECK(trail.count==1&&!trail.target({5,0},point));
+        trail.observe({12,0});trail.observe({12,18});
+        CHECK(trail.target({1,0},point)&&point.x==12&&point.y==0);
+        CHECK(trail.target({12,0},point)&&point.y==18);
+        CHECK(!trail.target({12,12},point));
+        for(int i=1;i<=40;++i)trail.observe({float(i*8),0});
+        CHECK(trail.count==32&&trail.target({0,0},point)&&point.x==72);
+        CHECK(road_bench::guard_pair(1,1,true,1));
+        CHECK(road_bench::guard_pair(1,1,true,5));
+        CHECK(!road_bench::guard_pair(1,1,true,6));
+        CHECK(!road_bench::guard_pair(1,1,true,0));
+        CHECK(!road_bench::guard_pair(1,1,true,-1));
+        CHECK(!road_bench::guard_pair(1,2,true,1));
+        CHECK(!road_bench::guard_pair(0,0,true,1));
+        CHECK(!road_bench::guard_pair(1,1,false,1));
+        using Gate=road_bench::Admission;
+        Gate cold{1000};
+        CHECK(cold.poll(36031,false,4,3,true)==Gate::Waiting);
+        CHECK(cold.poll(42281,true,4,3,true)==Gate::Waiting);
+        CHECK(cold.poll(42578,true,4,4,true)==Gate::Ready);
+        Gate absent{1000};
+        CHECK(absent.poll(18000,true,4,3,true)==Gate::Waiting);
+        CHECK(absent.poll(53001,true,4,4,true)==Gate::Failed);
+        CHECK(absent.poll(53002,true,4,4,true)==Gate::Failed);
+        Gate crashed{1000};
+        CHECK(crashed.poll(181001,false,4,4,true)==Gate::Failed);
+        Gate warm{1000};
+        CHECK(warm.poll(3000,true,2,2,true)==Gate::Waiting);
+        CHECK(warm.poll(17000,true,2,2,false)==Gate::Waiting);
+        CHECK(warm.poll(17100,true,2,2,true)==Gate::Ready);
+        Gate wrong{1000};
+        CHECK(wrong.poll(18000,true,5,5,true)==Gate::Failed);
+    }
+    {
         using namespace drmission;
+        AttackPollWindow wait{};
+        CHECK(!wait.expired(70,1000));
+        for(int i=1;i<=30;++i)CHECK(!wait.expired(70,1000+i));
+        CHECK(!wait.expired(71,1040));
+        CHECK(wait.expired(72,1050));
+        wait={};
+        CHECK(!wait.expired(0xffffffffu,0));
+        CHECK(!wait.expired(0,30));
+        CHECK(wait.expired(1,31));
+        wait={};
+        CHECK(!wait.expired(25,0));
+        CHECK(wait.expired(25,100));
+        wait={};
+        CHECK(!wait.expired(90,300,4,5));
+        for(unsigned i=1;i<=5;++i)CHECK(!wait.expired(90+i,300+i*16,3,5-i));
+        CHECK(wait.expired(96,396,3,5));
+        wait={};
+        CHECK(!wait.expired(100,500,2,4));
+        CHECK(!wait.expired(104,566,2,0));
+        CHECK(wait.expired(105,583,1,0));
+        wait={};
+        CHECK(!wait.expired(100,500,2,6));
+        CHECK(wait.expired(102,532,2,6));
+        for(unsigned i=0;i<4;++i){
+            wait={};
+            CHECK(!wait.expired(10,200,3,i==0?0:4));
+            CHECK(wait.expired(12,i==3?300:232,i==1?8:3,0,i==2));
+        }
+        using A=AttackEvaluation;
+        A window{1,1,662,410,3,34,1,1000};
+        auto decision=[&](unsigned elapsed,int cooldown,int swing,bool held=true,bool owner=true,bool blocked=false){
+            return window.check(662+elapsed,410+elapsed,1000+elapsed*16,cooldown,0,swing,owner,held,blocked);
+        };
+        // A real P2 trace had two ticks left at the edge, then started on tick 664.
+        CHECK(decision(0,2,0)==A::Await);
+        CHECK(decision(1,2,0)==A::Await);
+        CHECK(decision(2,2,14)==A::Accept);
+        CHECK(decision(2,2,14,false)==A::Reject);
+        CHECK(decision(2,2,14,true,false)==A::Reject);
+        CHECK(decision(2,2,14,true,true,true)==A::Reject);
+        CHECK(decision(3,2,0)==A::Reject);
+        CHECK(decision(4,2,14)==A::Reject);
+        CHECK(decision(0,0,14,false)==A::Accept);
+        CHECK(decision(0,0,0)==A::Reject);
+        CHECK(decision(0,47,0)==A::Reject);
+        CHECK(decision(0,1,0,false)==A::Reject);
+        CHECK(decision(0,6,0)==A::Await);
+        CHECK(decision(0,7,0)==A::Reject);
+        CHECK(window.check(662,410,1000,0,14,14,true,true,false)==A::Reject);
+        CHECK(window.check(664,412,1151,2,0,14,true,true,false)==A::Reject);
+        CHECK(window.check(664,412,999,2,0,14,true,true,false)==A::Reject);
+        CHECK(window.check(662,415,1016,2,0,14,true,true,false)==A::Reject);
+        window.world=window.step=0xffffffffu;
+        CHECK(window.check(1,1,1032,2,0,14,true,true,false)==A::Accept);
+        CHECK(cue_ready(true,true,0,0,false));
+        CHECK(!cue_ready(true,true,0,1,false)&&!cue_ready(true,true,0,55,false));
+        CHECK(!cue_ready(true,true,4,0,false)&&!cue_ready(true,false,0,0,false)&&!cue_ready(false,true,0,0,false));
+        CHECK(!cue_ready(true,true,0,0,true));
+        CHECK(!cue_ready(true,true,0,0,false,true));
+        CHECK(cue_ready(true,true,0,0,false,false));
+        CHECK(!cue_ready(true,false,0,0,true));
+        // scope-vote100. First motion after leave ballot, native 333,
+        // ack 282. Inputs 304 and 305 have yet to be consumed.
+        VoteReturn resume;
+        CHECK(!resume.waiting(1000,1,0,1,3,1));
+        resume.pause(1000,1,0,1);
+        CHECK(resume.waiting(1200,1,0,1,3,1));
+        resume.sent(304);resume.sent(305);
+        resume.observe(17000,1,0,1,3,1,333,282);
+        CHECK(resume.waiting(17264,1,0,1,3,1));
+        CHECK(!resume.waiting(17264,1,0,1,3,2)&&!resume.waiting(17264,1,0,2,3,1));
+        CHECK(!resume.waiting(17264,2,0,1,3,1)&&!resume.waiting(17264,1,1,1,3,1));
+        CHECK(!resume.waiting(501001,1,0,1,3,1));
+        auto acked=resume;
+        acked.observe(19000,1,0,1,3,1,333,304);
+        CHECK(!acked.waiting(19001,1,0,1,3,1));
+        resume.observe(33667,1,0,1,3,1,333,282);
+        CHECK(resume.waiting(33670,1,0,1,3,1));
+        resume.observe(50334,1,0,1,3,1,334,282);
+        CHECK(!resume.waiting(50335,1,0,1,3,1));
+        resume.pause(60000,1,0,1);
+        resume.sent(0xfffffffeu);
+        resume.observe(65000,1,0,1,3,1,333,1);
+        CHECK(!resume.waiting(65001,1,0,1,3,1));
+        ObservedSwing seen{12,4,7,10,3,12,44,1000};
+        CHECK(seen.phase(12,4,7,10,3,1000,0,-1)==2);
+        CHECK(seen.phase(12,4,7,10,3,1010,44,16)==-1);
+        CHECK(seen.phase(12,4,7,10,3,1010,45,6)==-1);
+        CHECK(seen.phase(12,4,7,10,3,1010,42,35)==2);
+        CHECK(seen.phase(12,4,7,10,3,1101,0,-1)==-1);
+        CHECK(seen.phase(13,4,7,10,3,1010,0,-1)==-1);
+        CHECK(seen.phase(12,5,7,10,3,1010,0,-1)==-1);
+        CHECK(seen.phase(12,4,8,10,3,1010,0,-1)==-1);
+        CHECK(seen.phase(12,4,65543,10,3,1010,0,-1)==-1);
+        CHECK(seen.phase(12,4,7,11,3,1010,0,-1)==-1);
+        CHECK(seen.phase(12,4,7,10,4,1010,0,-1)==-1);
         ActionFeedback q{};
         int closed=0;auto close=[&](const auto &,auto result){closed+=1+int(result);};
         q.begin(1,9,2,255,100);q.begin(1,9,2,1,120);
@@ -41,6 +239,30 @@ int main(int argc,char **argv){
         CHECK(q.interaction.amount(1,2,230)>0&&q.interaction.amount(1,3,230)==0);
         q.interaction.acknowledge(1,2,9,250);CHECK(!q.interaction.echo);
         q.interaction.acknowledge(1,2,11,270);CHECK(!q.interaction.amount(1,2,350));
+        VehicleView view{};
+        float vx=192,vy=257.5f;
+        auto step=[&](uint64_t us,VehicleView::Mode mode,float y){
+            vy=y;view.update(1,2,3,4,us,mode,vx,vy);return vy;
+        };
+        CHECK(step(1000,VehicleView::Walking,257.5f)==257.5f);
+        CHECK(step(17000,VehicleView::Riding,286.75f)>257.5f&&vy<260.5f);
+        CHECK(step(33000,VehicleView::Shared,224.f)>257.f&&vy<258.f);
+        CHECK(!view.aim_y);
+        for(int i=1;i<=16;++i)step(33000+i*16000,VehicleView::Shared,224.f);
+        CHECK(vy==224.f&&!view.changed);
+        CHECK(step(303000,VehicleView::Shared,236.f)==236.f);
+        CHECK(step(319000,VehicleView::Walking,274.f)>236.f&&vy<239.f);
+        CHECK(std::abs(274.f+view.aim_y-vy)<.001f);
+        CHECK(step(336000,VehicleView::Shared,236.f)==236.f&&!view.aim_y);
+        CHECK(step(351000,VehicleView::Walking,400.f)==400.f);
+        CHECK(step(651000,VehicleView::Shared,350.f)==350.f);
+        CHECK(step(640000,VehicleView::Walking,310.f)==310.f);
+        for(unsigned i=0;i<4;++i){
+            step(700000+i*20000,VehicleView::Walking,260.f);
+            vy=224.f;view.update(1+(i==0),2+(i==1),3+(i==2),4+(i==3),
+                710000+i*20000,VehicleView::Shared,vx,vy);
+            CHECK(vy==224.f&&!view.changed&&!view.aim_y);
+        }
         CameraOffset c{};c.update(1,2,3,4,50,0,0);c.update(1,2,3,4,66,8,-8);
         CHECK(c.x>0&&c.x<=1.25f&&c.y<0);c.update(1,3,3,4,82,2,2);CHECK(!c.x&&!c.y);
     }
@@ -120,7 +342,35 @@ int main(int argc,char **argv){
     }
     {
         using namespace drmission;
-        CHECK(Version==77);
+        CHECK(Version==86);
+        CHECK(drmission::valid_default_action(0,0));
+        CHECK(drmission::valid_default_action(1025,1026));
+        CHECK(!drmission::valid_default_action(1025,1025));
+        CHECK(!drmission::valid_default_action(1026,2048));
+        {
+            drlight::PreviewPressure a,b;drlight::LinkSample sample{};
+            sample.available=true;sample.queue_us=20000;
+            a.observe(100,sample);CHECK(!a.allow(349)&&a.skipped==1&&b.allow(100));
+            sample.queue_us=0;a.observe(200,sample);CHECK(!a.allow(300)&&a.allow(350));
+            sample.pending_bytes=16384;a.observe(400,sample);CHECK(!a.allow(420));
+        }
+        for(auto t:{Type::MenuCommand,Type::DragInput,Type::RosterInput,Type::VotePick,Type::RoadPause,Type::ReturnLobby,Type::NpcAction}){
+            CHECK(blocked_command(t,true,false)&&blocked_command(t,false,true));
+            CHECK(!blocked_command(t,false,false));
+        }
+        CHECK(!blocked_command(Type::Recovery,true,true));
+        {
+            RewardLedger g{};uint8_t id[8]{};wr32(id,5);wr32(id+4,1);
+            CHECK(!g.take(4,id)&&g.take(5,id)&&!g.take(5,id));
+            wr32(id+4,2);CHECK(g.take(5,id));
+            CHECK(g.award(1,2)&&!g.award(1,2)&&!g.award(61,2)&&!g.award(0,100));
+            CHECK(g.stat(64,1)&&!g.stat(64,1)&&!g.stat(114,1));
+            CHECK(g.stat(10,1)&&!g.stat(10,1)&&!g.stat(11,2));
+            CHECK(g.stat(34,300)&&!g.stat(34,299)&&!g.stat(34,1000001));
+            CHECK(g.stat(2,9999)&&!g.stat(2,2));
+            wr32(id,6);wr32(id+4,1);CHECK(g.take(6,id)&&g.stat(64,1));
+            wr32(id,5);CHECK(!g.take(5,id));
+        }
         {
             guestanim::LocalAction pred;
             pred.begin(7,500);
@@ -416,6 +666,50 @@ int main(int argc,char **argv){
         bad=fragment(4,0,13);CHECK(receiver.accept(bad,1,2));bad.cells[0].value.rgb[0][0]=.7f;
         CHECK(!receiver.accept(bad,1,2));CHECK(receiver.shown.head.seq==3);
         auto clear=fragment(5,0,0);clear.sources=0;CHECK(receiver.accept(clear,1,2)&&receiver.shown.cells.empty());
+        {
+            float patch[3][3][3]{};
+            const float cx=23.25f,cy=18.125f,radius=105.5f;
+            for(int x=0;x<3;x++)for(int y=0;y<3;y++){
+                float dx=(22+x-cx)*16,dy=(17+y-cy)*16;
+                float falloff=std::pow(radius*radius/(radius*radius+dx*dx+dy*dy),5.f);
+                for(int c=0;c<3;c++)patch[x][y][c]=falloff*(.93f-c*.28f);
+            }
+            drlight::Emitter lamp{};
+            CHECK(drlight::single_light(patch,23,18,lamp));
+            CHECK(std::abs(lamp.x-cx*16)<.01f&&std::abs(lamp.y-cy*16)<.01f);
+            CHECK(std::abs(lamp.radius-radius)<.01f&&std::abs(lamp.rgb[0]-.93f)<.001f);
+            auto front=lamp;
+            front.x=258;front.y=432;front.id=17;
+            float separation=-84.f;
+            auto measured=[&](int x,int y,float (&rgb)[3]){
+                float u=x*16-front.x,v=y*16-front.y;
+                float intensity=std::pow(1+(u*u+v*v)/(105.f*105.f),-5.f);
+                for(int c=0;c<3;c++)rgb[c]=front.rgb[c]*intensity;
+                u-=separation;
+                rgb[0]+=.5f*std::pow(1+(u*u+v*v)/2500,-5.f);
+                return true;
+            };
+            drlight::Emitters pair{};
+            pair.epoch=pair.seq=1;pair.count=2;pair.lights[0]=front;
+            auto &rear=pair.lights[1];
+            CHECK(drlight::rear_light(front,measured,rear));
+            CHECK(drlight::valid(pair)&&std::abs(rear.x-174)<.02f&&std::abs(rear.radius-50)<.02f);
+            separation=84.f;
+            CHECK(drlight::rear_light(front,measured,rear)&&std::abs(rear.x-342)<.02f);
+            separation=65.f;
+            CHECK(!drlight::rear_light(front,measured,rear));
+            CHECK(!drlight::rear_light(front,[](int,int,float (&)[3]){return false;},rear));
+            patch[0][0][2]=3;
+            CHECK(!drlight::single_light(patch,23,18,lamp));
+            patch[0][0][2]=NAN;
+            CHECK(!drlight::single_light(patch,23,18,lamp));
+            patch[1][1][0]=NAN;
+            CHECK(!drlight::single_light(patch,23,18,lamp));
+            for(auto &row:patch)for(auto &v:row)for(auto &f:v)f=.5f;
+            CHECK(!drlight::single_light(patch,23,18,lamp));
+            memset(patch,0,sizeof(patch));
+            CHECK(!drlight::single_light(patch,23,18,lamp));
+        }
         drlight::Emitters e{};e.epoch=e.seq=1;e.count=1;e.lights[0].id=1;e.lights[0].radius=4;
         CHECK(drlight::valid(e));e.count=2;e.lights[1]=e.lights[0];CHECK(!drlight::valid(e));
         e.count=1;e.lights[0].radius=NAN;CHECK(!drlight::valid(e));e.count=17;CHECK(!drlight::valid(e));
@@ -456,11 +750,48 @@ int main(int argc,char **argv){
             CHECK(drlight::exit_marker(-1,1,1,0,0,ramp).label==0&&drlight::exit_marker(4,1,1,0,0,ramp).label==0&&
                   drlight::exit_marker(1,1,1,0,0,nullptr).label==0);
         }
+        drlight::GloomBridge bridge;
+        CHECK(bridge.sample(4,10,true,false,.9f)==.9f);
+        for(unsigned tick=11;tick<31;tick++)CHECK(bridge.sample(4,tick,true,true,tick%2?5.f:.9f)==.9f);
+        CHECK(bridge.sample(4,33,true,true,5.f)==.9f);
+        CHECK(bridge.sample(4,34,true,false,5.f)==.9f);
+        CHECK(bridge.sample(4,36,true,false,5.f)==5.f);
+        bridge={};
+        CHECK(bridge.sample(4,34,true,false,.25f)==.25f);
+        CHECK(bridge.sample(4,35,true,false,5.f)==5.f);
+        CHECK(bridge.sample(5,35,true,true,5.f)==5.f);
+        CHECK(bridge.sample(5,36,true,true,.9f)==.9f);
+        CHECK(bridge.sample(5,37,false,true,5.f)==5.f);
+        CHECK(bridge.sample(5,38,true,true,5.f)==5.f);
+        CHECK(bridge.sample(5,39,true,true,1.f)==1.f);
+        CHECK(std::isnan(bridge.sample(5,40,true,true,NAN)));
         drlight::RoomTint tint{};
         tint.epoch=9;tint.room=2;tint.size=100;tint.gloom=1;tint.second=86399;
         tint.tile_near[0]=1;tint.tile_far[1]=1;tint.actor_near[2]=.5f;
         CHECK(drlight::valid(tint));
         float rgb[3]{};
+        {
+            drlight::Corners lit{};
+            for(unsigned i=0;i<4;i++){
+                lit.rgb[i][0]=float(i);
+                auto p=drlight::prop_corner(64,32,false,i,1,0);
+                auto mirror=drlight::prop_corner(64,32,true,i,1,0);
+                auto turned=drlight::prop_corner(64,32,false,i,0,1);
+                CHECK(p.x==(i<2?-32:32)&&p.y==((i&1)?16:-16));
+                CHECK(mirror.x==-p.x&&mirror.y==p.y);
+                auto other=drlight::prop_corner(64,32,false,i,0,-1);
+                auto mirrored=drlight::prop_corner(64,32,true,i,0,1);
+                CHECK(turned.x==-p.y&&turned.y==p.x);
+                CHECK(other.x==p.y&&other.y==-p.x);
+                CHECK(mirrored.x==-p.y&&mirrored.y==-p.x);
+                auto diagonal=drlight::prop_corner(64,32,false,i,.6f,.8f);
+                CHECK(std::abs(diagonal.x-(.6f*p.x-.8f*p.y))<.001f);
+                CHECK(std::abs(diagonal.y-(.6f*p.y+.8f*p.x))<.001f);
+                CHECK(drlight::corner_light(lit,0,i/2,i%2)==i);
+            }
+            CHECK(drlight::corner_light(lit,0,.5f,.5f)==1.5f);
+            CHECK(drlight::corner_light(lit,1,.5f,.5f)==0);
+        }
         drlight::ambient_rgb(tint,0,0,false,rgb);CHECK(rgb[0]==1&&rgb[1]==0);
         drlight::ambient_rgb(tint,10,0,false,rgb);CHECK(std::abs(rgb[0]-1.f/6)<.00001f&&std::abs(rgb[1]-1.f/6)<.00001f);
         drlight::ambient_rgb(tint,0,0,true,rgb);CHECK(rgb[2]==.5f);
@@ -471,10 +802,66 @@ int main(int argc,char **argv){
         drlight::ambient_rgb_ex(tint,10,0,false,0,0,rgb);CHECK(close3(rgb,1.f/6,1.f/6,0));
         auto wrong=tint;wrong.size=0;drlight::ambient_rgb(wrong,4,12,false,rgb);CHECK(rgb[0]==1&&rgb[1]==1&&rgb[2]==1);
         drlight::ambient_rgb_ex(wrong,4,12,false,0,.5f,rgb);CHECK(rgb[0]==1&&rgb[1]==1&&rgb[2]==1);
+        {
+            drlight::Corners local{};
+            local.rgb[3][2]=1;
+            drlight::actor_rgb(tint,0,0,&local,.25f,.5f,rgb);CHECK(rgb[2]==.625f);
+            drlight::actor_rgb(tint,0,0,&local,1,1,rgb);CHECK(rgb[2]==1);
+            drlight::actor_rgb(tint,0,0,nullptr,.5f,.5f,rgb);CHECK(rgb[2]==.5f);
+            drlight::actor_rgb(wrong,0,0,&local,0,0,rgb);CHECK(close3(rgb,1,1,1));
+        }
         drmission::TerrainCache cache;cache.reset(9);cache.rooms[2].complete=true;
         CHECK(cache.set_tint(tint)&&cache.rooms[2].tint.second==86399);
+        {
+            static drmission::TerrainOut out;
+            out.reset(tint.epoch);CHECK(out.pending_palette==-1);
+            out.pending_palette=2;
+            auto other=tint;other.room=1;out.finish_palette(other);CHECK(out.pending_palette==2);
+            other=tint;other.epoch++;out.finish_palette(other);CHECK(out.pending_palette==2);
+            out.finish_palette(tint);CHECK(out.pending_palette==-1&&!out.last_tint.epoch);
+            out.pending_palette=2;out.reset(tint.epoch+1);CHECK(out.pending_palette==-1);
+        }
+        {
+            drmission::Frame f{};f.epoch=9;f.room=2;f.number=12;f.seat=1;f.room_columns=20;f.room_rows=22;
+            auto &room=cache.rooms[2];room.width=20;room.height=22;
+            drlight::Snapshot grid;grid.head.epoch=9;grid.head.room=2;
+            drlight::Emitters sources{};sources.epoch=9;sources.room=2;
+            drmission::RecoveryLighting kept;
+            kept.capture(f,room,grid,sources,{950,980},1000);
+            CHECK(kept.use(f,false,6400)&&kept.room.tint.second==86399);
+            CHECK(!kept.room.complete&&kept.room.index.empty()&&kept.room.dict.empty());
+            CHECK(kept.grid.head.epoch==9&&kept.sources.epoch==9);
+            CHECK(!kept.use(f,true,6500)&&!kept.use(f,false,6600));
+            for(int i=0;i<5;i++){
+                kept.capture(f,room,grid,sources,{},1000);
+                CHECK(!kept.grid.head.epoch&&!kept.sources.epoch);
+                auto other=f;
+                if(i==0)other.epoch++;if(i==1)other.room++;if(i==2)other.seat++;
+                if(i==3)other.room_rows++;
+                CHECK(!kept.use(other,false,i==4?11000:1300)&&!kept.until);
+            }
+        }
         wrong=tint;wrong.epoch=8;wrong.second=20;CHECK(cache.set_tint(wrong)&&cache.rooms[2].tint.second==86399);
         wrong=tint;wrong.room=3;CHECK(cache.set_tint(wrong)&&!cache.rooms[3].tint.epoch);
+        {
+            drmission::ArrivalLight start;
+            drmission::Frame first{};first.epoch=tint.epoch;first.room=tint.room;first.number=1;
+            CHECK(!start.match(first,100));
+            auto bad=tint;bad.gloom=NAN;start.remember(bad,100);
+            CHECK(!start.match(first,100));
+            start.remember(tint,100);
+            CHECK(start.match(first,101)&&!start.room.complete&&!start.room.loading);
+            CHECK(!start.match(first,850));
+            first.room++;CHECK(!start.match(first,101));
+            first.room--;first.epoch++;CHECK(!start.match(first,101));
+            first.epoch--;first.number=0;CHECK(!start.match(first,101));
+            drmission::TerrainCache pending;pending.reset(tint.epoch);
+            drmission::TerrainHead h{};h.epoch=tint.epoch;h.room=2;h.width=h.height=h.cells=h.runs=1;
+            CHECK(pending.head(h)&&pending.set_tint(tint)&&!pending.ready(2));
+            CHECK(pending.rooms[2].tint.epoch==tint.epoch);
+            ++h.epoch;CHECK(pending.head(h)&&!pending.rooms[2].tint.epoch);
+            CHECK(pending.set_tint(tint)&&!pending.rooms[2].tint.epoch);
+        }
         wrong=tint;wrong.epoch=0;CHECK(!cache.set_tint(wrong));
         wrong=tint;wrong.room=200;CHECK(!cache.set_tint(wrong));
         wrong=tint;wrong.water[1]=-.01f;CHECK(!drlight::valid(wrong));wrong.water[1]=16.01f;CHECK(!drlight::valid(wrong));
@@ -680,6 +1067,24 @@ int main(int argc,char **argv){
     CHECK(strcmp(version_text,VersionText)==0);
     {
         CHECK(drlocal::spectator_header(false,false,false));
+        const drlocal::FinalCamera final_view{100,3,12};
+        CHECK(final_view.bridge(100,3,12,true,true));
+        CHECK(final_view.bridge(164,3,12,true,true));
+        CHECK(!final_view.bridge(165,3,12,true,true));
+        CHECK(!final_view.bridge(99,3,12,true,true));
+        CHECK(!final_view.bridge(150,3,12,true,false));
+        CHECK(!final_view.bridge(150,3,12,false,true));
+        CHECK(!final_view.bridge(150,4,12,true,true));
+        CHECK(!final_view.bridge(150,3,13,true,true));
+        const drlocal::FinalCamera wrapped{0xfffffff0u,9,4};
+        CHECK(wrapped.bridge(44,9,4,true,true));
+        CHECK(!wrapped.bridge(49,9,4,true,true));
+        const drlocal::FinalCamera empty_view{};
+        CHECK(!empty_view.bridge(0,0,0,true,true));
+        const drlocal::FinalCamera invalid_view{10,2,256};
+        CHECK(!invalid_view.bridge(12,2,256,true,true));
+        CHECK(!final_view.bridge(100,3,12,false,false));
+        CHECK(final_view.tick==100);
         CHECK(drlocal::spectator_row(2,2,true)==56&&drlocal::spectator_row(2,1,true)==56);
         CHECK(drlocal::spectator_row(2,2,false)==32&&drlocal::spectator_row(2,4,true)==64);
         CHECK(!drlocal::spectator_header(true,false,false));
@@ -689,6 +1094,16 @@ int main(int argc,char **argv){
         CHECK(!drlocal::departure_title(nullptr) && !drlocal::departure_title("LEAVING now"));
         using namespace road_bench;
         CHECK(enabled("1") && !enabled(nullptr) && !enabled("") && !enabled("0") && !enabled("1extra"));
+        CHECK(split_exit(nullptr)==SplitExit::Off&&split_exit("0")==SplitExit::Off);
+        CHECK(split_exit("sewerX")==SplitExit::Off&&split_exit("garage ")==SplitExit::Off);
+        CHECK(exit_pick(split_exit("1"),"LEAVING")==1);
+        CHECK(exit_pick(split_exit("garage"),"The Way Out")==1);
+        CHECK(exit_pick(split_exit("sewer"),"The Way Out")==0);
+        CHECK(exit_pick(split_exit("sewer"),"OH NO!")==1);
+        CHECK(exit_pick(SplitExit::Off,"OH NO!")==-1);
+        CHECK(exit_pick(SplitExit::Garage,"The Way Out of the Tutorial")==-1);
+        CHECK(exit_pick(SplitExit::Indoor,nullptr)==-1);
+        CHECK(exit_pick(SplitExit::Indoor,"The Way Out")==-1);
         Route route;
         CHECK(!route.ready(false,false,true,false) && !route.ready(true,false,false,false));
         CHECK(!route.ready(true,false,true,true) && route.ready(true,false,true,false));
@@ -1450,6 +1865,40 @@ int main(int argc,char **argv){
             rack.pose=PropBlocker|PropNotMelee;rack.upper=uint8_t(-16);encode_hit_box(rack,16.f,8.f);
             CHECK(prop_blocks(rack)&&!has_hit_box(rack));
             MoveParams walk_with_radius=walk;walk_with_radius.radius=6.f;
+            {
+                OwnPrediction p{};p.valid=true;p.params=walk_with_radius;
+                p.epoch=furniture.header.epoch;p.room=furniture.header.room;p.id=9;p.generation=2;
+                p.last_draw={124.f,100.f};p.last_draw_us=100000;
+                Actor hero{};hero.id=9;hero.generation=2;hero.room=p.room;hero.kind=1;
+                HoldView hold{};hold.begin(p,110000);
+                CHECK(hold.settle(furniture,hero,{112,100},116667).x>122.f);
+                CHECK(hold.shown.x<123.f&&hold.shown.y==100.f);
+                for(int j=2;j<=9;j++)hold.settle(furniture,hero,{112,100},100000+16667*j);
+                CHECK(hold.since&&hold.settle(furniture,hero,{112,100},270000).x==112.f);
+                CHECK(hold.settle(furniture,hero,{118,100},286667).x<114.f);
+                hold.begin(p,110000,true);
+                for(int j=1;j<=34;j++)
+                    CHECK(hold.settle(furniture,hero,{112,100},100000+16667*j).x==124.f);
+                hold.wait_until=0;
+                auto restored=hold.settle(furniture,hero,{117,100},700000);
+                CHECK(restored.x>122.f&&restored.x<124.f);
+                for(int j=1;j<=5;j++)hold.settle(furniture,hero,{117,100},700000+j*16667);
+                CHECK(hold.shown.x==117.f);
+                hold.begin(p,110000,true);
+                for(int j=1;j<=62;j++)hold.settle(furniture,hero,{112,100},100000+16667*j);
+                CHECK(hold.shown.x<124.f&&hold.shown.x>120.f);
+                CHECK(p.last_draw.x==124.f&&p.last_draw_us==100000);
+                hold.begin(p,110000);++hero.generation;
+                CHECK(hold.settle(furniture,hero,{112,100},116667).x==112.f&&!hold.since);
+                --hero.generation;
+                hold.begin(p,110000);CHECK(hold.settle(furniture,hero,{165,100},116667).x==165.f);
+                hold.begin(p,110000);CHECK(hold.settle(furniture,hero,{101,100},116667).x==101.f);
+                hold.begin(p,110000);CHECK(hold.settle(furniture,hero,{112,100},155000).x==112.f);
+                hold.begin(p,160000);CHECK(!hold.since);
+                hold.begin(p,110000);furniture.tiles[6].solid|=1ull<<7;
+                CHECK(hold.settle(furniture,hero,{112,100},116667).x==112.f);
+                furniture.tiles[6].solid&=~(1ull<<7);
+            }
             MoveState approach{44.f,100.f};
             for(int i=0;i<80;i++)native_step(furniture,approach,walk_with_radius,127,0);
             CHECK(approach.x==58.f&&approach.y==100.f&&approach.vx==0.f);
@@ -1470,6 +1919,92 @@ int main(int argc,char **argv){
             draw.valid=true;draw.id=1;draw.generation=5;draw.room=own.room;draw.params=walk_with_radius;
             draw.state={58.f,100.f};draw.err_x=4.f;
             CHECK(draw.draw_position(own,0,&furniture).x==58.f);
+            // A grounded prop can briefly overlap the authoritative footprint.
+            // Reproduce the 3.75 px projection at input 978 from send-control10.
+            {
+                const MoveState anchor{61.75f,100.f};
+                const ReplayContacts contact{nullptr,0,&anchor};
+                MoveState body=anchor;
+                native_thing_move(furniture,body,walk_with_radius,contact);
+                CHECK(body.x==anchor.x);
+                body.vx=-.5f;
+                native_thing_move(furniture,body,walk_with_radius,contact);
+                CHECK(body.x==61.25f&&body.vx==-.5f);
+                body.vx=1.f;
+                native_thing_move(furniture,body,walk_with_radius,contact);
+                CHECK(body.x==61.25f&&body.vx==0.f);
+                body={58.f,100.f,1.f};
+                native_thing_move(furniture,body,walk_with_radius,contact);
+                CHECK(body.x==58.f);
+                // Two recorded contacts from the corner and boundary stress cases.
+                const MoveState corner{188.4762f,414.2917f};
+                float tx=188.1f,ty=414.9f;
+                CHECK(anchored_face(tx,ty,193.5f,422.5f,5.f,6.8f,5.f,corner,nullptr));
+                CHECK(ty<=414.31f&&tx<188.1f);
+                const MoveState edge{53.426f,.9124f};
+                tx=54.41f;ty=2.23f;
+                CHECK(anchored_face(tx,ty,52.25f,11.25f,5.f,6.8f,5.f,edge,nullptr));
+                CHECK(anchored_face(tx,ty,49.f,0.f,5.f,7.5f,5.f,edge,nullptr));
+                CHECK(tx==54.41f&&std::abs(ty-edge.y)<.001f);
+                CHECK(!anchored_face(tx,ty,49.f,0.f,5.f,7.5f,5.f,{49.f,0.f},nullptr));
+                CHECK(!anchored_face(tx,ty,49.f,0.f,5.f,7.5f,5.f,{53.5f,7.f},nullptr));
+                auto landing=draw;
+                landing.state=anchor;landing.err_x=0.f;
+                landing.epoch=furniture.header.epoch;
+                landing.last_host_us=100;landing.last_host_x=anchor.x;landing.last_host_y=anchor.y;
+                CHECK(landing.draw_position(own,101,&furniture).x==anchor.x);
+                CHECK(landing.draw_position(own,75101,&furniture).x==58.f);
+                ++landing.epoch;
+                CHECK(landing.draw_position(own,101,&furniture).x==58.f);
+                for(float side:{-1.f,1.f}){
+                    MoveState top{80.f,100.f+side*10.f},v=top;
+                    v.vy=-side;
+                    native_thing_move(furniture,v,walk_with_radius,{nullptr,0,&top});
+                    CHECK(v.y==top.y&&v.vy==0.f);
+                    MoveState deep{80.f+side*14.f,100.f},d=deep;
+                    native_thing_move(furniture,d,walk_with_radius,{nullptr,0,&deep});
+                    CHECK(d.x==80.f+side*22.f);
+                }
+            }
+            // Cross the bisector of all four corners with the same tiny
+            // blend step. Native replay must still select the nearest face.
+            for(float sx:{-1.f,1.f})for(float sy:{-1.f,1.f}){
+                const float cx=80.f+sx*16.f,cy=100.f+sy*8.f;
+                draw.state={cx+sx*6.f,cy};
+                DrawPosition last{};
+                for(int j=-24;j<=24;++j){
+                    draw.err_x=sx*(-6.f+j*.25f);
+                    draw.err_y=sy*(-j*.25f);
+                    const auto pos=draw.draw_position(own,0,&furniture);
+                    const float gx=std::max(0.f,(pos.x-cx)*sx),gy=std::max(0.f,(pos.y-cy)*sy);
+                    CHECK(std::abs(std::hypot(gx,gy)-6.f)<.001f);
+                    if(j>-24)CHECK(std::hypot(pos.x-last.x,pos.y-last.y)<.6f);
+                    last=pos;
+                }
+                float x=cx+sx*.01f,y=cy;
+                clip_prop_overlap(furniture,6.f,x,y);
+                CHECK(std::abs(x-cx-sx*6.f)<.001f&&y==cy);
+                draw.params=noclip;draw.err_x=-sx*6.f;draw.err_y=0;
+                const auto free=draw.draw_position(own,0,&furniture);
+                CHECK(free.x==cx&&free.y==cy);
+                draw.params=walk_with_radius;
+            }
+            draw.state={58.f,92.f};draw.err_x=6.f;draw.err_y=0.f;
+            const auto corner=draw.draw_position(own,0,&furniture);
+            CHECK(corner.x<64.f&&corner.y<92.f);
+            // A new prop requires a push but the alternative corner
+            // must not make that push larger than nearest-face clipping.
+            draw.last_draw={64,86};draw.last_draw_us=1000;draw.err_at_us=18000;
+            const auto blocked=draw.draw_position(own,18000,&furniture);
+            CHECK(blocked.x==64.f&&blocked.y==86.f);
+            draw.last_draw={corner.x-.5f,corner.y};
+            const auto along=draw.draw_position(own,18000,&furniture);
+            CHECK(along.x==corner.x&&along.y==corner.y);
+            draw.last_draw_us=0;
+            furniture.tiles[5].solid|=1ull<<3;
+            CHECK(!move_solid(furniture,64.f,86.f));
+            const auto safe=draw.draw_position(own,0,&furniture);
+            CHECK(!move_solid(furniture,safe.x,safe.y));
         }
 
         // _resolve_pos_dir from inside the wall points out of it, toward the nearer side.
@@ -1480,6 +2015,28 @@ int main(int argc,char **argv){
         // Outside the room and outside the published window are solid.
         CHECK(move_solid(s,-0.1f,5.f)&&move_solid(s,5.f,32*16.f)&&!move_solid(s,5.f,5.f)&&move_solid(s,8192.f,5.f));
 
+        {
+            // C4 return to room 0. Native poses after entering the upper wall.
+            Scene landing=s;
+            const auto band=uint64_t(7)<<14;
+            landing.tiles[10].solid|=band;
+            landing.tiles[11].solid|=band;
+            MoveState spawn{248.f,184.f,0.f,0.f};
+            MoveParams local{1.f,.9f,0,preview_entry(landing,spawn)};
+            CHECK(local.entry.x<0);
+            CHECK(EntryTile::from_host(landing,spawn).contains(248.f,184.f));
+            const float y[]={186.32f,188.04f,189.34f,190.31f,191.04f,191.58f};
+            for(float expected:y){
+                native_step(landing,spawn,local,0,127);
+                CHECK(std::abs(spawn.y-expected)<.015f&&spawn.x==248.f);
+            }
+            landing.tiles[12].solid|=band;
+            CHECK(preview_entry(landing,{248.f,184.f}).x==15);
+            landing.tiles[11].solid&=~(uint64_t(1)<<14);
+            landing.tiles[11].solid&=~(uint64_t(1)<<16);
+            CHECK(preview_entry(landing,{248.f,184.f}).x==15);
+            CHECK(preview_entry(landing,{232.f,184.f}).x<0);
+        }
         // Rebase and replay: a host running the same code with the same inputs, acknowledging each input
         // 6 ticks later, produces zero corrections and no snaps, including along the wall.
         Actor self{};self.id=9;self.generation=2;self.kind=1;self.room=4;self.seat=1;
@@ -1574,6 +2131,227 @@ int main(int argc,char **argv){
                     CHECK(std::abs(phase.draw_position(self,time).x-expected)<.0001f);
                 }
             }
+        }
+        {
+            // Startup blocks input for many world ticks. Keep commands for
+            // acknowledgements without predicting a burst on the first read.
+            OwnPrediction g{};
+            MoveParams locked=walk;locked.flags|=OwnInputBlocked;
+            MoveState h{200.f,100.f,0.f,-1.f};
+            uint64_t at=100000;
+            g.reconcile(s,self,h,locked,0,at,0,false,70);
+            {
+                auto attached=g;
+                attached.step(s,127,0,1,at+1000);
+                CHECK(attached.state.y==h.y&&attached.count==1);
+                attached.reconcile(s,self,h,locked,0,at+16667,0,false,71);
+                CHECK(attached.entry_hold.stopped&&attached.last_error_px==0.f);
+                auto moved=h;moved.y-=1;
+                attached.reconcile(s,self,moved,locked,0,at+33334,0,false,72);
+                CHECK(!attached.entry_hold.stopped&&attached.state.y==moved.y);
+            }
+            for(unsigned i=1;i<=24;i++){
+                at+=16667;
+                g.step(s,0,127,i,at);
+                h.y+=h.vy;h.vy*=.9f;
+                g.reconcile(s,self,h,locked,0,at,0,false,70+i);
+                CHECK(g.state.y==h.y&&g.count==i&&!g.entry_hold.limit);
+            }
+            g.reconcile(s,self,h,walk,3,at+=16667,1,false,95);
+            CHECK(g.count==21&&g.entry_hold.limit==1&&std::abs(g.state.y-h.y)<1.f);
+            g.step(s,127,0,25,at);
+            CHECK(g.state.vx>0.f);
+            g.reconcile(s,self,h,walk,24,at+=16667,2,false,96);
+            CHECK(g.count==1&&g.entry_hold.limit==OwnPrediction::Ring);
+            // cue-vote100. Ticks 635 and 636 arrived 28 us apart on
+            // local step 15. Keep the target tick while replacing the base.
+            {
+                OwnPrediction::EntryHold gate;
+                gate.observe(500,632,361,360,false,true,true,11,11,true);
+                gate.observe(1000,633,361,360,false,true,true,12,12,true);
+                CHECK(gate.stopped&&gate.resume);
+                gate.observe(32467,634,362,372,false,false,false,9,14,true);
+                CHECK(gate.limit==1&&!gate.stopped);
+                gate.observe(49619,635,363,374,false,false,false,9,15,true);
+                CHECK(gate.limit==2);
+                auto prior=gate,normal=gate,small=gate,stale=gate;
+                gate.observe(49647,636,364,374,false,false,false,8,15,true);
+                prior.observe(49647,636,364,374,false,false,false,8,15,false);
+                CHECK(gate.limit==1&&prior.limit==3&&gate.deferred==2);
+                normal.observe(49647,636,364,374,false,false,false,8,16,true);
+                CHECK(normal.limit==3);
+                small.observe(49647,636,364,374,false,false,false,3,15,true);
+                CHECK(small.limit==OwnPrediction::Ring);
+                stale.observe(130000,636,364,374,false,false,false,8,15,true);
+                CHECK(stale.limit==OwnPrediction::Ring);
+                gate.observe(49680,637,365,375,false,false,false,8,15,true);
+                CHECK(gate.limit==2);
+                for(unsigned j=1;j<=8;j++)
+                    gate.observe(49680+16667*j,637+j,365+j,375+j,false,false,false,11,15+j,true);
+                CHECK(gate.limit==OwnPrediction::Ring);
+                gate.observe(190000,646,373,383,true,true,true,11,24,true);
+                CHECK(!gate.limit&&!gate.deferred&&!gate.resume);
+                // swing-vote100 at spawn. The same 28 us separation
+                // must preserve the old lead after a moving input lock.
+                OwnPrediction::EntryHold launch;
+                launch.observe(1000,257,0,0,true,true,false,41,41,true);
+                launch.observe(34748,258,1,33,false,false,false,6,42,true);
+                launch.observe(51420,259,2,33,false,false,false,7,43,true);
+                launch.observe(51448,260,3,34,false,false,false,6,43,true);
+                CHECK(launch.limit==3&&!launch.deferred&&!launch.resume);
+            }
+            // C3 house, 450 ms. Starting at tick 103 the long queue
+            // was released in one go even though the actor had barely moved.
+            {
+                OwnPrediction::EntryHold gate;
+                gate.observe(1000,91,0,0,true,true,false,30,27,true);
+                auto legacy=gate,huge=gate;
+                for(unsigned k=1;k<=36;k++){
+                    const uint64_t us=1000+k*16667;
+                    gate.observe(us,91+k,k,k,false,false,false,30,27+k,true);
+                    legacy.observe(us,91+k,k,k,false,false,false,30,27+k,false);
+                    huge.observe(us,91+k,k,k,false,false,false,80,27+k,true);
+                    CHECK(gate.limit==(k<30?k:unsigned(OwnPrediction::Ring)));
+                    CHECK(legacy.limit==(k<12?k:unsigned(OwnPrediction::Ring)));
+                    CHECK(huge.limit==(k<36?k:unsigned(OwnPrediction::Ring)));
+                    if(k==12){
+                        auto quiet=gate,drop=gate,stale=gate;
+                        quiet.observe(us+16667,104,12,12,false,false,false,30,40,true);
+                        drop.observe(us+16667,104,13,14,false,false,false,11,40,true);
+                        stale.observe(us+80000,104,13,14,false,false,false,30,40,true);
+                        CHECK(quiet.limit==OwnPrediction::Ring);
+                        CHECK(drop.limit==OwnPrediction::Ring);
+                        CHECK(stale.limit==OwnPrediction::Ring);
+                    }
+                }
+            }
+            // batch-vote10. A swing clock held at 12 across the vote
+            // must not let the guest replay movement through the freeze.
+            {
+                OwnPrediction paused;
+                const MoveState held{130.9007f,175.9902f,-.2013f,.0359f};
+                const MoveParams native{1.f,.9f,0};
+                paused.step(s,0,-127,372,100000);
+                paused.reconcile(s,self,held,native,369,116000,341,true,605,12);
+                paused.reconcile(s,self,held,native,369,132000,341,true,606,12);
+                CHECK(paused.entry_hold.stopped&&paused.state.x==held.x&&paused.state.y==held.y);
+                for(unsigned k=0;k<12;k++){
+                    paused.step(s,127,0,373+k,133000+16667*k,false,true);
+                    paused.reconcile(s,self,held,native,369,148667+16667*k,341,true,607+k,12);
+                }
+                CHECK(paused.state.y==held.y&&paused.count==13);
+                auto impact=paused;
+                impact.reconcile(s,self,held,native,369,352000,341,true,619,4,3);
+                CHECK(!impact.entry_hold.stopped&&impact.entry_hold.limit==OwnPrediction::Ring);
+                paused.reconcile(s,self,{130.8276f,175.7645f,-.0731f,-.0073f},native,378,352000,342,true,619,11);
+                CHECK(!paused.entry_hold.stopped&&paused.entry_hold.limit==1);
+                CHECK(paused.state.x>130.8276f&&paused.last_error_px<.5f);
+            }
+            // The vote has closed but a survivor with residual velocity
+            // stays fixed until its input clock starts again.
+            g.reset();h={200.f,100.f,-.66f,-.45f};
+            g.reconcile(s,self,h,walk,19,at,1,false,245);
+            for(unsigned i=1;i<=13;i++){
+                at+=16667;
+                g.step(s,0,-127,25+i,at);
+                g.reconcile(s,self,h,walk,19,at,1,false,245+i);
+                CHECK(g.entry_hold.stopped&&g.state.x==h.x&&g.state.y==h.y);
+            }
+            CHECK(g.waiting_for_control(s.header.epoch,self,at));
+            CHECK(!g.waiting_for_control(s.header.epoch+1,self,at));
+            CHECK(!g.waiting_for_control(s.header.epoch,self,at+75001));
+            auto moved=self;++moved.room;
+            CHECK(!g.waiting_for_control(s.header.epoch,moved,at));
+            auto held=g;
+            held.step(s,127,0,39,at+1000,false,true);
+            CHECK(held.count==g.count+1&&held.state.x==h.x&&held.state.y==h.y);
+            auto gap=g;gap.step(s,127,0,39,at+75001);
+            CHECK(gap.state.x!=h.x);
+            auto other=g;auto replacement=self;replacement.generation++;
+            CHECK(!g.waiting_for_control(s.header.epoch,replacement,at));
+            other.reconcile(s,replacement,h,walk,19,at+1,1,false,259);
+            CHECK(!other.entry_hold.stopped&&other.entry_hold.limit==OwnPrediction::Ring);
+            auto attack=g;attack.step(s,0,0,39,at+1000,true,true);
+            CHECK(attack.state.swing==SwingTicks-1);
+            g.step(s,-127,0,39,at);
+            CHECK(g.state.x==h.x&&g.count==14);
+            h.x-=.6f;h.y-=.4f;
+            g.reconcile(s,self,h,walk,19,at+=16667,2,false,259);
+            CHECK(!g.entry_hold.stopped&&g.entry_hold.limit==1&&g.state.x<h.x);
+            CHECK(!g.waiting_for_control(s.header.epoch,self,at));
+            g.reconcile(s,self,h,walk,38,at+=16667,3,false,260);
+            CHECK(g.count==1&&g.entry_hold.limit==OwnPrediction::Ring);
+            // A fresh native tick or normal acknowledged movement is not a pause.
+            g.reconcile(s,self,h,walk,38,at+=16667,4,false,261);
+            CHECK(!g.entry_hold.stopped);
+            g.reconcile(s,self,h,walk,38,at+=16667,4,false,262);
+            CHECK(!g.entry_hold.stopped);
+        }
+        {
+            // Two consecutive pauses from impact-two50. The second native
+            // freeze at countdown 3 has no separate wire pause field.
+            const MoveState stop{200.f,100.f,0.f,0.f};
+            OwnPrediction g{};
+            g.reconcile(s,self,stop,walk,0,1000,318,false,570);
+            for(unsigned i=1;i<=5;i++)g.step(s,127,0,i,11000);
+            g.reconcile(s,self,stop,walk,1,20000,319,true,571,4,5);
+            CHECK(g.pause_lead.limit==4&&g.count==4);
+            auto contact=g;
+            auto turn=g;
+            turn.step(s,-127,0,6,30000);
+            CHECK(turn.state.vx<g.state.vx);
+            turn.reconcile(s,self,stop,walk,1,36667,319,true,572,4,4);
+            CHECK(turn.state.x<g.state.x&&turn.count==5);
+            auto pressed=g;
+            pressed.step(s,127,0,6,30000,true,true);
+            CHECK(pressed.state.swing==SwingTicks-1);
+            for(uint32_t i=1;i<=12;i++){
+                const uint64_t at=20000+16667*i;
+                float before=g.state.x;
+                g.step(s,127,0,5+i,at);
+                CHECK(g.state.x==before);
+                g.reconcile(s,self,stop,walk,1,at,319+(i>=6)+(i>=12),true,571+i,
+                            i<6?4:i<12?3:2,i<5?5-i:0);
+                CHECK(g.pause_lead.limit==4&&g.count==4+i&&g.state.x<201.f);
+            }
+            unsigned buffered=0;
+            CHECK(g.inputs_from(2,[&](int8_t,int8_t){++buffered;})&&buffered==16);
+            float correction=g.reconcile(s,self,stop,walk,13,237000,322,true,584,1,0);
+            CHECK(!g.pause_lead.limit&&g.count==4&&correction<1.f);
+            const float resumed=g.state.x;
+            g.step(s,127,0,18,250000);
+            CHECK(g.state.x>resumed);
+            auto gap=contact;
+            gap.step(s,127,0,6,100001);
+            CHECK(gap.state.x>contact.state.x);
+            gap.reconcile(s,self,stop,walk,1,100002,319,true,574,4,2);
+            CHECK(!gap.pause_lead.limit);
+            auto burst=contact;
+            burst.reconcile(s,self,stop,walk,1,20001,319,true,575,4,1);
+            CHECK(burst.pause_lead.limit==4);
+            burst.reconcile(s,self,stop,walk,1,20002,320,true,574,4,2);
+            CHECK(!burst.pause_lead.limit);
+            auto ordinary=contact;
+            ordinary.reconcile(s,self,stop,walk,1,36667,320,true,572,4,0);
+            CHECK(!ordinary.pause_lead.limit);
+            auto blocked=contact;
+            auto inhibit=walk;inhibit.flags|=OwnInputBlocked;
+            blocked.reconcile(s,self,stop,inhibit,1,36667,319,true,572,4,4);
+            CHECK(!blocked.pause_lead.limit);
+            Actor replaced=self;replaced.generation++;
+            contact.reconcile(s,replaced,stop,walk,1,36667,319,true,572,4,4);
+            CHECK(!contact.pause_lead.limit);
+            OwnPrediction::PauseLead budget{};
+            budget.observe(1,10,20,30,true,19);
+            CHECK(!budget.limit);
+            budget.observe(1,10,20,30,true,7);
+            budget.observe(50000,12,20,30,false,9);
+            budget.observe(100000,16,20,30,false,13);
+            budget.observe(170000,20,20,30,false,17);
+            budget.observe(240000,24,20,30,false,21);
+            CHECK(budget.limit==7&&!budget.fresh(275002));
+            budget.observe(250000,27,20,30,false,24);
+            CHECK(!budget.limit);
         }
         OwnPrediction own{};
         CHECK(own.draw(self,1).x==self.x&&!own.active()); // nothing drawn until the first host state
@@ -1730,6 +2508,81 @@ int main(int argc,char **argv){
         CHECK(g.count==1&&g.state.vx>0);
         for(uint32_t i=4;i<=165;i++)g.step(next,127,0,i,381000ull+(i-3)*16667ull);
         const auto replays=g.replays;
+        // A ballot and a transport stall may both outlast the coast timer.
+        // Only commands sent since the ballot belong to the new replay.
+        {
+            // Timing regression from the 300 ms guest trace, worlds 603-625.
+            // Model a stationary body with 23 pending steps before the vote.
+            // World 603 echoes 364, world 625 finally echoes command 387.
+            OwnPrediction stalled{};
+            stalled.reconcile(next,self,h,walk,363,1000000,355,false,602);
+            for(unsigned i=364;i<=386;++i)stalled.step(next,0,0,i);
+            auto resumed=stalled;
+            resumed.pause_for_vote();
+            constexpr unsigned elapsed[]={0,14,16315,34256,50048,50064,66108,100472,100490,150743,
+                150774,165860,184438,215648,232569,232584,232608,249928,282351,315657,332567,349395,365426};
+            constexpr unsigned pending[]={1,1,1,2,4,4,4,6,6,9,9,11,11,14,14,14,14,15,17,20,20,21,22};
+            unsigned sent=0;
+            for(unsigned i=0;i<23;++i){
+                const uint64_t at=16050597ull+elapsed[i];
+                while(sent<pending[i]){
+                    const auto seq=387+sent++;
+                    stalled.step(next,0,0,seq,at);
+                    resumed.step(next,0,0,seq,at);
+                }
+                const auto ack=i==22?387u:364u;
+                const auto ticks=356u+(i>15?i-15:0u);
+                const auto old=stalled.reconcile(next,self,h,walk,ack,at,ticks,false,603+i);
+                CHECK((old<0)==(i<22));
+                CHECK(resumed.reconcile(next,self,h,walk,ack,at,ticks,false,603+i)==0.f);
+                CHECK(resumed.count==pending[i]-(i==22?1:0));
+            }
+            CHECK(resumed.have_acked&&resumed.replays==stalled.replays+22&&!resumed.snaps);
+        }
+        {
+            // Still-connected guest with nine unacknowledged inputs when
+            // another seat drops. The held position wins at the barrier.
+            OwnPrediction held{};
+            held.reconcile(next,self,h,walk,1531,1000000,1634,false,1680);
+            auto prior=h;
+            for(uint32_t i=1532;i<=1540;i++){
+                held.step(next,127,0,i,1000000+(i-1531)*16667);
+                native_step(next,prior,walk,127,0);
+            }
+            CHECK(held.count==9&&held.state.x==prior.x&&prior.x>h.x);
+            held.snaps=2;held.max_blend_px=3.f;
+            held.resume_after_hold();
+            CHECK(!held.count&&!held.active()&&!held.have_acked&&!held.wait_started_us);
+            CHECK(held.snaps==2&&held.max_blend_px==3.f&&held.replays==1);
+            Actor raw=self;raw.x=400;raw.y=400;
+            CHECK(held.draw_position(raw,6300000).x==100.f);
+            held.step(next,-127,0,1541,6300000);
+            CHECK(held.count==1&&!held.active());
+            CHECK(held.reconcile(next,self,h,walk,1531,6310000,1634,false,1680)==0.f);
+            CHECK(held.active()&&held.state.x<h.x&&held.state.vx<0&&held.count==1);
+            CHECK(held.reconcile(next,self,h,walk,1541,6430000,1642,false,1688)>=0);
+            CHECK(held.have_acked&&!held.count&&held.snaps==2);
+        }
+        auto vote=g;
+        const auto before=vote.state;
+        vote.pause_for_vote();
+        CHECK(!vote.count&&vote.steps==g.steps&&vote.active()&&!vote.have_acked&&!vote.have_base);
+        vote.step(next,-127,0,166,3100000);
+        CHECK(vote.count==1&&vote.state.x==before.x&&vote.state.vx==before.vx);
+        auto lost=vote;
+        for(uint32_t i=167;i<=186;++i)lost.step(next,-127,0,i,3100000ull+(i-166)*16667ull);
+        CHECK(lost.reconcile(next,self,h,walk,4,3450000)<0&&lost.resume_seq==186);
+        CHECK(lost.reconcile(next,self,h,walk,186,3460000)>=0&&!lost.count&&!lost.awaiting_vote_pose);
+        CHECK(vote.reconcile(next,self,h,walk,4,3110000)>=0&&!vote.wait_started_us);
+        CHECK(vote.count==1&&vote.state.vx<0&&vote.replays==replays+1&&!vote.awaiting_vote_pose);
+        const float velocity=vote.state.vx;
+        vote.step(next,-127,0,167,3120000);
+        CHECK(vote.state.vx<velocity&&vote.count==2);
+        CHECK(vote.reconcile(next,self,h,walk,167,3130000)>=0&&!vote.count&&vote.have_acked);
+        vote.pause_for_vote();vote.pause_for_vote();
+        CHECK(!vote.count&&vote.awaiting_vote_pose&&!vote.have_acked);
+        vote.enter_scene(s);
+        CHECK(!vote.awaiting_vote_pose);
         CHECK(g.reconcile(next,self,h,walk,4,3100000)<0 && g.replays==replays);
         CHECK(g.reconcile(next,self,h,walk,100,3120000)<0 && g.replays==replays);
         OwnPrediction timeout=g;
@@ -1741,6 +2594,27 @@ int main(int argc,char **argv){
         using namespace drmission;
         PlayerMotion m{1,2,0,2,{},{}};
         CHECK(valid_motion_wire(m)&&own_motion_matches(m,1)&&own_motion_matches(m,0));
+        {
+            auto pose=m;
+            pose.input_ack=48;pose.tick=600;pose.attack_ack[1]=8;pose.attack_state[1]=4;
+            auto decline=[&](unsigned seat,uint32_t ep,uint8_t rm,uint8_t press,uint64_t last,uint64_t now){
+                return ballot_decline(pose,seat,ep,rm,press,2000000,last,now);
+            };
+            CHECK(!decline(1,1,0,9,0,2030000)); // partial scene anchor
+            pose.own.flags=OwnPresent;
+            CHECK(!decline(1,1,0,9,0,2030000)); // invalid gain
+            pose.own.gain=1.f;pose.own.damp=.9f;
+            CHECK(!decline(1,2,0,9,0,2030000)&&!decline(1,1,1,9,0,2030000));
+            CHECK(!decline(0,1,0,9,0,2030000)&&!decline(4,1,0,9,0,2030000)&&!decline(2,1,0,9,0,2030000));
+            CHECK(!decline(1,1,0,0,0,2030000)&&!decline(1,1,0,8,0,2030000));
+            CHECK(!decline(1,1,0,9,0,1999999)&&!decline(1,1,0,9,0,3000001));
+            CHECK(!decline(1,1,0,9,2010000,2059999));
+            CHECK(pose.attack_ack[1]==8&&pose.attack_state[1]==4);
+            CHECK(decline(1,1,0,9,2010000,2060000));
+            CHECK(pose.attack_ack[1]==9&&!pose.attack_state[1]&&pose.input_ack==48&&pose.tick==600);
+            CHECK(valid_motion_wire(pose)&&own_motion_matches(pose,1));
+            CHECK(!decline(1,1,0,9,0,2100000));
+        }
         {
             PlayerMotion arrival=m;
             arrival.arrival_car={1,4,-640,1280,0,5};
@@ -2029,11 +2903,232 @@ int main(int argc,char **argv){
         CHECK(body3==50&&valid_actor_motion(am,body3));
         {auto bad=am;bad.poses[0].phase=62;CHECK(!valid_actor_motion(bad,body3));}
         CHECK(attack_phase(0)==1&&attack_phase(61)==0&&attack_phase(-1)==0);
+        {
+            CarrierHistory history;
+            Actor hero{};hero.kind=1;hero.id=7;hero.seat=1;hero.room=2;hero.generation=9;
+            PlayerMotion m{};m.epoch=1;m.room=2;m.mask=2;m.own.flags=OwnPresent|OwnCarrying;
+            RenderPose pose{};pose.prop_left=10;pose.prop_right=12;pose.prop_alpha=.25f;
+            float x=14,y=18;
+            auto push=[&](uint32_t tick,int x,uint64_t us){
+                m.tick=tick;m.positions[1]={int16_t(x),80,0};history.observe(m,&hero,us);
+            };
+            push(10,40,100);push(12,48,33100);push(13,56,50100);
+            CHECK(history.sample(1,hero,pose,x,y)&&x==10.5f&&y==20.f);
+            CHECK(!history.sample(2,hero,pose,x,y));
+            ++hero.generation;CHECK(!history.sample(1,hero,pose,x,y));--hero.generation;
+            pose.prop_right=11;CHECK(!history.sample(1,hero,pose,x,y)&&x==10.5f);
+            pose.prop_right=12;push(13,56,52000);CHECK(history.count==3);
+            push(17,56,97000);CHECK(!history.sample(1,hero,pose,x,y));
+            push(18,80,198000);CHECK(history.count==1);
+            m.own.flags=OwnPresent;push(19,80,210000);CHECK(!history.count);
+            CHECK(history.released&&history.released_tick==19);
+            push(20,80,220000);CHECK(history.released&&history.released_tick==19);
+            // Stream has a held sample then three airborne ticks. The
+            // reliable scene first describes the second airborne tick.
+            Scene scene{};auto &h=scene.header;
+            h.epoch=1;h.room=2;h.number=12;h.seat=1;h.count=1;h.tick=20;
+            auto &prop=scene.actors[0];prop.kind=3;prop.room=2;prop.id=42;prop.generation=4;
+            prop.x=200;prop.y=312;prop.z=-73;
+            RemoteInterpolation::Entry held{};
+            held.carrier=7;held.carrier_generation=9;held.kind=3;held.generation=4;held.room=2;
+            held.motion_at=249;held.motion_frame=12;
+            for(int k=-2;k<=1;++k)
+                RemoteInterpolation::add_pose(held,{200,int16_t(312-4*k),int16_t(-73-k),
+                    RemoteInterpolation::NoAnim,uint64_t(232+17*k),uint32_t(20+k)});
+            static RemoteInterpolation clock;
+            clock.reset();clock.last_frame=11;clock.room=2;clock.epoch=1;clock.seat=1;clock.spectator=h.spectator;
+            clock.entries[42]=held;clock.commit(scene,245,&history);
+            auto &entry=clock.entries[42];
+            CHECK(!entry.carrier&&!entry.carrier_generation&&entry.count==3&&entry.poses[0].tick==19);
+            CHECK(clock.sample(prop,245,30).y==316&&clock.sample(prop,262,30).y==312);
+            CHECK(clock.sample(prop,279,30).y==308);
+            auto keep=[&](RemoteInterpolation::Entry &e){return RemoteInterpolation::keep_release(e,prop,h,245,&history);};
+            auto trial=held;trial.poses[2].x++;CHECK(!keep(trial));
+            trial=held;trial.generation++;CHECK(!keep(trial));
+            trial=held;trial.poses[3].z=0;CHECK(!keep(trial));
+            trial=held;trial.poses[3].tick++;CHECK(!keep(trial));
+            trial=held;trial.motion_frame--;CHECK(!keep(trial));
+            trial=held;CHECK(!RemoteInterpolation::keep_release(trial,prop,h,350,&history));
+            trial=held;trial.carrier_generation++;CHECK(keep(trial)&&trial.count==2&&trial.poses[0].tick==20);
+            trial=held;trial.poses[1].z=0;CHECK(keep(trial)&&trial.count==2);
+            trial=held;CHECK(RemoteInterpolation::keep_release(trial,prop,h,245,nullptr)&&trial.count==2);
+            trial=held;prop.z=0;CHECK(!keep(trial));prop.z=-73;
+            m.own.flags|=OwnCarrying;push(0xffffffffu,40,220000);push(0,44,236667);
+            CHECK(!history.released);
+            pose.prop_left=0xffffffffu;pose.prop_right=0;
+            CHECK(history.sample(1,hero,pose,x,y)&&x==10.25f);
+            x=60;CHECK(!history.sample(1,hero,pose,x,y)&&x==60);
+            history.observe(m,nullptr,237000);CHECK(!history.count);
+        }
         RemoteInterpolation::Pose a{},b{};
         a.tick=0xfffffffeu;b.tick=1;a.phase=41;b.phase=38;
         CHECK(RemoteInterpolation::phase_at(a,b,0)==39);
         b.phase=21;CHECK(!RemoteInterpolation::phase_at(a,b,0));
         CHECK(RemoteInterpolation::phase_at(a,b,1)==21);
+        {
+            auto older=a,left=a,right=b;
+            older.tick=19;older.at=100;older.phase=attack_phase(4);
+            left.tick=21;left.at=133;left.phase=attack_phase(2);
+            right.tick=23;right.at=166;right.phase=attack_phase(0);
+            CHECK(RemoteInterpolation::tail_phase(older,left,right,22)==attack_phase(1));
+            CHECK(!RemoteInterpolation::tail_phase(older,left,right,21));
+            older.phase=attack_phase(13);CHECK(!RemoteInterpolation::tail_phase(older,left,right,22));
+            older.tick=20;older.phase=attack_phase(3);CHECK(RemoteInterpolation::tail_phase(older,left,right,22)==attack_phase(1));
+            right.at=190;CHECK(!RemoteInterpolation::tail_phase(older,left,right,22));
+        }
+        // P77 100 ms jitter trace. A reliable sample of the drawn tick
+        // overrides a late cut, including a confirmed return to idle.
+        a.tick=3521;b.tick=3523;a.at=500;b.at=533;
+        a.phase=attack_phase(40);b.phase=attack_phase(19);
+        CHECK(!RemoteInterpolation::phase_at(a,b,3522));
+        CHECK(RemoteInterpolation::gap_phase(a,b,3522,3522,20)==attack_phase(20));
+        CHECK(!RemoteInterpolation::gap_phase(a,b,3522,3523,19));
+        CHECK(RemoteInterpolation::gap_phase(a,b,3522,3522,0)==attack_phase(0));
+        a.phase=attack_phase(0);b.phase=attack_phase(58);
+        CHECK(RemoteInterpolation::gap_phase(a,b,3522,3521,0)==attack_phase(59));
+        CHECK(RemoteInterpolation::gap_phase(a,b,3522,3522,60)==attack_phase(60));
+        a.phase=attack_phase(59);b.phase=attack_phase(20);
+        CHECK(RemoteInterpolation::gap_phase(a,b,3522,3523,20)==attack_phase(58));
+        // A restart is a new countdown. The previous swing's last pose
+        // and the first of the next one must each be shown on their tick.
+        {
+            auto bridge=[&](int left,int right,uint32_t scene=3523,unsigned value=0){
+                auto first=a,last=b;first.phase=attack_phase(left);last.phase=attack_phase(right);
+                return RemoteInterpolation::gap_phase(first,last,3522,scene,value);
+            };
+            CHECK(bridge(32,60)==attack_phase(31));
+            CHECK(bridge(31,59)==attack_phase(60));
+            CHECK(bridge(1,0)==attack_phase(0));
+            CHECK(bridge(1,59)==attack_phase(0));
+            CHECK(bridge(1,59,3522,60)==attack_phase(60));
+            CHECK(!bridge(1,60)&&!bridge(2,59));
+            CHECK(bridge(31,59,3522,0)==attack_phase(0)); // reliable scene wins
+            CHECK(bridge(1,0,3522,5)==attack_phase(5));
+            CHECK(!bridge(2,0)&&!bridge(0,59)&&!bridge(32,59)&&!bridge(31,60));
+            CHECK(!bridge(9,0)&&!bridge(4,0));
+            b.at=551;CHECK(!bridge(32,60)&&!bridge(31,59)&&!bridge(1,0));
+            b.at=500;CHECK(!bridge(31,59));
+            b.at=533;
+        }
+        b.at=580;CHECK(!RemoteInterpolation::gap_phase(a,b,3522,3523,20));
+        b.at=533;b.tick=3524;CHECK(!RemoteInterpolation::gap_phase(a,b,3522,3524,20));
+        a.tick=0xffffffffu;b.tick=1;
+        CHECK(RemoteInterpolation::gap_phase(a,b,0,1,20)==attack_phase(58));
+        CHECK(!RemoteInterpolation::gap_phase(a,b,2,1,20));
+        {
+            static RemoteInterpolation gap_clock;
+            static Scene exact;
+            exact.header.epoch=1;exact.header.number=2;exact.header.room=1;exact.header.tick=3522;
+            exact.header.count=1;
+            Actor &z=exact.actors[0];z.id=9;z.kind=2;z.room=1;z.generation=7;z.weapon=20;
+            gap_clock.commit(exact,500);
+            auto &entry=gap_clock.entries[9];
+            entry.count=2;a.tick=3521;b.tick=3523;
+            a.phase=attack_phase(40);b.phase=attack_phase(19);
+            entry.poses[0]=a;entry.poses[1]=b;
+            RenderPose pose{};
+            gap_clock.sample(z,550,34,&pose,&exact.header);
+            CHECK(pose.tick_valid&&pose.pose_tick==3522&&pose.phase==attack_phase(20));
+            // Host Rest Stop trace: countdown 6 stayed fixed on ticks
+            // 567 through 582. The guest's free clock fell as far as 0.
+            a.tick=570;b.tick=573;a.at=500;b.at=550;
+            a.phase=b.phase=attack_phase(6);
+            entry.poses[0]=a;entry.poses[1]=b;
+            gap_clock.sample(z,567,34,&pose,&exact.header);
+            CHECK(pose.tick_valid&&pose.pose_tick==572&&pose.phase==attack_phase(6));
+            exact.header.tick=572;z.weapon=4;
+            gap_clock.sample(z,567,34,&pose,&exact.header);
+            CHECK(pose.phase==attack_phase(4));
+            exact.header.tick=3522;z.weapon=20;
+            for(unsigned span=2;span<=6;++span){
+                a.tick=0xfffffffeu;b.tick=a.tick+span;b.at=500+span*16;
+                for(unsigned offset=1;offset<span;++offset){
+                    auto held=[&]{return RemoteInterpolation::gap_phase(a,b,a.tick+offset,b.tick,0);};
+                    CHECK(held()==attack_phase(6));
+                    b.phase=attack_phase(5);CHECK(!held());b.phase=a.phase;
+                    b.at=500;CHECK(!held());
+                    b.at=601;CHECK(!held());b.at=500+span*16;
+                }
+            }
+            // The countdown is held through 859, then falls again.
+            RemoteInterpolation::Pose prev{},next{};
+            auto set=[](auto &p,unsigned tick,int phase){
+                p.tick=tick;p.at=tick*16;p.phase=attack_phase(phase);
+            };
+            set(prev,853,13);set(a,856,13);set(b,860,12);set(next,861,11);
+            auto release=[&]{return RemoteInterpolation::release_phase(prev,a,b,next,858);};
+            CHECK(release()==attack_phase(13));
+            set(next,861,12);CHECK(!release());
+            set(next,861,0);CHECK(!release());
+            set(next,861,11);set(prev,853,14);CHECK(!release());
+            set(prev,853,13);next.at=b.at+101;CHECK(!release());
+            set(next,861,11);set(b,860,10);set(next,861,9);
+            CHECK(release()==attack_phase(12));
+            entry.count=4;entry.poses[0]=prev;entry.poses[1]=a;entry.poses[2]=b;entry.poses[3]=next;
+            gap_clock.sample(z,858*16+34,34,&pose,&exact.header);
+            CHECK(pose.tick_valid&&pose.phase==attack_phase(12));
+            exact.header.tick=858;z.weapon=8;
+            gap_clock.sample(z,858*16+34,34,&pose,&exact.header);
+            CHECK(pose.phase==attack_phase(8));
+            exact.header.tick=3522;z.weapon=20;
+            entry.count=2;
+            a.at=500;b.at=580;a.phase=b.phase=attack_phase(6);
+            a.tick=570;b.tick=577;
+            CHECK(!RemoteInterpolation::gap_phase(a,b,572,577,6));
+            b.tick=573;
+            CHECK(!RemoteInterpolation::gap_phase(a,b,574,573,6));
+            a.phase=b.phase=0;CHECK(!RemoteInterpolation::gap_phase(a,b,572,573,0));
+            a.phase=b.phase=62;CHECK(!RemoteInterpolation::gap_phase(a,b,572,573,0));
+            a.tick=3521;b.tick=3523;a.at=500;b.at=533;
+            a.phase=attack_phase(40);b.phase=attack_phase(19);
+            entry.poses[0]=a;entry.poses[1]=b;
+            ++exact.header.number;
+            gap_clock.sample(z,550,34,&pose,&exact.header);
+            CHECK(pose.tick_valid&&!pose.phase);
+            ++z.generation;pose={};
+            gap_clock.sample(z,550,34,&pose,&exact.header);
+            CHECK(!pose.tick_valid);
+        }
+        {
+            // A stationary zombie wakes up after a sparse motion interval.
+            RemoteInterpolation::Pose idle{},wind{};
+            idle.at=1000;idle.tick=905;idle.phase=attack_phase(0);
+            wind.at=1133;wind.tick=913;wind.phase=attack_phase(58);
+            CHECK(RemoteInterpolation::windup_phase(idle,wind,912)==attack_phase(59));
+            CHECK(RemoteInterpolation::windup_phase(idle,wind,913)==attack_phase(58));
+            CHECK(!RemoteInterpolation::windup_phase(idle,wind,911));
+            CHECK(!RemoteInterpolation::windup_phase(idle,wind,914));
+            CHECK(!RemoteInterpolation::windup_phase(idle,wind,904));
+            static RemoteInterpolation sparse;
+            static Scene scene;
+            scene.header.epoch=4;scene.header.number=7;scene.header.room=1;scene.header.tick=913;
+            scene.header.count=1;
+            Actor &z=scene.actors[0];z.id=13;z.kind=2;z.room=1;z.generation=1;z.weapon=58;
+            sparse.commit(scene,1133);
+            auto &e=sparse.entries[13];e.count=2;e.poses[0]=idle;e.poses[1]=wind;
+            RenderPose r{};
+            sparse.sample(z,1150,34,&r,&scene.header);
+            CHECK(r.tick_valid&&r.pose_tick==912&&r.phase==attack_phase(59));
+            r={};sparse.sample(z,1150,50,&r,&scene.header);
+            CHECK(!r.tick_valid&&!r.phase);
+            scene.header.tick=911;z.weapon=0;r={};
+            sparse.sample(z,1150,50,&r,&scene.header);
+            CHECK(r.tick_valid&&r.phase==attack_phase(0));
+            z.weapon=60;r={};sparse.sample(z,1150,50,&r,&scene.header);
+            CHECK(r.tick_valid&&r.phase==attack_phase(60));
+            scene.header.tick=912;z.weapon=20;r={};
+            sparse.sample(z,1150,34,&r,&scene.header);
+            CHECK(r.tick_valid&&r.phase==attack_phase(20));
+            wind.at=1201;CHECK(!RemoteInterpolation::windup_pair(idle,wind));
+            wind.at=1079;CHECK(!RemoteInterpolation::windup_pair(idle,wind));
+            wind.at=1133;wind.tick=918;CHECK(!RemoteInterpolation::windup_pair(idle,wind));
+            wind.tick=913;wind.phase=attack_phase(53);CHECK(!RemoteInterpolation::windup_pair(idle,wind));
+            wind.phase=attack_phase(58);idle.phase=attack_phase(1);
+            CHECK(!RemoteInterpolation::windup_pair(idle,wind));
+            idle.phase=attack_phase(0);idle.tick=0xfffffffbu;wind.tick=3;
+            CHECK(RemoteInterpolation::windup_phase(idle,wind,2)==attack_phase(59));
+            wind.at=900;CHECK(!RemoteInterpolation::windup_pair(idle,wind));
+        }
         static RemoteInterpolation cadence{};
         cadence.timestamp(1,1000);cadence.timestamp(2,1060);
         CHECK(cadence.reserve>0&&cadence.reserve<=16);
@@ -2174,6 +3269,32 @@ int main(int argc,char **argv){
         view.header.number++;render.commit(view,1050);
         CHECK(render.entries[2].poses[render.entries[2].count-1].z==40);
         auto changed=prop;changed.z=50;CHECK(streamed_change(prop,changed));
+        {
+            Actor box=prop;box.pose=PropBlocker;box.x=882;box.y=754;encode_hit_box(box,6.f,7.5f);
+            Actor next=box;
+            next.x+=2;
+            CHECK(streamed_change(box,next)&&!refresh_blocker(box,next,0,220,188));
+            next.y++;
+            CHECK(refresh_blocker(box,next,0,220,188));
+            // Before the fix a pushed chair stayed at x=220.5 while the
+            // native centre reached 230.63. At tick 579, replay flipped sides.
+            next.x=922;next.y=754;
+            CHECK(streamed_change(box,next)&&refresh_blocker(box,next,0,220,188));
+            CHECK(!refresh_blocker(box,next,1,220,188));
+            CHECK(refresh_blocker(box,next,0,220,228)); // 32 px from the lower edge
+            CHECK(!refresh_blocker(box,next,0,220,228.25f));
+            CHECK(refresh_blocker(box,next,0,183,188));
+            CHECK(refresh_blocker(next,box,0,183,188));
+            CHECK(!refresh_blocker(box,next,0,180,188));
+            box.upper=next.upper=uint8_t(-16);
+            CHECK(refresh_blocker(box,next,0,180,188));
+            next.pose=0;
+            CHECK(!refresh_blocker(box,next,0,220,188));
+            next.pose=PropBlocker|PropNotMelee;
+            CHECK(refresh_blocker(box,next,0,220,188));
+            next.kind=2;
+            CHECK(!refresh_blocker(box,next,0,220,188));
+        }
         {
             auto airborne=prop;airborne.z=-4;
             CHECK(!streamed_change(prop,airborne)&&!streamed_change(airborne,prop));
@@ -2520,10 +3641,12 @@ int main(int argc,char **argv){
         write_seat(wire,i+1,slot);CHECK(deliver(host,guest,Type::SeatUpdate,wire,sizeof(wire)));
         CHECK(read_seat(p.body,copy));CHECK(copy.id==slot.id);CHECK(!strcmp(copy.character.name,"Buddy"));
         CHECK(!deliver(guest,host,Type::SeatUpdate,wire,sizeof(wire)));guest.tx--;
-        uint8_t award[2]={1,2};CHECK(!deliver(guest,host,Type::Award,award,2));guest.tx--;
-        CHECK(deliver(host,guest,Type::Award,award,2));
-        CHECK(!deliver(guest,host,Type::Collect,&pick,sizeof(pick)));guest.tx--;
-        CHECK(deliver(host,guest,Type::Collect,&pick,sizeof(pick)));
+        uint8_t award[10]={1,0,0,0,1,0,0,0,1,2};CHECK(!deliver(guest,host,Type::Award,award,sizeof(award)));guest.tx--;
+        CHECK(deliver(host,guest,Type::Award,award,sizeof(award)));
+        uint8_t collection[RewardHeader+sizeof(pick)]{1,0,0,0,2};
+        memcpy(collection+RewardHeader,&pick,sizeof(pick));
+        CHECK(!deliver(guest,host,Type::Collect,collection,sizeof(collection)));guest.tx--;
+        CHECK(deliver(host,guest,Type::Collect,collection,sizeof(collection)));
         uint8_t town=1;CHECK(deliver(host,guest,Type::Activity,&town,1));
         CHECK(!deliver(guest,host,Type::Activity,&town,1));guest.tx--;
         // Only the host starts or clears the countdown.
@@ -2566,6 +3689,56 @@ int main(int argc,char **argv){
             line.rgb[0]=255;CHECK(drfloat::copy_text(line,"BUAF!\x01",10)==5&&!memcmp(line.text,"BUAF!",5));
             CHECK(drfloat::valid(line));
             CHECK(test_effect(Type::FloatText,line)==0);
+            {
+                drfloat::ReportOrder order;
+                auto icon=line;memset(icon.text,0,sizeof(icon.text));icon.text[0]=char(0xbb);icon.length=1;
+                CHECK(drfloat::refresh_trader(icon,3,2,1,250));
+                CHECK(!drfloat::refresh_trader(icon,3,2,1,249));
+                CHECK(!drfloat::refresh_trader(icon,3,2,1,751));
+                CHECK(!drfloat::refresh_trader(icon,3,2,2,260));
+                CHECK(!drfloat::refresh_trader(icon,3,3,1,260));
+                CHECK(!drfloat::refresh_trader(icon,4,2,1,260));
+                drfloat::blank(icon);CHECK(!drfloat::refresh_trader(icon,3,2,1,300));
+                CHECK(!order.accept(0,1)&&!order.accept(600,1)&&!order.accept(12,0));
+                CHECK(order.accept(12,91)&&!order.accept(12,90)&&!order.accept(12,91));
+                CHECK(order.accept(11,89)&&order.accept(12,92));
+                order={};CHECK(order.accept(12,1));
+                auto clear=line;drfloat::blank(clear);
+                CHECK(drfloat::valid(clear)&&drfloat::blank_label(clear));
+                CHECK(test_effect(Type::FloatText,clear)==0);
+                clear.text[1]='X';CHECK(!drfloat::valid(clear));
+            }
+            {auto sign=line;
+             for(unsigned i=128;i<=255;i++){
+                 const char glyph=char(i);
+                 const bool allowed=(i>=0xb6&&i<=0xbc)||i==0xe7;
+                 CHECK(bool(drfloat::copy_text(sign,&glyph,1))==allowed);
+                 CHECK(drfloat::valid(sign)==allowed);
+             }
+             const char skull[]={char(0xe7),'+','3'};
+             CHECK(!drfloat::trader_label(skull,1)&&!drfloat::loot_count(skull,3));
+             CHECK(drfloat::copy_text(sign,skull,1)==1&&drfloat::valid(sign));
+             CHECK(uint8_t(sign.text[0])==0xe7&&sign.text[1]==0);
+             sign.instant=1;
+             CHECK(test_effect(Type::FloatText,sign)==0);
+             sign.text[1]='+';CHECK(!drfloat::valid(sign));
+             sign.length=3;sign.text[2]='3';CHECK(!drfloat::valid(sign));
+             sign.length=2;sign.text[2]=0;sign.text[1]=char(0xe7);CHECK(!drfloat::valid(sign));
+             sign.text[0]='X';CHECK(!drfloat::valid(sign));
+             CHECK(drfloat::copy_text(sign,skull,3)==2&&!memcmp(sign.text,"+3",2));
+             const char fuel[]={char(0xf0),char(0xb9),' ',char(0xf2),'+','1','3'};
+             CHECK(drfloat::copy_text(sign,fuel,sizeof(fuel))==5&&drfloat::valid(sign));
+             CHECK(uint8_t(sign.text[0])==0xb9&&!memcmp(sign.text+1," +13",4));
+             CHECK(test_effect(Type::FloatText,sign)==0);
+             sign.text[4]=char(0xf0);CHECK(!drfloat::valid(sign));
+             sign.text[4]='3';sign.text[2]=' ';CHECK(!drfloat::valid(sign));
+             sign.text[2]='-';sign.length=3;sign.text[3]=sign.text[4]=0;CHECK(!drfloat::valid(sign));
+             const char money[]={char(0xf2),'$'};
+             CHECK(drfloat::copy_text(sign,money,2)==2&&drfloat::valid(sign));
+             CHECK(test_effect(Type::FloatText,sign)==0);
+             sign.text[2]='X';CHECK(!drfloat::valid(sign));
+             sign.length=3;CHECK(!drfloat::valid(sign));
+             sign.text[2]=0;sign.length=2;sign.text[1]='!';CHECK(!drfloat::valid(sign));}
             {auto b=line;b.id=0;CHECK(!drfloat::valid(b));b.id=600;CHECK(!drfloat::valid(b));}
             {auto b=line;b.generation=0;CHECK(!drfloat::valid(b));}
             {auto b=line;b.room=200;CHECK(!drfloat::valid(b));}
@@ -2677,6 +3850,28 @@ int main(int argc,char **argv){
     catalog[41]=7;catalog[42]=4;catalog[297]=7;
     ContentCatalog content;CHECK(!content.appearance(pick));CHECK(content.load(catalog,sizeof(catalog)));
     CHECK(content.appearance(pick));
+    {
+        Character preview{};
+        CHECK(checkpoint_part(preview,".hattype!",39));
+        CHECK(checkpoint_part(preview,".hairtype!",11));
+        CHECK(checkpoint_part(preview,".glassestype!",4));
+        CHECK(checkpoint_part(preview,".facetype!",1));
+        CHECK(checkpoint_part(preview,".headtype!",27));
+        CHECK(checkpoint_part(preview,".legstype!",43));
+        CHECK(checkpoint_part(preview,".torsotype!",52));
+        CHECK(!checkpoint_part(preview,".haircolour!",9));
+        CHECK(!checkpoint_part(preview,".hairtype!",256));
+        const uint8_t expected[]={27,11,39,4,1,52,43};
+        CHECK(!memcmp(preview.parts,expected,sizeof(expected)));
+    }
+    bad=pick;bad.female=1;bad.parts[4]=1;bad.parts[0]=2;
+    CHECK(!content.appearance(bad));CHECK(content.resident_defaults(bad)==16);
+    CHECK(content.appearance(bad)&&bad.parts[4]==0&&bad.parts[0]==2);
+    CHECK(!content.resident_defaults(bad));
+    bad.skin=27;bad.hair=24;bad.parts[5]=3;
+    CHECK(content.resident_defaults(bad)==(128|256|32)&&content.appearance(bad));
+    bad.female=2;CHECK(!content.resident_defaults(bad)&&!content.appearance(bad));
+    bad=pick;bad.specialHead=255;CHECK(!content.resident_defaults(bad)&&!content.appearance(bad));
     bad=pick;bad.specialHead=1;CHECK(content.appearance(bad));
     bad.headLarge=1;CHECK(content.appearance(bad));bad.specialHead=2;CHECK(!content.appearance(bad));
     bad=pick;bad.specialHead=2;CHECK(!content.appearance(bad));
@@ -2736,6 +3931,43 @@ int main(int argc,char **argv){
         for(int i=0;i<400;i++)CHECK(r.check(Type::MissionInput,2000)==RateResult::Drop);
         CHECK(r.check(Type::MissionInput,2000)==RateResult::Kick);
     }
+    CHECK(release_tag_valid("v2.8.0")&&release_tag_valid("2.8.0"));
+    for(auto tag:{"","v","v1.2.3\\","v1.2.3\n","v1.2.3 ","v1..2","V1.2.3","v1.2.3.4","1.12345678.3","1.2.3\""})
+        CHECK(!release_tag_valid(tag));
+    // Exercise every declared message on every supported stream. Generate
+    // bounded round trips and truncated records without opening a socket.
+    {
+        unsigned types=0,cases=0;
+        uint8_t bytes[MaxPacketBytes]{},body[MaxPacketBytes]{},seed[16]={7};
+        uint32_t state=12345;
+        for(unsigned value=0;value<256;++value){
+            const Type type=Type(value);
+            if(!type_valid(type))continue;
+            ++types;unsigned tested=0;
+            for(int stream=0;stream<2;++stream){
+                if(stream&&!unreliable_type(type))continue;
+                const size_t header=stream?UnreliableHeaderBytes:HeaderBytes;
+                for(size_t size=0;size<=MaxPacketBytes-header;++size){
+                    if(!(stream?body_size_ok(type,size):reliable_body_size_ok(type,size)))continue;
+                    for(unsigned k=0;k<16;++k){
+                        for(size_t j=0;j<size;++j){state=1664525u*state+1013904223u;body[j]=uint8_t(state>>24);}
+                        size_t n=stream?encode_unreliable(bytes,type,1,seed,body,size):encode(bytes,type,1,seed,body,size);
+                        Packet q{};
+                        CHECK(n==header+size&&decode(bytes,n,q)&&q.type==type&&q.size==size&&
+                              q.unreliable==bool(stream)&&!memcmp(q.body,body,size));
+                        CHECK(!decode(bytes,state%n,q));
+                        for(bool receiving_host:{false,true}){
+                            Session trial{};trial.begin(receiving_host,body,seed);trial.phase=Phase::Ready;
+                            if(decode(bytes,n,q)&&trial.accept(q))CHECK(!trial.accept(q));
+                        }
+                        ++tested;++cases;
+                    }
+                }
+            }
+            CHECK(tested);
+        }
+        printf("Message property tests: %u types, %u generated records\n",types,cases);
+    }
     // Deterministic malformed-input corpus; parser must never read outside it.
     uint32_t rng=83;for(int t=0;t<100000;t++){for(auto &b:buf){rng=rng*1664525+1013904223;b=uint8_t(rng>>24);}decode(buf,size_t(t%(MaxPacketBytes+1)),p);}
     // Exercise body parsing too: random noise almost always fails at Magic.
@@ -2747,7 +3979,7 @@ int main(int argc,char **argv){
         Type type=Type(1+t%10);size_t bytes=body_bytes(type);
         n=encode(buf,type,1,seed,body,bytes);CHECK(n!=0);CHECK(decode(buf,n,p));
         if(type==Type::Pick||type==Type::Collect){
-            Character fuzz{};memcpy(&fuzz,p.body,sizeof(fuzz));
+            Character fuzz{};memcpy(&fuzz,p.body+(type==Type::Collect?RewardHeader:0),sizeof(fuzz));
             if(!valid_character(fuzz))semantic_rejections++;
         }else if(type==Type::SeatUpdate){
             Seat fuzz{};if(!read_seat(p.body,fuzz))semantic_rejections++;
@@ -2857,6 +4089,72 @@ int main(int argc,char **argv){
              CHECK(car_choice_allowed(ignition,1)&&!car_choice_allowed(ignition,2));
              CHECK(car_choice_allowed(running,2)&&!car_choice_allowed(running,1));
              CHECK(!car_choice_allowed(vehicle_menu_pose(3,false),1));
+             CHECK(!driver_can_depart(true,false));
+             CHECK(driver_can_depart(true,true));
+             CHECK(driver_can_depart(false,false));
+             CHECK(!use_vehicle_camera({},false,true));
+             CHECK(!use_vehicle_camera({64,128},true,true));
+             CHECK(!use_vehicle_camera({64,128},false,false));
+             CHECK(use_vehicle_camera({64,128},false,true));
+             ArrivalMenu arrival{};
+             const auto driving=vehicle_menu_pose(1,true);
+             CHECK(arrival.project(driving)==driving);
+             arrival.observe(12,2,-2);
+             CHECK(arrival.project(InVehicle)==InVehicle);
+             CHECK(arrival.project(0)==0);
+             arrival.observe(12,2,1);
+             CHECK(arrival.project(driving)==(InVehicle|CarReady|CarArriving));
+             CHECK(arrival.project(vehicle_menu_pose(0,true))==vehicle_menu_pose(0,true));
+             int words[CarWords];const char *labels[CarWords];
+             CHECK(car_menu_items(arrival.project(driving),words,labels)==4&&words[0]==0);
+             CHECK(!strcmp(labels[0],"LET'S BOOGIE"));
+             CHECK(car_choice_allowed(driving,words[0]));
+             arrival.observe(0,2,0);
+             arrival.observe(12,2,1);
+             CHECK(car_menu_items(arrival.project(driving),words,labels)==3&&words[0]==2);
+             for(int state:{0,2,3}){
+                 arrival={};arrival.observe(12,2,-2);arrival.observe(12,2,state);
+                 CHECK(arrival.project(driving)==driving);
+             }
+             arrival={};arrival.observe(12,2,-2);arrival.observe(13,2,1);
+             CHECK(arrival.project(driving)==driving);
+             arrival={};arrival.observe(12,2,-2);arrival.observe(12,3,1);
+             CHECK(arrival.project(driving)==driving);
+             arrival={};arrival.observe(12,2,-2);arrival.observe(12,0,-2);
+             CHECK(arrival.project(driving)==driving);
+             DriveSample accelerator{};
+             auto holding=[&](uint64_t now){return accelerator.live(now,7,21,3,4,true);};
+             for(unsigned word:{0u,1u,3u,4u,255u}){
+                 accelerator.receive(word,100,7,21,3,4);CHECK(!holding(100));
+             }
+             auto pedal=[&](){accelerator.receive(2,100,7,21,3,4);};
+             pedal();CHECK(holding(100)&&holding(183)&&!holding(184)&&!holding(185));
+             pedal();CHECK(!holding(99)&&!holding(100));
+             pedal();accelerator.receive(0,101,7,21,3,4);CHECK(!holding(101));
+             pedal();CHECK(!accelerator.live(101,8,21,3,4,true)&&!holding(102));
+             pedal();CHECK(!accelerator.live(101,7,22,3,4,true)&&!holding(102));
+             pedal();CHECK(!accelerator.live(101,7,21,4,4,true)&&!holding(102));
+             pedal();CHECK(!accelerator.live(101,7,21,3,2,true)&&!holding(102));
+             pedal();CHECK(!accelerator.live(101,7,21,3,4,false)&&!holding(102));
+             DepartureHold gate{};
+             CHECK(!gate.suppress(7,0));
+             gate.stay(7,1);
+             for(uint32_t tick=2;tick<162;tick++){
+                 gate.advance(7,tick);
+                 if(tick%3==0)CHECK(gate.suppress(7,tick));
+             }
+             gate.stay(7,162);
+             for(int i=0;i<20;++i)gate.advance(7,162);
+             gate.advance(7,10000);
+             CHECK(gate.suppress(7,10000));
+             for(int i=1;i<=7;++i)gate.advance(7,10000+i);
+             CHECK(gate.blocked);
+             gate.advance(7,10008);CHECK(!gate.suppress(7,10008));
+             gate.stay(7,0xffffffffu);
+             gate.advance(7,0);CHECK(gate.suppress(7,0));
+             gate.advance(8,1);CHECK(!gate.suppress(8,1));
+             CHECK(vehicle_menu_pose(2,true)==InVehicle);
+             CHECK(!car_choice_allowed(vehicle_menu_pose(2,true),2));
              CHECK(!car_choice_allowed(0,0)&&!car_choice_allowed(running,4));
              CHECK(car_choice_allowed(vehicle_menu_pose(-2,true),0)&&car_choice_allowed(ignition,3));
              CHECK(car_menu_items(InVehicle|CarStopped,word,label)==0); // not ready: the car is still moving
@@ -2871,6 +4169,11 @@ int main(int argc,char **argv){
                  riders[i].kind=1;riders[i].seat=uint8_t(i);riders[i].pose=InVehicle;
              }
              riders[2].kind=4;riders[2].pose=InVehicle;
+             for(unsigned total=0;total<=8;++total)for(unsigned n=0;n<=9;++n){
+                 const CarOccupancy c{n,total};
+                 CHECK(c.show_count()==(n>0&&n<=total));
+                 CHECK(c.full()==(total>0&&n==total));
+             }
              auto count=[&]{return car_occupancy(riders,4,0,members);};
              CHECK(count().boarded==2&&count().total==2);
              riders[1].room=1;riders[3]=riders[0];
@@ -2988,7 +4291,36 @@ int main(int argc,char **argv){
              bs.values[1].fire=0;{Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}
              bs.values[1].fire=drfire::FireTwice;bs.values[1].fire_w=bs.values[1].fire_h=0; // bit 7 alone isn't a fire
              {Receiver tmp2=r;CHECK(tmp2.begin(b2,1));CHECK(!tmp2.actors(bs,33));}}
-            CHECK(sizeof(Actor)==65&&sizeof(Actors)==525);
+            CHECK(sizeof(Actor)==72&&sizeof(Actors)==581);
+            {Actor prop{};prop.kind=3;
+             float style[6]={.8f,.25f,1.f,.5f,1.f,.5f};
+             capture_prop_style(prop,style);
+             CHECK(prop_style_valid(prop)&&prop.dim[0]==51&&prop.dim[1]==191&&prop.dim[2]==0&&prop.dim[3]==127);
+             CHECK(prop.size_x==0&&prop.size_y==-16);
+             prop.kind=1;CHECK(!prop_style_valid(prop));
+             prop.kind=3;prop.size_x=-32;CHECK(!prop_style_valid(prop));
+             prop.size_x=97;CHECK(!prop_style_valid(prop));
+             prop={};prop.prop_flags=1;CHECK(!prop_style_valid(prop));
+             prop.kind=3;CHECK(prop_style_valid(prop));
+             prop.prop_flags=5;CHECK(prop_style_valid(prop));
+             prop.step=1;CHECK(!prop_style_valid(prop));prop.step=0;
+             prop.prop_flags=6;CHECK(!prop_style_valid(prop));}
+            {
+                CHECK(hidden_prop(1,1.f)&&hidden_prop(255,.5f));
+                CHECK(hidden_prop(0,0.f)&&hidden_prop(0,NAN));
+                CHECK(!hidden_prop(0,1.f)&&!hidden_prop(0,.1f));
+                Actor prop{};prop.kind=3;prop.visual=7;
+                CHECK(scenery_shadow(prop)==.75f);
+                prop.prop_flags=4;CHECK(scenery_shadow(prop)==.75f);
+                prop.dim[3]=170;CHECK(std::abs(scenery_shadow(prop)-.25f)<.001f);
+                prop.dim[3]=255;CHECK(!scenery_shadow(prop));prop.dim[3]=0;
+                prop.prop_flags=1;CHECK(!scenery_shadow(prop));prop.prop_flags=0;
+                for(auto pose:{FireOnly,DroppedEmber,LyingWeapon}){
+                    prop.pose=pose;CHECK(!scenery_shadow(prop));
+                }
+                prop.pose=0;prop.step=1;CHECK(!scenery_shadow(prop));
+                prop.step=0;prop.kind=1;CHECK(!scenery_shadow(prop));
+            }
             {
                 Actor chair{},parent{};chair.kind=3;chair.id=6;chair.carrier=1;chair.carrier_generation=33;
                 parent.kind=1;parent.id=1;parent.generation=33;
@@ -3317,6 +4649,26 @@ int main(int argc,char **argv){
             CHECK(latch.poll_tick_buttons()==1&&latch.consume_attack_seq()==12);
             CHECK(latch.poll_tick_buttons()==0&&latch.poll_tick_buttons()==0);
             CHECK(latch.consume_tab()&&latch.consume_tab()&&!latch.consume_tab());
+            {
+                HostInputLatch waiting{};InputCounters totals{};uint32_t direction=0;
+                InputState press=v;press.held=5;press.presses[PressAttack]=1;press.attack_seq=255;
+                waiting.receive(press,totals,0,false,21,direction);
+                auto current=waiting.input;
+                CHECK(waiting.cancel_ballot_queue(current)==255&&current.buttons==4&&waiting.input.buttons==4);
+                CHECK(waiting.cancel_ballot_queue(current)==0&&waiting.consume_tab());
+                CHECK(waiting.poll_tick_buttons()==4&&waiting.consume_attack_seq()==0);
+                press.held=0;waiting.receive(press,totals,0,false,22,direction);
+                CHECK(waiting.poll_tick_buttons()==0); // no duplicate from repeated totals
+                press.presses[PressAttack]++;press.attack_seq=1;
+                waiting.receive(press,totals,0,false,23,direction);
+                CHECK(waiting.poll_tick_buttons()==1&&waiting.cancel_ballot_queue(current)==0);
+                CHECK(waiting.consume_attack_seq()==1); // already polled
+                press.presses[PressAttack]+=3;press.attack_seq=4;
+                waiting.receive(press,totals,0,false,24,direction);
+                CHECK(waiting.poll_tick_buttons()==0&&waiting.poll_tick_buttons()==1);
+                CHECK(waiting.cancel_ballot_queue(current)==4&&waiting.consume_attack_seq()==2);
+                CHECK(!waiting.queued[PressAttack]&&waiting.poll_tick_buttons()==0);
+            }
             {
                 // A survivor that skips its input read rejects every queued Attack under the newest id.
                 HostInputLatch stunned{};InputCounters sc{};uint32_t sd=0;InputState sv=v;
@@ -3661,6 +5013,28 @@ int main(int argc,char **argv){
         }
         Open o{5,3,Timed,15,1,7,"Vote"};
         {
+            HeldPanel held{};held.prior=o;held.image.id=o.id;
+            strcpy(held.text,"Leave?");strcpy(held.choices[0],"Stay");
+            char names[8][80]={"Stay"};
+            auto next=o;next.seconds=3;
+            CHECK(held.matches(next,held.image,"Leave?",names));
+            CHECK(!held.matches(next,held.image,"New?",names));
+            auto icon=held.image;icon.hint=1;
+            CHECK(!held.matches(next,icon,"Leave?",names));
+            names[0][0]='X';CHECK(!held.matches(next,held.image,"Leave?",names));names[0][0]='S';
+            for(int j=0;j<7;j++){
+                next=o;
+                switch(j){
+                    case 0:next.id++;break;case 1:next.count=9;break;
+                    case 2:next.members=1;break;case 3:next.title[0]='X';break;
+                    case 4:next.mode=Host;break;case 5:next.lines++;break;
+                    case 6:next.count=2;break;
+                }
+                CHECK(!held.matches(next,held.image,"Leave?",names));
+            }
+            held.prior.id=0;CHECK(!held.matches(o,held.image,"Leave?",names));
+        }
+        {
             Ballot b{};b.id=5;b.count=3;b.members=7;b.mode=Timed;b.deadline=18000;
             auto state=snapshot(b,4000);CHECK(valid_marks(state,o)&&state.left_ms==14000);
             Deadline d;d.sync(state,2000,160);CHECK(d.end==15920);
@@ -3676,13 +5050,13 @@ int main(int argc,char **argv){
         {   // The event's picture: a card in the installed sprites, a pet body in banks 1-3, or a valid character.
             Icon i{5,NoIcon,0,0,{0,0,0},0,0,{}};CHECK(valid_icon(i,100));
             i.id=0;CHECK(!valid_icon(i,100));i.id=5;i.image=3;CHECK(!valid_icon(i,100));
-            i.kind=CardIcon;CHECK(valid_icon(i,100));i.image=100;CHECK(!valid_icon(i,100));i.image=0;CHECK(!valid_icon(i,100));
+            i.kind=CardIcon;CHECK(valid_icon(i,100));i.crew_id=1;CHECK(!valid_icon(i,100));i.crew_id=0;i.image=100;CHECK(!valid_icon(i,100));i.image=0;CHECK(!valid_icon(i,100));
             i.image=3;i.upper=1;CHECK(!valid_icon(i,100));i.upper=0;
             i.kind=4;CHECK(!valid_icon(i,100));
-            i={5,PetIcon,1,2,{0,0,0},3,0,{}};CHECK(valid_icon(i,100));i.upper=3;CHECK(valid_icon(i,100));i.upper=4;CHECK(!valid_icon(i,100));
+            i={5,PetIcon,1,2,{0,0,0},3,0,{}};CHECK(!valid_icon(i,100));i.crew_id=255;CHECK(valid_icon(i,100));i.upper=3;CHECK(valid_icon(i,100));i.upper=4;CHECK(!valid_icon(i,100));
             i.upper=0;CHECK(!valid_icon(i,100));i.upper=1;i.image=2;CHECK(!valid_icon(i,100));
             i={5,CharacterIcon,0,0,{0,0,0},0,0,{}};CHECK(!valid_icon(i,100));
-            strcpy(i.look.name,"Buddy");CHECK(valid_icon(i,100));i.upper=1;CHECK(!valid_icon(i,100));i.upper=0;
+            strcpy(i.look.name,"Buddy");CHECK(!valid_icon(i,100));i.crew_id=1;CHECK(valid_icon(i,100));i.upper=1;CHECK(!valid_icon(i,100));i.upper=0;
             i.look.name[0]=34;CHECK(!valid_icon(i,100));
         }
         r.id=4;CHECK(!valid_roll(r,o,marks));r.id=5;
@@ -3819,6 +5193,23 @@ int main(int argc,char **argv){
                 pool.advance(8,4,nullptr,1038,1048,180);CHECK(!pool.count);
                 pool.advance(8,4,nullptr,1052,1052);CHECK(!pool.count);
                 pool.advance(8,5,frame,1052,1052);CHECK(!pool.count);
+                for(auto kind:{drfx::Gib,drfx::Debris}){
+                    drfx::Buffer fragments{};
+                    burst.sprites[0].kind=kind;burst.sprites[0].rgba[3]=119;
+                    fragments.push(burst,2000);
+                    pool.advance(8,4,fragments.sample(8,4,2000,2000),2000,2000);
+                    auto opacity=[&](unsigned at){
+                        int alpha=-1;
+                        pool.advance(8,4,nullptr,at,at+8,300);
+                        pool.render(at,1,[&](auto &v,auto &,unsigned){alpha=v.rgba[3];});
+                        return alpha;
+                    };
+                    CHECK(opacity(2033)==119&&opacity(2050)==119);
+                    CHECK(opacity(2060)==63&&opacity(2069)==-1);
+                    pool.reset();
+                    pool.advance(8,4,fragments.sample(8,4,2000,2000),2000,2000);
+                    pool.advance(8,5,nullptr,2020,2020);CHECK(!pool.count);
+                }
             }
             CHECK(!drfx::valid(f,bytes-1,16000));
             s.flags=0x40;CHECK(!drfx::valid(f,bytes,16000)); // reserved flag bit
@@ -3950,7 +5341,10 @@ int main(int argc,char **argv){
                 CHECK(drfx::playback_delay(150)==17);
                 CHECK(drfx::playback_delay(150,140)==12);
                 CHECK(drfx::playback_delay(150,180)==8);
-                CHECK(drfx::playback_delay(19,300)==2);
+                CHECK(drfx::playback_delay(19,300)==0);
+                CHECK(drfx::playback_delay(90,220)==4&&drfx::playback_delay(90,268)==0);
+                for(unsigned ms=1;ms<350;++ms)
+                    CHECK(drfx::playback_delay(90,ms)<=drfx::playback_delay(90,ms-1));
                 CHECK(drfx::playback_delay(17,180)==0);
                 const auto *v1=buf.sample(10,2,1016,1040);
                 CHECK(v1&&v1->count==2);
@@ -4258,7 +5652,7 @@ int main(int argc,char **argv){
         CHECK(size==HeaderBytes+sizeof(table)&&decode(bytes,size,packet)&&packet.stream==2);
         CHECK(!host.accept(packet)&&guest.accept(packet)&&!guest.accept(packet));
         CHECK(!decode(bytes,size-1,packet));
-        for(unsigned incompatible:{27u,48u,72u,73u,74u,75u,unsigned(Version)+1u}){
+        for(unsigned incompatible:{27u,48u,72u,73u,74u,75u,76u,77u,78u,79u,80u,81u,82u,83u,84u,85u,unsigned(Version)+1u}){
             bytes[4]=uint8_t(incompatible);
             CHECK(!decode(bytes,size,packet));
         }
@@ -4282,6 +5676,30 @@ int main(int argc,char **argv){
             host.x=168;CHECK(door_preview_aligned(north,0,168.f,198.f,0,-127,host,453));
             CHECK(!door_preview_aligned(door,1,153.f,197.f,127,0,host,450));
             host.y=200;CHECK(door_preview_aligned(door,1,153.f,200.f,127,0,host,450));
+            // C3. An early turn to a second door and a crowd-blocked return.
+            DoorIntent west{7,9,0,2,1},south{7,9,2,7,3};
+            host.x=35;host.y=45;
+            CHECK(!door_preview_aligned(west,3,29.f,44.f,-115,-53,host,515));
+            CHECK(door_preview_aligned(west,3,26.f,44.f,-115,-53,host,515));
+            CHECK(door_preview_aligned(west,3,29.f,44.f,-115,-53,host,250));
+            host.x=47;host.y=105;
+            CHECK(!door_preview_aligned(south,2,47.6f,101.2f,-40,120,host,500));
+            CHECK(door_preview_aligned(south,2,46.f,103.f,-40,120,host,500));
+            host.x=49;CHECK(door_preview_aligned(south,2,46.f,103.f,-40,120,host,500));
+            CHECK(!door_preview_aligned(south,2,46.f,103.f,40,120,host,500));
+            CHECK(!door_preview_aligned(south,2,39.f,103.f,-40,120,host,500));
+            // P2 was already within the tile laterally. The delayed sample
+            // was still approaching from the same side.
+            const DoorIntent east{7,9,16,8,1};
+            host.x=245.63f;host.y=155.87f;
+            CHECK(door_preview_aligned(east,1,255.84f,139.73f,95,-83,host,500));
+            CHECK(!door_preview_aligned(east,1,245.f,139.73f,95,-83,host,500));
+            host.y=168.f;
+            CHECK(!door_preview_aligned(east,1,255.84f,139.73f,95,-83,host,500));
+            host.x=168;host.y=201;
+            CHECK(!door_preview_aligned(door,1,149.f,201.f,115,-53,host,480));
+            CHECK(door_preview_aligned(door,1,149.f,201.f,127,0,host,480));
+            host.x=173;CHECK(!door_preview_aligned(north,0,171.f,203.f,-64,-127,host,480));
         }
         TerrainCache cache;cache.epoch=4;cache.rooms[2].complete=true;
         auto &links=cache.rooms[1].links;links.digest=f.links_digest;links.count=1;
@@ -4361,6 +5779,14 @@ int main(int argc,char **argv){
         // preserve the last camera for this gap, capped by the old lease.
         SpeculativeRoom retire{};
         CHECK(retire.start(f,door,links.entries[0],2344,10000,127,0,438));
+        CHECK(!retire.final_retirement(f.epoch,-1)); // initial mask is unknown
+        CHECK(!retire.final_retirement(f.epoch,1));  // teammate still alive
+        CHECK(!retire.final_retirement(f.epoch+1,0));
+        CHECK(retire.final_retirement(f.epoch,0));
+        auto after_death=retire;
+        after_death={};
+        CHECK(!after_death.final_retirement(f.epoch,0));
+        CHECK(!after_death.spectator_gap(f.epoch,true,true,290000));
         CHECK(!retire.spectator_gap(f.epoch,true,false,290000));
         CHECK(!retire.spectator_gap(f.epoch,false,true,290000));
         CHECK(!retire.spectator_gap(f.epoch+1,true,true,290000));
@@ -4376,6 +5802,26 @@ int main(int argc,char **argv){
         m.room=1;m.input_ack=87;
         CHECK(no_reply.observe(m,1,400000,false)==DoorDecision::Refused);
 
+        {
+            SpeculativeRoom pending{};
+            CHECK(pending.start(f,door,links.entries[0],1518,10000,127,0,63));
+            auto reply=m;reply.room=1;reply.frame=91;reply.input_ack=1516;
+            reply.own.x=145;reply.own.y=198;
+            auto off=pending;
+            CHECK(off.observe(reply,1,280000,false)==DoorDecision::Wait&&off.expired(323000));
+            reply.input_ack=1500;
+            CHECK(off.observe(reply,1,290000)==DoorDecision::Wait&&off.expired(323000));
+            reply.input_ack=1516;reply.frame=90;
+            CHECK(off.observe(reply,1,290000)==DoorDecision::Wait&&off.expired(323000));
+            reply.frame=91;reply.own.x=60;
+            CHECK(off.observe(reply,1,290000)==DoorDecision::Wait&&off.expired(323000));
+            reply.own.x=145;
+            CHECK(off.observe(reply,1,344000)==DoorDecision::Timeout);
+            CHECK(pending.observe(reply,1,275000)==DoorDecision::Wait&&pending.limit_us==438000);
+            CHECK(pending.observe(reply,1,344000)==DoorDecision::Wait&&pending.expired(448000));
+            reply.frame=92;reply.room=2;
+            CHECK(pending.observe(reply,1,378000)==DoorDecision::Confirm);
+        }
         SpeculativeRoom late{};
         CHECK(late.start(f,door,links.entries[0],84,10000,127,0,203));
         auto silent=late;
@@ -4751,11 +6197,23 @@ int main(int argc,char **argv){
         for(int i=0;i<5;i++)CHECK(ok[i]);
         CHECK(accepted[0]&&accepted[1]&&accepted[2]&&accepted[3]&&accepted[4]); // the mutations reach the consumers
     }
+    {
+        drinvite::ProofBudget b;
+        CHECK(!b.allowed(0,1));
+        for(int j=0;j<3;j++){CHECK(b.allowed(1,100));b.failed(1,100);}
+        CHECK(!b.allowed(1,60099)&&b.allowed(2,101));
+        for(int j=2;j<=10;j++)b.failed(j,101);
+        CHECK(!b.allowed(11,102));
+        CHECK(b.allowed(1,60100)&&b.allowed(11,60100));
+        CHECK(drinvite::LobbyCapacity>4);
+    }
     { // Friend codes (invite_code_format.h): strict bounded formatting, parsing, overflow guards, secret comparison.
         char code[48]{};
         const uint64_t sample_lobby=109775241000000001ULL;
         CHECK(drinvite::format_code(sample_lobby,"ABCDEF",code,sizeof(code)));
-        uint64_t parsed_lobby=0;char parsed_secret[9]{};
+        CHECK(private_status(code)&&private_status("test DrT-")&&private_status("path X:/temp"));
+        CHECK(private_status("local\\dir")&&!private_status("D")&&!private_status("connected"));
+        uint64_t parsed_lobby=0;char parsed_secret[drinvite::MaxSecretLen+1]{};
         CHECK(drinvite::parse_code(code,parsed_lobby,parsed_secret));
         CHECK(parsed_lobby==sample_lobby&&!strcmp(parsed_secret,"ABCDEF"));
         // Lowercase and surrounding whitespace are accepted and normalized to uppercase.
@@ -4773,7 +6231,7 @@ int main(int argc,char **argv){
         CHECK(!drinvite::parse_code("DRT-0-ABCDEF",parsed_lobby,parsed_secret));       // zero lobby ID
         CHECK(!drinvite::parse_code("XYZ-1234-ABCDEF",parsed_lobby,parsed_secret));    // wrong prefix
         CHECK(!drinvite::parse_code("DRT-1234-ABC",parsed_lobby,parsed_secret));       // secret too short (<4)
-        CHECK(!drinvite::parse_code("DRT-1234-ABCDEFGHI",parsed_lobby,parsed_secret)); // secret too long (>8)
+        CHECK(!drinvite::parse_code("DRT-1234-ABCDEFGHIJKLMNOPQRSTUVWXYZ9",parsed_lobby,parsed_secret)); // too long
         CHECK(!drinvite::parse_code("DRT--ABCDEF",parsed_lobby,parsed_secret));        // empty lobby
         CHECK(!drinvite::parse_code("DRT-1234-AB-CDEF",parsed_lobby,parsed_secret));   // extra dash
         CHECK(!drinvite::parse_code("DRT-1234-ABC!EF",parsed_lobby,parsed_secret));    // punctuation
@@ -4783,6 +6241,14 @@ int main(int argc,char **argv){
         CHECK(!drinvite::format_code(0,"ABCDEF",code,sizeof(code)));
         CHECK(!drinvite::format_code(sample_lobby,"ABC",code,sizeof(code)));
         CHECK(!drinvite::format_code(sample_lobby,"abcdef",code,sizeof(code)));
+        CHECK(drinvite::format_code(UINT64_MAX,"ABCDEFGHIJKLMNOPQRSTUVWXYZ",code,sizeof(code)));
+        CHECK(drinvite::parse_code(code,parsed_lobby,parsed_secret));
+        CHECK(!strcmp(parsed_secret,"ABCDEFGHIJKLMNOPQRSTUVWXYZ"));
+        CHECK(!drinvite::code_live(0,1)&&drinvite::code_live(1,600000)&&!drinvite::code_live(1,600001));
+        CHECK(body_size_ok(Type::CodeHello,32)&&!body_size_ok(Type::CodeHello,31)&&!body_size_ok(Type::CodeHello,33));
+        uint8_t proof[32]{},other[32]{};
+        CHECK(drinvite::same_proof(proof,other));
+        for(auto &b:other){b=1;CHECK(!drinvite::same_proof(proof,other));b=0;}
         // Constant-time secret equality.
         CHECK(drinvite::secrets_equal("ABCDEF","ABCDEF"));
         CHECK(!drinvite::secrets_equal("ABCDEF","ABCDEG"));
@@ -4800,12 +6266,22 @@ int main(int argc,char **argv){
         const auto bad=drexit::layout(0.f,427.f,2.f);
         CHECK(bad.box_w==0.f&&bad.box_h==0.f);
         const auto g640=drexit::layout(640.f,427.f,2.f);
-        CHECK(g640.sign_scale==1.25f&&g640.box_x>.80f&&g640.box_x<.98f&&g640.box_y>.58f&&g640.box_y<.82f);
+        CHECK(g640.sign_scale==1.5f&&g640.box_x>.80f&&g640.box_x<.98f&&g640.box_y>.58f&&g640.box_y<.82f);
         CHECK(g640.box_w>.08f&&g640.box_w<.25f&&g640.box_h>.06f&&g640.box_h<.20f);
         const auto g1080=drexit::layout(1920.f,1080.f,4.f);
         CHECK(g1080.box_x>.85f&&g1080.box_x<.98f&&g1080.box_y>.665f&&g1080.box_y<.85f);
         const auto g_ovr=drexit::layout(640.f,427.f,2.f,110.f);
-        CHECK(g_ovr.scene_y==146.f);
+        CHECK(g_ovr.scene_y==143.f);
+        for(auto whs:{std::array<float,3>{640,427,2},{1024,576,2},{1280,720,3},{1920,1080,4},{3440,1440,5}}){
+            const float w=whs[0],h=whs[1],native=whs[2],road=native*1.05f;
+            const auto g=drexit::layout(w,h,native);
+            CHECK(std::abs(g.box_w*w-48.f*road)<.001f);
+            CHECK(std::abs(g.box_h*h-33.f*road)<.001f);
+            CHECK(std::abs((1.f-g.box_x-g.box_w*.5f)*w-8.f*road)<.001f);
+            CHECK(std::abs(g.box_y*h+drexit::board_offset*road-g.scene_y*road)<.001f);
+            CHECK(g.box_x+g.box_w*drexit::hover_scale*.5f<1.f);
+            CHECK(g.box_y-g.box_h*.5f>.5f&&g.box_y+g.box_h*.5f<1.f);
+        }
         CHECK(drpaint::flight_u(0.f)==0.f&&drpaint::flight_u(1.f)==1.f&&drpaint::flight_u(.5f)<.5f);
         const auto s0=drpaint::sample_flight(100.f,200.f,300.f,200.f,40.f,0.f);
         const auto sm=drpaint::sample_flight(100.f,200.f,300.f,200.f,40.f,.5f);
@@ -4897,6 +6373,98 @@ int main(int argc,char **argv){
         CHECK(send_bad(host,Type::NpcText,&t,sizeof(t),2));
         CHECK(send_bad(host,Type::NpcIcon,&ic,sizeof(ic),2));
         CHECK(send_bad(host,Type::NpcClose,&cl,sizeof(cl),2));
+        {
+            using namespace drdrag;
+            Grip g{1,1025,4095,0,35};
+            drdrag::Input pick{1,2,Gear,1,Take,g};
+            drdrag::View snapshot{1,2,1,Gear,Granted};
+            snapshot.held[1]=g;
+            CHECK(valid(pick)&&valid(snapshot));
+            CHECK(send_ok(host,Type::DragInput,&pick,sizeof(pick),2));
+            CHECK(send_bad(guest,Type::DragInput,&pick,sizeof(pick),5));
+            CHECK(send_ok(guest,Type::DragView,&snapshot,sizeof(snapshot),5));
+            CHECK(send_bad(host,Type::DragView,&snapshot,sizeof(snapshot),3));
+            for(int i=0;i<12;i++){
+                auto v=pick;
+                switch(i){
+                case 0:v.epoch=0;break;case 1:v.revision=0;break;case 2:v.menu=Trunk;break;
+                case 3:v.seat=4;break;case 4:v.op=6;break;case 5:v.grip.token=0;break;
+                case 6:v.grip.x=4096;break;case 7:v.grip.y=4096;break;case 8:v.grip.key=36;break;
+                case 9:v.grip.item=1026;break;case 10:v.grip.item=0;break;case 11:v.op=Watch;break;
+                }
+                CHECK(!valid(v));
+            }
+            for(int i=0;i<10;i++){
+                auto v=snapshot;
+                switch(i){
+                case 0:v.epoch=0;break;case 1:v.revision=0;break;case 2:v.menu=0;break;
+                case 3:v.reply=4;break;case 4:v.ack=0;break;case 5:v.held[0]=g;break;
+                case 6:v.trunk[1]={12,1};break;case 7:v.held[1].item=1026;break;
+                case 8:v.held[1].key=36;break;case 9:v.held[1].y=4096;break;
+                }
+                CHECK(!valid(v));
+            }
+            drdrag::View grid{1,1,0,Trunk,Update};
+            grid.held[0]={9,94,1,2,13};grid.trunk[13]={94,2};CHECK(valid(grid));
+            grid.trunk[13].item=95;CHECK(!valid(grid));grid.trunk[13].item=94;
+            grid.held[0].key=14;CHECK(!valid(grid));grid.held[0]={};
+            grid.trunk[13].count=0;CHECK(!valid(grid));
+            for(int i=0;i<4;i++){
+                Holds h{};
+                CHECK(h.apply(i,Take,g,Gear,100));
+                CHECK(!h.apply(i^1,Take,g,Gear,100));
+                CHECK(h.busy(35,i^1)&&!h.busy(35,i));
+                CHECK(!h.apply(i,Move,g,Gear,149)&&h.apply(i,Move,g,Gear,150));
+                h.expire(10149,15);CHECK(h.busy(35));
+                h.expire(10150,15);CHECK(!h.busy(35));
+                CHECK(h.apply(i,Take,g,Gear,10151));
+                h.expire(10152,15^(1<<i));CHECK(!h.busy(35));
+                CHECK(h.apply(i,Take,g,Gear,10153));
+                auto stale=g;stale.token++;CHECK(!h.apply(i,Release,stale,Gear,10154));
+                CHECK(h.apply(i,Release,g,Gear,10155)&&!h.busy(35));
+            }
+            uint32_t seed=0x7921;
+            for(int i=0;i<4096;i++){
+                auto v=snapshot;seed=1664525u*seed+1013904223u;
+                ((uint8_t*)&v)[seed%sizeof(v)]^=uint8_t(1u<<(i%8));
+                if(valid(v))for(auto &slot:v.held)if(slot.token)CHECK(slot.key<36&&slot.item<=1025);
+                auto q=pick;((uint8_t*)&q)[seed%sizeof(q)]^=uint8_t(1u<<(i%8));
+                if(valid(q))CHECK(q.seat<4&&q.grip.key<36&&q.grip.item<=1025);
+            }
+        }
+        {
+            drorder::Snapshot v{9,5,0,{{1,2,3,4,5,6,7,8},{2,1,0,0,0,0,0,0}}};
+            drorder::Action a{9,5,{13,1,1,2,0},1,drorder::Drop,1,2};
+            v.held[1]=a.source;
+            CHECK(send_ok(host,Type::RosterInput,&a,sizeof(a),3));
+            CHECK(send_bad(guest,Type::RosterInput,&a,sizeof(a),6));
+            CHECK(send_ok(guest,Type::RosterView,&v,sizeof(v),6));
+            CHECK(send_bad(host,Type::RosterView,&v,sizeof(v),4));
+            drorder::Team out{};
+            CHECK(drorder::proposed(v,a,out)&&out.owner[1]==2&&out.owner[0]==1);
+            for(unsigned from=0;from<8;from++)for(unsigned to=0;to<8;to++){
+                auto b=v;auto q=a;
+                b.held[1].key=q.source.key=from;b.held[1].item=q.source.item=from+1;
+                q.to=to;q.target=to+1;
+                bool permitted=from!=to&&!(from<2&&to>=4)&&!(to<2&&from>=4);
+                CHECK(drorder::proposed(b,q,out)==permitted);
+                if(permitted)CHECK(out.id[from]==to+1&&out.id[to]==from+1&&out.owner[from]==b.team.owner[to]);
+            }
+            auto b=v;b.held[2]={3,2,0,0,1};CHECK(!drorder::proposed(b,a,out));
+            b=v;b.team.owner[2]=1;CHECK(!drorder::valid(b));
+            b=v;b.team.id[7]=1;CHECK(!drorder::valid(b));
+            b=v;b.team.owner[2]=5;CHECK(!drorder::valid(b));
+            b=v;b.revision++;CHECK(!drorder::proposed(b,a,out));
+            for(int i=0;i<11;i++){
+                auto q=a;
+                switch(i){
+                case 0:q.scene++;break;case 1:q.revision++;break;case 2:q.seat=4;break;case 3:q.source.x=4096;break;
+                case 4:q.source.y=4096;break;case 5:q.source.token++;break;case 6:q.source.key=8;break;
+                case 7:q.source.item=256;break;case 8:q.to=8;break;case 9:q.target=4;break;case 10:q.op=7;break;
+                }
+                CHECK(!drorder::proposed(v,q,out));
+            }
+        }
         // drnpc::Table per-NPC routing, latecomer state retention, Esc leave, and OK finish.
         drnpc::Table tbl{};
         int sA=tbl.allocate(1,10,100),sB=tbl.allocate(1,20,200);
@@ -4905,6 +6473,7 @@ int main(int argc,char **argv){
         CHECK(tbl.join_seat(1,sA)&&tbl.join_seat(2,sB));
         CHECK(tbl.seat_viewing(1)&&tbl.seat_viewing(2)&&!tbl.seat_viewing(0));
         CHECK(tbl.slots[sA].viewers==2&&tbl.slots[sB].viewers==4);
+        CHECK(tbl.occupied(1,10,100)&&!tbl.occupied(1,10,101)&&!tbl.occupied(2,10,100));
         // Seat 1 picks on NPC A, advancing it to rev=2.
         CHECK(tbl.validate_pick(1,1,tbl.slots[sA].session,1,2)==sA);
         CHECK(tbl.validate_pick(2,1,tbl.slots[sA].session,1,0)<0); // seat 2 is watching NPC B, not A
@@ -4915,6 +6484,7 @@ int main(int argc,char **argv){
         CHECK(tbl.leave_seat(1)&&!tbl.seat_viewing(1)&&tbl.slots[sA].active&&tbl.slots[sA].viewers==0&&tbl.slots[sA].rev==2);
         // Seat 2 presses Esc on untouched NPC B (rev==1): slot clears cleanly so dynamic state refreshes next time.
         CHECK(tbl.leave_seat(2)&&!tbl.seat_viewing(2)&&!tbl.slots[sB].active);
+        CHECK(!tbl.occupied(1,10,100)&&!tbl.occupied(1,20,200));
         // Latecomer seat 0 approaches NPC A -> gets the exact saved rev==2 session!
         int foundA=tbl.allocate(1,10,100);
         CHECK(foundA==sA&&tbl.slots[foundA].rev==2&&tbl.join_seat(0,foundA)&&tbl.join_seat(1,foundA));

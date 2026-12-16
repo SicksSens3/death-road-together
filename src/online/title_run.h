@@ -15,14 +15,12 @@ struct Checkpoint {
 static void read_look(Member &m,const char *field,double value){
     if(!std::isfinite(value)||value<0||value>65535)return;
     auto &c=m.look;
+    if(drnet::checkpoint_part(c,field,unsigned(value)))return;
     struct Field {const char *name;uint8_t *value;uint8_t max;};
     const Field fields[]={
         {".female!",&c.female,1},{".bodytype!",&c.body,255},{".pet!",&m.pet,2},
         {".large!",&c.large,1},
-        {".headtype!",&c.parts[0],255},{".hattype!",&c.parts[1],255},
-        {".glassestype!",&c.parts[2],255},{".facetype!",&c.parts[3],255},
-        {".hairtype!",&c.parts[4],255},{".torsotype!",&c.parts[5],255},
-        {".legstype!",&c.parts[6],255},{".skincolour!",&c.skin,255},{".haircolour!",&c.hair,255},
+        {".skincolour!",&c.skin,255},{".haircolour!",&c.hair,255},
         {".specialtype!",&c.special,255},{".specialbody!",&c.specialBody,255}
     };
     for(const auto &f:fields)if(!strcmp(field,f.name)){
@@ -144,12 +142,8 @@ static void text(const char *s,float x,float y,float scale,int align=0,float r=1
 
 static void portrait(const Member &member,float x,float y,float scale){
     auto look=member.look;
-    // Older checkpoints keep a hairstyle on female models even though their
-    // hair comes from the head sprite. Use the pack's default for unavailable parts.
-    for(unsigned part=0;part<7;part++)
-        if(!drnet::part_in_pack(part,look.parts[part],content_catalog.parts[look.female][part]))look.parts[part]=0;
-    if(look.skin>=content_catalog.skin)look.skin=0;
-    if(look.hair>=content_catalog.hair)look.hair=0;
+    // A model change can leave an unused beard on a model with no beard sheet.
+    content_catalog.resident_defaults(look);
     if(member.pet?!mission::pet_valid(member.pet,look.body):!engine_valid(look)){
         text("?",x,y-14*scale,scale,1,.6f,.6f,.6f);
         return;
@@ -204,7 +198,10 @@ static void draw(){
     frame(cx,top+panel_h*.5f,panel_w,panel_h);
     FN(0x47c7d0,void,void)();
 
-    text("CURRENT RUN",cx,top+11.f*unit,unit*1.32f,1,.92f,.96f,1.f);
+    if(lobby_id)session_end_notice_until=0;
+    const bool session_ended=now<session_end_notice_until;
+    text(session_ended?"HOST ENDED SESSION":"CURRENT RUN",cx,top+11.f*unit,
+         unit*(session_ended?1.12f:1.32f),1,.92f,.96f,1.f);
     if(!checkpoint.count)text("NO SAVED RUN",cx,top+panel_h*.72f,unit*1.5f,1);
     else{
         char label[64];
@@ -212,21 +209,21 @@ static void draw(){
         if(days>0&&days<=99)snprintf(label,sizeof(label),"%d %s TO CANADA",days,days==1?"DAY":"DAYS");
         else if(days==0)snprintf(label,sizeof(label),"CANADA IS NEXT");
         else snprintf(label,sizeof(label),"DAY %d",checkpoint.day);
-        text(label,cx,top+34.f*unit,unit*2.15f,1,1.f,.89f,.60f);
+        text(label,cx,top+33.f*unit,unit*2.15f,1,1.f,.89f,.60f);
         const float spacing=inner/4.f;
         for(int i=0;i<checkpoint.count;i++)
-            portrait(checkpoint.crew[i],cx+(i-(checkpoint.count-1)*.5f)*spacing,bottom-58.f*unit,unit*2.48f);
+            portrait(checkpoint.crew[i],cx+(i-(checkpoint.count-1)*.5f)*spacing,bottom-55.f*unit,unit*2.14f);
         const int items=*(const int*)0x86c89c;
         const int offsets[]={1,12,8};
         const char *names[]={"FOOD","GAS","MEDS"};
         for(int i=0;i<3;i++){
             const float sx=x+i*inner/3.f,sy=bottom-29.f*unit;
-            if(items>0){mission::set_position(sx+7.f*unit,sy,unit*1.4f);mission::draw_sprite(items+offsets[i],0);}
+            if(items>0){mission::set_position(sx+8.f*unit,sy,unit*1.21f);mission::draw_sprite(items+offsets[i],0);}
             const int amount=checkpoint.supplies[i];
             if(amount>=0)snprintf(label,sizeof(label),"%s %d",names[i],amount);
             else snprintf(label,sizeof(label),"%s --",names[i]);
-            const float label_scale=std::min(unit*1.35f,(inner/3.f-18.f*unit)/(5.f*strlen(label)));
-            text(label,sx+17.f*unit,sy,label_scale);
+            const float label_scale=std::min(unit*1.35f,(inner/3.f-21.f*unit)/(5.f*strlen(label)));
+            text(label,sx+20.f*unit,sy,label_scale);
         }
         snprintf(label,sizeof(label),"%d %s ON THE ROAD",checkpoint.count,checkpoint.count==1?"SURVIVOR":"SURVIVORS");
         text(label,cx,bottom-11.f*unit,unit*1.14f,1,.72f,.82f,.95f);

@@ -33,6 +33,21 @@ inline bool door_preview_aligned(const DoorIntent &door,uint8_t facing,float x,f
     const float center=16.f*(vertical?door.x:door.y)+8.f;
     const float local=(vertical?x:y)-center,host=(vertical?own.x:own.y)-center;
     const float side=float(vertical?ix:iy)/127.f;
+    // On a slow link the extended 16 px intent can point into one door
+    // while a diagonal turn or crowd contact sends the body into another.
+    // Still send that intent. Wait for the usual 10 px approach before
+    // moving the camera, and require a plausible lateral starting point.
+    if(std::abs(side)>.2f){
+        const float along=vertical?y:x;
+        const float tile=16.f*(vertical?door.y:door.x);
+        const float gap=facing==0||facing==3?along-(tile+16.f):tile-along;
+        if(gap>10.f||std::abs(local)>=8.f)return false;
+        // An older host sample may still be outside the tile while
+        // the current body is already aligned. Only allow that difference
+        // for a converging ray, bounded to 1.5 tiles of lateral travel.
+        if(std::abs(host)>=8.f&&(std::abs(host-local)>24.f||
+            side*local>0.f||side*host>=0.f))return false;
+    }
     // Do not hide a deliberate diagonal approach aimed back into the tile.
     if(side*host<0.f&&std::abs(side)>.2f)return true;
     if(std::abs(host)>=7.f || std::abs(local)>=7.f)return false;
@@ -77,6 +92,12 @@ struct SpeculativeRoom {
     // before the spectator camera arrives. Keep only an already visible
     // destination during that gap, never control, prompts or a longer lease.
     uint64_t retired_us=0;
+    // No remaining seat can supply a new spectator view. A prediction
+    // still waiting on the final survivor should yield to the death camera
+    // as soon as its authoritative living mask arrives.
+    bool final_retirement(uint32_t ep,int living)const{
+        return active()&&epoch==ep&&living==0;
+    }
     bool spectator_gap(uint32_t ep,bool drawn,bool retired,uint64_t now){
         if(!retired||!drawn||!active()||epoch!=ep||expired(now))return false;
         if(!retired_us)retired_us=now;
@@ -120,9 +141,19 @@ struct SpeculativeRoom {
     // before delivering the crossing. An extra 10 px (one native probe)
     // qualifies for waiting only. Never change which tile is enterable.
     void allow_door_reply(const PlayerMotion &motion,uint64_t now_us,bool heading){
-        if(!heading||motion.input_ack<seq||limit_us<=MinLimitUs||
-           now_us<started_us||expired(now_us))return;
+        if(!heading||now_us<started_us||expired(now_us))return;
         const bool late=now_us-started_us>=limit_us-100000;
+        // A short native input stall can leave the host at the door with
+        // the last pre-crossing ack. One new motion close to that door
+        // buys one reply window. Never grant this on silence or after expiry.
+        if(motion.input_ack<seq){
+            if(late&&!extended&&limit_us<500000&&motion.frame>source_frame&&motion.input_ack&&
+               seq-motion.input_ack<=AckGrace&&at_door(motion,26.f)){
+                extended=true;limit_us+=125000;
+            }
+            return;
+        }
+        if(limit_us<=MinLimitUs)return;
         if(slow && at_door(motion,26.f)){
             // Require an advancing ack in the final window. Silence or a
             // replayed ack cannot extend the normal one-second ceiling.

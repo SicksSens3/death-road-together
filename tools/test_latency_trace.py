@@ -19,6 +19,42 @@ class TraceTests(unittest.TestCase):
                              'E,3000,view-correction,1000,0,227\n')
         self.assertEqual(stats['residual_px'], dict(n=2, median=0, p95=0, peak=2.26))
 
+    def test_reset_keeps_press_reuse_and_acknowledgement_separate(self):
+        stats = self.analyze('', 'E,1000,action-open,24,34,1\n'
+                             'E,2000,action-interrupted,24,34,1\n'
+                             'E,2001,action-interrupted,24,34,1\n'
+                             'E,2050,action-close,24,1,34\n'
+                             'E,5500000,action-open,25,34,1\n'
+                             'E,5550000,action-close,25,1,34\n')
+        self.assertEqual(stats['actions_interrupted'], 1)
+        self.assertEqual(stats['actions_pending'], 0)
+        self.assertEqual(stats['action_outcomes'], {'1': 1})
+        self.assertEqual(stats['action_ack_ms']['median'], 50)
+        for marker in ('999,action-interrupted,24,34', '2000,action-interrupted,24,35',
+                       '2000,action-interrupted,25,34'):
+            stats = self.analyze('', f'E,1000,action-open,24,34,1\nE,{marker},1\n')
+            self.assertEqual(stats['actions_pending'], 1)
+            self.assertEqual(stats['actions_interrupted'], 0)
+
+    def test_vote_can_delay_expiration_beyond_ack_window(self):
+        stats = self.analyze('', 'E,1000,action-open,1,2,1\n'
+                             'E,15067958,action-close,1,2,2\n'
+                             'E,15067959,action-close,1,2,2\n'
+                             'E,15201000,action-open,2,3,1\n'
+                             'E,15250644,action-close,2,0,3\n')
+        self.assertEqual(stats['action_outcomes'], {'2':1, '0':1})
+        self.assertEqual(stats['actions_pending'], 0)
+        self.assertEqual(stats['action_ack_ms']['n'], 1)
+
+    def test_bad_expiry_and_late_acceptance_still_need_review(self):
+        stats = self.analyze('', 'E,1000,action-open,1,2,1\n'
+                             'E,999,action-close,1,2,2\n'
+                             'E,15067958,action-close,1,2,3\n'
+                             'E,15067959,action-close,1,1,2\n'
+                             'E,15067960,action-close,1,9,2\n')
+        self.assertEqual(stats['action_outcomes'], {})
+        self.assertEqual(stats['actions_pending'], 1)
+
     def test_new_action_lifetime_and_wrapped_press(self):
         stats = self.analyze('', 'E,1000,action-open,1,1,1\nE,2500,local-cue,1,1,1\n'
                              'E,15000,local-cue,1,1,14\nE,91000,action-close,1,1,1\n'
@@ -43,6 +79,80 @@ class TraceTests(unittest.TestCase):
         self.assertEqual((result['exact_before'], result['exact_after']), (0, 2))
         self.assertEqual(result['missing_tick'], 2)
         self.assertEqual((result['idle_before'], result['idle_after']), (1, 0))
+
+    def test_stationary_tick_comparison_does_not_require_position_fit(self):
+        from tools.anim_compare import FIELDS
+        from tools.latency_trace import paired_attacks
+        from tools.endurance import playback_flags
+        columns = ['side','t_us','tick','id','kind','seat','src','x','y'] + list(FIELDS)
+        columns += ['unused'+str(i) for i in range(len(columns),40)]
+        columns += ['epoch','room','generation','pet_bank']
+        self.assertEqual((columns[26], columns[42]), ('attack22c','generation'))
+
+        def actor(side, t, tick):
+            values = dict(side=side, t_us=t, tick=tick, id=3, kind=2, seat=-1, src=2, x=20, y=12,
+                          attack22c=6, epoch=1, room=0, generation=7)
+            return ','.join(str(values.get(k, 0)) for k in columns)+'\n'
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            header = ','.join(columns)+'\n'
+            (root/'anim_log_p1.csv').write_text(header+actor('H',100000,12))
+            guest = root/'anim_log_p2.csv'
+            guest.write_text(header+'E,149990,z-tick,3,12,7\nE,149995,z-body,3,3,6\n'+actor('G',150000,14)+
+                             'E,170000,z-tick,3,13,7\n'+actor('G',170010,15))
+            result = paired_attacks(root)
+            self.assertNotIn('actor', result)
+            self.assertEqual(result['pose_age_ms']['all']['median'], 50)
+            self.assertEqual(result['pose']['exact_after'], 1)
+            self.assertEqual(result['pose']['active_past_host_epoch_trace'], 1)
+            self.assertIn('pose_coverage_review', playback_flags({},result['pose'],1))
+            guest.write_text(header+actor('G',160000,15))
+            proof = paired_attacks(root)['pose']
+            self.assertEqual(proof['unmarked_active_draw'], 1)
+            self.assertNotIn('samples', proof)
+            # A live fade still counts. Only a fresh matching game-over
+            # frame can remove a draw from the live comparison.
+            guest.write_text(header+'E,149970,guest-view-state,1,0,1\nE,149990,z-tick,3,12,7\n'+
+                             actor('G',150000,14)+'E,160000,guest-view-state,1,0,2\n'+
+                             actor('G',160010,15)+actor('G',260010,16)+
+                             'E,270000,guest-view-state,1,1,2\n'+actor('G',270010,17)+
+                             'E,280000,guest-view-state,1,0,2\nE,290000,guest-view-state,1,0,0\n'+
+                             actor('G',290010,18))
+            graded = paired_attacks(root)
+            self.assertEqual(graded['view_states'], dict(live_frames=1, fade_frames=1, backdrop_frames=3,
+                                                         backdrop_zombies=1, backdrop_active=1))
+            self.assertEqual(graded['pose']['guest_draws'], 4)
+            self.assertEqual(graded['pose']['exact_after'], 1)
+            self.assertEqual(graded['pose']['unmarked_active_draw'], 3)
+            self.assertIn('pose_coverage_review', playback_flags({},graded['pose'],1))
+
+    def test_position_fit_miss_requires_an_exact_reference(self):
+        from collections import Counter
+        from types import SimpleNamespace
+        from tools.latency_trace import fit_observation
+        host = SimpleNamespace(f={'attack22c':[10, 6, 4]})
+        result = Counter()
+        for ref in [1, 2, None]:
+            fit_observation(result, host, 0, ref, 10, 6)
+        self.assertEqual(result['lost'], 3)
+        self.assertEqual(result['lost_exact_pose'], 1)
+        self.assertEqual(result['lost_unverified'], 1)
+        self.assertEqual(result['lost_mismatch'], 1)
+        self.assertEqual(result['no_reference'], 1)
+
+    def test_restart_and_idle_need_a_unique_previous_tick(self):
+        from collections import Counter
+        from types import SimpleNamespace
+        from tools.latency_trace import pose_pair
+        track = SimpleNamespace(tick=[1, 2, 3, 4, 4, 5, 7], f={'attack22c':[31, 60, 0, 2, 2, 1, 0]})
+        result = Counter()
+        for tick, drawn in [(2, 31), (3, 60), (5, 2), (7, 1), (8, 1)]:
+            pose_pair(track, tick, 0, drawn, result)
+        self.assertEqual(result['draw_mismatch'], 4)
+        self.assertEqual(result['matches_previous_tick'], 2)
+        self.assertEqual(result['idle_after'], 2)
+        self.assertEqual(result['missing_tick'], 1)
 
     def test_fx(self):
         host = ('X,H,1000,1,2,30,111,0,2,20,1\n'

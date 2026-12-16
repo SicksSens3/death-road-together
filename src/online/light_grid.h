@@ -26,6 +26,21 @@ struct ReplayWindow {
     }
 };
 struct Corners {float rgb[4][3]{};};
+// _thing_shaded_sprite_plot samples the four corners about the world
+// anchor, independently of sprite placement offsets and vertical lift.
+struct PropPoint {float x,y;};
+inline PropPoint prop_corner(int w,int h,bool flip,unsigned i,float cosine,float sine){
+    const float u=((i>=2)!=flip?1.f:-1.f)*.5f*w;
+    const float v=(i&1?1.f:-1.f)*.5f*h;
+    // World Y increases down the screen. The native translation negates
+    // local Y before applying its basis. Using the inverse turn lights
+    // both quarter-turns from the diagonally opposite corner.
+    return {u*cosine-v*sine,v*cosine+u*sine};
+}
+inline float corner_light(const Corners &light,int c,float u,float v){
+    const auto &r=light.rgb;
+    return (1-u)*((1-v)*r[0][c]+v*r[1][c])+u*((1-v)*r[2][c]+v*r[3][c]);
+}
 inline bool valid(const Corners &light){
     for(const auto &corner:light.rgb)for(float v:corner)if(!(v>=0.f && v<=4096.f))return false;
     return true;
@@ -41,6 +56,31 @@ inline int light_size(bool inside,float daylight){
     const double d=double(daylight)*2000.0;
     return int(inside?(d+d+2000.0)*0.75:2000.0+d*4.0);
 }
+// Changing the native map resets indoor gloom to 5. Scripted weather
+// reapplies its override on the next tick. During split-room simulation
+// these two writes can alternate. Bridge only the transient default.
+// A sustained default, a new epoch or normal lighting always wins.
+struct GloomBridge {
+    uint32_t epoch=0,at=0,last_split=0;
+    float prior=0.f;
+    bool armed=false,seen_split=false;
+    float sample(uint32_t e,uint32_t tick,bool scripted,bool split,float value){
+        if(!e||!scripted||!(value>=0.f&&value<=4096.f)){
+            *this={};return value;
+        }
+        if(epoch!=e){*this={};epoch=e;}
+        if(split){seen_split=true;last_split=tick;}
+        // The final map reset may occur on the exact tick P2 catches
+        // up. A missed render tick should not let that reset flash.
+        if(seen_split&&tick-last_split>3)seen_split=false;
+        if(value!=5.f){
+            at=tick;prior=value;armed=true;
+        }else if(seen_split&&armed&&tick-at<=5){
+            return prior;
+        }else armed=false;
+        return value;
+    }
+};
 #pragma pack(push,1)
 // The integer clock is the time within the day. Colours are linear native renderer inputs.
 struct RoomTint {
@@ -75,6 +115,75 @@ inline uint32_t hash_bytes(uint32_t seed,const void *data,size_t n){
 inline uint32_t static_digest(uint32_t terrain,const std::vector<StaticCell>&cells,uint8_t exit_edges){
     const uint32_t seed=hash_bytes(terrain,&exit_edges,sizeof(exit_edges));
     return hash_bytes(seed,cells.data(),cells.size()*sizeof(StaticCell));
+}
+// Recover an isolated native point light from its strongest tile vertex.
+// For colour C, the engine evaluates C * (r^2/(r^2+d^2))^5. Its inverse
+// fifth root is quadratic in tile coordinates. Only emit a matching
+// neighbourhood. Overlapping or clipped samples can be ambiguous.
+inline bool single_light(const float (&sample)[3][3][3],int x,int y,Emitter &out){
+    const auto &center=sample[1][1];
+    int channel=0;
+    for(int c=1;c<3;c++)if(center[c]>center[channel])channel=c;
+    const float peak=center[channel];
+    if(!(peak>=.04f&&peak<=8.f))return false;
+    float z[3][3];
+    for(int i=0;i<3;i++)for(int j=0;j<3;j++){
+        float value=sample[i][j][channel];
+        if(!(value>=.0001f&&value<=peak))return false;
+        z[i][j]=std::pow(value,-.2f);
+    }
+    const float a=z[1][1],k=(z[0][1]+z[2][1]+z[1][0]+z[1][2])*.25f-a;
+    if(!(k>.0001f))return false;
+    const float dx=(z[0][1]-z[2][1])/(4*k),dy=(z[1][0]-z[1][2])/(4*k);
+    const float r2=a/k-dx*dx-dy*dy;
+    if(!(r2>=.5f&&r2<=256.f&&std::abs(dx)<=.51f&&std::abs(dy)<=.51f))return false;
+    Emitter result{};
+    result.id=1;result.x=(x+dx)*16;result.y=(y+dy)*16;result.radius=std::sqrt(r2)*16;
+    const float scale=std::pow(a/(k*r2),5.f);
+    for(int c=0;c<3;c++){
+        result.rgb[c]=center[c]*scale;
+        if(!(result.rgb[c]>=0.f&&result.rgb[c]<=8.f))return false;
+    }
+    for(int i=0;i<3;i++)for(int j=0;j<3;j++){
+        float u=i-1-dx,v=j-1-dy,f=r2/(r2+u*u+v*v),f2=f*f;
+        for(int c=0;c<3;c++)
+            if(!(std::abs(sample[i][j][c]-result.rgb[c]*f2*f2*f)<=.005f+.02f*peak))return false;
+    }
+    out=result;return true;
+}
+// The smaller red lamp is visible through the warm beam. Cancel only
+// the matching colour in the measured rear patch, then require a separate
+// point source at the observed spacing. Missing samples leave it dark.
+template<class Read>
+inline bool rear_light(const Emitter &front,Read read,Emitter &out){
+    if(!(front.rgb[1]>.1f&&front.rgb[0]>front.rgb[1]&&front.rgb[0]<2*front.rgb[1]&&
+         front.x>=0&&front.y>=0&&front.x<=8704&&front.y<=8704))return false;
+    const float ratio=front.rgb[0]/front.rgb[1];
+    for(int side:{-1,1}){
+        const int cx=int(std::round((front.x+side*84.f)/16)),cy=int(std::round(front.y/16));
+        int bx=-1,by=-1;
+        float peak=.04f;
+        auto residual=[&](int x,int y){
+            float v[3]{};
+            if(x<0||y<0||!read(x,y,v))return 0.f;
+            return v[0]-ratio*v[1];
+        };
+        for(int i=cx-1;i<=cx+1;i++)for(int j=cy-1;j<=cy+1;j++){
+            float red=residual(i,j);
+            if(red>peak){peak=red;bx=i;by=j;}
+        }
+        if(bx<1||by<1)continue;
+        float patch[3][3][3]{};
+        for(int i=0;i<3;i++)for(int j=0;j<3;j++)patch[i][j][0]=residual(bx+i-1,by+j-1);
+        Emitter tail{};
+        if(!single_light(patch,bx,by,tail)||tail.radius<42.f||tail.radius>58.f||
+           std::abs(tail.x-front.x-side*84.f)>5.f||std::abs(tail.y-front.y)>5.f||
+           tail.rgb[0]>.65f)continue;
+        // Emitter IDs distinguish light sources, independent of actor slots.
+        tail.id=front.id==65535?65534:65535;tail.slot=1;
+        out=tail;return true;
+    }
+    return false;
 }
 inline bool valid(const RoomTint& p){
     if(!p.epoch||p.room>=200||p.reserved||p.second>=86400||p.size>16777216||!(p.gloom>=0&&p.gloom<=4096))return false;
@@ -113,6 +222,13 @@ inline void ambient_rgb_ex(const RoomTint& p,float dx,float dy,bool actor,float 
     const float* near_rgb=actor?p.actor_near:p.tile_near;
     const float* far_rgb=actor?p.actor_far:p.tile_far;
     for(int i=0;i<3;i++)out[i]=s*(floor+(1.f-floor)*(near_rgb[i]*blend+far_rgb[i]*(1.f-blend)));
+}
+// Native humans, zombies and loose particles sample fixed and moving
+// light at their world point. Add the four-corner interpolation once.
+inline void actor_rgb(const RoomTint& tint,float dx,float dy,const Corners *local,float u,float v,float out[3]){
+    ambient_rgb(tint,dx,dy,true,out);
+    if(!local||!tint.size)return;
+    for(int c=0;c<3;++c)out[c]=std::clamp(out[c]+corner_light(*local,c,u,v),0.f,1.f);
 }
 inline bool valid(const Emitters& e){
     if(!e.epoch||!e.seq||e.reserved||e.room>=200||e.count>16)return false;

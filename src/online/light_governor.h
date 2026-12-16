@@ -11,6 +11,21 @@ struct LinkSample {
     bool available=false;
 };
 
+// Reserve the low-priority lane for short-lived feedback when optional
+// preview traffic is already queued. Never change reliable or input ordering.
+struct PreviewPressure {
+    uint64_t next=0,blocked_until=0;
+    unsigned skipped=0;
+    void observe(uint64_t now,const LinkSample &sample){
+        next=now+100;
+        if(sample.available&&(sample.queue_us>=20000||sample.pending_bytes>=16384))
+            blocked_until=now+250;
+    }
+    bool allow(uint64_t now){
+        if(now>=blocked_until)return true;
+        ++skipped;return false;
+    }
+};
 // One instance per connection. Milliseconds are monotonic and all sizes include the wire envelope.
 struct Governor {
     static constexpr unsigned Cap=8192, Minimum=1024, MaxPacket=704;

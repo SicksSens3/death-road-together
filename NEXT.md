@@ -1,5 +1,431 @@
 # Where we left off
 
+## 2.8.0 | Protocol 86
+
+Everyone must update together. Changes since 2.7.0 include shared equipment and roster handling, player colours, departure and recovery safeguards, presentation fixes and host-guest admission hardening. The release candidate includes the full local stack through 152f32b. The active shop viewer mask now controls icon suppression. A saved idle conversation is not busy. Keep unrelated icons in a separate bounded bank. In the four-seat muted repeat all three observers received all three clears and drew 9 of 9 changes each. Compare shop icons while the world is visible, since a local NPC panel replaces it.
+
+Use a disposable profile with tests/two_copies.ps1 -IsolateSeats -EnableDEP to exercise optional per-process DEP. All four seats reported it enabled and completed the trader test. Leave it opt-in pending wider compatibility testing. Keep the four gameplay seats separate from Steam admission capacity. Codes last ten minutes with three failed proofs per account and twelve overall per minute. The built-in trust prompt warns before submitting a code. Real Steam lobby exhaustion, profile switching and controller and audio checks need live coverage.
+
+Production tests ran 70,367 checks including generated records for all 66 message types, plus the existing 100,000 malformed and 20,000 structured cases. Verify the exact packaged ZIP and CI rebuild before publishing. The earlier shadow, smoke, high latency and physical device follow-ups remain open.
+
+## P86 | Invisible props, wall patterns and crowd retest
+
+The .invisible word used by time-zomber in zombies.df sets the byte at +0x13. Native _game_draw_things checks that byte before either pass, even for fully opaque objects. Byte +0x14 independently skips the shadow pass. The guest drew the spawner sprite as a white disc. Apply the same invisible-or-zero-opacity rule to scenery, visible prop telemetry and spare-car fallback. Keep the host timers and the flame-only path intact. Never blacklist an atlas ID. If a prop with only .noshadow differs, measure it separately before changing the wire format.
+
+The original sewer capture had nine distinct trigger IDs drawn on the guest. Use DRTC_TEST_PROP_PATH and compare the host prop-invisible records with guest P rows. The bench now averages 4 by 4 blocks for burst capture. Sampling just one pixel could make wall grilles disappear as the camera moved. The first-view palette repeat covered 4,800 garage and sewer frames with zero alternating sequences or missing guest lighting samples.
+
+The four-seat A1 repeat had 18 selected contacts, 18 damage callbacks and 18 health losses. No repeat positive pair. One other overlap had a different target at query end. All 327 eligible cues drew. Four smoke identities across 24,057 guest effect observations had no matched draw. No short effect was missed. No shared 50 ms event gap overlapped all seats. The slowest input echo took 219.66 ms. Preserve higher-latency testing, detached hats and the remaining external checks.
+
+## P86 | Split-room flicker, first light and trader reports
+
+Reproduced the strobe on BOTH screens. During indoor splits, the native map reset wrote gloom 5 and scripted weather restored 0.9 on alternating draws. A garage diagnostic had 158 host transitions and 108 guest transitions. Bridge short resets during scripted splits and reunions, with an epoch reset and hard tick limit. Restore native state after rendering. Send the same light to guests. Prime the palette after a terrain head before the dictionary and door links. One extra first-view sample can race the first scene on the existing terrain lane. Only a matching visible scene can use it, for at most 750 ms. It grants no terrain or interaction authority. Protocol remains 86.
+
+Use DRTC_TEST_BURST_MS on muted fake Steam copies with animation logs, then run tools/frame_audit.py on the shot folder. Review each seat, gaps and QAlight records. The garage and lagged sewer controls showed 13 repeating sequences across 4,789 frames. A first retest showed zero across 4,786, with no missing tints on door entry. The first 3 to 4 mission draws still lacked tint, which prompted the additional first-view sample. Check both arrival and split again on new maps. An intermediate run also caught a short guest rollback. The host ack stayed at 1516 until just after the 1518 crossing lease expired. Allow one 125 ms grace for a fresh near-door approach with a small ack deficit on short leases. Keep silence, reversal, rejection and death handling.
+
+In the unprotected garage and sewer routes both actors crossed six rooms and reached the next mission. Guest controls use ordinary network input after scripted setup. A controlled blue head covering stayed blue through death. Continue detached hat, shadow, spectator and contact checks. No evidence here for changing damage rules or closing the historical crowd stall. Hardware audio, physical controllers, Cloud switching and existing account migration remain external. Capture script faults on recurrence.
+
+Apply local resident cosmetic defaults to game-owned appearance, roster, resume and event paths. Custom choices and received characters retain strict validation. In three-seat camp tests the two unrelated vendors disappeared during host dialogue. Refresh only current live, idle traders with matching identity and recent reports. Both guests kept both icons in the repeat. Test other shop types and longer sessions. No stable release qualification yet.
+
+## P86 | Trader reports, model changes and guest navigation
+
+Local tests only. Keep Protocol 86. The native trader script clears a symbol when approached. Forward that clear for the same room and actor lifetime, and reject old reports per actor. Normalize unsupported local NPC parts before encoding. The incoming validators remain strict. The catalog order is head, hair, hat, glasses, beard, torso and legs. The save calls the beard facetype. Use that order in the Current Run preview too.
+
+With DRTC_TEST_NPC_LOG and DRTC_TEST_LOOK_LOG enabled on both muted test copies, use tools/look_audit.py with the two animation CSVs and guest seat. Inspect trader_no_draw and trader_long_gap_us separately. Refresh gaps during NPC dialogue need context. After a model change with a retained beard, the control lost trader 12 for 33.595 s despite continued receipts. The patched copy drew it through the end. Resident-look mask 16 indicates an unused beard removed before sending. It explains expected differences in raw part samples. In two more trials 22/22 icon changes drew and four clears arrived, including a 300 ms simulated round trip with jitter and loss. This cannot identify every original screenshot's cause.
+
+The trail harness drove the guest through ordinary network inputs. With bench health protection, both players traversed the sewer ladder, the garage return and the spare-car route. Both boarded the spare and entered another mission. Repeat without protection. The unprotected sewer and garage trials lost players. In two four-seat trials 122/122 selected targets reached callbacks. 29 requested zero damage. No shared 50 ms gap recurred. The restored LEAVING vote covered the camera. All three guests resumed after it closed. Review the final press near death, the historical wall contact and performance traces before changing damage decisions.
+
+Guest actors and blood now sample the local light grid. Still compare detached headwear and stationary spectator scenery, in particular final pixels near vehicle and wall shadows. Verify controller, audio, Cloud switching and migration on hardware. Capture any script fault on recurrence. Stable release remains unqualified.
+
+## P86 | Guest death skulls and contact evidence
+
+All players need Protocol 86. The native death report uses a single 0xE7 glyph. The old floating-text filter discarded it. Preserve the exact label, reject combinations with counts or other text and keep the existing room, generation, size and transport checks. Muted two-seat bench runs matched 9/9 skull events at the trader camp and 34/34 at the Rest Stop through host queue, guest receipt and draw. Paired trader frames show the skull on both screens. These events include repeat labels.
+
+In a fake Steam bench with animation logging, enable DRTC_TEST_LOOK_LOG on both copies. Run python tools/look_audit.py HOST_CSV GUEST_CSV SEAT with the assigned guest number on the same machine. All 1,265 time-matched appearance samples from these two sessions agreed on parts and tints. This checks character inputs. Still isolate loose headwear and compare final pixels during death and spectator changes.
+
+Contact tracing now records known queries even outside rewind eligibility and separates already-dead targets. No change to live damage decisions. Four earlier unpaired damage records involved dead targets and one requested zero damage. In a five-minute four-seat crowd run on P85, 58 of 59 selections reached a damage callback. A wall was closer on the remaining swing. Check obstruction in a controlled replay before changing hit behaviour. No simultaneous 50 ms four-client gap recurred. A repeat reconnect during LEAVING retained the ballot and resumed all three guest inputs after the vote closed. A covered camera still needs separate evidence.
+
+Keep the incident capture on recurrence, with four-player testing open. Next compare the final shaded surfaces and detached hats, exercise independent garage and sewer routes, and verify physical controls, audio and real Steam Cloud switching before a stable release.
+
+## P85 | Guest scenery, four seats and input evidence
+
+Keep testing locally. Protocol and Steam transport unchanged. The guest now draws the native displaced silhouette before coloured scenery, preserves tint for non-ember props and lights uncentred floor items per corner. In the trader camp, 18 paired scenery identities matched on sampled shadow colour and alpha. The guest projection was also sampling rotated props in the opposite direction. Use python tools/shade_audit.py with host and guest animation CSVs and optional start and stop times in microseconds to compare the same view. A garage replay with P1 spectating P2 matched RGBA on 1,335 aligned shadow samples and averaged 0.171/255 absolute RGB error on 1,470 surface samples. These are submitted colours, not final pixels. In the fake Steam bench enable DRTC_TEST_ANIM_LOG and DRTC_TEST_SHADE_LOG on both copies. QAshade S/T is the host/guest shadow pair and H/G is the colour pair. Match epoch, room, object, generation and sprite. Discard earlier traces that conflated the two passes.
+
+For QA contact attribution run python tools/contact_audit.py on the host animation CSV. Across four combat trials, 84 of 89 overlapping action-target pairs were selected and all 84 had a subsequent application and damage callback. Five were unselected. Four callbacks had no matching probe and five crowd rows lacked attribution. No repeated positive action-target pair on living targets. The shared crowd stall did not recur. Future combat and crowd endurance runs record an independent clock and flag common event gaps at 100 ms. A gap alone cannot establish cause.
+
+A pending guest press now expires after two simulation ticks, allowing up to six ticks during short native melee freezes with a 100 ms limit instead of two render updates. Recovery analysis distinguishes a pre-hold rejection from a fresh press and reports vehicle context for expired presses. Do not replay attacks after disembarkation or score a rejection as accepted. Use -LastSeatDelayMs 3200 with -IsolateSeats for staggered joins. The last full D4 reached summary before the cut. In a controlled Rest Stop repeat with P1 spectating, all three guests resumed. All 228 post-hold presses were evaluated once. Repeat the unmodified pilot before scoring it.
+
+Four seats agreed on the contested equipment, roster and host trunk move checks. The three-seat driver stayed put until P1 returned and departed 1.109 s later at simulated 300 ms RTT with jitter and loss. For paired garage and sewer route fixtures add DRTC_TEST_ROUTE_PAIR on the host to DRTC_TEST_ROUTE. It supplies companion axes and Use locally. Both living players completed the garage return-to-car route and sewer ladder and entered another mission. Still check independent navigation, alternate car and long runs.
+
+Next isolate white headwear at death, compare stationary lighting across walls and props, investigate input around vehicle exits and obtain an independent clock trace if the crowd pause returns. Physical controllers, listening tests and real Cloud account switches remain external. Continue capturing any script fault on recurrence. Stable qualification is incomplete.
+
+## P85 | Four-player testing and local incident reports
+
+Continue two-, three- and four-player testing. Investigate the historical compiler failures only if there is new evidence. Preserve the first failing bench directory before retrying. Keep the incomplete-script disconnect guard. Stable release still needs gameplay and package qualification.
+
+On a normal launch the launcher checks fresh log data every five seconds and at process exit, including errors before the DLL binds. Check OnlineDiagnostics under the affected profile's DR2C save directory. Look for an unfinished reload, missing required word, empty tables, native errors, exit code and file hashes. An abnormal exit alone does not establish a script fault. Compare against the preserved local evidence. Never post raw logs or profiles. Exercise the recorder with tests/script_incidents.ps1 on Windows PowerShell.
+
+A 42-second muted four-client fake Steam check with 25 ms simulated delay reached the trader camp on all four seats without critical markers. The lower EXIT sign and click target moved down three scene pixels. Next run the P4 admission and reconnect repeats, then contested trunk and roster actions. This short check does not qualify those cases. An isolated deliberate boot rejection verified the live incident report. The previous and new production title runs both passed without recording an incident.
+
+## P85 | Guest rendering, effect timing and profile defaults
+
+Upgrade all players together. The 72-byte actor carries bounded prop colour, opacity, dimensions, shading mode and parked wheel state. Keep the location vehicle and its boarding authority separate from parked art. Preserve all seven native loot glyphs, the green trader label and signed pickup counts. Use the local display scale for grain, even on repeat draws. Keep rain above the death tint. Equip drag icons follow the native pivot. The title sign is slightly larger, four game pixels lower and has longer posts behind the moving foreground.
+
+Muted local test evidence spans multiple builds. P2 collected 13 then 7 fuel and reached 20. The new three-player campaign continued from a natural P1 death through summary, road and another playable location. Only living seats confirmed. The previous test driver had attempted the disabled P1 button. At simulated 300 ms RTT with jitter and loss, first displayed effects in the later combat sample had median receive-to-draw time of 0.36 ms. All 47 first displays over 200 ms were already late on receipt. All 192 guest presses reached evaluation. 49 had active cooldowns and 143 were accepted. 36 positive callbacks reduced health with no repeated positive action-target pair. Different maps limit timing comparisons.
+
+Persistent host grants and shop imports default off. Trusted guests can explicitly select ReceiveRewards=1 under [Progress] in config/multiplayer.ini. Omit private status lines from logs. Synthetic profile separation, owner-only replay and one-time legacy import checked locally.
+
+Keep stable on hold. Capture any recurrence of the historical compiler failures. Check white headwear, local prop shading, effect order at multiple frame caps, anti-flicker at different display scales, garage and sewer routes, ranged attribution for every guest, controller drags, interrupted install recovery and real Steam account changes. The archived crowd stall affected every process concurrently. Collect system timing before assigning cause.
+
+## P84 | Repeatable indoor door pilot
+
+Two random openings gave zero traversals. The parking deck also blocked the walkers on wrecks. Start the doors scenario at the native House on the Road region with normal locks. This affects the test setup only. At 300 ms simulated RTT, 30 ms jitter each way and 5 percent loss, two four-seat runs recorded 436 and 122 crossings. In the second run, P3 reversed into the old room twice within 500 ms. A shared LEAVING vote interrupted one preview and spectator handoff interrupted the other. Neither lease expired. Keep those transitions and two view changes in the first run separate from generic lag rollbacks. Room effect and individual hit attribution remain open.
+
+## P84 | Vehicle view and seat count
+
+The guest now bridges nearby switches between a survivor, a rider and the shared native camera. Keep mouse aim aligned while disembarking. Do not smooth the first frame, different rooms or actors, a long gap or an unrelated teleport. No transport, simulation or protocol change. Three local seats measured a 62.75 pixel target switch as 2.54 and 2.98 pixels on the transition frame. The seated count was 20 game pixels low. The corrected text measured at display row 314 on all three views. P1 then died outside, both survivors departed and all screens reached the summary. Continuing from that summary remains open.
+
+Across 27 isolated pilot attempts on several P84 revisions, all 81 final guest road hashes, gas and portrait masks agreed. Three prior runs blocked a living P1 from being left behind and departed 1063 to 1156 ms after reboarding. A four-seat OH NO run kept the ballot, waited through the host's five second countdown and matched 42 actors on P2. The LEAVING recovery retained identities and resumed control after the ballot closed. Generic recovery timing does not cover the hidden world while a ballot is open.
+
+Keep stable on hold. Capture startup failures if they recur. Check early press rejection reasons, fuel pickup and death handoff. Verify the exact garage wall, zoom, character panels, physical controllers, Cloud account ownership and real upgrades separately.
+
+## P84 | Correct the trader test positions
+
+The four-seat trader pilot placed its two players using the wrong coordinates, so the real proximity check declined both conversations. Only the road-bench helper changed. Select a trader in the same room, place the bench hero at the checked world coordinates, then verify the existing production admission conditions. Two different sessions stayed open while 90 native ticks elapsed. P2 picked and left without closing P1's session or starting a shared vote. No change to player dialogue, production scripts or the protocol.
+
+The four-seat trip also reached three mission epochs. All six stop states and 24 equipment rows agreed and all guests drew rain. The separate recovery pilot restored control and the same identity on all three guests. There were two unresolved attack presses including one just before death. No duplicate application. Record those separately from reconnect timing and keep the release on hold.
+
+## P84 | Sustained guest acceleration under jitter
+
+The trader-camp car pilot put only P1 and P2 in the vehicle. All four copies correctly named both absent survivors and the guest Stay votes blocked departure. The corrected pilot starts everyone aboard at a Rest Stop. P1 gets out while P2 holds the driver action, then P1 returns. P3 and P4 remain passengers.
+
+Under 50 ms simulated RTT, 225 ms jitter per way and 5 percent loss, the previous host ran acceleration only as packets arrived. It took 18,891 ms from reboarding to driveout. The host now samples the most recent accelerator on native ticks with an 84 ms expiry. A release, stale input, interruption or change of mission, rider or vehicle clears the sample. Boarding, exit, ignition and horn are never repeated by this path. Existing live menu checks, the P1 requirement, Stay suppression and per-seat tick guard still apply. No protocol change. The same impairment profile and seed gave one departure 1,156 ms after reboarding. This is a paired observation, not a general latency bound. The bench build passed 60,727 native checks and both packet suites. 85 tooling tests passed.
+
+The next checks are release at the threshold, multiple drivers, short repeat gaps after Stay, interrupted input during rejoin and the remaining pilot cases. Stable stays on hold. Real Steam account and controller tests are still open.
+
+## P84 | Guest lighting over walls and cars
+
+A guest terrain flush after layer 3 called the final batch renderer. That consumed film grain for the frame before objects and the top wall layer. Dark wrecks were about ten grayscale levels lower on three spectators at Yall-Mart. Use the intermediate batch mode for terrain. Apply native film grain once after the world with a temporary seed from the guest tick. Restore the original seed. This respects the game's effect setting and does not advance gameplay randomness.
+
+Four local seats in a fresh Yall-Mart parking area agreed on all 21 road labels and four rows. The parked vertical offset was 0.22 game pixels across the host and each guest. The dry-rain-dry sequence was visible to all four. Mean brightness on three wreck rectangles differed by at most 0.89 levels over nine samples. Dark pixel variation was 2.33 host vs 2.38 guests. Recheck the original garage, other zooms and personal effect settings separately. The bench build passed 60,714 checks plus the packet suites.
+
+The earlier high-lag trial at 450 ms RTT had 33 direct calls, ten HP reductions and no duplicate losses flagged. P3 still needs controlled target verification. Median effect delay was 279 ms with nominal one-way transit of 225 ms. All 8 states and 32 rows matched. Keep stable publication on hold. Physical controllers, genuine Cloud switching, historical startup failures and full four-seat qualification remain open.
+
+## P84 | Four-player inventory and road redraws
+
+The owner reopened isolated four-player qualification. Keep stable publication on hold. The earlier startup failures are unexplained. Preserve copies on the first diagnostic. The earlier stack is now in 14 draft PRs through #148. No stable distribution.
+
+On the Gear tab the ping columns overlapped the tabs and title scenery showed pink through guest panels. Skip ping drawing in the inventory state and skip title scenery there for guests in a party. The 300 ms RTT, 30 ms jitter four-seat repeat showed clean headings and matching dark backgrounds. All four logs agreed on the reordered roster and four equipment rows. Each guest received every road update. P2 skipped drawing two and P3 skipped one. No shared sequence disagreed. The prior destination race also showed receipt before a panel covered the HUD. There is no receipt trace for the older garage capture, so its cause remains open. Bench build passed 60,714 checks and both packet suites.
+
+## P84 | Optional local profile import
+
+Launch Online.ps1 -ImportLegacyProfile copies only eligible durable progression from the previous online Profile directory to the active verified account, then returns before gameplay or Cloud transfer. Invoke only for the known owner of that old profile. Normal launch does not infer ownership. An existing Cloud base, account progress, pending restore, mismatched claim or changed active account blocks import. Preferences, journals and other local files are excluded. The source stays in place. A prior account claim cannot be reused by a second account.
+
+Synthetic directories passed the account, corruption, replay and conflict checks. A separate import test covered five files, unchanged originals, preserved preferences, wrong active account, second import and another account. Still test the real Steam identity probe and real Cloud conflict flow manually on an approved backup. No real installation or save used.
+
+## P84 | Interrupted installation
+
+Setup and launch still refuse an installation with update.pending. Update Online.ps1 now accepts -Recover as a separate operation. It does not contact GitHub, start the game or touch unlisted profile data. Under the cache lock it verifies the entire known list of previous and proposed file digests before restoring any file. Replaced files are restored atomically. A file added by the interrupted install is removed only if its digest still matches. A failed setup leaves the record for a retry. Old ID-only markers cannot establish the previous file inventory and require a verified reinstall.
+
+The isolated updater fixture passed. A child process exited inside setup after file replacement. Recovery rejected an exclusive lock, an invalid marker, an altered backup and an unexpected destination. After a simulated setup failure the retry restored the old set, removed the single new file and left an unlisted save intact. This was a process interruption on synthetic files, not a power cut or a real Steam installation test.
+
+## P84 | Rain contrast
+
+Two dry-rain-dry controls using the game's weather setting showed a guest rain contrast near twice the host's. The 99.5th percentile positive change over the same upper building rectangle was 84 vs 165 and 81 vs 167. Halve the opacity of the local mission particle pass. A new control measured 91 vs 87 and all 17 paired road labels matched. This comparison includes world motion. It does not claim identical drops or road rain timing. Road bench 60,714 checks and both packet sets passed.
+
+The red can was present on both screens in the archived garage sequence and moved in world space. The native loot magnet attracts loose supplies toward survivors. No evidence of a guest-only duplicate. The earlier host seq 33 appeared at the panel switch. A host backdrop-only publication and a guest visible label draw are different events. The original capture has no receipt trace. Compare receipts on the new build.
+
+## P84 | Corner lighting for guest props
+
+The native prop plotter shades four different corners using the sprite dimensions, facing, rotation, world anchor and the local light grid. The replica used one ambient sample at the centre. Guest cars, their wheels and ordinary props now use four samples with interpolated static and dynamic light from the received room. No new network data. This does not change wall art, the viewing player's own camera or effects with special colour rules.
+
+60,714 checks and both hostile packet sets passed. The three dry, wet and dry Rest Stop samples match the placement of the car and building. The four-seat missing passenger test at 300 ms RTT with 5 percent loss and 30 ms jitter kept the ballot, P2's vote, and all other votes across the P2 reconnect. Host held for 5766 ms including the five-second countdown. P2 matched 38 actors after the vote. All 20 road labels, two stop snapshots and eight slots agreed. Only the intended disconnect was logged. The sewer test reached the ladder too late to measure the spectator in its next room. Recheck that separately. The rain streaks remained too bright on the guest.
+
+## P84 | Shared car view and four-client pilot
+
+The owner cleared isolated four-client tests. Stable publication remains on hold. The first 180 s A1 trial at 0206b4f admitted all four (fourth boot +39516 ms). All ten stop states and 40 inventory rows matched on all four copies. All 55 paired supply labels agreed. One host publication was not drawn by any guest. No critical markers. This is one trial only and does not resolve the historical startup faults.
+
+Use the existing validated arrival camera throughout the shared ride when P1 and the guest occupy the same car. The fast wheel stream remains drive-in only. At the Rest Stop the gap between median car offsets fell from 62.71 px to 0.07 px for P2 and P3. P2 held drive with P1 outside. Driveout was blocked until P1 returned, then committed once. All 51 labels matched. A P2 disconnect during OH NO kept the same Stay vote through the five-second countdown. The test now sets native weather on a fake host instead of inventing guest rain, records validated HUD receipts separately from draws and selects Drive even with the extra arrival option. The road bench passed 60,696 checks plus both hostile packet sets. No wire changes.
+
+## P84 | Passenger count colours
+
+Use the existing guest occupancy counts for a white, spaced count and red INSIDE CAR text, changing the words to lime at full occupancy. Suppress an empty count. Keep USE TO GET IN separate. No wire change. The final road bench passed 60,692 checks, 100,000 malformed packets and 20,000 structured cases.
+
+Two muted local Rest Stop pairs at 25 ms each way confirmed the red and lime states. During the longer interval P2 died outside and spectated. P1 showed 1 / 1. During the shorter interval the host logged a single P2 exit and re-entry 656 ms apart. Both screens showed 2 / 2, 1 / 2 and 2 / 2 again. P2 selected LET'S BOOGIE first and had FLOOR IT after reboarding. Five isolated taps reached the host without a committed departure. See the private P84 regroup report.
+
+Next exercise sustained guest drive input with P1 outside and aboard, a Stay vote and a reconnect during the warning. Review the unpaired road label and spectator vehicle lighting. Repeat production and package checks on the final source. No release.
+
+## P84 | Initial guest car action
+
+While the survivor stays in the arrival car, preserve the initial LET'S BOOGIE option in the guest menu after the drive-in animation ends. Only the guest interaction hint changes. Actual motion, camera, boarding, departure gates and Protocol 84 are unchanged. A later boarding starts with the ordinary driving options.
+
+The road bench passed 60,512 checks, 100,000 malformed packets and 20,000 structured hostile payloads. A two-seat passive Rest Stop arrival now showed LET'S BOOGIE for both players at three samples. In an active test P2 chose that first option. P1 observed one P2 exit, then one re-entry 500 ms later. Both views went from 2/2 to 1/2 and back. Only P2's menu changed to FLOOR IT. Two later automated taps reached the host as car-go. They did not commit a departure. Guest occupancy text was white in both states. Check native label colours next. No real Steam or four-seat test.
+
+## P84 | Stay, roll-off and garage vehicle controls
+
+The isolated road bench has stay, split and spare settings for DRTC_TEST_EXIT_CHOICES. Use matching settings on two fake Steam seats with the garage route. After a Stay result the host supplies P2 movement through normal movement and collision checks, so this does not measure client input latency. DRTC_TEST_ROUTE_VITALITY=1 protects the living pair during the first mission only. Do not schedule mission-local words after the road transition. The preserved split-a diagnostic identified the expired test word qa-topup. This does not explain the older startup incidents.
+
+Two clients saw Stay win 18 to 5 and reunited through five crossings. Both boarded at the next stop with original items. In a separate garage run both saw the spare car ballot and missing guest warning. Just GO left P2 spectating with no P2 gear in the party or trunk. The final host road label lacked a guest sample, though all 20 paired labels and the next stop matched. The successful approach selected the actual native car. The added reach fallback did not fire. See the private P84 qualification report. The guest defaulted to FLOOR IT on a passive Rest Stop arrival while P1 saw LET'S BOOGIE. Investigate before release.
+
+## P84 | Mission summary and split exits
+
+The campaign bench could submit the one-choice summary before the button test ran. With fake Steam and DRTC_TEST_SUMMARY_OK the dedicated driver now owns that ballot. Set the value to observe for a 3,000 ms wait after the choice becomes drawable. Production timing and protocol are unchanged. For the garage walk-out, replace the direct guest vote with DRTC_TEST_VOTE_CLICKS=1250:1 on the guest. Both exit and Just GO are index 1 here. The sewer ladder uses index 0 for the first question.
+
+Two-seat controls used 25 ms each way and kept the living guest in room 1 healthy for the approach. The ladder and two garage walk-outs showed the correct missing name. The next stops retained P1 equipment and P2 spectated. All 48 sampled road labels matched across three runs. The garage button control recorded the guest picks in host tallies after 47 and 62 ms. The two Rest Stop arrivals logged one boarding each. House on the Road began on foot. No four-seat or release credit. See the private P84 exit report.
+
+Next test Stay, regroup and depart together, then a split vote and the garage spare car. The earlier pre-ladder health loss remains a separate investigation.
+
+## Local P84 qualification | stable publication on hold
+
+This stack follows the P78 trunk work. It is local only. See the local Shared-drag comparison sheets and review drafts. A guest sees P1's pre-mission Equip selection but cannot edit the trunk. In mission Gear each participant may request a hold. The host resolves conflicting grabs and checks the revision again at drop. The last observed P83 simultaneous drop with 150 ms one-way lag, 30 ms jitter and two distinct items had one refusal, two matching final views and conserved stacks. The P84 three-seat run also shows the native fallback on all three screens.
+
+The shipped title test called a word whose binding disappeared from the merged baseline. Restored a read-only observer for the existing local test script. Both production smoke and title checks passed on fresh fake Steam copies. This identifies the cause of that specific test error only. The historical built-in word failures, fourth join panel and scripted end-of-stop incident remain unresolved. Preserve the original diagnostics on any recurrence. The local four-player checklist is now 192 rows including 17 new shared UI cases. Nine network scenarios still require three fresh repeats each.
+
+### Open work and evidence needed
+
+- **Departure and missing players.** Track P2 health, location, removal reason and seat through departure and the first road frame. Prior agreement at summary does not distinguish death from loss of control. Repeat all car, edge, indoor, ladder, both garage and Zombo Town paths with missing, dead, late and multiple absent players. Include Stay, Just GO, ties, simultaneous exits and switching vehicles.
+- **Combat and presentation.** Attribute damage and ammo once per hit under loss. Confirm attack history on new guest draws, unmarked frames, recovery, short effects older than 200 ms, order, direction cues, hit pause, camera shake, rain, doors and spectator lighting. The simulator does not provide realistic queue growth. Test peers under asymmetric congestion.
+- **Inventory and control.** Complete timed release, range, death, ballot, disconnect and transition cases on live menus. Verify physical pointer and controller drags, conflicting independent moves, trunk checkpoint and trash, same pickups, last resources, thrown furniture and default actions. Prove selection, camera, prediction, vote, equipment, leader and spectator continuity across reordered passenger rows, recruits, pets and death. Check all ID-bearing screens and track text-only views separately.
+- **Recovery and campaign.** Test each transition with reconnect, skip, timeout, new join, host drop and five-second resume. Include NPC trades during interruption, full-run rewards and replay, a natural Canada ending, both defeat options, save, resume, changing account and slot reuse. Local recovery tests have no real Cloud coverage.
+- **Platform.** No release credit for short, muted same-PC tests. Repeat extended memory and frame pacing runs, audio, controllers, focus and resolutions on matching private candidates. Verify the real Steam route manually. Test profile migration, installation, update, interrupted rollback, uninstall and provenance from a clean staging area. Do not migrate a shared journal automatically. Review generated package hashes before distribution.
+
+## Title smoke and spectator follow-up
+
+A controlled single-process title test failed on the absent test word dr-qa-title. The earlier merged baseline removed its registration. A read-only local smoke observer now verifies the title controls. Fresh production smoke and title scripts passed. This specific QA error does not explain the historical VM lookup failures.
+
+The P84 natural sewer route reached the ladder, summary and following stop. P2 went from five health to one and the roster entry cleared 219 ms before selection. The guest switched to spectator, so no living-missing credit. At the next stop the left vehicle area was about five grayscale levels darker for the spectator while a nearby floor patch differed by under one. Inspect the watched actor and vehicle lighting separately. The test forced road rain. Do not credit natural weather.
+
+## Protocol 84 | Native Gear fallback
+
+A three-seat P83 run showed two empty slots marked Kung Fu on the host and NONE on both guests. Projection omitted the native default action. It now carries a separately validated ID that cannot enter the movable item grid. A forced P84 repeat showed the correct labels on all three seats. The guests saw the same committed order after 171 and 187 ms with 150 ms one-way delay and 30 ms jitter. The holder and both observers retained their own equipment.
+
+## Per-guest traffic pressure
+
+Connection setup checks both three-lane and two-lane results. A failed fallback closes cleanly. Per-peer queue pressure temporarily defers optional room previews, leaving control and combat records in their existing lanes. Test under asymmetric real queues before claiming a latency benefit. The P83 muted three-seat run with 150 ms each way and 30 ms jitter retained all distinct items. Both guests saw the reordered team 188 ms after the host. A native fallback label was absent from projected Gear.
+
+## Zombie attack history
+
+In 159 archived labels outside the original analysis, 8,662 of 8,665 occurrences of the 4,3,2,?,0 pattern ended with a hidden 1. Three were 0. Only infer that visual tick with recent same-generation history and an ordinary two-tick gap. Exact observations and the committed scene win. This improves a narrow ambiguous case. It is not an overall animation agreement score. Validate in new live captures.
+
+## NPC actions through recovery
+
+The command barrier now includes NPC choices. The host ends safe dialogue sessions as recovery starts, and verifies seat, live actor, NPC type, room and range before running the native choice. Native handlers still own resource checks. Exercise an interrupted trade and the last shared supply with a third seat before crediting gameplay.
+
+## Protocol 83 | Guest progression
+
+Award, Collect and StatGain carry the host run and monotonically increasing grant number. A guest keeps the ledger through a held reconnect, suppresses replay, bounds gains and validates characters. Set ReceiveRewards=0 under [Progress] in config/multiplayer.ini to decline persistent host grants and shop imports. An active session does not independently prove the player earned a reward. Verify natural rewards, reconnect and full application restart before release. Rolling back a saved game does not restore this in-memory ledger.
+
+## Update transaction
+
+Only stable numeric tags and the production repository asset are accepted. The updater verifies digest, exact file set and size, version and helper and overlay hashes. It shares the launcher lock, preserves a backup, rolls back copy and setup errors and refuses busy or interrupted installs. Setup no longer terminates another launcher to steal its lock. Synthetic tests passed clean and polluted ZIPs, collision, read-only, mid-copy rollback, setup rollback and success. A power loss leaves a pending marker and a backup for manual recovery. Direct-install rollback, independently signed provenance, interrupted writes and offline installation still need qualification.
+
+## Production controls
+
+The shipping DLL and probe now use an environment allowlist. The build rejects test, fake-network, automation and update override markers. The dedicated test build retains them. The real Steam probe no longer offers simulated traffic. Both production targets passed marker checks. Verify pinned local launcher smoke scripts separately. No real Steam or local installation tests.
+
+## Account recovery and historical startup evidence
+
+Profile and Cloud staging roots now use the same per-account digest. The local Steam identity check can work offline with an initialized client. A missing identity stops ordinary launch. No legacy profile, pending restore or local character library is silently assigned to a new account. Plan an owner-confirmed migration before release. Disposable PowerShell checks passed account isolation, interrupted restore, copied and damaged journals, rollback copy, preferences and disabled sync. Genuine Cloud, offline account detection and direct-install paths remain unverified.
+
+No crash-cause patch. The preserved logs show nested local compilation at two failures and ordinary lookups at two others. Matching on-disk scripts after failure do not explain the in-memory state. No evidence attributes this to concurrent edits. Keep failure capture enabled. The fourth-join panel and scripted departure fault remain independent investigations.
+
+## Release package boundary
+
+tools/package.py rejects unknown paths, links, duplicate manifest keys, private markers, missing inputs and hash mismatches. It stages only 25 mod files plus two licenses and verifies the final ZIP before replacement. Seven tests cover synthetic contamination and clean packaging. The tracked tree matched the expected set. Always package after the production build, before restoring the four generated files. This is a preventative change for future archives.
+
+## Protocol 82 | Invite privacy
+
+A 130-bit random code expires ten minutes after creation. The guest sends a challenge proof bound to the lobby, content, both identities and connection nonce. No secret is logged or put in member data. The individual Steam friend list replaces an overlay that did not identify the invitee. Access still depends on authenticated Steam membership. Fresh code joined and stale code was refused after refresh on separate muted two-copy trials. The first stale trial missed its file clipboard and was discarded. Repeat on real Steam and recheck explicit single-use grants and reconnect after final tightening.
+
+## Protocol 81 | Player colours
+
+Native portrait cards and projected ballot icons resolve a single crew id before drawing the ring-colour pip. Unknown owners and AI are left blank. The three-seat muted roster-colors run reordered 1/2/3 to 2/1/3. All three replicas kept their owners and distinct loadouts at deployment. Comparison sheets cover the roster, an event, Equip, Loot, Status and Gear. The guest Equip grid has no native portrait row. Text-only menus cannot infer an owner from names. Passenger, recruit, missing-person, end summary, spectator, AI and controller coverage remains open. No four-player qualification.
+
+## Protocol 80 | Road order on a separate local branch
+
+The vehicle feature wraps the stock driving and road-pause portrait handlers. Its local drag path has no network reservation. The old online ROAD ROSTER page was a text projection refreshed on crew changes. The host published CrewEntry by team position, with ownership resolved by character ID.
+
+Protocol 80 adds a revisioned road order and shared card holds. Tab opens the full order, including passengers. The host only calls the installed seat swap word after checking both IDs, held target, scene, membership, duplicates, ownership and the proposed permutation. No human-owned survivor may end up at index four or later. The mod does not issue a separate leader command. The native vehicle rule remains responsible for leader changes involving a passenger.
+
+Two-seat guest-driven swaps at zero delay and at 150 ms each way with jitter preserved the character/owner mapping and equipment through field deployment. The same-card race produced a visible refusal. The first paused roster kept its old lower portrait row despite the correct transmitted order. Rebuilding the native popup after commit corrected that display. See the local Shared-drag QA evidence. Physical pointer input over the vehicle feature, controller navigation, full passenger layouts, concurrent moves, immediate scene changes, reconnect, leadership, prediction, doors, death and spectator handoff still need independent checks. No four-seat or release credit.
+
+## Protocol 79 | Shared equipment selection
+
+Start from the P78 trunk checkpoint work. On Equip the host is still the only writer. Guests on the stop screen get a read-only 14-cell view. They can see the moving item and the original slot remains occupied until the native drop. There is no guest trunk operation and Trash is outside the projection. In mission Gear either player can pick up an accessible item, but a swap must involve their own survivor. A selection is predicted locally. The host accepts one holder per slot and checks both ends at commit. A losing claim clears the native selection and plays the rejection cue. Ten seconds of silence expires a remote hold.
+
+Two muted copies in p79-race-sync-a and p79-race-sync-lag-a selected separate items and dropped onto P1's same empty slot on the same local clock millisecond. Both sent revision 1. The host saw P1 at 1 and P2 at 3. P2 kept its item and saw the refusal. Both reported the same slots and quantities in the first changed view. Test profiles were zero delay or 150 ms each way with 30 ms jitter and no loss. The earlier staggered race was not simultaneous. The guest trunk view and refusal images are private QA sheets. Production and bench builds passed 60,258 checks plus 100,000 malformed and 20,000 structured packets.
+
+Still required before qualification: verify physical mouse and controller cursor paths, differing resolutions, each forced release condition, a guest winning, the four-player scenarios on the final protocol and real audio. Do not claim two writers in the trunk or real Steam coverage.
+
+## Protocol 78 baseline | Who can move equipment?
+
+On the road P1 alone operates native Equip. P2 still sees the location while P1 picks equipment. P2 cannot send a trunk move. Two players cannot race for one trunk item or destination on this build. There is no losing request or refusal to measure. The host saves a position hint, never a second copy of the inventory.
+
+In the two-seat muted baseline p78-base-a the four occupied cells were 1 (94 x1), 2 (95 x2), 3 (43 x1) and 4 (103 x2). P1 moved the first two to 14 and 9 through the real buttons. Both totals and the untouched cells matched. See the private QA folder Shared-drag/A-trunk-proof.json. No four-seat or simultaneous trunk credit.
+
+Mission Gear is different. Either player can ask to exchange a slot involving their survivor. The host processes requests in order, resamples gear, checks deployment, room, distance (32 units), revision, slots and locks, then invokes the native swap. NPC destinations also carry an explicit character ID. Human destinations use the seat and revision. After a successful swap, the second request against the old revision gets Changed. The host publishes changed views on a 100 ms schedule. This baseline does not show other players' drags. A status field alone does not prove the loser saw feedback.
+
+## Protocol 78 | Shared Equip trunk
+
+The host adds a versioned comment to the existing shared checkpoint after the P1 seat record. On Continue, op 53 runs after the native loader. Restore the 14 usable trunk cells only if the loaded item and quantity records are exactly the same multiset as the hint. Preserve empty positions and whole stacks. Never touch cell 15 (Trash), character loadouts, solo saves or the network format. This follows the game's checkpoint schedule. It does not force an extra save when the player closes Equip.
+
+Review 40 used separate two-copy muted games for save and resume. The native Equip buttons moved a stack of two from position 2 to 9 and an item from 1 to 14. After Continue the next Equip screen and checkpoint had the same layout. Bench-only controls explicitly requested a native checkpoint for this comparison. These narrow cases did not exercise mission exit. Production passed 56,487 native checks and the malformed and structured packet suites.
+
+Do not release yet. Review the local QA safety report and four-player checklist first.
+
+## Protocol 78 | Generated exits, reconnect and vehicle lighting
+
+Review 38 on the local rear-lamp branch includes b8c74da. No distribution. Preserve every profile, VM diagnostic, launch manifest and log before retrying any new fault. No evidence identifies another writer.
+
+The local QA report P78-generated-routes.md covers 14 muted fake Steam games across 31 fresh profiles. No script or native fault was flagged. Pre/post digests matched for all 599 indexed files per profile. This does not exclude transient writes. The owner skipped the real two-PC session. Real Steam and sound remain unverified.
+
+- Three 180-second D5 retained LEAVING votes at 300 ms simulated RTT, 5% loss, 30 ms jitter per way. The same survivor returned. All 525 post-recovery presses reached host evaluation exactly once. Run C cut off before the final guest acknowledgement. Add a quiet tail and distinguish retained voting from scene-first recovery in the grader.
+- Generated garage and sewer exits reached by normal movement using bench steering and protected health. Review 37 visited eight garage rooms and backtracked. Review 35 used the ladder in the fifth room. Both named missing P2 and matched eight shared road labels. The garage spare car is separate.
+- Three-seat reviews 33 and 36 kept item 94 and removed 95 and 43 after one departure. Review 38 matched all 16 roster rows and seven road updates per guest. Between the two-person warning and summary the roster changed from 7 to 5, P2 was spectating and only P3 was listed as left behind. Trace P2's health and removal reason during the drive-off before classifying it.
+- Garage 34 displayed 2 instead of 1 at tick 1036. Garage 37 displayed 5 instead of 0 at tick 725. Both had endpoints 2 then 0. Two ticks before the left endpoint the transmitted phase was 4 versus 14. Evaluate that earlier sample on held-out traces with matching generation and tick spacing. Do not tune wall-clock delay on this evidence.
+- The host now sends a validated warm vehicle emitter and a second verified red lamp when present through the existing cosmetic budget. The final three-seat trial delivered 79 of 79 lighting messages per guest. An offline replay of the old spectator capture fitted both lamps on 321 of 333 probes. Still verify a live low-light spectator, camera movement and congested recovery. Synthetic road rain overrides the transmitted weather in these fixtures.
+
+Production build and nine digests verified locally. The separate bench walker and logged attack brackets are test-only. Earlier notes below remain historical.
+
+## Protocol 78 | controlled physical exits
+
+Two-seat sewer and garage checks used the native ladder and walk-out zone placed in the entry room. P2 walked through a real door. P1 used the native target after the split. Both clients showed the warning naming P2, then reached the same next mission with P2 spectating. The sewer run kept P1 item 28 and did not transfer P2 item 10. Neither participant started with equipment in the final garage run. The queued startcheck grant of eight food and two flashlights accounts for the repeated trunk delta. The game confirmed flashlight ID 103.
+
+Keep natural traversal, a garage run with a unique P2 item, full D5 ballot repetitions, P3 inventory and the remaining attack phase discrepancies open. Capture bracket ticks before tuning a countdown. Check the spectator car lighting on arrival. The subsequent bench-only walker changes do not replace the review-23 production package.
+
+## Protocol 78 | guarded qualification and reconnect lighting
+
+No write history identifies another agent. The isolated launcher records per-seat inputs before boot and preserves a failed sandbox. The five review-21 through review-23 controls had 599 identical files per seat including 589 scripts and no changes at final comparison. This cannot exclude temporary edits.
+
+At 300 ms simulated RTT, 5% loss and 30 ms jitter each way, review-22 passed its control checks but lost the guest night tint during reconnect. Review-23 retains only validated lighting for the same mission, room, dimensions and seat until replacement, invalidation or 10 s. Both captures stayed dark. Host tick 1681 held for five seconds, 13 of 13 presses evaluated once. Camp control only. Keep D5 and older ballot evidence separate.
+
+Review-22 walked P1 to the indoor exit after P2 crossed to room 3. Both confirmed GO, the guest spectated and their item did not transfer to P1 or the trunk. Three-seat Rest Stop GO passed the 2-1 choice and spectator checks. No complete matrix credit. Local production review ZIP under build/menu-release-23 only. Scheduled runs stay on their original build.
+
+## Protocol 78 | title EXIT size adjustment
+
+Final sign scale 1.4, down 20% from 1.75. Kept the raised placement and right margin. The board hit area scales with the sprite. Both isolated copies loaded the new test DLL. All 42 captured frames retained the full EXIT lettering. Production output is staged in build/menu-release-20. Earlier size notes below describe the prior version.
+
+## Protocol 78 | larger title EXIT and reconnect vote evidence
+
+The title sign uses 1.75 scale instead of 1.25. The eight-unit right gutter stays fixed. The sign sits ten road units higher so the tallest bushes leave its lettering visible. The fallback draw path and normal layer share the scale, center offset and hover settings. The stationary click target covers the board. No wire changes.
+
+The first title check used the prior production DLL. Supply -Dll explicitly when testing an alternate build. Two fresh muted copies with the new DLL showed the complete lettering in 43 frames at 1024 by 576. Geometry checks cover five window sizes. A physical click and controller navigation remain untested. Both builds passed 56,277 native checks, 100,000 malformed and 20,000 structured inputs. Production was staged separately and generated tracked files were restored.
+
+D5 with host-only DRTC_TEST_VOTE_EDGE confirmed the host declined one input during LEAVING. The guest sent it about 120 ms after the host opened the ballot and 192 ms before the guest logged the prompt. No prediction opened for that press. On reconnect the guest kept the ballot through the countdown. The host saw both changes and the first scene match followed prompt dismissal by 15 ms. The older recovery criterion still requires a match before countdown. Do not treat this as a full recovery pass. Keep input IDs separate across reconnect. Earlier traces without a host disposition remain inconclusive.
+
+Next check physical exit triggers and trunk accounting. No release or real Steam run.
+
+## Protocol 78 follow-up | split exits and the next stop
+
+Local work on moki/p78-exit-coverage follows the two qualification pushes. The player build and protocol are unchanged. Keep distribution on hold.
+
+Three muted two-seat games at 50 ms simulated RTT without loss or jitter covered an indoor exit, the sewer ladder and walking out of the garage. Both seats chose departure then Just GO! with P2 in a second room. The guest warning named P2 on screen. Both summaries listed P2. All shared post-summary road labels matched (8 indoor, 6 sewer, 7 garage). On the next mission only P1 deployed, P2 spectated, seven supply counters agreed and P2's three former equipment slots were empty on both copies. The initial baseline reached a location panel without deploying. Keep it separate.
+
+These are partial S001c/d/e controls. DRTC_TEST_INDOOR_SPLIT takes 1, sewer or garage. In the fake Steam road bench, open the matching map and doors and let the guest walker cross. The host calls the native choice after 120 ms apart. DRTC_TEST_EXIT_CHOICES selects the relevant timed answers, DRTC_TEST_NEXT_STOP rearms the road driver and DRTC_TEST_STOP_TRACE records inventory and view changes. Keep the summary and guest vote drivers enabled. The standard trip check now recognizes The Way Out as well as LEAVING and requires a later MISSION SUMMARY on each seat. No physical host approach or trunk accounting was tested.
+
+Keep the sewer and garage position-based attack flags for review. All 16 and 29 lost matches respectively agreed with the sampled host tick. No gameplay adjustment follows from these traces.
+
+The isolated launcher stops on any native ERROR or RISKY CODE. The collector classifies up to 32 frames of the first failure without exporting raw stack text. An archived workbench failure on line 270 was in a file load. A deliberately broken control showed a nested local read. The older missing-word failures remain unexplained. Preserve failed profiles.
+
+Next verify physical approaches, account for the departed inventory across the trunk and roster, and isolate the first rejected input near the reconnect vote lock. The owner waived the two-PC session. Steam relay and real audio remain untested.
+
+## Protocol 78 review | reconnect during a vote and split-room departure
+
+The guest keeps the native timed ballot during a reconnect only when the restored run, ballot, participation, icon, question and choices still match. All incoming parts are still validated. Fresh marks and the host deadline decide the result. A new or changed ballot takes the normal display path. The pause notice has space above the question.
+
+In two muted local games at 300 ms simulated RTT with 5% loss and 30 ms jitter each way, a returning guest with and without an existing vote clicked both choices after the five-second countdown. Host marks followed the four clicks by 172 to 203 ms. The first scene match followed vote dismissal by 16 and 47 ms. These are focused ballot checks. The standard recovery proof requires a world match before the countdown and stays unverified for this situation. One early action was rejected near ballot opening. Check that boundary separately.
+
+The opt-in DRTC_TEST_INDOOR_SPLIT bench waits for two distinct living actors in rooms 1 and 2 or deeper for at least 120 ms, then opens the normal indoor exit choice. It runs only in the instrumented host with fake Steam. The game computes absentees. The missing guest was named on both screens and listed in the summary. This exercises the choice handler without a physical host approach to the exit.
+
+The follow-up above covers spectator ownership, equipped slots and raw supplies on the next mission. No public release or real Steam testing in this review.
+
+## Split-room garage spare | local P78 review
+
+A guest on a different floor could have no native interaction cursor even beside the spare car. Keep existing selections and resident lookup first. On an unmounted guest Use with no carried object, check only nearby same-room scripted vehicles with the native activity and reach test. Never take the current mission vehicle through this path. No wire change.
+
+The diagnostic placed the stock spare on a second floor and kept the host alive. Verify normal spawned placement and the absent-guest path separately.
+
+## Protocol 78 paced entry and converging diagonals
+
+A delayed C3 start had 30 commands outstanding on native input tick 12. Removing the replay limit at once displaced the target by 17 px. Keep pacing long queues for up to 36 input ticks, with the original 12-tick limit on short queues. This changes how quickly the guest catches up after a confirmed input lock. All commands still go to the host.
+
+On a diagonal approach, allow a delayed host anchor outside the tile when the local survivor is aligned and both samples support the same approach within 24 lateral pixels. Preserve the shorter preview range, ordinary host traversal and current protocol. Ignore a zero-frame replica in the bench room marker during ballot recovery.
+
+Use local qualification data per build. Recheck different room layouts and crowd contact. Investigate a new loader error if it recurs. Do not distribute these review builds.
+
+## Protocol 78 guest door previews, local review only
+
+C3 observed one switch with no P2 at the last death and two other wrong destinations on long diagonal approaches. Retire previews when the authoritative living mask reaches zero. Keep the existing spectator transition with a living teammate. Defer extended diagonal camera switches over 250 ms RTT until within ten pixels and aligned with the door. Input intent and host authority remain unchanged. This can make some high-latency approaches wait for the host. The test build traces candidate geometry.
+
+Keep C3 under review. A real death during an active lease, wrong-door choices in crowds, and garage spare seating remain separate checks. No change to the protocol or released build.
+
+## Protocol 78 held presses, local review only
+
+B3 reproduced an early rejection while the guest held an attack with two cooldown ticks left. The native action began two ticks later. Wait only for a continuous press on the same survivor and item, with six or fewer ticks remaining. Do not generate input. Reject an expired or superseded press. Wire format unchanged.
+
+The muted two-seat 50 ms control linked 19 positive HP reductions to unique starts with no duplicate loss. The longer separate game captured six delayed starts including a two-tick wait with damage. Keep replacement during an active press and the initial pre-control edge separate. Only the test build emits native action links and supports a stable setup loadout. Do not credit these controls as full qualification.
+
+## P78 readiness and recovery grading
+
+- Report every stock window and identify transition predictions separately. The original check ignored natural exhaustion after a refill. The three B4 traces had 87 empty presses and no local shot predictions.
+- Record restoration of progress and fresh control independently of complete press evaluation. Keep the overall gate strict. A recovery camera step over threshold remains visible even with a missing input. Replaying the mixed D5 trace now reports both issues, whereas the camp control passes.
+- Local only. Review-5 bench and production both passed 56,075 native checks, 100,000 malformed and 20,000 structured payloads. 70 Python tests passed. Native VM errors are redacted and flagged even when the process exits normally. Real Steam, audio, and four-way qualification remain open.
+
+## P78 zombie timing under sparse updates
+
+- C4 recorded 80 active samples beyond one tick, 69 around the start of an attack, plus 93 trailing active poses on idle ticks. Reapply only bounded zombie pose rules from 6bae370, d184196, d243f13, b557343 and cdae042 with their tests and markers. Do not change motion buffering, transport or player input.
+- Validate against the committed tick and neighboring poses. Preserve ambiguity when no samples support a phase. The 85 second indoor diagnostic had 6,757 exact of 6,758 active poses. The remaining one was within one tick. Different scenes are independent evidence.
+
+## P78 final death camera, local candidate
+
+- A2 guest camera missed 61 frames before the fade. Keep the last associated dead survivor visible for at most 64 simulation ticks after the team dies. Never refresh the deadline from a dead body. Reject a changed epoch, identity, generation, room outside the map range, or a living party.
+- Restores the bounded bridge from 15f9b3c with extra boundary checks. No packet changes. Run the two-copy A2 terminal check separately from steady motion.
+
+## Host quit presentation
+
+The generic title popup was not discernible in the captured return transition. Show HOST ENDED SESSION in the existing title card and retain the local save details. The P2 screenshot at t32 showed the notice and t42 showed the normal header again. A2 on the preceding bench had zero exit votes, 10084 matched attack draws all exact and two uncovered active draws. Two short effect events need review. Preserve timing and coverage findings separately.
+
+## Pilot A2 validity
+
+The first 120-second trace included six full LEAVING votes totaling 90.093 seconds. Its timing cannot qualify movement. In fake Steam bench mode start the A2 walk away from the entrance and anchor the loop to mission entry. Flag any LEAVING interruption on that case. Do not count an incomplete trace or adjust production interpolation to hide a driver error.
+
+## Host departure during LEAVING
+
+On explicit host closure during an active run the guest went straight to the title with only a generic log entry. Reuse the deferred title notice after leaving the session. Keep lost connections on the existing recovery path.
+
+## Protocol 78 map edge with a passenger
+
+At the edge the original handler clears the vehicle and schedules its loss as soon as the second question opens. Defer both operations to confirmed co-op departure. Preserve the stock solo path. Two muted copies chose Leave and then Stay with P2 seated. The saved vehicle was present before, during and after the second vote. No new boarding, exit or road transition. The test stages the position and invokes the edge prompt, so walking to the trigger needs separate coverage.
+
+## Protocol 78 review 6 of 6, trader panel
+
+Keep title scenery behind the title screen when a guest opens a trader panel. Check concurrent conversations and guest-only trade views in disposable play.
+
+## Protocol 78 review 5 of 6, furniture
+
+Refresh nearby moving obstacles in the guest collision view. Track the carrier and flight on the host timeline and distinguish a throw from an attack cue. Verify with a real in-game pickup, release and impact in separate rooms.
+
+## Protocol 78 review 4 of 6, reconnect view
+
+Hold a complete guest scene through recovery. Clear pre-resume movement when fresh control returns. Check the five-second countdown and the original seat, survivor and progress before crediting recovery.
+
+## Protocol 78 review 3 of 6, vote input
+
+Discard pending presses when a mission vote opens. Wait for the host to resume input before showing speculative local actions. Supporting prediction checks cover blocked input, native collision during transitions and movement around corners. Confirm the first actual input after a long pause.
+
+## Protocol 78 review 2 of 6, script loader
+
+The first nip and drop errors in preserved diagnostics arose inside nested evaluation by the local read and write compiler. Emit the same instructions directly. Other failures occurred outside that stack. Stop transport on incomplete registration or reload. Keep startup and fourth-seat admission under separate review.
+
+## Protocol 78 review 1 of 6, pilot measurement
+
+Use a new isolated sandbox per run. Verify the ready marker on every seat, record the case and seed, and retain the first failure. The separate send-clock fake transport is opt-in. Only use test clipboard files and muted disposable profiles. A successful launch alone gives no mission credit.
+
+## 2.7.1 car hotfix candidate, Protocol 78
+
+Update every seat together. A guest driver must wait for a living P1 to board the same vehicle. The group gets the missing survivor vote before driveout. Stay requires a break in drive commands to prevent an immediate second warning. A spectating host has no boarding requirement. The existing car menu and vote messages carry the change. Reject older sessions to prevent updated guests joining unsafe hosts.
+
+The instrumented two-seat wait and two- and three-seat Just GO trials reached their intended outcomes on disposable copies. Validate a fresh drive after regrouping, four-seat admission and the updater separately. Startup script lookup failures remain under investigation. Real Steam and audio were skipped.
+
 ## 2.7.0 release preparation - Protocol 77
 
 All players must update together. Production and instrumented builds passed 55,096 checks each. The first four-seat endurance session passed. Verify the rest of the run separately. Real two-PC Steam and audio testing remain open. Severe jitter can still produce noticeable corrections. Keep the 2.6.0 update test on disposable copies.
@@ -107,7 +533,7 @@ Both peers must use the same build. The branch name still ends in p73. This chec
 
 ### Protocol 74 guest playback and crash checks
 
-- In the local fake-Steam QA build, use `tests/two_copies.ps1 -FailOnCrash` with a disposable root. In addition to premature exits and missing logs it checks native error panels and access faults that return to the pump. `DRTC_TEST_CONFIRM_JOIN=1` on guests forces the unlock confirmation path. An intermittent host RISKY CODE panel appeared during four-player admission in run 38. It did not recur on repeated joins. A separate scripted end-mission command led to a fault in the native diagnostic routine in run 40. Avoid treating a live window or a forced mission end as proof of success. Reproduce the lobby failure with native diagnostics before release.
+- In the local fake-Steam QA build, use `tests/two_copies.ps1 -FailOnCrash` with a disposable root. In addition to premature exits and missing logs it checks native error panels and access faults that return to the pump. `DRTC_TEST_CONFIRM_JOIN=1` on guests forces the unlock confirmation path. An intermittent host RISKY CODE panel appeared during four-player admission in run 38. It did not recur on repeated joins. A separate scripted end-mission command led to a fault in the native diagnostic routine in run 40. Avoid treating a live window or a forced mission end as proof of success. If the lobby failure recurs, preserve the diagnostics and use the first error to guide the fix.
 - Road rain now uses a bounded guest-only pool. The passenger HUD can use active team slots when gauge widgets are present without the known portrait handler. Gameplay skips the title car's extra horizontal translation. Run 46 verified a car-menu exit after scripted placement, two portraits, matched horizontal framing and a 1.1 s recovery into the same ballot. Forced rain went only to the guest. Scrolling, bounce and text positions can differ.
 - One delay per render grows by at most a quarter of elapsed time. High RTT trims the FX buffer by up to 9 ms. In runs 43 and 44 (four-player crowd and two-player Rest Stop, 80 ms lag, 30 ms jitter, 12% loss per direction), 181 raw delay reversals became zero. All 66 logged door crossings confirmed. None of 412,367 matched FX draws exceeded 200 ms. 39 direct melee and projectile calls had no detected duplicate HP loss. Run 47 had two tracked chairs land within 0.18 px.
 - In new QA traces the first `z-phase` value after actor ID uses the raw delay on the current attack timeline. The second is displayed. Older captures compared attack arrival estimates. Within one tick on host-active samples, 16,191/19,143 became 16,315/19,143. Exact matches were 6,616/19,143. Next investigate a validated host attack start tick and serial per actor instead of inferring timing from scene receipt. No protocol change here. Still need real two-PC gameplay and audio, end-to-end completion and confirmation of the intermittent crash cause.

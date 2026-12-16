@@ -52,6 +52,8 @@ def stages(folder, player=2):
     eligible, presented, live_press = set(), set(), {}
     press_age = []
     outcomes = collections.Counter()
+    action_press = {}
+    interrupted = set()
     for side in (1, player):
         path = Path(folder) / f'anim_log_p{side}.csv'
         with path.open(encoding='ascii') as trace:
@@ -87,13 +89,24 @@ def stages(folder, player=2):
                             first_cues.discard(a)
                         elif name == 'action-open':
                             launches[a] = int(stamp)
+                            action_press[a] = b
                             live_press[b] = a
                             if int(c):
                                 eligible.add(a)
                             first_cues.discard(b)
+                        elif name == 'action-interrupted' and a in launches and a not in resolved:
+                            # The returning connection may reuse an eight-bit
+                            # press. Only the original action number and press
+                            # can identify feedback discarded on reset.
+                            if action_press[a] == b and int(stamp) >= launches[a]:
+                                interrupted.add(a)
+                                resolved.add(a)
                         elif name == 'action-close' and a in launches and a not in resolved:
                             dt = int(stamp)-launches[a]
-                            if 0 <= dt <= 3000000:
+                            # Closing an expired action requires a fresh host observation.
+                            # A modal vote can defer this well beyond the normal ack window.
+                            if (action_press[a] == c and dt >= 0 and
+                                    (b == '2' or (b in ('0', '1') and dt <= 3000000))):
                                 resolved.add(a)
                                 outcomes[b] += 1
                                 if b in ('0','1'):
@@ -283,7 +296,8 @@ def stages(folder, player=2):
     out.update(reconcile_px=distribution(corrections), first_cue_ms=distribution(press_age if launches else cue_times),
                eligible_cues=len(eligible), presented_cues=len(presented),
                action_ack_ms=distribution(ack_times), actions_opened=len(launches),
-               actions_pending=len(launches)-len(resolved), action_outcomes=dict(outcomes),
+               actions_pending=len(launches)-len(resolved), actions_interrupted=len(interrupted),
+               action_outcomes=dict(outcomes),
                blend_px_s=distribution(blends), residual_px=distribution(residuals), buffer_ms=distribution(buffers),
                scene_age_ms=distribution(ages))
     return out
@@ -295,18 +309,62 @@ def pose_pair(track, tick, old, new, totals):
     if i == len(track.tick) or track.tick[i] != tick or (
             i+1 < len(track.tick) and track.tick[i+1] == tick):
         totals['missing_tick'] += 1
-        return
+        if i < len(track.tick) and track.tick[i] == tick:
+            cause = 'duplicate_tick'
+        elif i == 0:
+            cause = 'before_track'
+        elif i == len(track.tick):
+            cause = 'after_track'
+        else:
+            cause = 'tick_gap'
+        totals[cause] += 1
+        totals['missing_active_draw'] += int(new > 0)
+        return None
     ref = int(track.f['attack22c'][i])
+    if new != ref:
+        totals['draw_mismatch'] += 1
+        # A countdown can jump from 31 to 60 when an attack restarts.
+        # Compare distinct adjacent ticks, never infer delay from subtraction.
+        if (i and track.tick[i-1] == tick-1 and (i < 2 or track.tick[i-2] != tick-1)
+                and int(track.f['attack22c'][i-1]) == new):
+            totals['matches_previous_tick'] += 1
     if not ref:
         totals['idle'] += 1
         totals['idle_before'] += int(old != 0)
         totals['idle_after'] += int(new != 0)
-        return
+        return i
     totals['samples'] += 1
     totals['before'] += int(old > 0 and abs(old-ref) <= 1)
     totals['after'] += int(new > 0 and abs(new-ref) <= 1)
     totals['exact_before'] += int(old == ref)
     totals['exact_after'] += int(new == ref)
+    return i
+
+
+def fit_observation(group, h, fitted, sampled, old, new):
+    # Delay fitting describes a whole track. The actual sampled tick can
+    # differ on a particular frame, especially during a pause or a turn.
+    ref = int(h.f['attack22c'][fitted])
+    before = old > 0 and abs(old-ref) <= 1
+    after = new > 0 and abs(new-ref) <= 1
+    group['samples'] += 1
+    group['before'] += int(before)
+    group['after'] += int(after)
+    group['lost'] += int(before and not after)
+    group['gained'] += int(after and not before)
+    if before and not after:
+        if sampled is None:
+            group['lost_unverified'] += 1
+        elif int(h.f['attack22c'][sampled]) != new:
+            group['lost_mismatch'] += 1
+        else:
+            group['lost_exact_pose'] += 1
+    if sampled is None:
+        group['no_reference'] += 1
+    elif sampled != fitted:
+        group['different_tick'] += 1
+        if not after and int(h.f['attack22c'][sampled]) == new:
+            group['fit_miss_exact_pose'] += 1
 
 
 def paired_attacks(folder, player=2):
@@ -318,10 +376,11 @@ def paired_attacks(folder, player=2):
     folder = Path(folder)
     guest_path = folder / f'anim_log_p{player}.csv'
     host, _, _, _ = tracks.load(folder / 'anim_log_p1.csv', 'H')
-    guest, _, cameras, _ = tracks.load(guest_path, 'G')
+    views = collections.Counter()
+    guest, _, cameras, _ = tracks.load(guest_path, 'G', view_states=views)
     common, _ = tracks.global_offset(host, guest)
-    if common is None:
-        return {}
+    # A stationary scene may have no fit at all. The marker still names
+    # the precise host tick and needs no position or clock estimate.
     baseline, poses = {}, {}
     marker = pose = None
     with guest_path.open(encoding='ascii') as trace:
@@ -346,8 +405,11 @@ def paired_attacks(folder, player=2):
                         raise ValueError("Zombie timing row does not match the draw")
                     baseline[int(row[1]), actor] = old
                     marker = None
-    if not baseline and not poses:
-        return {}
+    # A host trace can end before the guest. Separate those unavailable
+    # references from a hole in an otherwise recorded actor timeline.
+    host_end = {}
+    for (identity, _), track in host.items():
+        host_end[identity[0]] = max(host_end.get(identity[0], -1), track.tick[-1])
     starts, last = [], None
     for c in cameras:
         current = (c['epoch'], c['room'], c['preview'])
@@ -355,17 +417,46 @@ def paired_attacks(folder, player=2):
             starts.append(c['t'])
         last = current
     groups = collections.defaultdict(collections.Counter)
+    ages = collections.defaultdict(list)
     for (identity, owned), g in guest.items():
         h = host.get((identity, False))
-        if owned or h is None or g.kind != 2:
+        if owned or g.kind != 2:
             continue
-        delay, _ = tracks.actor_offset(h, g, common)
+        groups['pose']['guest_draws'] += len(g.t)
+        if h is None:
+            groups['pose']['no_host_track'] += len(g.t)
+            groups['pose']['orphan_active_draw'] += sum(v > 0 for v in g.f['attack22c'])
+            continue
+        delay, err = tracks.actor_offset(h, g, common) if common is not None else (None, None)
+        speed = tracks.speeds(g)
+        last_turn = float('-inf')
         for i, t in enumerate(g.t):
+            if i and g.f['facing'][i] != g.f['facing'][i-1]:
+                last_turn = t
+            motion = ('turn' if t-last_turn < 100 else
+                      'moving' if speed[i] >= tracks.MOVING_PX_S else 'still')
             new = int(g.f['attack22c'][i])
             key = (round(t*1000), identity[2])
             old = baseline.get(key, 0)
+            sampled = None
             if key in poses:
-                pose_pair(h, poses[key], old, new, groups['pose'])
+                sampled = pose_pair(h, poses[key], old, new, groups['pose'])
+                if sampled is None and poses[key] > host_end[identity[0]]:
+                    groups['pose']['past_host_epoch_trace'] += 1
+                    groups['pose']['active_past_host_epoch_trace'] += int(new > 0)
+                if sampled is not None and h.f['attack22c'][sampled]:
+                    # Shared local clock, through guest draw submission only.
+                    age = t - h.t[sampled]
+                    ages['all'].append(age)
+                    ages[motion].append(age)
+                    cam = tracks.camera_at(cameras, t)
+                    if cam and (cam['epoch'], cam['room']) == identity[:2] and tracks.in_view(cam, g.x[i], g.y[i]):
+                        ages['in_view'].append(age)
+            else:
+                groups['pose']['no_marker'] += 1
+                groups['pose']['unmarked_active_draw'] += int(new > 0)
+            if delay is None or (not baseline and not poses):
+                continue
             start = bisect.bisect_right(starts, t)-1
             early = start >= 0 and t-starts[start] < 150
             for label, lag in [('actor', delay), ('common', common)]:
@@ -375,6 +466,10 @@ def paired_attacks(folder, player=2):
                 ref = int(h.f['attack22c'][j])
                 if not ref:
                     continue
+                if label == 'actor':
+                    fit_observation(groups['fit_' + motion], h, j, sampled, old, new)
+                    if err is None:
+                        fit_observation(groups['fit_fallback'], h, j, sampled, old, new)
                 for key in (label, label+('_entry' if early else '_later')):
                     group = groups[key]
                     group['samples'] += 1
@@ -382,7 +477,12 @@ def paired_attacks(folder, player=2):
                     group['after'] += int(new > 0 and abs(new-ref) <= 1)
                     group['exact_before'] += int(old == ref)
                     group['exact_after'] += int(new == ref)
-    return {k: dict(v) for k, v in groups.items()}
+    result = {k: dict(v) for k, v in groups.items()}
+    if views:
+        result['view_states'] = dict(views)
+    if ages:
+        result['pose_age_ms'] = {k: distribution(v) for k, v in ages.items()}
+    return result
 
 
 if __name__ == '__main__':

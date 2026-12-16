@@ -15,6 +15,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <chrono>
 #include <deque>
 #include <map>
 #include <string>
@@ -282,7 +283,16 @@ void fake_RunCallbacks() {
 }
 
 // ------------------------------------------------------------------ ISteamNetworkingSockets over UDP
-enum : uint8_t { Connect = 1, Accept = 2, Data = 3, Close = 4 };
+// The opt-in simulator uses a distinct loopback data tag. Mixing DLLs
+// cannot deliver a timestamp as if it were part of the game payload.
+#ifdef DRTC_FAKE_SEND_CLOCK
+constexpr uint8_t Data = 5;
+constexpr int StampBytes = 8;
+#else
+constexpr uint8_t Data = 3;
+constexpr int StampBytes = 0;
+#endif
+enum : uint8_t { Connect = 1, Accept = 2, Close = 4 };
 struct Conn {
     int remote = 0; uint32_t remote_handle = 0; ESteamNetworkingConnectionState state = k_ESteamNetworkingConnectionState_None;
     HSteamListenSocket listener = 0; FnSteamNetConnectionStatusChanged callback = nullptr; int end_reason = 0;
@@ -292,7 +302,16 @@ struct Conn {
 // A bad connection, for tests: DRTC_FAKE_LAG_MS delays every received message (plus up to DRTC_FAKE_JITTER_MS,
 // order kept), DRTC_FAKE_LOSS_PCT drops that share of unreliable sends.
 static int fake_env(const char *name){const char *v=getenv(name);return v?atoi(v):0;}
-static uint64_t fake_now_ms(){return GetTickCount64();}
+static uint64_t fake_now_us(){
+#ifdef DRTC_FAKE_SEND_CLOCK
+    // Same machine only. Include the time spent waiting in the OS queue
+    // in the requested delay, then deliver on the first eligible poll.
+    using namespace std::chrono;
+    return uint64_t(duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count());
+#else
+    return GetTickCount64()*1000;
+#endif
+}
 static std::map<HSteamNetConnection, Conn> conns;
 static std::deque<std::pair<HSteamNetConnection, ESteamNetworkingConnectionState>> events; // (connection, old state)
 static HSteamNetConnection next_conn = 1;
@@ -318,11 +337,18 @@ static void udp_open() {
 }
 static void udp_send(int to, uint8_t type, uint32_t from_handle, uint32_t to_handle, const void *body = nullptr, size_t size = 0) {
     udp_open();
-    std::vector<uint8_t> p(10 + size);
+    const int header = type == Data ? 10 + StampBytes : 10;
+    std::vector<uint8_t> p(header + size);
     p[0] = type; p[1] = uint8_t(tester());
     memcpy(&p[2], &from_handle, 4); memcpy(&p[6], &to_handle, 4);
-    if (size) memcpy(&p[10], body, size);
+    if (size) memcpy(&p[header], body, size);
     sockaddr_in a = addr_of(to);
+#ifdef DRTC_FAKE_SEND_CLOCK
+    if (type == Data) {
+        const uint64_t stamp = fake_now_us();
+        memcpy(&p[10], &stamp, sizeof(stamp));
+    }
+#endif
     sendto(udp, (const char *)p.data(), int(p.size()), 0, (sockaddr *)&a, sizeof(a));
 }
 static void set_state(HSteamNetConnection h, ESteamNetworkingConnectionState s) {
@@ -331,7 +357,7 @@ static void set_state(HSteamNetConnection h, ESteamNetworkingConnectionState s) 
 static void fake_sockets_pump() {
     if (!fake()) return;
     udp_open();
-    char buf[2048];
+    char buf[2048 + StampBytes];
     for (;;) {
         int n = recv(udp, buf, sizeof(buf), 0);
         if (n < 10) break;
@@ -348,9 +374,19 @@ static void fake_sockets_pump() {
             if (type == Accept && c.state == k_ESteamNetworkingConnectionState_Connecting) { c.remote_handle = from_handle; set_state(to_handle, k_ESteamNetworkingConnectionState_Connected); }
             else if (type == Data && c.state == k_ESteamNetworkingConnectionState_Connected) {
                 static const int lag = fake_env("DRTC_FAKE_LAG_MS"), jitter = fake_env("DRTC_FAKE_JITTER_MS");
-                uint64_t due = fake_now_ms() + uint64_t(lag > 0 ? lag : 0) + uint64_t(jitter > 0 ? rand() % (jitter + 1) : 0);
+                if (n < 10 + StampBytes) continue;
+                const uint64_t polled = fake_now_us();
+                uint64_t start = polled;
+#ifdef DRTC_FAKE_SEND_CLOCK
+                memcpy(&start, buf + 10, sizeof(start));
+                if (!start || start > polled) continue;
+                static bool logged;
+                if (!logged) { logged = true; flog("simulation clock: send-us"); }
+#endif
+                const uint64_t delay = uint64_t(lag > 0 ? lag : 0) + (jitter > 0 ? unsigned(rand()) % (unsigned(jitter) + 1u) : 0);
+                uint64_t due = start + delay * 1000;
                 if (!c.arrived.empty() && due < c.arrived.back()) due = c.arrived.back(); // in order
-                c.inbox.emplace_back(buf + 10, buf + n); c.arrived.push_back(due);
+                c.inbox.emplace_back(buf + 10 + StampBytes, buf + n); c.arrived.push_back(due);
             }
             else if (type == Close && c.state != k_ESteamNetworkingConnectionState_ClosedByPeer) {
                 if (n >= 14) memcpy(&c.end_reason, buf + 10, 4);
@@ -401,7 +437,7 @@ public:
         fake_sockets_pump();
         if (!conns.count(h)) return -1;
         auto &c = conns[h]; int n = 0;
-        while (n < max && !c.inbox.empty() && (c.arrived.empty() || c.arrived.front() <= fake_now_ms())) {
+        while (n < max && !c.inbox.empty() && (c.arrived.empty() || c.arrived.front() <= fake_now_us())) {
             auto &d = c.inbox.front();
             auto *m = (SteamNetworkingMessage_t *)calloc(1, sizeof(SteamNetworkingMessage_t));
             auto *bytes = (uint8_t *)malloc(d.size() ? d.size() : 1); memcpy(bytes, d.data(), d.size());

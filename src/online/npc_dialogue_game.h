@@ -19,7 +19,7 @@ struct HostSlot {
     bool has_handler[MaxChoices]{};
 };
 
-static Table table;
+// Session table declared before the mission renderer.
 static HostSlot host_slots[MaxSessions]{};
 static bool host_ui_open = false;
 
@@ -104,7 +104,12 @@ static void close_local_modal() {
     eventvote::restore_icon_slot();
 }
 static void clear_guest_ui() {
-    if (local_displayed) close_local_modal();
+    if (local_displayed) {
+        close_local_modal();
+#if defined(DRTC_ROAD_BENCH) && !defined(DRTC_PRODUCTION_BUILD)
+        npc_log("test: npc-safe guest-cleared session %u rev %u",local_open.session,local_open.rev);
+#endif
+    }
     local_open={};staging={};local_displayed=false;choice_sent=false;
 }
 static void reset() {
@@ -252,9 +257,18 @@ static bool capture_current_cyoa_into(int idx, int initiator_seat, int initiator
     return true;
 }
 
+static bool interaction_current(int seat,uint8_t *npc,uint8_t *hero){
+    if(hold_since||seat<0||seat>3||!hero||!npc||!seats[seat].id||hero!=mission::survivor[seat]||
+       npc[2]!=1||mission::seat_of(npc)>=0||hero[4]!=npc[4])return false;
+    if(seat&&(peers[seat-1].input_barrier||peers[seat-1].peer_id!=seats[seat].id||
+              peers[seat-1].session.phase!=drnet::Phase::Ready))return false;
+    float dx=*(float*)(hero+0x2c)-*(float*)(npc+0x2c),dy=*(float*)(hero+0x30)-*(float*)(npc+0x30);
+    return dx*dx+dy*dy<=32.f*32.f;
+}
 static bool interact_safe(int seat, uint8_t *npc, uint8_t *hero) {
     if (!hosting || !mission::active || !npc || !hero || seat < 0 || seat >= 4) return false;
     if (!is_safe_area() || npc[2] != 1 || mission::seat_of(npc) >= 0) return false;
+    if(!interaction_current(seat,npc,hero))return true;
     const uint16_t npc_id = field(npc, 0);
     if (!npc_id || npc_id > mission::Capacity) return false;
     const uint32_t npc_gen = mission::life[npc_id] ? mission::life[npc_id] : 1;
@@ -317,7 +331,13 @@ static bool interact_safe(int seat, uint8_t *npc, uint8_t *hero) {
 static void handle_leave(int seat) {
     if (!hosting || seat < 0 || seat >= 4) return;
     const uint8_t prev = table.seat_slot[seat];
+#if defined(DRTC_ROAD_BENCH) && !defined(DRTC_PRODUCTION_BUILD)
+    const uint32_t previous_session = prev < MaxSessions ? table.slots[prev].session : 0;
+#endif
     if (table.leave_seat(seat)) {
+#if defined(DRTC_ROAD_BENCH) && !defined(DRTC_PRODUCTION_BUILD)
+        npc_log("test: npc-safe left seat %d session %u",seat,previous_session);
+#endif
         if (seat == 0 && host_ui_open) { close_local_modal(); host_ui_open = false; }
         npc_log("test: npc-safe leave seat %d slot %u kept %d",
                 seat, prev, prev < MaxSessions && table.slots[prev].active ? 1 : 0);
@@ -325,7 +345,7 @@ static void handle_leave(int seat) {
 }
 
 static void handle_pick(int seat, uint32_t session_id, uint32_t rev, uint8_t choice) {
-    if (!hosting || !mission::active || !is_safe_area()) return;
+    if (!hosting || hold_since || !mission::active || !is_safe_area()) return;
     const int idx = table.validate_pick(seat, mission::epoch, session_id, rev, choice);
     if (idx < 0) return;
 
@@ -352,7 +372,7 @@ static void handle_pick(int seat, uint32_t session_id, uint32_t rev, uint8_t cho
     }
 
     uint8_t *picker = mission::survivor[seat];
-    if (!picker || !seats[seat].id) { handle_leave(seat); return; }
+    if (!interaction_current(seat,npc,picker)) { handle_leave(seat); return; }
 
     // Execute the Forth choice handler headlessly with the NPC's saved CYOA snapshot + Forth vars restored.
     const int p1_prev = (table.seat_slot[0] < MaxSessions && table.slots[table.seat_slot[0]].active)
@@ -478,6 +498,18 @@ static void tick() {
             static uint32_t left_session = 0;
             static uint64_t rev2_at = 0;
             if (local_open.rev == 1 && clicked_session != local_open.session) {
+#ifdef DRTC_ROAD_BENCH
+                // Give the host two snapshots while both menus are visible.
+                if (getenv("DRTC_FAKE_STEAM") && strstr(tc, ":hold")) {
+                    static uint32_t held_session = 0;
+                    static uint64_t held_since = 0;
+                    if (held_session != local_open.session) {
+                        held_session = local_open.session;
+                        held_since = GetTickCount64();
+                    }
+                    if (GetTickCount64()-held_since < 3000) return;
+                }
+#endif
                 clicked_session = local_open.session;
                 rev2_at = 0;
                 const int c = std::clamp(atoi(tc), 0, int(local_open.count) - 1);
@@ -605,8 +637,8 @@ static bool bench_cmd(const char *cmd) {
         const uint32_t p1_rev = (p1s < MaxSessions && table.slots[p1s].active) ? table.slots[p1s].rev : 0;
         const uint32_t p2_rev = (p2s < MaxSessions && table.slots[p2s].active) ? table.slots[p2s].rev : 0;
         const char *p1_title = (p1s < MaxSessions && table.slots[p1s].active) ? host_slots[p1s].open.title : "";
-        const float p2x = mission::survivor[1] ? *(const float*)(mission::survivor[1] + 0x10) : 0.f;
-        const float p2y = mission::survivor[1] ? *(const float*)(mission::survivor[1] + 0x14) : 0.f;
+        const float p2x = mission::survivor[1] ? *(const float*)(mission::survivor[1] + 0x2c) : 0.f;
+        const float p2y = mission::survivor[1] ? *(const float*)(mission::survivor[1] + 0x30) : 0.f;
         char buf[280];
         snprintf(buf, sizeof(buf),
                  "test: npc-state safe=%d start_mode=%d zombies=%d host_view=%d vote=%d state=0x%x sim_tick=%u frame=%u p2=(%.0f,%.0f) p1_rev=%u p2_rev=%u p1_title=\"%s\"",
@@ -614,6 +646,10 @@ static bool bench_cmd(const char *cmd) {
                  host_viewing() ? 1 : 0, vote_showing() ? 1 : 0, state(), *(const uint32_t*)0x7cba40,
                  mission::frame, p2x, p2y, p1_rev, p2_rev, p1_title);
         log_line(buf);
+        npc_log("test: npc-sample host=%u guest=%u visible=%d safe=%d vote=%d tick=%u",
+                p1_rev ? table.slots[p1s].session : 0, p2_rev ? table.slots[p2s].session : 0,
+                int(host_viewing() && eventvote::modal()),int(is_safe_area()),int(vote_showing()),
+                *(const uint32_t*)0x7cba40);
         return true;
     }
     if (!strncmp(cmd, "!npc-talk", 9)) {
@@ -625,16 +661,24 @@ static bool bench_cmd(const char *cmd) {
         int seen = 0;
         for (int id = 1; id <= mission::Capacity; id++) {
             uint8_t *t = mission::thing(id);
-            if (field(t, 0) != id || t[2] != 1 || mission::seat_of(t) >= 0) continue;
+            if (field(t, 0) != id || t[2] != 1 || t[4]!=hero[4] || mission::seat_of(t) >= 0) continue;
             const uint32_t gen = mission::life[id] ? mission::life[id] : 1;
             if (!*(void**)(t + 0x94) && !has_session(mission::epoch, uint16_t(id), gen)) continue;
             if (seen++ == pick_idx) { found = t; break; }
         }
-        if (!found) { log_line("test: npc-talk no eligible npc found"); return true; }
-        // Place hero right next to the NPC so both visual screenshots and native proximity match.
-        hero[4] = found[4];
-        *(float*)(hero + 0x10) = *(float*)(found + 0x10) - 18.f;
-        *(float*)(hero + 0x14) = *(float*)(found + 0x14);
+        if (!found) {
+            npc_log("test: npc-talk no eligible npc found seat=%d index=%d",seat,pick_idx);
+            return true;
+        }
+        // Move only within the current room. Match the world coordinates
+        // checked by interaction_current, without bypassing range or ownership.
+        const float x=*(const float*)(found + 0x2c);
+        *(float*)(hero + 0x2c) = x + (x < 18.f ? 18.f : -18.f);
+        *(float*)(hero + 0x30) = *(const float*)(found + 0x30);
+        if(!interaction_current(seat,found,hero)){
+            npc_log("test: npc-talk rejected before open seat=%d index=%d",seat,pick_idx);
+            return true;
+        }
         char buf[160];
         snprintf(buf, sizeof(buf), "test: npc-talk seat=%d npc=%u safe=%d", seat, unsigned(field(found, 0)), is_safe_area() ? 1 : 0);
         log_line(buf);

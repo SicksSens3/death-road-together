@@ -12,7 +12,15 @@ static int solid;
 static const bool test=getenv("DRTC_TEST_DICE")!=nullptr; // tests only: draw any roll, even without marks
 static uint64_t clock_ms(){return hold_since?hold_since:GetTickCount64();}
 static uint16_t elapsed(){return uint16_t(std::min<uint64_t>(length_ms,clock_ms()-started));}
-static void start(const Roll &r){roll=r;started=clock_ms()-r.elapsed_ms;}
+static void start(const Roll &r){
+    roll=r;started=clock_ms()-r.elapsed_ms;
+#ifdef DRTC_ROAD_BENCH
+    if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_EXIT_CHOICES")){
+        char line[96];snprintf(line,sizeof(line),"test: d20 ballot %u pair %u %u winner %u",
+            r.id,unsigned(r.rolls[0]),unsigned(r.rolls[1]),unsigned(r.winner));log_line(line);
+    }
+#endif
+}
 static void clear(){roll={};}
 static bool rolling(uint32_t id){return roll.id&&roll.id==id&&elapsed()<length_ms;}
 static int d20(){
