@@ -53,6 +53,22 @@ def trader_counts(queued, events, stats):
             stats['trader_stale_draws'] += 1
         else:
             drawn.append((at, glyph))
+    # A trader may vanish after drawing the right icon once. Keep a separate
+    # signal for repeated receipts without any intervening draw. Ignore the
+    # final, possibly truncated interval and brief gaps during transitions.
+    last_visible = last_receipt = None
+    for at, stage, glyph in sorted(events, key=lambda e: e[0]):
+        if stage == 'trader-receive':
+            # Dialogue can suspend native refreshes. An interval without
+            # host reports cannot establish that the guest missed a draw.
+            suspended = last_receipt is None or at - last_receipt > 500000
+            last_receipt = at
+            if suspended or not glyph or last_visible is None or last_visible[1] != glyph:
+                last_visible = (at, glyph)
+            elif at - last_visible[0] >= 500000:
+                stats['trader_long_gap_us'] = max(stats['trader_long_gap_us'], at - last_visible[0])
+        elif last_visible and glyph == last_visible[1]:
+            last_visible = (at, glyph)
     for i, (at, glyph) in enumerate(changes):
         end = min(at+2000000, changes[i+1][0]) if i+1 < len(changes) else at+2000000
         stats['trader_icons' if glyph else 'trader_clears'] += 1

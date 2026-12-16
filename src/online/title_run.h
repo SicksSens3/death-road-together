@@ -15,14 +15,12 @@ struct Checkpoint {
 static void read_look(Member &m,const char *field,double value){
     if(!std::isfinite(value)||value<0||value>65535)return;
     auto &c=m.look;
+    if(drnet::checkpoint_part(c,field,unsigned(value)))return;
     struct Field {const char *name;uint8_t *value;uint8_t max;};
     const Field fields[]={
         {".female!",&c.female,1},{".bodytype!",&c.body,255},{".pet!",&m.pet,2},
         {".large!",&c.large,1},
-        {".headtype!",&c.parts[0],255},{".hattype!",&c.parts[1],255},
-        {".glassestype!",&c.parts[2],255},{".facetype!",&c.parts[3],255},
-        {".hairtype!",&c.parts[4],255},{".torsotype!",&c.parts[5],255},
-        {".legstype!",&c.parts[6],255},{".skincolour!",&c.skin,255},{".haircolour!",&c.hair,255},
+        {".skincolour!",&c.skin,255},{".haircolour!",&c.hair,255},
         {".specialtype!",&c.special,255},{".specialbody!",&c.specialBody,255}
     };
     for(const auto &f:fields)if(!strcmp(field,f.name)){
@@ -144,12 +142,8 @@ static void text(const char *s,float x,float y,float scale,int align=0,float r=1
 
 static void portrait(const Member &member,float x,float y,float scale){
     auto look=member.look;
-    // Older checkpoints keep a hairstyle on female models even though their
-    // hair comes from the head sprite. Use the pack's default for unavailable parts.
-    for(unsigned part=0;part<7;part++)
-        if(!drnet::part_in_pack(part,look.parts[part],content_catalog.parts[look.female][part]))look.parts[part]=0;
-    if(look.skin>=content_catalog.skin)look.skin=0;
-    if(look.hair>=content_catalog.hair)look.hair=0;
+    // A model change can leave an unused beard on a model with no beard sheet.
+    content_catalog.resident_defaults(look);
     if(member.pet?!mission::pet_valid(member.pet,look.body):!engine_valid(look)){
         text("?",x,y-14*scale,scale,1,.6f,.6f,.6f);
         return;

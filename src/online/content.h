@@ -7,6 +7,17 @@ inline bool part_in_pack(unsigned part,unsigned value,int count){
     if(part>=7||count<0)return false;
     return part==0||part>=5 ? count>0&&value<unsigned(count) : value<=unsigned(count);
 }
+// The checkpoint names differ from sheet names (facetype is the beard).
+// Order matches Content Catalog.ps1 and the native offsets in party_game.h.
+inline bool checkpoint_part(Character &c,const char *field,unsigned value){
+    constexpr const char *keys[]={".headtype!",".hairtype!",".hattype!",".glassestype!",
+                                 ".facetype!",".torsotype!",".legstype!"};
+    if(!field||value>255)return false;
+    for(unsigned i=0;i<7;++i)if(!strcmp(field,keys[i])){
+        c.parts[i]=uint8_t(value);return true;
+    }
+    return false;
+}
 // Generated locally from the actual sprite sheets; included in the pack hash.
 struct ContentCatalog {
     uint16_t parts[2][7]={},skin=0,hair=0;

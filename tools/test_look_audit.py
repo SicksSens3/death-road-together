@@ -24,6 +24,15 @@ class Looks(unittest.TestCase):
                          trader_stale_draws=2, trader_no_draw=1, trader_no_receipt=1,
                          trader_clears=1))
 
+    def test_trader_vanishes_after_first_draw(self):
+        h = ['E,100,trader-queue,7,2,548']
+        g = ['E,200,trader-receive,7,2,36', 'E,300,trader-draw,7,2,36',
+             'E,250300,trader-receive,7,2,36', 'E,500300,trader-receive,7,2,36']
+        self.assertEqual(compare(h, g, 2)['trader_long_gap_us'], 500000)
+        self.assertNotIn('trader_long_gap_us', compare(h, g[:2]+['E,3600000,trader-receive,7,2,36'], 2))
+        g.insert(3, 'E,265000,trader-draw,7,2,36')
+        self.assertNotIn('trader_long_gap_us', compare(h, g, 2))
+
     def test_label_match(self):
         host = ['E,100,skull-queued,7,2,3', 'E,103,skull-queued,7,2,4',
                 'E,9000,skull-queued,7,2,3', 'E,9100,skull-queued,7,3,3']

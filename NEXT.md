@@ -1,5 +1,15 @@
 # Where we left off
 
+## P86 | Trader reports, model changes and guest navigation
+
+Local tests only. Keep Protocol 86. The native trader script clears a symbol when approached. Forward that clear for the same room and actor lifetime, and reject old reports per actor. Normalize unsupported local NPC parts before encoding. The incoming validators remain strict. The catalog order is head, hair, hat, glasses, beard, torso and legs. The save calls the beard facetype. Use that order in the Current Run preview too.
+
+With DRTC_TEST_NPC_LOG and DRTC_TEST_LOOK_LOG enabled on both muted test copies, use tools/look_audit.py with the two animation CSVs and guest seat. Inspect trader_no_draw and trader_long_gap_us separately. Refresh gaps during NPC dialogue need context. After a model change with a retained beard, the control lost trader 12 for 33.595 s despite continued receipts. The patched copy drew it through the end. Resident-look mask 16 indicates an unused beard removed before sending. It explains expected differences in raw part samples. In two more trials 22/22 icon changes drew and four clears arrived, including a 300 ms simulated round trip with jitter and loss. This cannot identify every original screenshot's cause.
+
+The trail harness drove the guest through ordinary network inputs. With bench health protection, both players traversed the sewer ladder, the garage return and the spare-car route. Both boarded the spare and entered another mission. Repeat without protection. The unprotected sewer and garage trials lost players. In two four-seat trials 122/122 selected targets reached callbacks. 29 requested zero damage. No shared 50 ms gap recurred. The restored LEAVING vote covered the camera. All three guests resumed after it closed. Review the final press near death, the historical wall contact and performance traces before changing damage decisions.
+
+Guest actors and blood now sample the local light grid. Still compare detached headwear and stationary spectator scenery, in particular final pixels near vehicle and wall shadows. Verify controller, audio, Cloud switching and migration on hardware. Capture any script fault on recurrence. Stable release remains unqualified.
+
 ## P86 | Guest death skulls and contact evidence
 
 All players need Protocol 86. The native death report uses a single 0xE7 glyph. The old floating-text filter discarded it. Preserve the exact label, reject combinations with counts or other text and keep the existing room, generation, size and transport checks. Muted two-seat bench runs matched 9/9 skull events at the trader camp and 34/34 at the Rest Stop through host queue, guest receipt and draw. Paired trader frames show the skull on both screens. These events include repeat labels.

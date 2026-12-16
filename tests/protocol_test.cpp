@@ -3798,6 +3798,20 @@ int main(int argc,char **argv){
     catalog[41]=7;catalog[42]=4;catalog[297]=7;
     ContentCatalog content;CHECK(!content.appearance(pick));CHECK(content.load(catalog,sizeof(catalog)));
     CHECK(content.appearance(pick));
+    {
+        Character preview{};
+        CHECK(checkpoint_part(preview,".hattype!",39));
+        CHECK(checkpoint_part(preview,".hairtype!",11));
+        CHECK(checkpoint_part(preview,".glassestype!",4));
+        CHECK(checkpoint_part(preview,".facetype!",1));
+        CHECK(checkpoint_part(preview,".headtype!",27));
+        CHECK(checkpoint_part(preview,".legstype!",43));
+        CHECK(checkpoint_part(preview,".torsotype!",52));
+        CHECK(!checkpoint_part(preview,".haircolour!",9));
+        CHECK(!checkpoint_part(preview,".hairtype!",256));
+        const uint8_t expected[]={27,11,39,4,1,52,43};
+        CHECK(!memcmp(preview.parts,expected,sizeof(expected)));
+    }
     bad=pick;bad.female=1;bad.parts[4]=1;bad.parts[0]=2;
     CHECK(!content.appearance(bad));CHECK(content.resident_defaults(bad)==16);
     CHECK(content.appearance(bad)&&bad.parts[4]==0&&bad.parts[0]==2);
