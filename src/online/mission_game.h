@@ -3810,9 +3810,9 @@ static void send_vehicle_light(Peer &peer,int seat,uint8_t *watch){
     update_lighting_budget(peer,now);
     if(!peer.light_governor.rate)return;
     drlight::Emitters out{};
-    out.epoch=epoch;out.room=0;
-    const auto map=resident_grid(0);
-    if(watch[4]||!room_built(0))return;
+    out.epoch=epoch;out.room=watch[4];
+    if(out.room>=TerrainRooms||!room_built(out.room))return;
+    const auto map=resident_grid(out.room);
     if(mission_car_epoch==epoch&&mission_car&&mission_car<=Capacity){
         auto car=thing(mission_car);
         const float x=*(float*)(car+0x2c),y=*(float*)(car+0x30);
@@ -3823,9 +3823,12 @@ static void send_vehicle_light(Peer &peer,int seat,uint8_t *watch){
                         epoch,mission_car,car[2],car[3],car[4],x,y);
         }
 #endif
-        if(field(car,0)==mission_car&&car[2]==3&&car[3]==3&&!car[4]&&
-           x>=0&&y>=0&&x<map.w*16&&y<map.h*16&&
-           std::abs(x-*(float*)(watch+0x2c))<400&&std::abs(y-*(float*)(watch+0x30))<300){
+        if(field(car,0)==mission_car&&car[2]==3&&car[3]==3&&
+           drlight::lamp_in_reach(x,y,map.w,map.h)&&
+           drlight::vehicle_visible(out.room,car[4],x-*(float*)(watch+0x2c),y-*(float*)(watch+0x30))){
+            // Recheck at the entry edge while the beam moves onto the
+            // sampled grid. The existing connection budget gates every send.
+            if(x<0||y<0||x>=map.w*16||y>=map.h*16)s.next=now+33;
             int ix=-1,iy=-1;
             float peak=.039f;
             auto read=[&](int i,int j,float (&rgb)[3]){
@@ -3911,7 +3914,7 @@ static void send_location_terrain(){
                     }
                 }
 #endif
-                if(!room)send_vehicle_light(p,seat,survivor[watched]);
+                send_vehicle_light(p,seat,survivor[watched]);
 #ifdef DRTC_ROAD_BENCH
                 trace_room_light('T',room);
 #endif

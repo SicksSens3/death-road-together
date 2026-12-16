@@ -230,6 +230,15 @@ inline void actor_rgb(const RoomTint& tint,float dx,float dy,const Corners *loca
     if(!local||!tint.size)return;
     for(int c=0;c<3;++c)out[c]=std::clamp(out[c]+corner_light(*local,c,u,v),0.f,1.f);
 }
+// A garage spare can become the active vehicle in an interior room.
+// An arriving car can illuminate tiles before its centre crosses the
+// map boundary. Bound the search by the same radius as the lamp fit.
+inline bool lamp_in_reach(float x,float y,int cols,int rows){
+    return cols>0&&rows>0&&x>-100&&y>-100&&x<cols*16.f+100&&y<rows*16.f+100;
+}
+inline bool vehicle_visible(unsigned room,unsigned car_room,float dx,float dy){
+    return room<200&&room==car_room&&std::abs(dx)<400&&std::abs(dy)<300;
+}
 inline bool valid(const Emitters& e){
     if(!e.epoch||!e.seq||e.reserved||e.room>=200||e.count>16)return false;
     unsigned slots=0;

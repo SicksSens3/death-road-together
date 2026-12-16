@@ -674,6 +674,18 @@ int main(int argc,char **argv){
                 float falloff=std::pow(radius*radius/(radius*radius+dx*dx+dy*dy),5.f);
                 for(int c=0;c<3;c++)patch[x][y][c]=falloff*(.93f-c*.28f);
             }
+            CHECK(drlight::lamp_in_reach(-35.6f,292.9f,32,20));
+            CHECK(drlight::lamp_in_reach(540,280,32,20));
+            CHECK(!drlight::lamp_in_reach(-100,280,32,20));
+            CHECK(!drlight::lamp_in_reach(612,280,32,20));
+            CHECK(!drlight::lamp_in_reach(40,0,0,20));
+            CHECK(drlight::vehicle_visible(0,0,0,0));
+            CHECK(drlight::vehicle_visible(6,6,-43,25));
+            CHECK(!drlight::vehicle_visible(6,0,-43,25));
+            CHECK(!drlight::vehicle_visible(0,6,0,0));
+            CHECK(!drlight::vehicle_visible(200,200,0,0));
+            CHECK(!drlight::vehicle_visible(6,6,400,0));
+            CHECK(!drlight::vehicle_visible(6,6,0,-300));
             drlight::Emitter lamp{};
             CHECK(drlight::single_light(patch,23,18,lamp));
             CHECK(std::abs(lamp.x-cx*16)<.01f&&std::abs(lamp.y-cy*16)<.01f);
