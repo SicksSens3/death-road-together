@@ -418,7 +418,7 @@ struct Emitters {
     unsigned recover_motion(const Buffer &q,const Assembled &selected,uint16_t previous,
                            uint8_t previous_mask,uint64_t target,uint64_t now){
         const uint16_t advance=uint16_t(selected.seq-previous);
-        if(!started||!advance||advance>=0x8000||!selected.count||seq!=selected.seq||
+        if(!started||!advance||advance>=0x8000||seq!=selected.seq||
            epoch!=selected.epoch||room!=selected.room||q.epoch!=epoch||q.room!=room)return 0;
         unsigned index=0;
         for(;index<q.size;++index){
@@ -430,6 +430,13 @@ struct Emitters {
             const unsigned distance=uint16_t(selected.seq-old.seq);
             if(old.epoch!=epoch||old.room!=room||!old.count||distance>advance||
                selected.tick-old.tick>2||old.at_ms>target||old.at_ms>now||now-old.at_ms>MaxPlaybackAgeMs)break;
+            // At zero playout delay an entire puff can arrive in the
+            // same batch as its end. The clear already removed all live
+            // poses. Allow only a never-presented final sample for this
+            // render. No older entry or later render can use that batch.
+            if(!selected.count&&(gap!=1||distance!=1||advance<=1||
+               selected.tick-old.tick!=1||target!=now||now-old.at_ms>2||
+               selected.at_ms>now||old.part_mask!=(1u<<old.parts)-1))break;
             // A missing packet might have cleared the room. Bridge one
             // hole only for two complete snapshots in the same delivery
             // burst with a common live allocation on both sides.

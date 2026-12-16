@@ -145,6 +145,13 @@ struct InputAge {
 // weapon wheel still apply.
 constexpr int32_t StaleInputMs=500;
 constexpr uint64_t InputGapMs=500;
+// A road interlude has no mission inputs. A gap counts only between
+// packets in one visit. Keep the measured delay check across visits.
+inline bool stale_input(uint32_t previous_epoch,uint32_t current_epoch,
+                        uint64_t previous_ms,uint64_t now_ms,int32_t late_ms){
+    return late_ms>StaleInputMs||(previous_epoch==current_epoch&&previous_ms&&
+           now_ms>=previous_ms&&now_ms-previous_ms>=InputGapMs);
+}
 constexpr uint8_t StaleDropMask=uint8_t((1u<<0)|(1u<<1)); // PressAttack | PressSpecial
 // Held Attack/Special bits of a stale packet: a button may stay held, but a stale packet never starts a hold.
 inline uint8_t stale_held(uint8_t held,uint8_t previous){

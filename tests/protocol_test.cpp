@@ -4744,6 +4744,13 @@ int main(int argc,char **argv){
         }
         {
             // InputAge: lateness over the smallest delay of the last 10-20 s, across the 16-bit clock wrap.
+            // A fresh press after the road is valid. Do not carry that
+            // exception into a same-stop outage or a delayed packet.
+            CHECK(!stale_input(1,2,1000,22500,35));
+            CHECK(stale_input(1,2,1000,22500,501));
+            CHECK(stale_input(2,2,22500,23000,0));
+            CHECK(!stale_input(2,2,22500,22999,500));
+            CHECK(!stale_input(0,1,0,60000,0));
             InputAge a{};uint64_t host=5000000;uint16_t guest=65000;
             CHECK(a.observe(guest,host)==0);
             int worst=0;
@@ -5497,6 +5504,25 @@ int main(int argc,char **argv){
                         CHECK(!clouds.recover_motion(recovery,joined,3050,1,301,301));
                         prior=save;
                     }
+                    // A terminal puff and its clear arrived before the same
+                    // render on a high RTT guest. No previous smoke survives.
+                    recovery.reset();
+                    puff.seq=51;puff.tick=80;puff.count=1;
+                    sprite.kind=drfx::Smoke;sprite.event=20;
+                    CHECK(recovery.push(puff,400));
+                    puff.seq=52;puff.tick=81;sprite.event=21;
+                    CHECK(recovery.push(puff,416));
+                    puff.seq=53;puff.tick=82;puff.count=0;
+                    CHECK(recovery.push(puff,416));
+                    const auto &end=*recovery.sample(5,1,416,416);
+                    clouds.reset();clouds.consume(*recovery.sample(5,1,400,400));
+                    clouds.advance(5,1,&end,416,416);
+                    CHECK(!clouds.count&&!clouds.recover_motion(recovery,end,51,1,420,420));
+                    CHECK(!clouds.recover_motion(recovery,end,51,1,416,417));
+                    CHECK(clouds.recover_motion(recovery,end,51,1,416,416)==1);
+                    CHECK(clouds.count==1&&clouds.live[0].source.event==21&&clouds.live[0].once);
+                    clouds.advance(5,1,&end,417,417);
+                    CHECK(!clouds.count&&!clouds.recover_motion(recovery,end,53,1,417,417));
                     static drfx::Buffer burst;
                     burst.reset();
                     drfx::Frame a{};

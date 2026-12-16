@@ -7209,17 +7209,19 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
         if(!packet.unreliable||packet.useq>UINT32_MAX)return false;
         auto v=mission_value<InputState>(packet);
         if(!hosting||!valid_input_state(v,packet.useq)||(v.aim&&!dr_mouse_enabled())||!p.mission_epoch||v.epoch>p.mission_epoch)return false;
+        // A late datagram from a finished stop must not reset the new
+        // visit's counters, drive sample, input clock or queued presses.
+        if(v.epoch!=p.mission_epoch||!active||!p.has_view||v.epoch!=epoch)return true;
         // A wheel total without a wheel is ignored, not trusted.
         if(!dr_wheel_available())v.wheel_total=int16_t(p.input_counters.epoch==v.epoch?p.input_counters.wheel:0);
         const int seat=int(&p-peers)+1;
         // Stale input (Protocol 24 Step 6): a packet later than 500 ms beyond the smallest delay seen, or the
         // first after a 500 ms gap, carries presses the player made too long ago to apply now.
         const uint64_t rx_ms=monotonic_ms();
-        if(p.has_view && v.epoch==epoch && p.mission_epoch==epoch)p.hiccup.confirm_frame(v.scene_ack);
+        p.hiccup.confirm_frame(v.scene_ack);
         const int32_t late_ms=p.input_age.observe(v.sent_ms,rx_ms);
-        const bool after_gap=p.input_rx_ms&&rx_ms>=p.input_rx_ms+InputGapMs;
+        const bool stale=stale_input(p.input_counters.epoch,v.epoch,p.input_rx_ms,rx_ms,late_ms);
         p.input_rx_ms=rx_ms;
-        const bool stale=late_ms>StaleInputMs||after_gap;
         const DoorIntent previous_door=p.pending_door;const uint32_t previous_ack=p.door_ack;
         p.pending_door={};
         if(active&&alive_on_team(character[seat])&&p.has_view&&v.epoch==epoch&&!vote_showing()&&panel::in_mission()&&!(panel::view.opened&(1u<<seat))&&!npcdlg::seat_viewing(seat)){
