@@ -5,6 +5,7 @@
 namespace invite_code {
 static char secret[drinvite::MaxSecretLen+1],joining[sizeof(secret)];
 static uint64_t issued;
+static drinvite::ProofBudget attempts;
 static bool active(){return hosting&&secret[0]&&drinvite::code_live(issued,GetTickCount64());}
 
 static bool proof(const char *key,uint64_t owner,uint64_t guest,const uint8_t *nonce,uint8_t *out){
@@ -114,5 +115,5 @@ static bool join(){
 
 static void clear_joining(){SecureZeroMemory(joining,sizeof(joining));}
 static void revoke(){issued=0;SecureZeroMemory(secret,sizeof(secret));}
-static void reset(){revoke();clear_joining();}
+static void reset(){revoke();clear_joining();attempts={};}
 } // namespace invite_code

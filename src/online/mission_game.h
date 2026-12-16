@@ -3026,11 +3026,19 @@ static void send_floats(){
             m.lift=uint8_t(std::clamp(lift,1,64));
             for(int c=0;c<3;c++){const float v=*(const float*)(p+0x84+4*c);m.rgb[c]=uint8_t(std::isfinite(v)?std::clamp(v,0.f,1.f)*255.f+.5f:255.f);}
         }
+        if(drfloat::trader_label(m.text,m.length)&&npcdlg::table.occupied(epoch,m.id,m.generation))continue;
         if(!drfloat::valid(m))continue;
         if(same&&last.length==m.length&&!memcmp(last.text,m.text,m.length)&&tick-last.tick<10)continue;
         static_cast<drfloat::Text&>(last)=m;
         last.tick=tick;last.refreshed=now;
         publish(m,pe.clear);
+    }
+    for(const auto &s:npcdlg::table.slots){
+        if(!s.active||!s.viewers||s.epoch!=epoch||!s.npc_id||s.npc_id>drfloat::Capacity)continue;
+        auto &last=sent[s.npc_id];
+        if(last.epoch!=epoch||last.generation!=s.npc_gen||!drfloat::trader_label(last.text,last.length))continue;
+        drfloat::blank(last);last.tick=tick;last.refreshed=now;
+        publish(last,true);
     }
     if(npcdlg::host_viewing()){
         // A participant can be trading, a camper may have left or its
@@ -3042,7 +3050,7 @@ static void send_floats(){
             const uint32_t gen=life[id]?life[id]:1;
             if(!drfloat::refresh_trader(last,epoch,gen,actor[4],now-last.refreshed)||
                field(actor,0)!=id||actor[2]!=1||!*(void**)(actor+0x94)||seat_of(actor)>=0||
-               npcdlg::has_session(epoch,uint16_t(id),gen)||!seat_alive(actor))continue;
+               npcdlg::table.occupied(epoch,uint16_t(id),gen)||!seat_alive(actor))continue;
             last.refreshed=now;
             publish(last,false);
         }
@@ -5697,7 +5705,10 @@ static void draw(float ox,float oy,float scale){
 // drawn over the guest's replica of the thing where _game_update_float_text (0x446e50) puts it, for its ticks.
 namespace floats {
 struct Label {drfloat::Text t{};uint32_t start=0;bool live=false;};
-static Label labels[16];
+// Reserve a separate bounded bank so a burst of ordinary speech,
+// loot counts or skulls cannot evict every trader on just one guest.
+static Label labels[32];
+constexpr unsigned BankSize=16;
 struct Where {uint32_t epoch=0,generation=0,stamp=0;uint8_t room=0;float x=0,y=0,feet=0;};
 static Where where[drfloat::Capacity+1];
 // Protocol 45: pain glyphs, each thrown from where its survivor is drawn on its first frame here.
@@ -5721,9 +5732,16 @@ static void receive(const drfloat::Text &t){
 #endif
         return;
     }
-    if(!slot)for(auto &l:labels)if(!l.live){slot=&l;break;}
-    if(!slot){slot=&labels[0];for(auto &l:labels)if(l.start<slot->start)slot=&l;}
-    *slot={t,now_tick(),true};
+    if(slot)slot->live=false;
+    auto *bank=labels+(drfloat::trader_label(t.text,t.length)?BankSize:0);
+    const auto now=now_tick();
+    slot=bank;
+    for(unsigned i=0;i<BankSize;++i){
+        auto &l=bank[i];
+        if(!l.live||l.t.epoch!=t.epoch||l.t.room!=t.room||now-l.start>=l.t.duration){slot=&l;break;}
+        if(now-l.start>now-slot->start)slot=&l;
+    }
+    *slot={t,now,true};
 #ifdef DRTC_ROAD_BENCH
     if(animlog::enabled()&&getenv("DRTC_TEST_NPC_LOG")&&drfloat::trader_label(t.text,t.length))
         animlog::event(animlog::open(save_dir),monotonic_us(),"trader-receive",t.id,t.generation,

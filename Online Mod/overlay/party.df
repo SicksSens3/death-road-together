@@ -56,7 +56,12 @@ defer dr-invite-screen
 : dr-invite-overlay 0 100 dr-party-action if dr-invite-screen else dr-invite-list then ;
 : dr-copy-code 0 101 dr-party-action drop dr-invite-screen ;
 : dr-new-code 0 102 dr-party-action drop dr-invite-screen ;
-: dr-join-code 0 103 dr-party-action drop dr-close dr-online-status topmsg ;
+: dr-trust-code 0 103 dr-party-action drop dr-close dr-online-status topmsg ;
+: dr-join-code
+ dr-panel "TRUST THIS HOST?" cyoa-title!
+ "A code can connect you to someone outside your Steam friends. Only join a host you know and trust." text!
+ choice( "CANCEL" )choice back-esc
+ choice( "TRUST HOST AND JOIN" )choice: dr-trust-code ;
 : dr-invite-screen-native
  dr-panel "INVITE FRIENDS" cyoa-title!
  dr-online-status text!

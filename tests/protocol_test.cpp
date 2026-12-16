@@ -14,6 +14,7 @@
 #include "../src/online/line_vary.h"
 #include "../src/online/invite_code_format.h"
 #include "../src/online/private_status.h"
+#include "../src/online/release_tag.h"
 #include "../src/online/title_exit.h"
 #include "../src/online/vote_paint_math.h"
 #include "../src/online/vote_splat_sfx.h"
@@ -3930,6 +3931,43 @@ int main(int argc,char **argv){
         for(int i=0;i<400;i++)CHECK(r.check(Type::MissionInput,2000)==RateResult::Drop);
         CHECK(r.check(Type::MissionInput,2000)==RateResult::Kick);
     }
+    CHECK(release_tag_valid("v2.8.0")&&release_tag_valid("2.8.0"));
+    for(auto tag:{"","v","v1.2.3\\","v1.2.3\n","v1.2.3 ","v1..2","V1.2.3","v1.2.3.4","1.12345678.3","1.2.3\""})
+        CHECK(!release_tag_valid(tag));
+    // Exercise every declared message on every supported stream. Generate
+    // bounded round trips and truncated records without opening a socket.
+    {
+        unsigned types=0,cases=0;
+        uint8_t bytes[MaxPacketBytes]{},body[MaxPacketBytes]{},seed[16]={7};
+        uint32_t state=12345;
+        for(unsigned value=0;value<256;++value){
+            const Type type=Type(value);
+            if(!type_valid(type))continue;
+            ++types;unsigned tested=0;
+            for(int stream=0;stream<2;++stream){
+                if(stream&&!unreliable_type(type))continue;
+                const size_t header=stream?UnreliableHeaderBytes:HeaderBytes;
+                for(size_t size=0;size<=MaxPacketBytes-header;++size){
+                    if(!(stream?body_size_ok(type,size):reliable_body_size_ok(type,size)))continue;
+                    for(unsigned k=0;k<16;++k){
+                        for(size_t j=0;j<size;++j){state=1664525u*state+1013904223u;body[j]=uint8_t(state>>24);}
+                        size_t n=stream?encode_unreliable(bytes,type,1,seed,body,size):encode(bytes,type,1,seed,body,size);
+                        Packet q{};
+                        CHECK(n==header+size&&decode(bytes,n,q)&&q.type==type&&q.size==size&&
+                              q.unreliable==bool(stream)&&!memcmp(q.body,body,size));
+                        CHECK(!decode(bytes,state%n,q));
+                        for(bool receiving_host:{false,true}){
+                            Session trial{};trial.begin(receiving_host,body,seed);trial.phase=Phase::Ready;
+                            if(decode(bytes,n,q)&&trial.accept(q))CHECK(!trial.accept(q));
+                        }
+                        ++tested;++cases;
+                    }
+                }
+            }
+            CHECK(tested);
+        }
+        printf("Message property tests: %u types, %u generated records\n",types,cases);
+    }
     // Deterministic malformed-input corpus; parser must never read outside it.
     uint32_t rng=83;for(int t=0;t<100000;t++){for(auto &b:buf){rng=rng*1664525+1013904223;b=uint8_t(rng>>24);}decode(buf,size_t(t%(MaxPacketBytes+1)),p);}
     // Exercise body parsing too: random noise almost always fails at Magic.
@@ -6159,6 +6197,16 @@ int main(int argc,char **argv){
         for(int i=0;i<5;i++)CHECK(ok[i]);
         CHECK(accepted[0]&&accepted[1]&&accepted[2]&&accepted[3]&&accepted[4]); // the mutations reach the consumers
     }
+    {
+        drinvite::ProofBudget b;
+        CHECK(!b.allowed(0,1));
+        for(int j=0;j<3;j++){CHECK(b.allowed(1,100));b.failed(1,100);}
+        CHECK(!b.allowed(1,60099)&&b.allowed(2,101));
+        for(int j=2;j<=10;j++)b.failed(j,101);
+        CHECK(!b.allowed(11,102));
+        CHECK(b.allowed(1,60100)&&b.allowed(11,60100));
+        CHECK(drinvite::LobbyCapacity>4);
+    }
     { // Friend codes (invite_code_format.h): strict bounded formatting, parsing, overflow guards, secret comparison.
         char code[48]{};
         const uint64_t sample_lobby=109775241000000001ULL;
@@ -6425,6 +6473,7 @@ int main(int argc,char **argv){
         CHECK(tbl.join_seat(1,sA)&&tbl.join_seat(2,sB));
         CHECK(tbl.seat_viewing(1)&&tbl.seat_viewing(2)&&!tbl.seat_viewing(0));
         CHECK(tbl.slots[sA].viewers==2&&tbl.slots[sB].viewers==4);
+        CHECK(tbl.occupied(1,10,100)&&!tbl.occupied(1,10,101)&&!tbl.occupied(2,10,100));
         // Seat 1 picks on NPC A, advancing it to rev=2.
         CHECK(tbl.validate_pick(1,1,tbl.slots[sA].session,1,2)==sA);
         CHECK(tbl.validate_pick(2,1,tbl.slots[sA].session,1,0)<0); // seat 2 is watching NPC B, not A
@@ -6435,6 +6484,7 @@ int main(int argc,char **argv){
         CHECK(tbl.leave_seat(1)&&!tbl.seat_viewing(1)&&tbl.slots[sA].active&&tbl.slots[sA].viewers==0&&tbl.slots[sA].rev==2);
         // Seat 2 presses Esc on untouched NPC B (rev==1): slot clears cleanly so dynamic state refreshes next time.
         CHECK(tbl.leave_seat(2)&&!tbl.seat_viewing(2)&&!tbl.slots[sB].active);
+        CHECK(!tbl.occupied(1,10,100)&&!tbl.occupied(1,20,200));
         // Latecomer seat 0 approaches NPC A -> gets the exact saved rev==2 session!
         int foundA=tbl.allocate(1,10,100);
         CHECK(foundA==sA&&tbl.slots[foundA].rev==2&&tbl.join_seat(0,foundA)&&tbl.join_seat(1,foundA));

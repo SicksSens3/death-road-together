@@ -37,6 +37,14 @@ class Release(unittest.TestCase):
             self.assertEqual(len(z.namelist()), 27)
             self.assertIsNone(z.testzip())
 
+    def test_repeat_build(self):
+        self.pack()
+        first = self.zip.read_bytes()
+        self.pack()
+        self.assertEqual(first, self.zip.read_bytes())
+        with zipfile.ZipFile(self.zip) as z:
+            self.assertTrue(all(i.date_time == (1980, 1, 1, 0, 0, 0) for i in z.infolist()))
+
     def test_pollution(self):
         for k in ['cloud/local.bin', 'config/access.ini', 'config/main-game.txt',
                   'install.json', 'reports/result.txt', 'tests/SmokeProfile/1.save',

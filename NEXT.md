@@ -1,5 +1,13 @@
 # Where we left off
 
+## 2.8.0 | Protocol 86
+
+Everyone must update together. Changes since 2.7.0 include shared equipment and roster handling, player colours, departure and recovery safeguards, presentation fixes and host-guest admission hardening. The release candidate includes the full local stack through 152f32b. The active shop viewer mask now controls icon suppression. A saved idle conversation is not busy. Keep unrelated icons in a separate bounded bank. In the four-seat muted repeat all three observers received all three clears and drew 9 of 9 changes each. Compare shop icons while the world is visible, since a local NPC panel replaces it.
+
+Use a disposable profile with tests/two_copies.ps1 -IsolateSeats -EnableDEP to exercise optional per-process DEP. All four seats reported it enabled and completed the trader test. Leave it opt-in pending wider compatibility testing. Keep the four gameplay seats separate from Steam admission capacity. Codes last ten minutes with three failed proofs per account and twelve overall per minute. The built-in trust prompt warns before submitting a code. Real Steam lobby exhaustion, profile switching and controller and audio checks need live coverage.
+
+Production tests ran 70,367 checks including generated records for all 66 message types, plus the existing 100,000 malformed and 20,000 structured cases. Verify the exact packaged ZIP and CI rebuild before publishing. The earlier shadow, smoke, high latency and physical device follow-ups remain open.
+
 ## P86 | Invisible props, wall patterns and crowd retest
 
 The .invisible word used by time-zomber in zombies.df sets the byte at +0x13. Native _game_draw_things checks that byte before either pass, even for fully opaque objects. Byte +0x14 independently skips the shadow pass. The guest drew the spawner sprite as a white disc. Apply the same invisible-or-zero-opacity rule to scenery, visible prop telemetry and spare-car fallback. Keep the host timers and the flame-only path intact. Never blacklist an atlas ID. If a prop with only .noshadow differs, measure it separately before changing the wire format.

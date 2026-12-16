@@ -39,7 +39,9 @@ closes, installs the update and starts again by itself. Running the installer ag
 
 **The lobby is on the title screen.** The leader presses **INVITE FRIENDS** and picks Steam friends; friends accept the Steam invite. Each player picks their own survivor in their slot. **OPEN LOBBY** lets any Steam friend join without an invite. The host picks a mode with **START GAME** to start the countdown.
 
-For a friend code, choose **COPY FRIEND CODE** and share it privately with your group. The guest copies the code and chooses **JOIN WITH FRIEND CODE**. **REFRESH FRIEND CODE** invalidates the previous code. Everyone needs **2.7.0 (Protocol 77)**.
+For a friend code, choose **COPY FRIEND CODE** and share it privately with your group. The guest copies the code and chooses **JOIN WITH FRIEND CODE**. Check who sent the code before selecting **TRUST HOST AND JOIN**. The host may be outside your Steam friends. Codes expire after ten minutes and **REFRESH FRIEND CODE** invalidates the previous code. Repeated incorrect codes temporarily pause code admission. The game still supports four players. Everyone needs **2.8.0 (Protocol 86)**.
+
+For optional Windows Data Execution Prevention, close the game and set `EnableDEP=1` under `[Security]` in `Online Mod/config/access.ini`. Restart the game and check online.log for `Process DEP enabled.` This applies to the game process when the online module loads. It does not change the Windows global policy or rebuild the original executable. If a third-party mod is incompatible, remove the entry and restart.
 
 ![The title screen lobby](docs/images/title-lobby.png)
 

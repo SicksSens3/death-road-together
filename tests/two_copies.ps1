@@ -1,5 +1,5 @@
 ﻿param([int]$Seconds = 40, [int]$Players = 2, [string]$Shots = "", [int]$ShotEvery = 0, [string]$Root = "$HOME\Desktop\projects\online_test",
-      [string]$Keys = "", [string]$HostEval = "", [string]$GuestEval = "", [switch]$SkipTutorial, [switch]$Autoplay, [string]$Env = "", [switch]$NoHost, [string]$Dll = "", [switch]$Primary, [switch]$FailOnCrash, [switch]$MeasureResources, [switch]$ResumeSlot, [switch]$Background, [switch]$IsolateSeats, [string]$RunMarker, [switch]$SendClock,
+      [string]$Keys = "", [string]$HostEval = "", [string]$GuestEval = "", [switch]$SkipTutorial, [switch]$Autoplay, [string]$Env = "", [switch]$NoHost, [string]$Dll = "", [switch]$Primary, [switch]$FailOnCrash, [switch]$MeasureResources, [switch]$ResumeSlot, [switch]$Background, [switch]$IsolateSeats, [string]$RunMarker, [switch]$SendClock, [switch]$EnableDEP,
       [ValidateRange(0,10000)][int]$LastSeatDelayMs = 0)
 # SendClock uses the separate same-PC fake built by tests/fake_steam/build_clock.py.
 # FailOnCrash checks for early exits and native error panels before returning success.
@@ -161,6 +161,9 @@ for ($n = 1; $n -le $Players; $n++) {
         $seatGame = Join-Path $prof 'game'
         $seatConfig = Join-Path $prof 'config'
         New-Item -ItemType Directory -Path $seatConfig | Out-Null
+        if ($EnableDEP) {
+            Set-Content -LiteralPath (Join-Path $seatConfig 'access.ini') -Value @('[Security]', 'EnableDEP=1') -Encoding Ascii
+        }
         Copy-Item -LiteralPath $game -Destination $seatGame -Recurse -Force
     }
     $psi = New-Object System.Diagnostics.ProcessStartInfo

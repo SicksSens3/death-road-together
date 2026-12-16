@@ -6,6 +6,34 @@
 
 namespace drinvite {
 
+// Steam lobby membership grants no gameplay seat. Allow staging headroom
+// for invitations while proofs are pending, with the same four-seat game.
+constexpr int LobbyCapacity=16;
+struct ProofBudget {
+    struct Entry {uint64_t id=0,since=0;unsigned failures=0;};
+    Entry peers[LobbyCapacity]{},all{};
+    static bool live(const Entry &e,uint64_t now){
+        return e.failures&&now>=e.since&&now-e.since<60000;
+    }
+    bool allowed(uint64_t id,uint64_t now)const{
+        if(!id||(live(all,now)&&all.failures>=12))return false;
+        for(auto &e:peers)if(e.id==id&&live(e,now))return e.failures<3;
+        return true;
+    }
+    void failed(uint64_t id,uint64_t now){
+        if(!allowed(id,now))return;
+        if(!live(all,now))all={0,now,0};
+        ++all.failures;
+        Entry *free=nullptr;
+        for(auto &e:peers){
+            if(!live(e,now))free=&e;
+            else if(e.id==id){++e.failures;return;}
+        }
+        if(free)*free={id,now,1};
+        else all.failures=12;
+    }
+};
+
 static constexpr char Alphabet[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 static constexpr size_t AlphabetLen = 32;
 static constexpr size_t MinSecretLen = 4;

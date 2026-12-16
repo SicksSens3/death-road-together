@@ -93,7 +93,11 @@ def package(root, version, target):
         stage = Path(folder) / 'release.zip'
         with zipfile.ZipFile(stage, 'x', zipfile.ZIP_DEFLATED) as archive:
             for name in sorted(files):
-                archive.writestr(name, files[name])
+                # Keep the archive identical across local and CI clocks.
+                info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+                info.create_system = 0
+                info.external_attr = 0x20
+                archive.writestr(info, files[name], compress_type=zipfile.ZIP_DEFLATED)
         with zipfile.ZipFile(stage) as archive:
             if sorted(archive.namelist()) != sorted(files) or any(
                     archive.read(k) != v for k, v in files.items()):

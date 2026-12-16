@@ -142,6 +142,10 @@ struct Table {
         }
         return -1;
     }
+    bool occupied(uint32_t epoch,uint16_t id,uint32_t gen)const{
+        const int i=find_by_npc(epoch,id,gen);
+        return i>=0&&slots[i].viewers;
+    }
     int find_by_id(uint32_t session_id) const {
         if (!session_id) return -1;
         for (unsigned i = 0; i < MaxSessions; i++) {

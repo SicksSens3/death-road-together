@@ -216,6 +216,7 @@ static void dismiss_local_panel();
 static bool vote_showing();
 namespace eventvote { static bool modal(); }
 namespace npcdlg {
+static drnpc::Table table;
 static void reset();
 static void close_all();
 static void clear_guest_ui();
@@ -309,10 +310,11 @@ static bool load_access(){
     if(n>=sizeof(list)-1||!access.parse(list)){access_valid=false;access.count=0;set_status("Invalid allowlist. Access denied to everyone.");return false;}
     access_valid=true;return true;
 }
+#include "invite_code_format.h"
 static bool member(uint64_t id){
     if(!lobby_id||!id)return false;
     int n=p_SteamAPI_ISteamMatchmaking_GetNumLobbyMembers(matchmaking,lobby_id);
-    if(n<1||n>4)return false;
+    if(n<1||n>drinvite::LobbyCapacity)return false;
     for(int i=0;i<n;i++)if(p_SteamAPI_ISteamMatchmaking_GetLobbyMemberByIndex(matchmaking,lobby_id,i)==id)return true;
     return false;
 }
@@ -357,7 +359,8 @@ static bool allowed(uint64_t id,bool authenticated){
     Peer *p=by_id(id);
     if((p&&p->invite_verified)||normal_admission(id))return true;
     // Transport only. No seat, content or game privileges until the proof checks.
-    return !party_active&&invite_code::active()&&(!p||p->session.phase!=drnet::Phase::Ready);
+    return !party_active&&invite_code::active()&&invite_code::attempts.allowed(id,GetTickCount64())&&
+           (!p||p->session.phase!=drnet::Phase::Ready);
 }
 static bool recovery_expired();
 static bool recovery_lobby;
@@ -384,9 +387,22 @@ static void recovery_tick();
 static void reconnect_owner();
 static int wait_option(int action);
 static const char *wait_label();
+static void close_connection(Peer &,const char *,int);
 static Peer *admission_slot(uint64_t id){
     if(recovery_expired()||(hold_since&&skip_wait))return nullptr;
-    if(!party_active)return unused();
+    if(!party_active){
+        if(auto *free=unused())return free;
+        // Give a known friend priority over an unproven transport.
+        // Never evict an admitted guest, another friend or a returning seat.
+        if(normal_admission(id))for(auto &p:peers){
+            if(p.connection&&!p.invite_verified&&p.session.phase!=drnet::Phase::Ready&&
+               !normal_admission(p.peer_id)){
+                close_connection(p,"Invitation pending",1002);
+                return &p;
+            }
+        }
+        return nullptr;
+    }
     for(int i=0;i<3;i++)if(!peers[i].connection&&seats[i+1].id==id)return &peers[i];
     return nullptr;
 }
@@ -815,10 +831,12 @@ static void poll_messages(Peer &peer,uint64_t now){
         if(valid&&hosting&&session.phase==drnet::Phase::AwaitHello){
             if(packet.type==Type::CodeHello){
                 uint8_t expected[32]{};
-                verified=!party_active&&invite_code::active()&&
+                verified=!party_active&&invite_code::active()&&invite_code::attempts.allowed(peer_id,now)&&
                     invite_code::proof(invite_code::secret,self_id,peer_id,session.nonce,expected)&&
                     drinvite::same_proof(expected,packet.body);
+                SecureZeroMemory(expected,sizeof(expected));
                 if(verified){packet.type=Type::Hello;packet.body=dr_content_fingerprint;}
+                else if(!party_active&&invite_code::active())invite_code::attempts.failed(peer_id,now);
             }
             if(!verified&&(packet.type==Type::CodeHello||!normal_admission(peer_id))){
                 message->Release();close_connection(peer,"Invitation rejected",1002);continue;
@@ -1131,7 +1149,7 @@ extern "C" __declspec(dllexport) void __cdecl dr_online_tick(){
                 if(!load_access())return;
                 if(auth_status!=k_ESteamNetworkingAvailability_Current||relay_status!=k_ESteamNetworkingAvailability_Current){set_status("Steam authentication/relay is still unavailable. Refresh and retry.");return;}
                 want_open=action==6;invite_after_create=action==3;pending_kind=1;
-                pending_call=p_SteamAPI_ISteamMatchmaking_CreateLobby(matchmaking,want_open?k_ELobbyTypeFriendsOnly:k_ELobbyTypePrivate,4);set_status("Creating the four-player lobby...");
+                pending_call=p_SteamAPI_ISteamMatchmaking_CreateLobby(matchmaking,want_open?k_ELobbyTypeFriendsOnly:k_ELobbyTypePrivate,drinvite::LobbyCapacity);set_status("Creating the four-player lobby...");
             }else if(action==2&&!lobby_id&&!pending_call){
                 if(!load_access())return;char text[32];GetPrivateProfileStringA("Access","JoinLobby","",text,sizeof(text),config_path);
                 bool from_accepted_invite=accepted_lobby!=0;
@@ -1621,6 +1639,14 @@ extern "C" __declspec(dllexport) int __cdecl dr_online_start(const char *game,co
         local_console.enabled=GetPrivateProfileIntA("Presentation","Console",0,presentation_path)==1;
     }else presentation_path[0]=0;
     snprintf(config_path,sizeof(config_path),"%s\\access.ini",config_dir);
+    // Opt in only for this game process. Never turn DEP off or alter machine policy.
+    if(register_vm&&GetPrivateProfileIntA("Security","EnableDEP",0,config_path)==1){
+        DWORD flags=0;BOOL locked=FALSE;
+        if(!GetProcessDEPPolicy(GetCurrentProcess(),&flags,&locked)||!(flags&PROCESS_DEP_ENABLE))
+            SetProcessDEPPolicy(PROCESS_DEP_ENABLE);
+        const bool enabled=GetProcessDEPPolicy(GetCurrentProcess(),&flags,&locked)&&(flags&PROCESS_DEP_ENABLE);
+        log_line(enabled?"Process DEP enabled.":"Process DEP unavailable. Check Windows policy.");
+    }
     mission::prediction_enabled=GetPrivateProfileIntA("Presentation","PredictGuestWalking",1,config_path)!=0;
     mission::remote_interp_enabled=GetPrivateProfileIntA("Presentation","InterpolateRemote",1,config_path)!=0;
     mission::movement_hz=unsigned(std::clamp<int>(GetPrivateProfileIntA("Presentation","MovementHz",60,config_path),20,60));
@@ -1755,7 +1781,7 @@ int main(int argc,char **argv){
 #endif
     if(ok){for(int i=0;i<1000;i++){dr_online_tick();if(host_test&&!lobby_id&&!pending_call&&i%25==0&&auth_status==k_ESteamNetworkingAvailability_Current&&relay_status==k_ESteamNetworkingAvailability_Current)command=1;
         if(host_test&&private_listener_created)break;Sleep(20);}}
-    bool passed=ok&&auth_status==k_ESteamNetworkingAvailability_Current&&relay_status==k_ESteamNetworkingAvailability_Current&&(!host_test||(private_listener_created&&lobby_id&&p_SteamAPI_ISteamMatchmaking_GetLobbyMemberLimit(matchmaking,lobby_id)==4));
+    bool passed=ok&&auth_status==k_ESteamNetworkingAvailability_Current&&relay_status==k_ESteamNetworkingAvailability_Current&&(!host_test||(private_listener_created&&lobby_id&&p_SteamAPI_ISteamMatchmaking_GetLobbyMemberLimit(matchmaking,lobby_id)>=4));
 #if defined(DRTC_STEAM_TRANSPORT_QA) || defined(DRTC_ROAD_BENCH)
     if(host_test&&passed){
         bool local=test_local_party();

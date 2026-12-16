@@ -19,7 +19,7 @@ struct HostSlot {
     bool has_handler[MaxChoices]{};
 };
 
-static Table table;
+// Session table declared before the mission renderer.
 static HostSlot host_slots[MaxSessions]{};
 static bool host_ui_open = false;
 
