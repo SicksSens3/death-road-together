@@ -209,21 +209,21 @@ static void draw(){
         if(days>0&&days<=99)snprintf(label,sizeof(label),"%d %s TO CANADA",days,days==1?"DAY":"DAYS");
         else if(days==0)snprintf(label,sizeof(label),"CANADA IS NEXT");
         else snprintf(label,sizeof(label),"DAY %d",checkpoint.day);
-        text(label,cx,top+34.f*unit,unit*2.15f,1,1.f,.89f,.60f);
+        text(label,cx,top+33.f*unit,unit*2.15f,1,1.f,.89f,.60f);
         const float spacing=inner/4.f;
         for(int i=0;i<checkpoint.count;i++)
-            portrait(checkpoint.crew[i],cx+(i-(checkpoint.count-1)*.5f)*spacing,bottom-58.f*unit,unit*2.48f);
+            portrait(checkpoint.crew[i],cx+(i-(checkpoint.count-1)*.5f)*spacing,bottom-55.f*unit,unit*2.14f);
         const int items=*(const int*)0x86c89c;
         const int offsets[]={1,12,8};
         const char *names[]={"FOOD","GAS","MEDS"};
         for(int i=0;i<3;i++){
             const float sx=x+i*inner/3.f,sy=bottom-29.f*unit;
-            if(items>0){mission::set_position(sx+7.f*unit,sy,unit*1.4f);mission::draw_sprite(items+offsets[i],0);}
+            if(items>0){mission::set_position(sx+8.f*unit,sy,unit*1.21f);mission::draw_sprite(items+offsets[i],0);}
             const int amount=checkpoint.supplies[i];
             if(amount>=0)snprintf(label,sizeof(label),"%s %d",names[i],amount);
             else snprintf(label,sizeof(label),"%s --",names[i]);
-            const float label_scale=std::min(unit*1.35f,(inner/3.f-18.f*unit)/(5.f*strlen(label)));
-            text(label,sx+17.f*unit,sy,label_scale);
+            const float label_scale=std::min(unit*1.35f,(inner/3.f-21.f*unit)/(5.f*strlen(label)));
+            text(label,sx+20.f*unit,sy,label_scale);
         }
         snprintf(label,sizeof(label),"%d %s ON THE ROAD",checkpoint.count,checkpoint.count==1?"SURVIVOR":"SURVIVORS");
         text(label,cx,bottom-11.f*unit,unit*1.14f,1,.72f,.82f,.95f);
