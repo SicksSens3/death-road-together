@@ -5410,6 +5410,55 @@ int main(int argc,char **argv){
                     e.advance(10,1,nullptr,1025,1033);CHECK(!e.count);
                 }
                 {
+                    static drfx::Buffer recovery;
+                    recovery.reset();
+                    drfx::Frame puff{};puff.epoch=5;puff.room=1;puff.parts=2;puff.count=1;
+                    puff.seq=65535;puff.tick=30;
+                    auto &sprite=puff.sprites[0];
+                    sprite.kind=drfx::Smoke;sprite.event=1;sprite.rgba[3]=255;sprite.vx=3;
+                    CHECK(recovery.push(puff,100));
+                    drfx::Emitters clouds;
+                    clouds.consume(*recovery.sample(5,1,100,100));
+                    puff.part=1;sprite.event=2;CHECK(recovery.push(puff,117));
+                    puff.part=0;puff.parts=1;puff.seq=0;puff.tick=31;sprite.event=3;
+                    CHECK(recovery.push(puff,117));
+                    auto &selected=*recovery.sample(5,1,117,117);
+                    clouds.consume(selected);
+                    CHECK(!clouds.recover_motion(recovery,selected,65535,3,117,117));
+                    CHECK(!clouds.recover_motion(recovery,selected,65535,1,117,140));
+                    CHECK(clouds.recover_motion(recovery,selected,65535,1,117,117)==1);
+                    CHECK(!clouds.recover_motion(recovery,selected,65535,1,117,117));
+                    CHECK(clouds.count==3&&clouds.live[2].source.event==2&&clouds.live[2].once);
+                    clouds.advance(5,1,&selected,118,118);
+                    CHECK(clouds.count==2);
+                    clouds.reset();clouds.consume(selected);
+                    CHECK(clouds.recover_motion(recovery,selected,65534,1,117,117)==2);
+                    puff.seq=1;puff.tick=32;puff.count=0;CHECK(recovery.push(puff,118));
+                    puff.seq=2;puff.tick=33;puff.count=1;sprite.event=4;CHECK(recovery.push(puff,119));
+                    const auto &cleared=*recovery.sample(5,1,119,119);
+                    clouds.reset();clouds.consume(cleared);
+                    CHECK(!clouds.recover_motion(recovery,cleared,65535,1,119,119));
+                    clouds.advance(6,2,nullptr,119,119);
+                    CHECK(!clouds.recover_motion(recovery,cleared,65535,1,119,119));
+                    // A correction in the newest frame wins over both older
+                    // copies. A lost sequence could conceal a clear.
+                    for(uint8_t k:{drfx::Smoke,drfx::Trail,drfx::Gib,drfx::Debris}){
+                        recovery.reset();
+                        puff.seq=10;puff.tick=48;sprite.kind=k;sprite.event=8;sprite.x=10;
+                        CHECK(recovery.push(puff,210));
+                        puff.seq=11;puff.tick=49;sprite.x=20;CHECK(recovery.push(puff,210));
+                        puff.seq=12;puff.tick=50;sprite.event=9;CHECK(recovery.push(puff,210));
+                        const auto &last=*recovery.sample(5,1,210,210);
+                        clouds.reset();clouds.consume(last);
+                        CHECK(clouds.recover_motion(recovery,last,9,1,210,210)==1);
+                        CHECK(clouds.live[1].source.x==20&&clouds.live[1].seq==11);
+                        clouds.advance(5,1,&last,211,211);
+                        CHECK(clouds.count==1&&!clouds.recover_motion(recovery,last,9,1,211,211));
+                        puff.seq=14;puff.tick=51;sprite.event=10;CHECK(recovery.push(puff,211));
+                        const auto &gap=*recovery.sample(5,1,211,211);
+                        clouds.reset();clouds.consume(gap);
+                        CHECK(!clouds.recover_motion(recovery,gap,11,1,211,211));
+                    }
                     static drfx::Buffer burst;
                     burst.reset();
                     drfx::Frame a{};

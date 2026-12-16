@@ -260,11 +260,14 @@ def stages(folder, player=2):
     if accepted_events:
         events = collections.defaultdict(set)
         short = set()
+        smoke = set()
         for (key, event), kind in accepted_events.items():
             identity = (*key[:2], event)
             events[identity].add(key)
             if kind in (1, 3, 4, 6):
                 short.add(identity)
+            elif kind == 5:
+                smoke.add(identity)
         unseen = events.keys()-visible_events
         hidden = {e for e in unseen if events[e] <= (away | transition)}
         # A test can stop mid-burst, before the next draw. Preserve the
@@ -274,6 +277,8 @@ def stages(folder, player=2):
                          for k in events[event])}
         out.update(unseen_short_at_end=len(truncated),
                    sprite_events=len(events), unseen_events=len(unseen),
+                   smoke_events=len(smoke), unseen_smoke=len(unseen & smoke),
+                   unseen_smoke_burst=sum(events[e] <= bursts for e in unseen & smoke),
                    unseen_only_at_door=len(hidden), short_events=len(short),
                    unseen_short=len(unseen & short), unseen_short_away=len(hidden & short),
                    unseen_short_other=len((unseen-hidden) & short))

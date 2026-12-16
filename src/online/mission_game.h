@@ -6158,6 +6158,8 @@ static void render(){
             queue.first_burst(*frame,now_ms,true);
         if(!skipped&&eligible&&same&&!prefix_fx&&interp_active)
             skipped=queue.partial_events(*frame,fx::emitters.seq,now_ms);
+        const auto previous_fx_seq=fx::emitters.seq;
+        const auto previous_fx_mask=fx::emitters.mask;
         fx::emitters.advance(s.header.epoch,s.header.room,frame,fx_target_ms,now_ms,rtt);
         if(skipped)for(const auto *miss:{skipped,older}){
             if(!miss)break;
@@ -6165,6 +6167,14 @@ static void render(){
 #ifdef DRTC_ROAD_BENCH
             if(added&&animlog::enabled())animlog::event(animlog::open(save_dir),monotonic_us(),
                 "fx-rescue",miss->seq,added,frame->seq);
+#endif
+        }
+        if(eligible&&same&&!prefix_fx){
+            [[maybe_unused]] const auto motion_count=fx::emitters.recover_motion(queue,*frame,previous_fx_seq,
+                previous_fx_mask,fx_target_ms,now_ms);
+#ifdef DRTC_ROAD_BENCH
+            if(motion_count&&animlog::enabled())animlog::event(animlog::open(save_dir),monotonic_us(),
+                "fx-motion-recovery",frame->seq,motion_count,previous_fx_seq);
 #endif
         }
         if(interp_active&&fx_target_ms<now_ms){

@@ -333,7 +333,7 @@ struct Emitters {
     static bool fragment(const Sprite &s){return s.kind==Gib||s.kind==Debris;}
     static constexpr uint64_t FragmentAgeMs=68;
     void remember(const Sprite &s){
-        if(!s.event||!transient(s))return;
+        if(!s.event||(!transient(s)&&!s.mobile()))return;
         recent[cursor]=s.event;
         cursor=(cursor+1)%RecentCap;
         if(filled<RecentCap)++filled;
@@ -410,6 +410,44 @@ struct Emitters {
             remember(s);
             live[count++]={s,f.tick,f.seq,f.at_ms,0.f,0.f,true};++added;
         });
+        return added;
+    }
+    // A skipped update may be the only receipt of a moving particle. Keep
+    // the newest pose only, after ordinary playback and short effects have
+    // taken priority. A split packet can finish after its first draw.
+    unsigned recover_motion(const Buffer &q,const Assembled &selected,uint16_t previous,
+                           uint8_t previous_mask,uint64_t target,uint64_t now){
+        const uint16_t advance=uint16_t(selected.seq-previous);
+        if(!started||!advance||advance>=0x8000||!selected.count||seq!=selected.seq||
+           epoch!=selected.epoch||room!=selected.room||q.epoch!=epoch||q.room!=room)return 0;
+        unsigned index=0;
+        for(;index<q.size;++index){
+            if(&q.entries[(q.head+BufferCap-1-index)%BufferCap]==&selected)break;
+        }
+        unsigned added=0;
+        for(unsigned gap=1;gap<=2&&gap<=advance&&index+gap<q.size;++gap){
+            const auto &old=q.entries[(q.head+BufferCap-1-index-gap)%BufferCap];
+            if(old.epoch!=epoch||old.room!=room||!old.count||uint16_t(selected.seq-old.seq)!=gap||
+               selected.tick-old.tick>2||old.at_ms>target||old.at_ms>now||now-old.at_ms>MaxPlaybackAgeMs)break;
+            // Ignore previously consumed parts. Never cross an absent
+            // sequence or let a correction rewind an existing emitter.
+            const unsigned parts=old.part_mask&~unsigned(gap==advance?previous_mask:0);
+            for(unsigned p=0;p<old.parts;++p)if(parts&(1u<<p)){
+                for(unsigned i=0;i<old.part_count[p];++i){
+                    const auto &s=old.part_sprites[p][i];
+                    // Submit the host's exact blend and opacity, including the
+                    // start of a fade. Never manufacture a minimum opacity.
+                    if(!s.mobile()||!s.event||familiar(s))continue;
+                    if(count>=FrameCap*2)return added;
+                    unsigned j=0;
+                    while(j<count&&live[j].source.event!=s.event)++j;
+                    if(j!=count)continue;
+                    remember(s);
+                    live[count++]={s,old.tick,old.seq,old.at_ms,float(s.vx),float(s.vy),true};
+                    ++added;
+                }
+            }
+        }
         return added;
     }
     // A complete frame may have arrived during this render interval. Admit
