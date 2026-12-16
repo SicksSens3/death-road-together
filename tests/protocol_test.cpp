@@ -5474,6 +5474,29 @@ int main(int argc,char **argv){
                         clouds.reset();clouds.consume(gap);
                         CHECK(!clouds.recover_motion(recovery,gap,11,1,211,211));
                     }
+                    // B2: two complete arrivals straddled a lost update.
+                    // One burst allocation was still active in both.
+                    recovery.reset();
+                    puff.seq=3051;puff.tick=3264;puff.count=2;sprite.kind=drfx::Burst;sprite.event=14;
+                    puff.sprites[1].event=15;puff.sprites[1].kind=drfx::Smoke;puff.sprites[1].rgba[3]=230;
+                    CHECK(recovery.push(puff,300));
+                    puff.seq=3053;puff.tick=3266;puff.count=1;
+                    CHECK(recovery.push(puff,301));
+                    const auto &joined=*recovery.sample(5,1,301,301);
+                    clouds.reset();clouds.consume(joined);
+                    CHECK(clouds.recover_motion(recovery,joined,3050,1,301,301)==1);
+                    CHECK(clouds.live[1].source.event==15&&clouds.live[1].source.rgba[3]==230);
+                    auto &prior=recovery.entries[0];
+                    for(int variant=0;variant<4;variant++){
+                        clouds.reset();clouds.consume(joined);
+                        auto save=prior;
+                        if(variant==0)prior.parts=2;
+                        if(variant==1)prior.at_ms=295;
+                        if(variant==2)prior.part_sprites[0][0].kind=drfx::Impact;
+                        if(variant==3)prior.room=2;
+                        CHECK(!clouds.recover_motion(recovery,joined,3050,1,301,301));
+                        prior=save;
+                    }
                     static drfx::Buffer burst;
                     burst.reset();
                     drfx::Frame a{};

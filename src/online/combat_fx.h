@@ -427,11 +427,26 @@ struct Emitters {
         unsigned added=0;
         for(unsigned gap=1;gap<=2&&gap<=advance&&index+gap<q.size;++gap){
             const auto &old=q.entries[(q.head+BufferCap-1-index-gap)%BufferCap];
-            if(old.epoch!=epoch||old.room!=room||!old.count||uint16_t(selected.seq-old.seq)!=gap||
+            const unsigned distance=uint16_t(selected.seq-old.seq);
+            if(old.epoch!=epoch||old.room!=room||!old.count||distance>advance||
                selected.tick-old.tick>2||old.at_ms>target||old.at_ms>now||now-old.at_ms>MaxPlaybackAgeMs)break;
-            // Ignore previously consumed parts. Never cross an absent
-            // sequence or let a correction rewind an existing emitter.
-            const unsigned parts=old.part_mask&~unsigned(gap==advance?previous_mask:0);
+            // A missing packet might have cleared the room. Bridge one
+            // hole only for two complete snapshots in the same delivery
+            // burst with a common live allocation on both sides.
+            if(distance!=gap){
+                if(gap!=1||distance!=2||selected.tick-old.tick!=2||
+                   selected.at_ms<old.at_ms||selected.at_ms-old.at_ms>2||
+                   old.part_mask!=(1u<<old.parts)-1||selected.part_mask!=(1u<<selected.parts)-1)break;
+                bool continuous=false;
+                old.for_each([&](const Sprite &a){
+                    if(!continuous&&a.event)selected.for_each([&](const Sprite &b){
+                        if(a.event==b.event&&a.kind==b.kind)continuous=true;
+                    });
+                });
+                if(!continuous)break;
+            }
+            // Never rewind an existing emitter or revisit consumed parts.
+            const unsigned parts=old.part_mask&~unsigned(distance==advance?previous_mask:0);
             for(unsigned p=0;p<old.parts;++p)if(parts&(1u<<p)){
                 for(unsigned i=0;i<old.part_count[p];++i){
                     const auto &s=old.part_sprites[p][i];
