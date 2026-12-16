@@ -3849,7 +3849,7 @@ static void send_vehicle_light(Peer &peer,int seat,uint8_t *watch){
                 if(drlight::single_light(samples,ix,iy,lamp)&&lamp.rgb[0]>lamp.rgb[1]&&
                    lamp.rgb[1]>lamp.rgb[2]&&std::hypot(x-lamp.x,y-lamp.y)<100.f){
                     lamp.id=mission_car;out.count=1;
-                    if(drlight::rear_light(lamp,read,out.lights[1]))out.count=2;
+                    if(drlight::rear_light(lamp,x,read,out.lights[1]))out.count=2;
                 }
             }
         }
