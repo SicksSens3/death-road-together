@@ -3346,7 +3346,7 @@ template<bool Follow> static void test_route_input(uint8_t *hero,Input *intent){
     if(!first){first=epoch;start=now;}
     const bool spare=route==SplitExit::Garage&&bench_exit_case()==road_bench::ExitCase::Spare;
     if(epoch!=first||field(hero,0x54)||now-start<(Follow?0:3100)||
-       now-start>(bench_regroup==epoch?175000:95000))return;
+       now-start>(bench_regroup==epoch?175000:spare?140000:95000))return;
     // Issued from the host's first-mission input step, never from a timer on the road.
     if constexpr(!Follow){
         static const bool protect=road_bench::enabled(getenv("DRTC_TEST_ROUTE_VITALITY"));
@@ -3549,6 +3549,12 @@ template<bool Follow> static void test_route_input(uint8_t *hero,Input *intent){
         *(uint32_t*)(hero+0x270)=0x8000a1feu;
         *(uint32_t*)(hero+0x274)=*(uint32_t*)0x530320;
         if(here==goal&&object>0){
+            // A spare car's native reach check measures from the facing
+            // vector. The scripted host axes run after the local aim poll.
+            // Simulate looking at it before Use, without bypassing reach.
+            if(spare&&std::hypot(tx-px,ty-py)<40.f&&!(field(hero,0x25e)||field(hero,0x54)||
+               field(hero,0x200)||*(int*)(hero+0x22c)>0))
+                *(float*)(hero+0x164)=FN(0x41d4e0,float,float,float)(tx-px,ty-py);
             auto target=FN(0x45b9b0,uint8_t*,uint8_t*,int)(hero,8);
             // The synthesized movement runs after the local cursor update.
             // If it has no target, use the same native reach check as P2.
@@ -4824,6 +4830,16 @@ static void guest_trail(const Scene &s,Input &v){
                 else dy=9.f*fy[facing];
                 v.buttons=now%200<80?4:0;
             }
+        }
+    }
+    if(leader&&bench_exit_case()==road_bench::ExitCase::Spare){
+        for(const auto &car:s.actors){
+            if(!car.id||car.kind!=3||car.room!=room||!(car.prop_flags>>1))continue;
+            const Point centre{car.x*.25f,car.y*.25f};
+            if(trail.gap(centre,{leader->x*.25f,leader->y*.25f})>26*26||trail.gap(centre,at)>40*40)continue;
+            dx=centre.x-at.x;dy=centre.y-at.y;moving=true;
+            v.buttons=now%250<100?4:0;
+            break;
         }
     }
     if(leader&&in_vehicle(*leader))v.buttons=now%250<100?4:0;
