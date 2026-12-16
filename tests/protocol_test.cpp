@@ -92,6 +92,17 @@ int main(int argc,char **argv){
             CHECK(road_bench::scripted_pick(Case::Stay,Exit::Off,"OH NO!",host)==-1);
             CHECK(road_bench::scripted_pick(Case::Default,Exit::Garage,"OH NO!",host)==1);
         }
+        road_bench::Trail trail;
+        road_bench::Trail::Point point{};
+        CHECK(!trail.target({0,0},point));
+        trail.observe({0,0});trail.observe({3,0});
+        CHECK(trail.count==1&&!trail.target({5,0},point));
+        trail.observe({12,0});trail.observe({12,18});
+        CHECK(trail.target({1,0},point)&&point.x==12&&point.y==0);
+        CHECK(trail.target({12,0},point)&&point.y==18);
+        CHECK(!trail.target({12,12},point));
+        for(int i=1;i<=40;++i)trail.observe({float(i*8),0});
+        CHECK(trail.count==32&&trail.target({0,0},point)&&point.x==72);
         CHECK(road_bench::guard_pair(1,1,true,1));
         CHECK(road_bench::guard_pair(1,1,true,5));
         CHECK(!road_bench::guard_pair(1,1,true,6));
@@ -775,6 +786,14 @@ int main(int argc,char **argv){
         drlight::ambient_rgb_ex(tint,10,0,false,0,0,rgb);CHECK(close3(rgb,1.f/6,1.f/6,0));
         auto wrong=tint;wrong.size=0;drlight::ambient_rgb(wrong,4,12,false,rgb);CHECK(rgb[0]==1&&rgb[1]==1&&rgb[2]==1);
         drlight::ambient_rgb_ex(wrong,4,12,false,0,.5f,rgb);CHECK(rgb[0]==1&&rgb[1]==1&&rgb[2]==1);
+        {
+            drlight::Corners local{};
+            local.rgb[3][2]=1;
+            drlight::actor_rgb(tint,0,0,&local,.25f,.5f,rgb);CHECK(rgb[2]==.625f);
+            drlight::actor_rgb(tint,0,0,&local,1,1,rgb);CHECK(rgb[2]==1);
+            drlight::actor_rgb(tint,0,0,nullptr,.5f,.5f,rgb);CHECK(rgb[2]==.5f);
+            drlight::actor_rgb(wrong,0,0,&local,0,0,rgb);CHECK(close3(rgb,1,1,1));
+        }
         drmission::TerrainCache cache;cache.reset(9);cache.rooms[2].complete=true;
         CHECK(cache.set_tint(tint)&&cache.rooms[2].tint.second==86399);
         {

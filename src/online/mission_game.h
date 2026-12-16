@@ -596,7 +596,7 @@ static void test_guest_items(int seat,uint8_t *t,unsigned pressed){
     // Exercise the selected native exit choice only after a real crossing.
     // Avoid deferred script polls after the mission dictionary is unloaded.
     static const auto split=road_bench::split_exit(getenv("DRTC_TEST_INDOOR_SPLIT"));
-    if(seat==1&&hosting&&getenv("DRTC_FAKE_STEAM")&&!getenv("DRTC_TEST_ROUTE_PAIR")&&
+    if(seat==1&&hosting&&getenv("DRTC_FAKE_STEAM")&&!getenv("DRTC_TEST_ROUTE_PAIR")&&!getenv("DRTC_TEST_TRAIL")&&
        split!=road_bench::SplitExit::Off){
         static uint32_t visit;
         static uint64_t apart;
@@ -3355,6 +3355,13 @@ template<bool Follow> static void test_route_input(uint8_t *hero,Input *intent){
         }
     }
     static const bool paired=getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_ROUTE_PAIR");
+    static const bool client_walk=getenv("DRTC_FAKE_STEAM")&&road_bench::enabled(getenv("DRTC_TEST_TRAIL"));
+    if(!Follow&&client_walk&&survivor[1]&&alive_on_team(character[1])){
+        auto buddy=survivor[1];
+        // Wait just beyond a door so the guest sees the next turn.
+        if(hero[4]!=buddy[4]||std::hypot(*(float*)(hero+0x2c)-*(float*)(buddy+0x2c),
+                                        *(float*)(hero+0x30)-*(float*)(buddy+0x30))>60.f)return;
+    }
     if(bench_regroup==epoch||(Follow&&paired)){
         auto leader=survivor[0],buddy=survivor[1];
         if(!leader||!buddy||leader==buddy||!alive_on_team(character[0])||!alive_on_team(character[1]))return;
@@ -4166,13 +4173,13 @@ struct TileLightWindow {
         if(!tint->size)return;
         for(int c=0;c<3;++c)out[c]=std::clamp(out[c]+cell->added[c],0.f,1.f);
     }
-    // _game_set_turtle_lighting_for_pos at a point (blood bits). The floating light is the tile's corner mean, not
-    // the native bilinear value.
+    // The game samples the same point light for humans, zombies and blood.
     void point_colour_at(float px,float py,float out[3])const{
-        const auto* cell=get(int(std::floor(px/16.f)),int(std::floor(py/16.f)));
-        if(!cell){out[0]=out[1]=out[2]=1;return;}
-        drlight::ambient_rgb_ex(*tint,px-camera_x,py-camera_y,true,0.f,0.f,out);
-        for(int c=0;c<3;++c)out[c]=std::clamp(out[c]+(tint->size?cell->added[c]:0.f),0.f,1.f);
+        if(!width||!height||!tint){out[0]=out[1]=out[2]=1;return;}
+        const int x=int(std::floor(px/16.f)),y=int(std::floor(py/16.f));
+        const auto* cell=get(x,y);
+        drlight::actor_rgb(*tint,px-camera_x,py-camera_y,cell?&prop_lights[cell-cells]:nullptr,
+                          px/16.f-x,py/16.f-y,out);
     }
     const TileColours* get(int x,int y) const {
         x-=left;y-=top;
@@ -4761,6 +4768,63 @@ static void test_door_walk(const Scene &s,Input &v){
     const float len=std::sqrt(mx*mx+my*my);if(len<=0)return;
     v.x=int8_t(mx/len*127);v.y=int8_t(my/len*127);v.buttons=0;
 }
+#ifdef DRTC_ROAD_BENCH
+static void guest_trail(const Scene &s,Input &v){
+    static uint32_t first;
+    static int room=-1;
+    static road_bench::Trail trail;
+    static uint64_t note;
+    const auto &h=s.header;
+    if(!first)first=h.epoch;
+    if(!first||first!=h.epoch||h.spectator||!h.room||h.seat!=1)return;
+    const Actor *me=nullptr,*leader=nullptr;
+    for(const auto &a:s.actors)if(a.id&&a.kind==1&&a.room==h.room){
+        if(a.seat==h.seat)me=&a;
+        if(a.seat==0)leader=&a;
+    }
+    if(!me||in_vehicle(*me))return;
+    v.x=v.y=0;v.buttons=0;
+    if(room!=h.room){room=h.room;trail={};note=0;}
+    const auto now=GetTickCount64();
+    using Point=road_bench::Trail::Point;
+    Point at{me->x*.25f,me->y*.25f};
+    const auto &own=own_prediction;
+    if(own.active()&&own.epoch==h.epoch&&own.room==room&&own.id==me->id&&own.generation==me->generation)
+        at={own.state.x,own.state.y};
+    if(leader)trail.observe({leader->x*.25f,leader->y*.25f});
+    Point aim{};
+    bool moving=trail.target(at,aim);
+    if(!trail.count)return;
+    float dx=aim.x-at.x,dy=aim.y-at.y;
+    if(!leader&&trail.count==1){
+        float best=48*48;
+        int facing=-1;
+        for(unsigned k=0;k<h.door_count&&k<DoorSites;++k){
+            const auto &d=h.doors[k];
+            Point p{(h.left+d.column)*16.f+8,(h.top+d.row)*16.f+8};
+            const float range=trail.gap(aim,p);
+            if(range<best){best=range;dx=p.x-at.x;dy=p.y-at.y;facing=d.facing&3;}
+        }
+        if(facing>=0){
+            moving=true;
+            if(std::hypot(dx,dy)<22){
+                constexpr int fx[]={0,1,0,-1},fy[]={-1,0,1,0};
+                if(fx[facing])dx=9.f*fx[facing];
+                else dy=9.f*fy[facing];
+                v.buttons=now%200<80?4:0;
+            }
+        }
+    }
+    if(leader&&in_vehicle(*leader))v.buttons=now%250<100?4:0;
+    const float len=std::max(10.f,std::hypot(dx,dy));
+    if(moving){v.x=int8_t(std::lround(127*dx/len));v.y=int8_t(std::lround(127*dy/len));}
+    if(now>=note){
+        note=now+1000;
+        char l[140];snprintf(l,sizeof(l),"test: guest trail room %d at %.0f %.0f aim %.0f %.0f remaining %u leader %d axes %d %d",
+            room,at.x,at.y,aim.x,aim.y,trail.count,int(leader!=nullptr),int(v.x),int(v.y));log_line(l);
+    }
+}
+#endif
 // Returns true when the menu has the controls this frame (the survivor doesn't move or act).
 static bool car_menu_input(const Scene &s,Input &v,bool blocked){
     const Actor *self=nullptr;
@@ -6118,7 +6182,10 @@ static void render(){
             if(animlog::enabled()&&!preview&&a.kind==3&&a.item_turn&&items[k].z!=0.f)
                 animlog::event(animlog::open(save_dir),now_us,"item-height",a.id,a.z,int(std::lround((visual_y-xy.y)*4.f)));
             if(tint&&!(a.prop_flags&1)){
-                float rgb[3];drlight::ambient_rgb(*tint,xy.x-light_cx,xy.y-light_cy,true,rgb);
+                float rgb[3];
+                if(a.kind!=3&&tile_lights.width&&tile_lights.height)
+                    tile_lights.point_colour_at(xy.x,xy.y,rgb);
+                else drlight::ambient_rgb(*tint,xy.x-light_cx,xy.y-light_cy,true,rgb);
                 FN(0x409d20,void,float,float,float,float)(rgb[0],rgb[1],rgb[2],1.f);
             }
             if(a.kind==3){
@@ -7880,6 +7947,8 @@ static void mission_tick(){
         } // (not in the car menu: DRTC_TEST_GUEST_CAR picks there)
         if(static const bool dw=getenv("DRTC_TEST_GUEST_DOOR")!=nullptr;dw&&replica_control())test_door_walk(replica.shown,v);
 #ifdef DRTC_ROAD_BENCH
+        if(getenv("DRTC_FAKE_STEAM")&&road_bench::enabled(getenv("DRTC_TEST_TRAIL"))&&replica_control())
+            guest_trail(replica.shown,v);
         // Test only. The host supplies chairs. Seat 2 releases them with
         // the usual guest controls, once per confirmed object identity.
         if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_PROP_INPUT")&&local_slot()==1){

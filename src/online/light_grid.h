@@ -198,6 +198,13 @@ inline void ambient_rgb_ex(const RoomTint& p,float dx,float dy,bool actor,float 
     const float* far_rgb=actor?p.actor_far:p.tile_far;
     for(int i=0;i<3;i++)out[i]=s*(floor+(1.f-floor)*(near_rgb[i]*blend+far_rgb[i]*(1.f-blend)));
 }
+// Native humans, zombies and loose particles sample fixed and moving
+// light at their world point. Add the four-corner interpolation once.
+inline void actor_rgb(const RoomTint& tint,float dx,float dy,const Corners *local,float u,float v,float out[3]){
+    ambient_rgb(tint,dx,dy,true,out);
+    if(!local||!tint.size)return;
+    for(int c=0;c<3;++c)out[c]=std::clamp(out[c]+corner_light(*local,c,u,v),0.f,1.f);
+}
 inline bool valid(const Emitters& e){
     if(!e.epoch||!e.seq||e.reserved||e.room>=200||e.count>16)return false;
     unsigned slots=0;

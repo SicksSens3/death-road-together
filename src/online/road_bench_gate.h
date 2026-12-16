@@ -64,6 +64,29 @@ inline int scripted_pick(ExitCase mode,SplitExit route,const char *title,bool ho
     return exit_pick(route,title);
 }
 
+// A guest-side walker follows positions it actually received. Retain
+// the last approach through an exit while the leader is in another room.
+struct Trail {
+    struct Point {float x,y;};
+    Point path[32]{};
+    unsigned head=0,count=0;
+    static float gap(Point a,Point b){
+        const float dx=a.x-b.x,dy=a.y-b.y;
+        return dx*dx+dy*dy;
+    }
+    void observe(Point p){
+        if(count&&gap(path[(head+count-1)%32],p)<36)return;
+        if(count==32){head=(head+1)%32;--count;}
+        path[(head+count++)%32]=p;
+    }
+    bool target(Point at,Point &out){
+        while(count>1&&gap(at,path[head])<=49){head=(head+1)%32;--count;}
+        if(!count)return false;
+        out=path[head];
+        return count>1||gap(at,out)>144;
+    }
+};
+
 // The fixture can protect a living pair in the first mission only.
 // Never enqueue a script in a later dictionary or revive an absent seat.
 inline bool guard_pair(uint32_t first,uint32_t current,bool deployed,int hp){
