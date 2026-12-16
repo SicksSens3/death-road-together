@@ -86,6 +86,7 @@ struct Peer {
     drnet::Repeats<drfloat::Glyph> glyphs{};
     drnet::Repeats<drfire::Smoke> smoke{};
     drlight::ReplayWindow seen_lines{},seen_glyphs{},seen_smoke{};
+    drfloat::ReportOrder line_order{};
     drlight::Governor light_governor{};
     drmission::TerrainOut terrain_out{};       // host: location terrain still to stream to this guest (Protocol 27)
     drnet::DoorProof door_proof{};             // host: the newest room published for this guest, for its cache
@@ -686,6 +687,7 @@ static void on_connection(SteamNetConnectionStatusChangedCallback_t *event){
         p->patch_lane=lanes==3;
         p->lines={};p->glyphs={};p->smoke={};
         p->seen_lines={};p->seen_glyphs={};p->seen_smoke={};
+        p->line_order={};
         p->session.begin(hosting,dr_content_fingerprint,seed);
         // Input totals and baselines restart with every connection (both sides start from zero).
         p->playback={};p->seen_delay_ms=0;p->guest_input={};p->input_counters={};p->input_rate={};p->input_sent_us=0;p->input_useq=p->applied_input=p->input_ticks=0;

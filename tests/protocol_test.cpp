@@ -3645,6 +3645,17 @@ int main(int argc,char **argv){
             line.rgb[0]=255;CHECK(drfloat::copy_text(line,"BUAF!\x01",10)==5&&!memcmp(line.text,"BUAF!",5));
             CHECK(drfloat::valid(line));
             CHECK(test_effect(Type::FloatText,line)==0);
+            {
+                drfloat::ReportOrder order;
+                CHECK(!order.accept(0,1)&&!order.accept(600,1)&&!order.accept(12,0));
+                CHECK(order.accept(12,91)&&!order.accept(12,90)&&!order.accept(12,91));
+                CHECK(order.accept(11,89)&&order.accept(12,92));
+                order={};CHECK(order.accept(12,1));
+                auto clear=line;drfloat::blank(clear);
+                CHECK(drfloat::valid(clear)&&drfloat::blank_label(clear));
+                CHECK(test_effect(Type::FloatText,clear)==0);
+                clear.text[1]='X';CHECK(!drfloat::valid(clear));
+            }
             {auto sign=line;
              for(unsigned i=128;i<=255;i++){
                  const char glyph=char(i);

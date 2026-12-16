@@ -39,6 +39,25 @@ inline bool trader_label(const char *s,unsigned n){
     const uint8_t glyph=uint8_t(s[n-1]);
     return n==1&&glyph>=0xb6&&glyph<=0xbc; // native loot windows, indices 1 through 7
 }
+// Reports replace each other per actor. The packet replay window also
+// admits unseen older packets so unrelated actors can recover from loss.
+struct ReportOrder {
+    uint64_t newest[Capacity+1]{};
+    bool accept(unsigned id,uint64_t seq){
+        if(!id||id>Capacity||seq<=newest[id])return false;
+        newest[id]=seq;
+        return true;
+    }
+};
+// An empty native trader report hides its previous icon when approached.
+// A one-tick blank replaces it even on older peers using the same format.
+inline void blank(Text &line){
+    memset(line.text,0,sizeof(line.text));
+    line.text[0]=' ';line.length=1;line.instant=1;line.duration=1;line.lift=20;
+}
+inline bool blank_label(const Text &line){
+    return line.length==1&&line.text[0]==' '&&line.instant&&line.duration==1;
+}
 // A single known icon followed by a signed decimal count. Never pass
 // through arbitrary formatting, chained icons or text escape sequences.
 inline bool loot_count(const char *s,unsigned n){

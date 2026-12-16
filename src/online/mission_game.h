@@ -1535,9 +1535,9 @@ static void host_draw_things(){
 // Protocol 42 (float_text.h): every caller of _thing_report_ex (0x44f8c0) but _check_for_weapon's pickup prompt goes
 // through here. The line is noted with its thing; send_floats reads it once the caller has coloured it.
 namespace float_host {
-struct Pending {uint8_t *particle;uint16_t id;};
+struct Pending {uint8_t *particle;uint16_t id;bool clear;};
 static Pending pending[32];static unsigned pending_count;
-struct Sent {uint32_t epoch=0,tick=0;uint8_t length=0;char text[drfloat::MaxText]{};};
+struct Sent {uint32_t epoch=0,tick=0,generation=0;uint8_t room=0,length=0;char text[drfloat::MaxText]{};};
 static Sent sent[drfloat::Capacity+1];
 struct Thrown {uint16_t id;uint8_t room,glyph;int8_t push;float x,y;};
 static Thrown thrown[8];static unsigned thrown_count;
@@ -1587,10 +1587,11 @@ static uint8_t *__cdecl host_angst(uint8_t *thing,const char *glyph){
 }
 static uint8_t *__cdecl host_report(uint8_t *thing,const char *text,int duration,int instant){
     auto *const p=FN(0x44f8c0,uint8_t*,uint8_t*,const char*,int,int)(thing,text,duration,instant);
-    if(hosting&&active&&thing&&p&&float_host::pending_count<32){
+    const bool clear=text&&!*text;
+    if(hosting&&active&&thing&&(p||clear)&&float_host::pending_count<32){
         const ptrdiff_t off=thing-(uint8_t*)0x9632e0;
         const ptrdiff_t id=off>=0&&off%0x304==0?off/0x304:0;
-        if(id>0&&id<=ptrdiff_t(drfloat::Capacity))float_host::pending[float_host::pending_count++]={p,uint16_t(id)};
+        if(id>0&&id<=ptrdiff_t(drfloat::Capacity))float_host::pending[float_host::pending_count++]={p,uint16_t(id),clear};
     }
     return p;
 }
@@ -2915,42 +2916,52 @@ static void send_floats(){
     const uint32_t tick=*(const uint32_t*)0x530320;
     for(unsigned i=0;i<n;i++){
         const auto pe=pending[i];auto *t=thing(pe.id);auto *p=pe.particle;
-        if(*(uint8_t**)(t+0x88)!=p||*(uintptr_t*)(p+0xd4)!=0x446e50u)continue; // gone or replaced since
-        const int timer=*(const int*)(p+0xbc);
-        if(timer<=0||t[4]>=200)continue;
+        if(t[4]>=200||field(t,0)!=pe.id)continue;
         drfloat::Text m{};m.epoch=epoch;m.id=pe.id;m.generation=life[pe.id]?life[pe.id]:1;m.room=t[4];
-        const char *s=*(const char**)(p+0xdc);
-#ifdef DRTC_ROAD_BENCH
-        if(s&&getenv("DRTC_TEST_NPC_LOG")&&*(int*)(p+0x70)>0&&*(int*)(p+0x70)<=3){
-            static bool seen[256]{};
-            const int len=*(int*)(p+0x70);
-            if(drfloat::trader_label(s,len)&&!seen[uint8_t(s[len-1])]){
-                seen[uint8_t(s[len-1])]=true;
-                char line[112];snprintf(line,sizeof(line),"test: short label %u length %d style %u icon %u timer %d",pe.id,len,
-                    uint8_t(s[0])>=128?uint8_t(s[0]):0,uint8_t(s[len-1])>=128||s[len-1]=='$'?uint8_t(s[len-1]):0,timer);
-                log_line(line);
-            }
-        }
-#endif
-        if(!s||!drfloat::copy_text(m,s,unsigned(std::clamp(*(const int*)(p+0x70),0,200))))continue;
-        m.instant=*(const int*)(p+0x68)?1:0;
-        m.duration=uint16_t(std::min(timer,int(drfloat::MaxDuration)));
-        int lift=20;
-        if(t[2]==1){ // a survivor's line sits on its head (0x446e50: its head sprite's +0xe)
-            auto *head=FN(0x45b580,const uint8_t*,uint8_t*,void*)(t,FN(0x45c500,void*,uint8_t*)(t));
-            if(head)lift=*(const int16_t*)(head+0xe);
-        }
-        m.lift=uint8_t(std::clamp(lift,1,64));
-        for(int c=0;c<3;c++){const float v=*(const float*)(p+0x84+4*c);m.rgb[c]=uint8_t(std::isfinite(v)?std::clamp(v,0.f,1.f)*255.f+.5f:255.f);}
-        if(!drfloat::valid(m))continue;
         auto &last=sent[pe.id];
-        if(last.epoch==epoch&&last.length==m.length&&!memcmp(last.text,m.text,m.length)&&tick-last.tick<10)continue;
-        last.epoch=epoch;last.tick=tick;last.length=m.length;memcpy(last.text,m.text,sizeof(m.text));
+        const bool same=last.epoch==epoch&&last.generation==m.generation&&last.room==m.room;
+        if(pe.clear){
+            if(!same||!drfloat::trader_label(last.text,last.length))continue;
+            drfloat::blank(m);
+        }else{
+            if(!p||*(uint8_t**)(t+0x88)!=p||*(uintptr_t*)(p+0xd4)!=0x446e50u)continue;
+            const int timer=*(const int*)(p+0xbc);
+            if(timer<=0)continue;
+            const char *s=*(const char**)(p+0xdc);
+#ifdef DRTC_ROAD_BENCH
+            if(s&&getenv("DRTC_TEST_NPC_LOG")&&*(int*)(p+0x70)>0&&*(int*)(p+0x70)<=3){
+                static bool seen[256]{};
+                const int len=*(int*)(p+0x70);
+                if(drfloat::trader_label(s,len)&&!seen[uint8_t(s[len-1])]){
+                    seen[uint8_t(s[len-1])]=true;
+                    char line[112];snprintf(line,sizeof(line),"test: short label %u length %d style %u icon %u timer %d",pe.id,len,
+                        uint8_t(s[0])>=128?uint8_t(s[0]):0,uint8_t(s[len-1])>=128||s[len-1]=='$'?uint8_t(s[len-1]):0,timer);
+                    log_line(line);
+                }
+            }
+#endif
+            if(!s||!drfloat::copy_text(m,s,unsigned(std::clamp(*(const int*)(p+0x70),0,200))))continue;
+            m.instant=*(const int*)(p+0x68)?1:0;
+            m.duration=uint16_t(std::min(timer,int(drfloat::MaxDuration)));
+            int lift=20;
+            if(t[2]==1){ // a survivor's line sits on its head (0x446e50: its head sprite's +0xe)
+                auto *head=FN(0x45b580,const uint8_t*,uint8_t*,void*)(t,FN(0x45c500,void*,uint8_t*)(t));
+                if(head)lift=*(const int16_t*)(head+0xe);
+            }
+            m.lift=uint8_t(std::clamp(lift,1,64));
+            for(int c=0;c<3;c++){const float v=*(const float*)(p+0x84+4*c);m.rgb[c]=uint8_t(std::isfinite(v)?std::clamp(v,0.f,1.f)*255.f+.5f:255.f);}
+        }
+        if(!drfloat::valid(m))continue;
+        if(same&&last.length==m.length&&!memcmp(last.text,m.text,m.length)&&tick-last.tick<10)continue;
+        last.epoch=epoch;last.tick=tick;last.generation=m.generation;last.room=m.room;last.length=m.length;memcpy(last.text,m.text,sizeof(m.text));
         for(int seat=1;seat<4;seat++){
             auto &peer=peers[seat-1];const auto &pa=published_actors[seat];
             if(peer.session.phase!=drnet::Phase::Ready||!peer.has_view||peer.mission_epoch!=epoch||pa.epoch!=epoch||pa.room!=m.room)continue;
             peer.lines.add(m,now);
 #ifdef DRTC_ROAD_BENCH
+            if(animlog::enabled()&&getenv("DRTC_TEST_NPC_LOG")&&(pe.clear||drfloat::trader_label(m.text,m.length)))
+                animlog::event(animlog::open(save_dir),monotonic_us(),"trader-queue",m.id,m.generation,
+                    (seat+1)*256+(pe.clear?0:uint8_t(m.text[m.length-1])));
             if(drfloat::death_label(m.text,m.length)&&animlog::enabled())
                 animlog::event(animlog::open(save_dir),monotonic_us(),"skull-queued",m.id,m.generation,seat+1);
 #endif
@@ -5587,10 +5598,21 @@ static void receive_glyph(const drfloat::Glyph &g){
 static void receive(const drfloat::Text &t){
     Label *slot=nullptr;
     for(auto &l:labels)if(l.live&&l.t.id==t.id){slot=&l;break;}
+    if(drfloat::blank_label(t)){
+        if(slot&&slot->t.epoch==t.epoch&&slot->t.room==t.room&&slot->t.generation==t.generation)slot->live=false;
+#ifdef DRTC_ROAD_BENCH
+        if(animlog::enabled()&&getenv("DRTC_TEST_NPC_LOG"))
+            animlog::event(animlog::open(save_dir),monotonic_us(),"trader-receive",t.id,t.generation,0);
+#endif
+        return;
+    }
     if(!slot)for(auto &l:labels)if(!l.live){slot=&l;break;}
     if(!slot){slot=&labels[0];for(auto &l:labels)if(l.start<slot->start)slot=&l;}
     *slot={t,now_tick(),true};
 #ifdef DRTC_ROAD_BENCH
+    if(animlog::enabled()&&getenv("DRTC_TEST_NPC_LOG")&&drfloat::trader_label(t.text,t.length))
+        animlog::event(animlog::open(save_dir),monotonic_us(),"trader-receive",t.id,t.generation,
+            uint8_t(t.text[t.length-1]));
     if(drfloat::death_label(t.text,t.length)&&animlog::enabled())
         animlog::event(animlog::open(save_dir),monotonic_us(),"skull-received",t.id,t.generation,t.duration);
 #endif
@@ -5611,6 +5633,9 @@ static void draw(uint32_t epoch,uint8_t room,float ox,float oy,float scale){
         char text[drfloat::MaxText+1];memcpy(text,l.t.text,l.t.length);text[l.t.length]=0;
         draw_float_text(text,drfloat::shown(l.t,age),w.x,w.y-float(l.t.lift)-drfloat::rise(int(l.t.duration-age)),rgb,ox,oy,scale);
 #ifdef DRTC_ROAD_BENCH
+        if(animlog::enabled()&&getenv("DRTC_TEST_NPC_LOG")&&drfloat::trader_label(l.t.text,l.t.length))
+            animlog::event(animlog::open(save_dir),monotonic_us(),"trader-draw",l.t.id,l.t.generation,
+                uint8_t(l.t.text[l.t.length-1]));
         if(drfloat::death_label(l.t.text,l.t.length)&&animlog::enabled())
             animlog::event(animlog::open(save_dir),monotonic_us(),"skull-drawn",l.t.id,l.t.generation,age);
 #endif
@@ -6965,7 +6990,7 @@ static bool receive_effects(const drnet::Packet &packet,drlight::ReplayWindow &s
     const auto &view=mission::replica.shown.header;
     for(size_t i=0;i<count;i++){
         const auto &v=events[i].value;
-        if(v.epoch==view.epoch&&v.room==view.room&&seen.take(events[i].seq))play(v);
+        if(v.epoch==view.epoch&&v.room==view.room&&seen.take(events[i].seq))play(v,events[i].seq);
     }
     return true;
 }
@@ -7000,11 +7025,13 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
         remote_living=packet.body[0];return true;
     }
     if(packet.type==Type::FloatText)return receive_effects<drfloat::Text>(packet,p.seen_lines,
-        [](const auto &v){return drfloat::valid(v);},[](const auto &v){floats::receive(v);});
+        [](const auto &v){return drfloat::valid(v);},[&](const auto &v,uint64_t seq){
+            if(p.line_order.accept(v.id,seq))floats::receive(v);
+        });
     if(packet.type==Type::PainGlyph)return receive_effects<drfloat::Glyph>(packet,p.seen_glyphs,
-        [](const auto &v){return drfloat::valid(v);},[](const auto &v){floats::receive_glyph(v);});
+        [](const auto &v){return drfloat::valid(v);},[](const auto &v,uint64_t){floats::receive_glyph(v);});
     if(packet.type==Type::FireSmoke)return receive_effects<drfire::Smoke>(packet,p.seen_smoke,
-        [](const auto &v){return drfire::valid(v);},[](const auto &v){receive_smoke(v);});
+        [](const auto &v){return drfire::valid(v);},[](const auto &v,uint64_t){receive_smoke(v);});
     if(packet.type==Type::MenuCommand||packet.type==Type::MenuState)return panel::receive(p,packet);
     if(packet.type==Type::MissionInput){
         (void)soft_dropped;
