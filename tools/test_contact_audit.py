@@ -2,6 +2,17 @@ import unittest
 from tools.contact_audit import analyze
 
 class Contacts(unittest.TestCase):
+    def test_obstacle_evidence_is_scoped_to_selected_action(self):
+        base = ',1,10,0,4,0,3,16,65,7'
+        trace = ['QAcontact,1'+base+',65,0', 'QAswingGate,2'+base+',1',
+                 'QAswingGate,3'+base.replace(',16,', ',17,')+',0']
+        a = analyze(trace)['by_seat']['P4-swing']
+        self.assertEqual(a['unapplied_with_obstacle'], 1)
+        self.assertEqual(a['selected_without_later_apply'], 1)
+        self.assertFalse(a['unapplied_without_obstacle'])
+        a = analyze(trace+['QAapply,4'+base])['by_seat']['P4-swing']
+        self.assertFalse(a['unapplied_with_obstacle'])
+
     def test_selection_lifetime_and_disposition(self):
         base = ',1,10,0,3,1,12,7,65,'
         trace = ['QAcontact,1'+base+'4,65,0', 'QAapply,2'+base+'4',

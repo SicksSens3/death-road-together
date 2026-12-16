@@ -1815,6 +1815,14 @@ struct QueryHealth {
                             (unsigned long long)monotonic_us(),epoch,*(const uint32_t*)0x7cba40,
                             unsigned(room),origin.seat,mode,origin.id,origin.serial,v.id,v.generation,
                             selected,unsigned(v.historical));
+            // Native melee checks obstruction after this query. Record presence,
+            // never the raw collision field, and don't infer a rejection from it alone.
+            if(origin.seat&&origin.serial&&!mode&&v.hp>0&&v.id==selected)
+                if(auto *f=animlog::open(save_dir))
+                    fprintf(f,"QAswingGate,%llu,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+                            (unsigned long long)monotonic_us(),epoch,*(const uint32_t*)0x7cba40,
+                            unsigned(room),origin.seat,mode,origin.id,origin.serial,v.id,v.generation,
+                            unsigned(*(const uint32_t*)(source+0x110)!=0));
             // Keep the historical HP metric limited to eligible, living targets.
             if(v.hp<=0||!query.seat)continue;
             auto t=thing(v.id);

@@ -10,10 +10,10 @@ def analyze(lines):
     counts = collections.defaultdict(collections.Counter)
     ignored = 0
     for line in lines:
-        if not line.startswith(('QAcontact,', 'QAdead,', 'QAapply,', 'D,')):
+        if not line.startswith(('QAcontact,', 'QAdead,', 'QAapply,', 'QAswingGate,', 'D,')):
             continue
         tag, *fields = line.rstrip().split(',')
-        if len(fields) != {'QAcontact': 12, 'QAdead': 12, 'QAapply': 10, 'D': 14}[tag]:
+        if len(fields) != {'QAcontact': 12, 'QAdead': 12, 'QAapply': 10, 'QAswingGate': 11, 'D': 14}[tag]:
             raise ValueError('Incomplete contact trace')
         at, epoch, tick, room, seat, mode, source, serial, target, life, *tail = map(int, fields)
         if not serial or not life or not epoch or seat not in range(1, 5) or mode not in range(3):
@@ -42,6 +42,13 @@ def analyze(lines):
             application = min((t for t in apply if t >= min(selected)), default=None)
             if application is None:
                 bucket['selected_without_later_apply'] += 1
+                gates = {v[0] for t, tag, v in rows if tag == 'QAswingGate' and t >= min(selected)}
+                if gates == {1}:
+                    bucket['unapplied_with_obstacle'] += 1
+                elif gates == {0}:
+                    bucket['unapplied_without_obstacle'] += 1
+                elif gates:
+                    bucket['unapplied_mixed_obstacle'] += 1
             elif any(t >= application for t, _ in callbacks):
                 bucket['selected_with_callback'] += 1
             else:
