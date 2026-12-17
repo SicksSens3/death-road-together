@@ -1,5 +1,8 @@
 #include <array>
 #include "../src/online/protocol.h"
+#include "../src/online/team_result.h"
+#include "../src/online/locked_characters.h"
+#include "../src/online/fair_play.h"
 #include "../src/online/light_governor.h"
 #include "../src/online/trunk_layout.h"
 #include "../src/online/content.h"
@@ -32,6 +35,88 @@ using namespace drnet;
 static int checks;
 #define CHECK(x) do{checks++;if(!(x)){printf("FAIL line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 int main(int argc,char **argv){
+    {
+        using namespace drfair;
+        Owned rookie{},veteran{};
+        for(int i=0;i<14;i++)rookie.shop[i]=1;
+        rookie.shop[Cap]=10;
+        for(auto &x:veteran.shop)x=1;
+        veteran.shop[Cap]=99;veteran.shop[Extra]=4;
+        Wallet fresh{},full{};unsigned value=0;
+        CHECK(fresh.pay({Result::Base,4},0,rookie,56,10,value)&&value==5);
+        CHECK(fresh.pay({Result::Sale,1},5,rookie,56,10,value)&&value==0);
+        CHECK(full.pay({Result::Sale,1},0,veteran,15,10,value)&&value==1&&!full.bonus);
+        CHECK(fresh.pay({Result::Base,4},9,rookie,56,10,value)&&value==1&&fresh.denied==4);
+        CHECK(!fresh.pay({Result::Base,99},0,rookie,56,10,value));
+        CHECK(!fresh.pay({Result(7),1},0,rookie,56,10,value));
+        CHECK(fresh.pay({Result::Endless,1},0,rookie,56,10,value)&&value==10);
+        CHECK(!fresh.pay({Result::Endless,1},0,rookie,56,10,value));
+        Wallet split{};
+        for(int i=0;i<4;i++)CHECK(split.pay({Result::Skull,1},i,rookie,56,0,value));
+        CHECK(split.bonus==1&&split.credit==4);
+        CHECK(!split.pay({Result::Base,2},0,rookie,57,0,value));
+        for(int i=0;i<28;i++)CHECK(split.pay({Result::Death,1},0,rookie,56,0,value));
+        CHECK(!split.pay({Result::Death,1},0,rookie,56,0,value));
+    }
+    {
+        drfair::File f{};
+        drnet::Character c{};strcpy(c.name,"Keeper");
+        f.shelf.original[7]=c;
+        CHECK(f.shelf.grandfathered(c));
+        c.parts[0]++;
+        CHECK(!f.shelf.grandfathered(c));
+        CHECK(f.shelf.add(c)==0&&f.shelf.add(c)==0);
+        auto changed=c;changed.parts[1]++;
+        CHECK(!f.shelf.replace(0,changed));
+        CHECK(f.shelf.replace(0,c,changed)&&!f.shelf.replace(0,c));
+        CHECK(f.shelf.replace(0,changed));
+        c.rare=1;CHECK(f.shelf.add(c)<0);c.rare=0;
+        for(unsigned i=0;i<96;i++){c.parts[0]=uint8_t(i);CHECK(f.shelf.add(c)==int(i));}
+        CHECK(!f.shelf.replace(96,c));
+        c.parts[1]=15;CHECK(f.shelf.add(c)<0);
+        f.digest=f.checksum();
+        CHECK(f.valid());f.version++;CHECK(!f.valid());f.version--;
+        f.capacity++;CHECK(!f.valid());f.capacity--;
+        f.shelf.saved[3].name[0]='Z';CHECK(!f.valid());
+        f.shelf.saved[4].name[1]='\\';f.digest=f.checksum();CHECK(!f.valid());
+    }
+    {
+        using namespace drfair;
+        Owned host{},guest{},other{};
+        guest.shop[1]=1;guest.shop[52]=2;guest.shop[56]=15;
+        host.shop[57]=2;host.shop[14]=1;host.shop[52]=4;host.shop[56]=99;
+        host.parts.add(8);host.characters.add(8);
+        other.parts.add(10);other.shop[15]=1;
+        Party party{};
+        CHECK(party.update(0,11,host)&&party.update(1,12,guest)&&party.update(2,13,other));
+        Owned allowed=party.available(1);
+        CHECK(allowed.shop[14]&&allowed.shop[1]&&!allowed.shop[15]&&!allowed.parts.has(10));
+        CHECK(allowed.shop[52]==2&&allowed.shop[56]==15&&allowed.shop[57]==2);
+        CHECK(!party.available(0).shop[1]&&party.available(3).shop[14]);
+        CHECK(party.update(0,0,{})&&!party.available(1).shop[14]);
+        CHECK(party.update(0,14,host));party.frozen=true;
+        CHECK(!party.update(0,0,{})&&party.available(1).shop[14]);
+        Abilities catalog{};
+        catalog.perks[8]=key("Tree climbing");catalog.traits[8]=key("Early bird");
+        Character c{};strcpy(c.name,"QA");strcpy(c.perk,"Mechanic");
+        auto review=[&](bool legacy=false){return drfair::inspect(c,guest,allowed,catalog,legacy,51,36);};
+        CHECK(review().permanent);
+        strcpy(c.perk,"Pathfinder");
+        CHECK(review().playable&&!review().permanent);
+        strcpy(c.trait,"Early bird");strcpy(c.perk,"Tree climbing");c.specialHead=8;
+        c.parts[2]=66;c.parts[3]=44;
+        CHECK(review().count==5&&review().playable);
+        c.specialBody=10;
+        CHECK(!review().playable&&review(true).permanent);
+        Character replacement{};strcpy(replacement.perk,"Mechanic");
+        auto edited=use_own(c,review(),replacement);
+        CHECK(!strcmp(edited.name,"QA")&&edited.parts[2]==0&&!edited.specialBody&&c.specialBody==10);
+        c={};strcpy(c.name,"QA");c.rare=1;c.special=8;
+        CHECK(!review().playable);guest.characters.add(8);CHECK(review().permanent);
+        c={};strcpy(c.name,"QA");strcpy(c.perk,"Unlisted");
+        CHECK(!review().playable);
+        Owned all{};memset(all.shop,1,sizeof(all.shop));CHECK(all.count()==56);
+    }
     {
         using namespace drtrunk;
         Grid want{};
@@ -342,7 +427,7 @@ int main(int argc,char **argv){
     }
     {
         using namespace drmission;
-        CHECK(Version==86);
+        CHECK(Version==89);
         CHECK(drmission::valid_default_action(0,0));
         CHECK(drmission::valid_default_action(1025,1026));
         CHECK(!drmission::valid_default_action(1025,1025));
@@ -363,10 +448,13 @@ int main(int argc,char **argv){
             RewardLedger g{};uint8_t id[8]{};wr32(id,5);wr32(id+4,1);
             CHECK(!g.take(4,id)&&g.take(5,id)&&!g.take(5,id));
             wr32(id+4,2);CHECK(g.take(5,id));
-            CHECK(g.award(1,2)&&!g.award(1,2)&&!g.award(61,2)&&!g.award(0,100));
+            CHECK(!(drfair::Event{drfair::Result::Base,100}.valid()));
             CHECK(g.stat(64,1)&&!g.stat(64,1)&&!g.stat(114,1));
             CHECK(g.stat(10,1)&&!g.stat(10,1)&&!g.stat(11,2));
             CHECK(g.stat(34,300)&&!g.stat(34,299)&&!g.stat(34,1000001));
+            CHECK(!g.stat(0,1000000,0)&&g.stat(0,512,0)&&!g.stat(0,1,0));
+            CHECK(g.stat(0,128,1)&&!g.stat(0,1,1));
+            CHECK(g.stat(8,1,0)&&!g.stat(8,1,1));
             CHECK(g.stat(2,9999)&&!g.stat(2,2));
             wr32(id,6);wr32(id+4,1);CHECK(g.take(6,id)&&g.stat(64,1));
             wr32(id,5);CHECK(!g.take(5,id));
@@ -3637,6 +3725,43 @@ int main(int argc,char **argv){
         };
         CHECK(deliver(host,guest,Type::Challenge,fp,32));CHECK(deliver(guest,host,Type::Hello,fp,32));CHECK(deliver(host,guest,Type::Ready,fp,32));
         CHECK(deliver(guest,host,Type::Pick,&pick,sizeof(pick)));
+        drfair::Owned owner{};
+        owner.shop[15]=2;owner.shop[57]=4;owner.shop[56]=99;
+        owner.characters.add(7);owner.parts.add(256+4);
+        auto claim=drfair::Options::claim(owner,99);
+        drfair::LobbyOptions offer{claim,{},1};
+        CHECK(claim.valid()&&offer.valid()&&claim.read().shop[15]==1&&!claim.read().shop[56]);
+        CHECK(deliver(guest,host,Type::Options,&claim,sizeof(claim)));
+        CHECK(!deliver(host,guest,Type::Options,&claim,sizeof(claim)));host.tx--;
+        CHECK(deliver(host,guest,Type::LobbyOptions,&offer,sizeof(offer)));
+        CHECK(!deliver(guest,host,Type::LobbyOptions,&offer,sizeof(offer)));guest.tx--;
+        auto mutate=[&](auto sample){
+            auto output=sample;
+            CHECK(!drfair::decode_options(&sample,sizeof(sample)-1,output));
+            CHECK(!drfair::decode_options(&sample,sizeof(sample)+1,output));
+            CHECK(drfair::decode_options(&sample,sizeof(sample),output));
+            for(size_t n=0;n<sizeof(sample);n++){
+                auto bad=sample;reinterpret_cast<uint8_t*>(&bad)[n]^=255;
+                CHECK(drfair::decode_options(&bad,sizeof(bad),output)==bad.valid());
+            }
+            return 0;
+        };
+        CHECK(!mutate(claim));CHECK(!mutate(offer));
+        drfair::LoanPage page{1,{{2,0,"Mona","Training","Nature"}}};
+        CHECK(deliver(host,guest,Type::LoanPage,&page,sizeof(page)));
+        CHECK(!deliver(guest,host,Type::LoanPage,&page,sizeof(page)));guest.tx--;
+        CHECK(!mutate(page));
+        page.size=2;page.items[1]=page.items[0];CHECK(!page.valid());
+        page.items[1].row=3;CHECK(page.valid());
+        page.items[0].name[0]='$';CHECK(!page.valid());
+        auto k=drfair::pick_key(pick);
+        memcpy(claim.pick.key,&k,8);claim.pick.legacy=1;
+        CHECK(claim.pick.matches(pick));
+        auto edited=pick;edited.female^=1;CHECK(!claim.pick.matches(edited));
+        claim.pick.perk=2;claim.parts={};CHECK(!claim.valid());
+        claim.parts.bytes[32]|=1;CHECK(!claim.valid());
+        offer.locked=2;CHECK(!offer.valid());
+        offer.locked=0;offer.host.unlocked[3]|=1;CHECK(!offer.valid());
         uint8_t wire[SeatBytes];Seat slot{fixture_id(10)+unsigned(i),pick},copy{};
         write_seat(wire,i+1,slot);CHECK(deliver(host,guest,Type::SeatUpdate,wire,sizeof(wire)));
         CHECK(read_seat(p.body,copy));CHECK(copy.id==slot.id);CHECK(!strcmp(copy.character.name,"Buddy"));
@@ -3647,6 +3772,8 @@ int main(int argc,char **argv){
         memcpy(collection+RewardHeader,&pick,sizeof(pick));
         CHECK(!deliver(guest,host,Type::Collect,collection,sizeof(collection)));guest.tx--;
         CHECK(deliver(host,guest,Type::Collect,collection,sizeof(collection)));
+        CHECK(!deliver(guest,host,Type::Recruit,collection,sizeof(collection)));guest.tx--;
+        CHECK(deliver(host,guest,Type::Recruit,collection,sizeof(collection)));
         uint8_t town=1;CHECK(deliver(host,guest,Type::Activity,&town,1));
         CHECK(!deliver(guest,host,Type::Activity,&town,1));guest.tx--;
         // Only the host starts or clears the countdown.
@@ -3978,8 +4105,8 @@ int main(int argc,char **argv){
         for(auto &b:body){rng=rng*1664525+1013904223;b=uint8_t(rng>>24);}
         Type type=Type(1+t%10);size_t bytes=body_bytes(type);
         n=encode(buf,type,1,seed,body,bytes);CHECK(n!=0);CHECK(decode(buf,n,p));
-        if(type==Type::Pick||type==Type::Collect){
-            Character fuzz{};memcpy(&fuzz,p.body+(type==Type::Collect?RewardHeader:0),sizeof(fuzz));
+        if(type==Type::Pick||type==Type::Collect||type==Type::Recruit){
+            Character fuzz{};memcpy(&fuzz,p.body+(type==Type::Pick?0:RewardHeader),sizeof(fuzz));
             if(!valid_character(fuzz))semantic_rejections++;
         }else if(type==Type::SeatUpdate){
             Seat fuzz{};if(!read_seat(p.body,fuzz))semantic_rejections++;

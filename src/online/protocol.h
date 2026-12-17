@@ -4,6 +4,8 @@
 #include <string.h>
 
 #include "party.h"
+#include "option_wire.h"
+#include "team_result.h"
 #include "mission_wire.h"
 #include "room_prefetch.h"
 #include "terrain_cache.h"
@@ -20,7 +22,7 @@
 namespace drnet {
 constexpr uint32_t Magic = 0x4f325244;
 #define DRTC_PROTOCOL_VERSION(value) constexpr uint16_t Version = value; constexpr char VersionText[] = #value
-DRTC_PROTOCOL_VERSION(86);
+DRTC_PROTOCOL_VERSION(89);
 #undef DRTC_PROTOCOL_VERSION
 constexpr uint8_t DefeatWithSiegeCaption=8; // Activity 4 with the native siege message on the ending backdrop.
 constexpr size_t HeaderBytes = 32, UnreliableHeaderBytes = 36, FingerprintBytes = 32, MaxPacketBytes = 704;
@@ -30,7 +32,7 @@ static_assert(HeaderBytes+sizeof(drnpc::Open)<=MaxPacketBytes && HeaderBytes+siz
               HeaderBytes+sizeof(drnpc::Icon)<=MaxPacketBytes && HeaderBytes+sizeof(drnpc::Close)<=MaxPacketBytes &&
               HeaderBytes+sizeof(drnpc::Action)<=MaxPacketBytes);
 // Closed set of fixed game records. No file, URL, path, script or blob message.
-enum class Type : uint8_t { Challenge=1, Hello=2, Ready=3, Ping=4, Pong=5, Pick=6, SeatUpdate=7, Activity=8, Award=9, Collect=10, MissionFrame, MissionTiles, MissionActors, MissionInput, MissionEnd, Appearance, Resident, MenuCommand, MenuState, CrewEntry, VoteOpen, VoteText, VotePick, VoteMarks, VoteClose, LobbyRules, StatGain, LivingSeats, ReturnLobby, RoadPause, Recovery, VoteRoll, PlayerMotion, MissionTileCol, MissionActorRemovals, ActorMotion, RoomPrefetch, TerrainHead, TerrainDict, TerrainRuns, TerrainLinks, StaticLight, LiveLight, LiveEmitters, RoomTint, BloodEvents, RoomSigns, RoadHud, ReservedReadyUp, StartCountdown, VoteIcon, FloatText, PainGlyph, FireSmoke, RoadScenery, RoadMotion, CombatFx, NpcOpen, NpcText, NpcIcon, NpcClose, NpcAction, DragInput, DragView, RosterInput, RosterView, CodeHello };
+enum class Type : uint8_t { Challenge=1, Hello=2, Ready=3, Ping=4, Pong=5, Pick=6, SeatUpdate=7, Activity=8, Award=9, Collect=10, MissionFrame, MissionTiles, MissionActors, MissionInput, MissionEnd, Appearance, Resident, MenuCommand, MenuState, CrewEntry, VoteOpen, VoteText, VotePick, VoteMarks, VoteClose, LobbyRules, StatGain, LivingSeats, ReturnLobby, RoadPause, Recovery, VoteRoll, PlayerMotion, MissionTileCol, MissionActorRemovals, ActorMotion, RoomPrefetch, TerrainHead, TerrainDict, TerrainRuns, TerrainLinks, StaticLight, LiveLight, LiveEmitters, RoomTint, BloodEvents, RoomSigns, RoadHud, ReservedReadyUp, StartCountdown, VoteIcon, FloatText, PainGlyph, FireSmoke, RoadScenery, RoadMotion, CombatFx, NpcOpen, NpcText, NpcIcon, NpcClose, NpcAction, DragInput, DragView, RosterInput, RosterView, CodeHello, Options, LobbyOptions, Recruit, LoanPage };
 static_assert(HeaderBytes+sizeof(drorder::Snapshot)<=MaxPacketBytes);
 static_assert(HeaderBytes+sizeof(drdrag::View)<=MaxPacketBytes);
 enum class Phase { AwaitChallenge, AwaitHello, AwaitReady, Ready, Closed };
@@ -83,7 +85,7 @@ inline bool expired(uint64_t start,unsigned seconds,uint64_t now){
 }
 // Keep the retired guest-ready packet number reserved so later packet IDs stay fixed.
 constexpr uint8_t StartCountdownSeconds=5;
-inline bool type_valid(Type t){return t>=Type::Challenge&&t<=Type::CodeHello&&t!=Type::ReservedReadyUp;}
+inline bool type_valid(Type t){return t>=Type::Challenge&&t<=Type::LoanPage&&t!=Type::ReservedReadyUp;}
 inline bool terrain_type(Type t){return t==Type::TerrainHead||t==Type::TerrainDict||t==Type::TerrainRuns||t==Type::TerrainLinks||t==Type::StaticLight||t==Type::RoomTint||t==Type::RoomSigns;}
 // PlayerMotion may carry a door proof (Protocol 27): the confirmed patch's ticket (0 for none), then the published
 // destination frame, its window origin and window_digest, for the guest's cached room.
@@ -121,9 +123,9 @@ inline bool blocked_command(Type t,bool held,bool barrier){
         t==Type::VotePick||t==Type::RoadPause||t==Type::ReturnLobby||t==Type::NpcAction);
 }
 constexpr size_t RewardHeader=8;
-inline bool reward_type(Type t){return t==Type::Collect||t==Type::Award||t==Type::StatGain;}
+inline bool reward_type(Type t){return t==Type::Collect||t==Type::Recruit||t==Type::Award||t==Type::StatGain;}
 struct RewardLedger {
-    uint32_t run=0,last=0,amounts[35]{},levels[61]{};
+    uint32_t run=0,last=0,amounts[35]{};
     uint64_t achievements=0;
     bool take(uint32_t expected,const uint8_t *header){
         auto id=rd32(header),serial=rd32(header+4);
@@ -132,13 +134,7 @@ struct RewardLedger {
         if(serial<=last)return false;
         last=serial;return true;
     }
-    bool award(unsigned key,unsigned count){
-        if(key>60||!count||count>99)return false;
-        if(!key){if(levels[0]+count>999)return false;levels[0]+=count;return true;}
-        if(count<=levels[key])return false;
-        levels[key]=count;return true;
-    }
-    bool stat(unsigned key,uint32_t delta){
+    bool stat(unsigned key,uint32_t delta,uint32_t seconds=86400){
         if(!delta)return false;
         if(key>=64&&key<114&&delta==1){
             uint64_t flag=uint64_t(1)<<(key-64);
@@ -151,8 +147,11 @@ struct RewardLedger {
             if(delta!=1||amounts[key])return false;
             amounts[key]=1;return true;
         }
-        const uint32_t cap=key==0?1000000:key==33?1000000:10000;
-        if(delta>cap-amounts[key])return false;
+        const uint32_t elapsed=std::min(seconds,86400u);
+        const uint32_t cap=key==0?std::min(1000000u,512+128*elapsed):
+            key==33?std::min(1000000u,10000+1000*elapsed):
+            key==8?1u:std::min(10000u,32+4*elapsed);
+        if(amounts[key]>cap||delta>cap-amounts[key])return false;
         amounts[key]+=delta;return true;
     }
 };
@@ -171,6 +170,9 @@ inline size_t body_bytes(Type t){
     case Type::NpcIcon:return sizeof(drnpc::Icon);
     case Type::NpcClose:return sizeof(drnpc::Close);
     case Type::RosterInput:return sizeof(drorder::Action);
+    case Type::LoanPage:return sizeof(drfair::LoanPage);
+    case Type::Options:return sizeof(drfair::Options);
+    case Type::LobbyOptions:return sizeof(drfair::LobbyOptions);
     case Type::CodeHello:return 32; // HMAC bound to nonce, both identities, lobby and content
     case Type::RosterView:return sizeof(drorder::Snapshot);
     case Type::DragInput:return sizeof(drdrag::Input);
@@ -211,7 +213,7 @@ inline size_t body_bytes(Type t){
     case Type::CrewEntry:return sizeof(drmission::CrewEntry);
     case Type::LobbyRules:return sizeof(drvote::Rules);
     case Type::VoteMarks:return sizeof(drvote::Marks);
-    case Type::Pick:return sizeof(Character);case Type::Collect:return RewardHeader+sizeof(Character);case Type::SeatUpdate:return SeatBytes;case Type::Activity:return 1;case Type::Award:return RewardHeader+2;case Type::Ping:case Type::Pong:return 8;default:return FingerprintBytes;}
+    case Type::Pick:return sizeof(Character);case Type::Recruit:case Type::Collect:return RewardHeader+sizeof(Character);case Type::SeatUpdate:return SeatBytes;case Type::Activity:return 1;case Type::Award:return RewardHeader+2;case Type::Ping:case Type::Pong:return 8;default:return FingerprintBytes;}
 }
 // Newest-wins state that may be lost: host->guest PlayerMotion and ActorMotion, guest->host MissionInput.
 // Each travels only in its own direction (Session::accept_unreliable) and never on the reliable lane.
@@ -326,8 +328,8 @@ struct Session {
                 if(p.type!=Type::Ready||memcmp(p.body,fingerprint,32))return false;
                 phase=Phase::Ready;
             }else if(p.type!=Type::Ping&&p.type!=Type::Pong&&p.type!=Type::Recovery&&p.type!=Type::RoadPause){
-                if(host ? (p.type!=Type::Pick&&p.type!=Type::VotePick&&p.type!=Type::MenuCommand&&p.type!=Type::ReturnLobby&&p.type!=Type::NpcAction&&p.type!=Type::DragInput&&p.type!=Type::RosterInput) :
-                   (p.type!=Type::SeatUpdate&&p.type!=Type::Activity&&p.type!=Type::Award&&p.type!=Type::Collect&&
+                if(host ? (p.type!=Type::Options&&p.type!=Type::Pick&&p.type!=Type::VotePick&&p.type!=Type::MenuCommand&&p.type!=Type::ReturnLobby&&p.type!=Type::NpcAction&&p.type!=Type::DragInput&&p.type!=Type::RosterInput) :
+                   (p.type!=Type::LoanPage&&p.type!=Type::LobbyOptions&&p.type!=Type::SeatUpdate&&p.type!=Type::Activity&&p.type!=Type::Award&&p.type!=Type::Collect&&p.type!=Type::Recruit&&
                     p.type!=Type::MissionActorRemovals&&p.type!=Type::MissionTileCol&&p.type!=Type::MissionFrame&&p.type!=Type::MissionTiles&&p.type!=Type::MissionActors&&p.type!=Type::MissionEnd&&
                     p.type!=Type::Appearance&&p.type!=Type::Resident&&p.type!=Type::CrewEntry&&p.type!=Type::VoteOpen&&p.type!=Type::VoteText&&p.type!=Type::MenuState&&p.type!=Type::VoteRoll&&p.type!=Type::VoteMarks&&p.type!=Type::VoteClose&&p.type!=Type::LobbyRules&&p.type!=Type::StatGain&&p.type!=Type::LivingSeats&&p.type!=Type::RoadHud&&p.type!=Type::StartCountdown&&p.type!=Type::VoteIcon&&p.type!=Type::RoadScenery&&p.type!=Type::NpcOpen&&p.type!=Type::NpcText&&p.type!=Type::NpcIcon&&p.type!=Type::NpcClose&&p.type!=Type::DragView&&p.type!=Type::RosterView))return false;
             }

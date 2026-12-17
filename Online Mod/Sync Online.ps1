@@ -143,6 +143,30 @@ function Online-ApplyScripts([string]$Destination,[string]$Recipe) {
             }
             $script=$script.Substring(0,$index)+$edit.new+$script.Substring($index+$edit.old.Length)
         }
+        # Sample each action before the host's personal bonus check.
+        # Only the known names and exact occurrence counts are supported.
+        $tiers = switch ($change.Name) {
+            'deathforth/charstats.df' { 4 }
+            'deathforth/cyoa-charstats.df' { 3,1,1,1 }
+            'deathforth/events/trade/supplies.df' { 2 }
+            'deathforth/events/trade/cyoa-k-recruit.df' { 3,3 }
+        }
+        if ($null -ne $tiers) {
+            $token = 'ugnome-extraZP'
+            $hits = [regex]::Matches($script,'(?<!\S)' + [regex]::Escape($token) + '(?!\S)')
+            if ($hits.Count -ne @($tiers).Count) { throw "Reward check changed in $($change.Name)." }
+            for ($j=$hits.Count-1; $j -ge 0; $j--) {
+                $script=$script.Insert($hits[$j].Index, "$(@($tiers)[$j]) 121 dr-party-action drop ")
+            }
+        }
+        if ($change.Name -in 'deathforth/cheevos.df','deathforth/gstats.df') {
+            $sites = if ($change.Name -eq 'deathforth/cheevos.df') { 'save','check' } else { 'save' }
+            foreach ($site in $sites) {
+                $where = [regex]::Matches($script,"(?m)^:[ \t]+$site(?:[ \t]+args\([^)\n]*\))?[ \t]*$")
+                if ($where.Count -ne 1) { throw "Progress check changed in $($change.Name)." }
+                $script=$script.Insert($where[0].Index+$where[0].Length,' 0 122 dr-party-action if exit then')
+            }
+        }
         [IO.File]::WriteAllText($path,$script,$latin)
     }
     foreach($entry in $edits.added.PSObject.Properties){

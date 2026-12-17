@@ -230,6 +230,19 @@ def main():
         compile_local_access(recipe)
         confirm_car_departure(recipe)
         defer_vehicle_loss(recipe)
+        # Bracket only custom serialization. The final selector also occurs
+        # inline in the loader, so match its standalone line precisely.
+        end = '\n\t!!sel_gamechars\n'
+        recipe['patches'].setdefault('deathforth/game-save-char.df', []).extend([
+            {'old': 'CUSTOM_CHARS_EDIT_MAX', 'new': '0 110 dr-party-action drop CUSTOM_CHARS_EDIT_MAX'},
+            {'old': end, 'new': '\n\t1 110 dr-party-action drop' + end},
+        ])
+        for path in ("charstats.df", "cyoa-charstats.df", "events/trade/supplies.df",
+                     "events/trade/cyoa-k-recruit.df", "cheevos.df", "gstats.df"):
+            recipe['patches'].setdefault('deathforth/' + path, [])
+        skull = '\t\tzombopfull?'
+        recipe['patches'].setdefault('deathforth/zombopoints.df', []).append({
+            'old': skull, 'new': skull + ' dup if 5 121 dr-party-action drop then'})
         for name in ("online.df", "party.df"):
             script = (overlay / name).read_bytes().replace(b"\r\n", b"\n")
             recipe["added"]["deathforth/mods/" + name] = script.decode("latin1")

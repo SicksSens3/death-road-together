@@ -1,5 +1,6 @@
 // UVULA adapter, called only by the isolated game on its main thread.
 #include <algorithm>
+#include "fair_play.h"
 using drnet::Character;
 static void eval_local(const char *word){FN(0x48fb60,void,const char*)(word);}
 static void open_friend_picker(){eval_local("dr-invite-friends");}
@@ -13,6 +14,7 @@ static uint16_t &field(uint8_t *p,int off){return *reinterpret_cast<uint16_t*>(p
 static uint8_t *custom(int i){return FN(0x428bd0,uint8_t*,int)(i);}
 static const int parts[]={0xbe,0xc6,0xc8,0xca,0xc4,0xc0,0xc2};
 static int (*rare_count)();
+static const char *(*option_name)(int,int);
 static const uint8_t *(*rare_at)(int);
 static void (*resolve_appearance)(uint8_t*);
 static void (*collect_rare)(uint8_t*);
@@ -20,6 +22,7 @@ static void *rare_events[512];
 static int weapon_limit;
 static int progress_action(int,int);
 static const char *warning_label();
+static const char *world_mode();
 static int (*restore_rare)(uint8_t*,int,int,const char*);
 static int local_slot(){
     if(!lobby_id)return 0;
@@ -29,7 +32,7 @@ static int local_slot(){
 static bool occupied(int i){return i>=0&&i<4&&(seats[i].id||(!lobby_id&&i==0));}
 static bool editable(int i){return occupied(i)&&!party_active&&(hosting||i==local_slot());}
 static bool engine_valid(const Character &c){
-    if(!content_catalog.appearance(c))return false;
+    if(bool(c.special)!=bool(c.rare)||!content_catalog.appearance(c))return false;
     if(game_mode&&c.name[0]){
         if(c.rare){
             if(!c.special||!c.slots||!c.health)return false;
@@ -176,16 +179,61 @@ static int create_starting_character(int i){
     if(id>0)apply_character(FN(0x428ae0,uint8_t*,int)(id),seats[i].character,true);
     return id;
 }
+#include "draft_guard.h"
+#include "fair_lobby.h"
 static bool select_character(const Character &c){
     if(!editable(selected_seat))return false;
     if(!engine_valid(c)){set_status("Character unavailable: its cosmetics are not supported by this mod pack. No files will be transferred.");return false;}
+    if(c.name[0]&&!fair::legacy(c)&&!fair::inspect(c).playable)return false;
     if(lobby_id&&!hosting){
-        Peer &host=peers[0];return host.session.phase==drnet::Phase::Ready&&send_packet(host,Type::Pick,&c,sizeof(c));
+        Peer &host=peers[0];auto claim=fair::claim_for(c);
+        if(host.session.phase!=drnet::Phase::Ready||!send_packet(host,Type::Options,&claim,sizeof(claim)))return false;
+        fair::claims[selected_seat]=claim;
+        return send_packet(host,Type::Pick,&c,sizeof(c));
     }
     seats[selected_seat].character=c;if(hosting)push_roster();return true;
 }
 static void broadcast(Type type,const uint8_t *data,size_t size){
     for(auto &p:peers)if(p.session.phase==drnet::Phase::Ready&&!send_packet(p,type,data,size))close_connection(p,"Party message failed");
+}
+static Character edit_source;
+static int edit_pending=-1;
+#include "locked_menu.h"
+static bool record_rare(const Character &c,bool recruited){
+    unsigned id=c.special+256u*c.large;
+    if(!id||id>=512||!fair::store.loaded)return false;
+    if(recruited&&fair::mine.characters.has(id))return true;
+    return fair::store.transact(save_dir,fair::initialize,[&](auto &s,bool &dirty){
+        if(s.recruitOnly.has(id)!=recruited){
+            dirty=true;
+            if(recruited)s.recruitOnly.add(id);
+            else s.recruitOnly.bytes[id/8]&=uint8_t(~(1u<<(id%8)));
+        }
+        return true;
+    });
+}
+static bool award_rare(const Character &c,bool recruited){
+    if(!c.rare||!c.special||!engine_valid(c)||!c.name[0])return false;
+    unsigned id=c.special+c.large*256u;
+    if(!record_rare(c,recruited)||!receive_rare(c)){
+        set_status("Rare reward could not be saved.");return true;
+    }
+    if(!fair::mine.parts.has(id)){++fair::new_parts;fair::mine.parts.add(id);}
+    if(!recruited&&!fair::mine.characters.has(id)){++fair::new_rares;fair::mine.characters.add(id);}
+    return true;
+}
+static int __cdecl team_recruit(const uint8_t *image){
+    if(!lobby_id||!party_active||town_session)return 1;
+    if(!hosting||!in_shared_run||fair::practice)return 0;
+    if(!image)return 1;
+    auto c=describe(image,true);
+    if(!c.rare||!c.special||!engine_valid(c))return 0;
+    for(const auto &s:seats)if(s.character.rare&&s.character.special==c.special&&s.character.large==c.large)return 0;
+    broadcast(Type::Recruit,(const uint8_t*)&c,sizeof(c));
+    bool ok=record_rare(c,true);
+    unsigned id=c.special+c.large*256u;
+    if(ok&&!fair::mine.parts.has(id)){++fair::new_parts;fair::mine.parts.add(id);}
+    return ok;
 }
 static bool freeze_party(){
     // Validate every local/remote pick again before applying any of them to a run.
@@ -194,17 +242,21 @@ static bool freeze_party(){
             set_status("The setup character uses cosmetics outside this mod pack. Choose a supported character.");return false;
         }
         if(!seats[i].character.name[0])seats[i].character=roll();
+        if(hosting&&(!fair::check(i,seats[i].character)||
+           (i<2&&has_run_draft(i)&&!fair::check(i,describe(custom(run_draft_slots[i])))))){
+            eval_local("dr-online-status topmsg");return false;
+        }
         if(!engine_valid(seats[i].character)){set_status("Choose a character supported by this mod pack before starting.");return false;}
     }
     if(hosting){
         if(!joinable(false))return false;
         for(auto &p:peers)if(p.connection&&p.session.phase!=drnet::Phase::Ready){joinable(true);return false;}
     }
-    party_active=true;
-    if(hosting){push_roster();eval_local("dr-sample-unlocks");}
+    fair::decide();fair::begin_totals();party_active=true;
+    if(hosting){fair::pool.frozen=true;push_roster();}
     return true;
 }
-static int edit_pending=-1, draft_seat=-1, picker_pending=-1;
+static int draft_seat=-1, picker_pending=-1;
 // START GAME lists the game's native modes. The host's choice starts the lobby countdown;
 // solo setup begins as soon as the mode panel closes.
 static int game_mode_count(){int n=*(int*)0x7d1980;return n<0?0:n>36?36:n;}
@@ -223,10 +275,9 @@ static int pick_game_mode(int i){
     *(int*)0xa3f6b8=i;
     char t[128],name[64];game_mode_name(i,name,sizeof(name));
     snprintf(t,sizeof(t),"Starting: %s",name);log_line(t);
-    start_countdown::begin();
+    fair::decide();start_countdown::begin();
     return 1;
 }
-static Character edit_source;
 static bool in_lobby_picker;
 static void clean_title_history(){
     if(!at_title())return;
@@ -234,9 +285,17 @@ static void clean_title_history(){
     if(!at_title())FN(0x474780,void,int)(0x4d147c);
 }
 static void load_lobby_draft(){
-    auto *draft=FN(0x42c910,uint8_t*,void)();
-    apply_character(draft,edit_source,true);
+    if(!draft_guard::active){
+        draft_guard::begin(edit_pending);
+        if(draft_guard::bind)draft_guard::bind(fair::lent);
+    }
     *(int*)0x71e248=1;
+    auto *draft=custom(1);
+    apply_character(draft,edit_source,true);
+#ifdef DRTC_ROAD_BENCH
+    if(getenv("DRTC_TEST_FAIR_SHELF")&&getenv("DRTC_FAKE_STEAM"))
+        log_line(!strcmp((char*)draft+28,edit_source.name)?"test: fair editor applied":"test: fair editor failed");
+#endif
     *(void**)0x71e0f4=FN(0x489410,void*,int,const char*)(0,(char*)draft+68);
     *(void**)0x71e0f0=FN(0x489410,void*,int,const char*)(1,(char*)draft+108);
     draft_seat=edit_pending;
@@ -256,18 +315,36 @@ static void enter_run(){
     FN(0x471fe0,void,void)();
 }
 static void open_mode_screen(){
+    if(hosting&&!party_active)fair::renew();
     if(lobby_id&&!hosting){set_status("The host chooses when to start the game.");eval_local("dr-online-status topmsg");return;}
     eval_local("dr-mode-screen");
 }
-static int progress_baseline[128];
 static void received_award(unsigned key,unsigned amount){
-    if(!game_mode)return;
-    // Only bounded integer arguments enter this fixed local vocabulary.
-    char cmd[72];snprintf(cmd,sizeof(cmd),"%u %u dr-party-award",key,amount);eval_local(cmd);
+    if(!game_mode||hosting||!party_active||!remote_run||fair::practice||!rewards_allowed())return;
+    if(fair::paid_run!=remote_run){
+        fair::paid_run=remote_run;fair::began=GetTickCount64();fair::wallet={};
+    }
+    drfair::Event event{drfair::Result(key),uint8_t(amount)};
+    unsigned value=0;
+    auto own=fair::read_local();
+    if(!fair::wallet.pay(event,fair::balance,own,fair::cards[0].count,(GetTickCount64()-fair::began)/1000,value)||!value)return;
+    char cmd[72];snprintf(cmd,sizeof(cmd),"0 %u dr-party-award",value);eval_local(cmd);
+#ifdef DRTC_ROAD_BENCH
+    if(getenv("DRTC_TEST_FAIR_GROUP")&&getenv("DRTC_FAKE_STEAM")){
+        snprintf(cmd,sizeof(cmd),"test: fair paid %u bonus %u",fair::wallet.credit,fair::wallet.bonus);log_line(cmd);
+    }
+#endif
 }
 static void earned(int key,int amount){
-    if(!hosting||!party_active||key<0||key>60||amount<1||amount>99)return;
-    uint8_t body[]={uint8_t(key),uint8_t(amount)};broadcast(Type::Award,body,2);
+    if(!hosting||!lobby_id||!party_active||!in_shared_run||town_session||fair::practice)return;
+    if(!key&&fair::ignore_upgrade){fair::ignore_upgrade=false;return;}
+    if(!key&&amount==999){key=int(drfair::Result::Endless);amount=1;}
+    drfair::Event outcome{drfair::Result(key),uint8_t(amount)};
+    if(amount<1||amount>255||!outcome.valid())return;
+    unsigned value=0;
+    if(fair::wallet.pay(outcome,fair::balance,fair::mine,fair::mine.count(),(GetTickCount64()-fair::began)/1000,value))
+        fair::balance+=value;
+    broadcast(Type::Award,(const uint8_t*)&outcome,sizeof(outcome));
 }
 extern "C" void *dr_make_invite_callback();
 static_assert(sizeof(GameLobbyJoinRequested_t)==16,"Steam invite payload");
@@ -324,6 +401,14 @@ static uint64_t friend_page_ids[5];
 static int friend_page;
 static void party_number(void *vm){
     int op=FN(0x425560,int,void*)(vm);
+    if(op==122){
+        FN(0x425560,int,void*)(vm);
+        FN(0x424b00,void,void*,int)(vm,hosting&&lobby_id&&fair::practice&&party_active&&!town_session);return;
+    }
+    if(op==110){
+        draft_guard::serialize(FN(0x425560,int,void*)(vm));
+        FN(0x424b00,void,void*,int)(vm,0);return;
+    }
     if(!drlocal::guest_console_allows(op,lobby_id&&!hosting,console_captures())){
         if(op==53)FN(0x425670,const char*,void*)(vm);
         else FN(0x425560,int,void*)(vm);
@@ -346,7 +431,7 @@ static void party_number(void *vm){
         FN(0x424b00,void,void*,int)(vm,ready);return;
     }
     if(op==56){FN(0x424b00,void,void*,int)(vm,wait_option(arg));return;}
-    if(op==59){FN(0x424b00,void,void*,int)(vm,local_cheats.effective(lobby_id&&!hosting));return;}
+    if(op==59){FN(0x424b00,void,void*,int)(vm,!fair::protected_run()&&local_cheats.effective(lobby_id&&!hosting));return;}
     if(op==drlocal::PingOption){FN(0x424b00,void,void*,int)(vm,ping_option(arg));return;}
     if(op==drlocal::ConsoleOption){FN(0x424b00,void,void*,int)(vm,console_option(arg));return;}
     if(op==52){
@@ -364,27 +449,52 @@ static void party_number(void *vm){
         FN(0x424b00,void,void*,int)(vm,r);return;
     }
 #ifdef DRTC_ROAD_BENCH
+    if(op==120&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_FAIR_SHELF")){
+        Character c=roll();memset(c.name,0,40);strcpy(c.name,"June");
+        memset(c.perk,0,40);strcpy(c.perk,"Ex-Wrestler");
+        c.parts[2]=c.parts[3]=0;
+        if(arg==0){
+            selected_seat=0;
+            seats[0].character=c;
+            int r=fair::save_copy(c);
+            log_line(r==-1?"test: fair locked save":"test: fair unexpected save");
+            eval_local("filesave{ save-custchars }");
+        }
+        FN(0x424b00,void,void*,int)(vm,0);return;
+    }
     if(op==105&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_VM_TRACE")){
         log_line(arg?"test: saved vehicle present":"test: saved vehicle absent");
         FN(0x424b00,void,void*,int)(vm,0);return;
     }
 #endif
+    if(op==128||op==129){
+        int value=op==128?fair::index_custom():fair::custom_at(arg);
+        FN(0x424b00,void,void*,int)(vm,value);return;
+    }
+    if(op>=125&&op<=127){FN(0x424b00,void,void*,int)(vm,fair::loan_menu(op,arg));return;}
+    if(op>=112&&op<=118){
+        FN(0x424b00,void,void*,int)(vm,fair::menu(op,arg));return;
+    }
     if(op==104){FN(0x424b00,void,void*,int)(vm,car_departure_hold(arg));return;}
     if(op>=35){FN(0x424b00,void,void*,int)(vm,progress_action(op,arg));return;}
     switch(op){
     case 0: result=local_slot();break;
     case 1: result=editable(arg);if(result)selected_seat=arg;break;
-    case 2: result=select_character(roll());break;
+    case 2: result=select_character(fair::roll_pick());break;
     case 3: result=select_character({});break;
     case 4: if(arg>=0&&arg<96){auto c=custom(arg+2);if(c&&c[28])result=select_character(describe(c));}break;
-    case 5: if(arg>=0&&arg<library_size())result=select_character(library_character(arg));break;
+    case 5: if(arg>=0&&arg<library_size()){
+        auto c=library_character(arg);
+        if(fair::mine.characters.has(c.special+256u*c.large))result=select_character(c);
+    }break;
     case 6: result=library_size();break;
     case 7: result=selected_seat;break;
     case 8: if(editable(selected_seat)&&may_copy_pick(seats[selected_seat].character)){
-        edit_source=seats[selected_seat].character;
-        edit_pending=selected_seat;result=1;
+        if(fair::local_survivor(seats[selected_seat].character,edit_source)){
+            edit_pending=selected_seat;result=1;
+        }
     }break;
-    case 9: if(draft_seat==selected_seat)result=select_character(describe(custom(1)));break;
+    case 9: if(draft_seat==selected_seat)result=select_character(draft_guard::last);break;
     case 25: result=draft_seat==selected_seat;break;
     case 10: result=lobby_id?(hosting?1:2):0;break;
     case 11: result=open_lobby;break;
@@ -400,12 +510,7 @@ static void party_number(void *vm){
         result=p_SteamAPI_ISteamMatchmaking_InviteUserToLobby(matchmaking,lobby_id,id);if(result)removed_guests.erase(std::remove(removed_guests.begin(),removed_guests.end(),id),removed_guests.end());if(!result&&!was_granted)for(auto &g:guests)if(g==id)g=0;set_status(result?"Steam invitation sent.":"Steam could not send the invitation.");}}break;
     case 17: if(available){int n=p_SteamAPI_ISteamFriends_GetFriendCount(friends_api,k_EFriendFlagImmediate);
         friend_page=std::clamp(arg,0,std::max(0,(n-1)/5));for(int i=0;i<5;i++){int offset=5*friend_page+i;friend_page_ids[i]=offset<n?p_SteamAPI_ISteamFriends_GetFriendByIndex(friends_api,offset,k_EFriendFlagImmediate):0;}result=n;}break;
-    case 21: if(editable(selected_seat)&&may_copy_pick(seats[selected_seat].character)){
-        for(int j=0;j<96;j++)if(!custom(j+2)[28]){
-            auto c=seats[selected_seat].character;auto dest=custom(j+2);
-            FN(0x42c6b0,void,int)(j+2);apply_character(dest,c,true);eval_local("filesave{ save-custchars }");result=j+1;break;
-        }
-    }break;
+    case 21: if(editable(selected_seat))result=fair::save_copy(seats[selected_seat].character);break;
     case 24: if(available&&!lobby_id&&!pending_call&&arg>=0&&arg<5){
         uint64_t id=friend_page_ids[arg];FriendGameInfo_t game{};
         if(id&&friend_and_allowed(id)&&p_SteamAPI_ISteamFriends_GetFriendGamePlayed(friends_api,id,&game)
@@ -422,10 +527,6 @@ static void party_number(void *vm){
     case 32: result=lobby_id&&hosting&&town_session&&party_active;break;
     case 28: case 29: case 30: case 33: result=vote_setting(op,arg);break;
     case 18: earned(0,arg);break;
-    case 19: if(arg>=0&&arg<128)result=progress_baseline[arg];break;
-    case 20: if(hosting&&arg>=0&&arg<128*128){int key=arg/128,val=arg%128;
-        if(progress_baseline[key]>=0&&val>progress_baseline[key])earned(key,val);
-        progress_baseline[key]=val;}break;
     }
     FN(0x424b00,void,void*,int)(vm,result);
 }
@@ -438,8 +539,16 @@ static void party_label(void *vm){
     }
     if(op==0&&i>=0&&i<4)s=occupied(i)?persona(seats[i].id):"Empty seat";
     if(op==1&&i>=0&&i<4)s=seats[i].character.name[0]?seats[i].character.name:"?";
-    if(op==2&&i>=0&&i<96&&engine_valid(describe(custom(i+2))))s=(char*)custom(i+2)+28;
-    Character entry{};if(op==3&&i>=0&&i<library_size()){entry=library_character(i);if(engine_valid(entry))s=entry.name;}
+    char custom_label[64];
+    if(op==2&&i>=0&&i<96){
+        auto c=describe(custom(i+2));
+        if(engine_valid(c)){
+            auto r=fair::inspect(c);
+            const char *prefix=fair::legacy(c)||r.permanent?"":r.playable?"[HOST] ":"[LOCKED] ";
+            snprintf(custom_label,sizeof(custom_label),"%s%.39s",prefix,c.name);s=custom_label;
+        }
+    }
+    Character entry{};if(op==3&&i>=0&&i<library_size()){entry=library_character(i);if(engine_valid(entry)&&fair::mine.characters.has(entry.special+256u*entry.large))s=entry.name;}
     if(op==4&&i>=0&&i<5&&friend_page_ids[i])s=persona(friend_page_ids[i]);
     if(op==5)s=vote_setting_text();
     if(op==6)s=warning_label();
@@ -447,6 +556,15 @@ static void party_label(void *vm){
     if(op==8)s=wait_label();
     char mode_name[64];if(op==9){game_mode_name(i,mode_name,sizeof(mode_name));s=mode_name;}
     if(op==10){game_mode_name(selected_game_mode(),mode_name,sizeof(mode_name));s=mode_name;}
+    if(op==11)s=world_mode();
+    if(op==17){
+        char text[128];portable_text(text,sizeof(text),fair::summary(i));
+        FN(0x424b80,void,void*,const char*)(vm,text);return;
+    }
+    if((op>=12&&op<=16)||op==18||op==19){
+        char text[128];portable_text(text,sizeof(text),fair::label(op,i));
+        FN(0x424b80,void,void*,const char*)(vm,text);return;
+    }
     char safe[40];portable_text(safe,sizeof(safe),s);FN(0x424b80,void,void*,const char*)(vm,safe);
 }
 // The shipped title smoke script calls this after seeding its local rare.
@@ -490,6 +608,10 @@ static void qa_content(void *vm){
 static void bind_party(){
     memset(rare_events,0,sizeof(rare_events));
     HMODULE mod=GetModuleHandleA("dr_rare_unlocks.dll");
+    using RecruitHook=void (__cdecl *)(int (__cdecl *)(const uint8_t *));
+    if(auto bind=resolve<RecruitHook>(mod,"dr_party_recruited"))bind(team_recruit);
+    draft_guard::bind=resolve<decltype(draft_guard::bind)>(mod,"dr_party_maker");
+    option_name=resolve<decltype(option_name)>(mod,"dr_party_option");
     collect_rare=resolve<decltype(collect_rare)>(mod,"dr_party_collect");
     rare_count=resolve<decltype(rare_count)>(mod,"dr_party_rare_count");rare_at=resolve<decltype(rare_at)>(mod,"dr_party_rare");
     restore_rare=resolve<decltype(restore_rare)>(mod,"dr_party_restore_rare");resolve_appearance=resolve<decltype(resolve_appearance)>(mod,"dr_party_appearance");
@@ -549,7 +671,7 @@ static void draw_head(const Character &character,int seat,double x,double y,doub
 static void draw_character_card(uint8_t *button,const Character &character,int seat){
     const double x=*(float*)(button+0x10),y=*(float*)(button+0x14);
     const double height=FN(0x404e20,float,void)()*.1;
-    draw_head(character,seat,x,y-height*.17,height/35.);
+    draw_head(character,seat,lobby_id?x-*(float*)(button+32)*.396:x,y-height*.17,height/(lobby_id?44.:35.));
     // The button draws its name after the callback, below the portrait.
     FN(0x409ca0,void,double,double)(x,y+height*.25);
 }
@@ -568,6 +690,23 @@ static void seat_frame_plot(void *sprite,int flip,int index){
     }
     FN(0x47a720,void,void*,int,int)(sprite,flip,index);
 }
+static float card_text_factor();
+static void progress_card(uint8_t *b,int i){
+    if(!lobby_id||!occupied(i)||!fair::cards[i].count)return;
+    auto stats=fair::cards[i];char text[64];
+    snprintf(text,sizeof(text),"%u/56   %u RARE   DAY %u",stats.count,stats.rares(),stats.day());
+    float w=*(float*)(b+32),h=*(float*)(b+36),x=*(float*)(b+16),y=*(float*)(b+20);
+    // Native button drawing multiplies the text by the menu preference.
+    // Keep these secondary stats legible without overlapping the portrait.
+    float factor=card_text_factor();
+    float scale=std::min(h*.028f,w*.7f/(float(strlen(text))*5.45f))/factor;
+    uint8_t saved[96];memcpy(saved,(void*)0x4d10c0,sizeof(saved));
+    FN(0x409ca0,void,double,double)(double(x+w*.074f),double(y-h*.20f));
+    FN(0x409ce0,void,double)(double(scale));
+    FN(0x409d20,void,float,float,float,float)(.76f,.9f,1.f,1.f);
+    FN(0x474b80,void,const char*,int)(text,1);
+    memcpy((void*)0x4d10c0,saved,sizeof(saved));
+}
 static int card(void *button,int event){
     auto *b=(uint8_t*)button;int tag=*(int*)(b+4);
     if(tag<0||tag>=8)return 0;
@@ -581,7 +720,9 @@ static int card(void *button,int event){
     if(event==7&&tag==0&&at_title()){version_label();start_countdown::draw();if(lobby_id&&!hosting&&host_setting_up&&!party_active)setup_waiting_label();}
     if(event==7&&tag<4){
         const auto &c=seats[i].character;
+        progress_card(b,i);
         if(occupied(i)&&c.name[0]&&engine_valid(c))draw_character_card(b,c,i);
+        else if(lobby_id&&occupied(i))FN(0x409ca0,void,double,double)(double(*(float*)(b+16)),double(*(float*)(b+20)+*(float*)(b+36)*.22f));
     }
     if(event==6&&lobby_id&&occupied(i)){frame_seat=i;const int r=FN(0x47acf0,int,void*,int)(b,event);frame_seat=-1;return r;}
     return FN(0x47acf0,int,void*,int)(b,event);
@@ -623,6 +764,7 @@ static bool free_area(float x,float y,float w,float h,const uint8_t *first=nullp
     return true;
 }
 #include "lobby_ui.h"
+static float card_text_factor(){return text_size::scales[std::clamp(text_size::level,0,6)];}
 // Use the feature pack's left column only when its three original rows and
 // the destination are intact. Other title layouts keep EXTRA in a separate free area.
 static bool place_extra_in_menu(uint8_t *button){
@@ -903,32 +1045,162 @@ static void title_layout(){
     }
 }
 #include "title_check.h"
+#ifdef DRTC_ROAD_BENCH
+static int __cdecl test_lent(const char *name,int t){return name&&drfair::stock(name,t)==17;}
+static void test_picker(){
+    static int step;
+    static uint64_t due;
+    if(!getenv("DRTC_FAKE_STEAM")||!getenv("DRTC_TEST_FAIR_PERK")||!draft_guard::bind||step>=6||GetTickCount64()<due)return;
+    due=GetTickCount64()+510;
+    if(!step){
+        if(!at_title())return;
+        eval_local("gstats{ load } filesave{ load-custchars }");
+        eval_local("dr-read-shop");draft_guard::begin(0);draft_guard::bind(test_lent);
+        clean_title_history();FN(0x4756e0,void,void)();step++;return;
+    }
+    if(step==5&&state()==0x4d1270){
+        log_line(test_lent((char*)custom(1)+68,0)?"test: fair choice selected":"test: fair choice rejected");
+        eval_local("filesave{ save-custchars } dr-read-shop");step++;return;
+    }
+    char s[96];snprintf(s,sizeof(s),"test: fair step %d state %x",step,state());log_line(s);
+    for(int j=0;j<*(int*)0x6ca2e0;j++){
+        auto b=(uint8_t*)0x6ca300+j*0x150;
+        auto cb=*(uintptr_t*)(b+0xe4);int id=*(int*)(b+4);
+        if((step==1&&state()==0x4d1270&&cb==0x42b9e0)||
+           (step==2&&state()==0x4d14dc&&cb==0x488f20&&id>0)||
+           (step==3&&state()==0x4d14dc&&cb==0x489120&&id==14)||
+           (step>=4&&(state()==0x4d1354||state()==0x4d1344)&&cb&&*(const char**)(b+0xc8)&&!strcmp(*(const char**)(b+0xc8),"Good"))){
+            if(step<5)++step;
+            FN(cb,int,void*,int)(b,3);
+            if(step==3)due+=1600;
+            if(step==4)due+=900;
+            return;
+        }
+    }
+}
+#endif
 static void party_frame(){
-    static uint64_t sample_time;
+#ifdef DRTC_ROAD_BENCH
+    test_picker();
+#endif
     if(run_setup.prepared&&run_setup.lobby!=lobby_id)restore_run_setup();
+    if(edit_pending>=0&&(state()==0x4d1354||state()==0x4d1344)){
+        FN(0x4749f0,void,void)();return;
+    }
     if(edit_pending>=0&&at_title()){
         if(!editable(edit_pending)){edit_pending=-1;return;}
         clean_title_history();
+        draft_guard::begin(edit_pending);
+        if(draft_guard::bind)draft_guard::bind(fair::lent);
         FN(0x4756e0,void,void)();
-        if(state()==0x4d1270)load_lobby_draft();
+        // Wait until the editor has finished initializing its working slot.
         return;
     }
-    if(edit_pending>=0&&state()==0x4d1270)load_lobby_draft();
+    if(edit_pending>=0&&(state()==0x4d1270||state()==0x4d1280))load_lobby_draft();
+    fair::guard_button();
+    if((state()==0x4d1270||state()==0x4d1280)&&!party_active&&fair::store.loaded){
+        static auto open_saved=+[](){
+            selected_seat=local_slot();if(editable(selected_seat))eval_local("dr-saved-library");
+        };
+        auto saved=title_control((void*)open_saved);
+        if(!saved)saved=action_button("SAVED SURVIVORS",open_saved);
+        if(saved){position(saved,.844f,.068f,.263f,.068f);*(float*)(saved+24)=0;}
+        if(draft_guard::active&&fair::loan_at(0)){
+            static auto open_loans=+[](){eval_local("dr-host-parts");};
+            auto parts=title_control((void*)open_loans);
+            if(!parts)parts=action_button("HOST PARTS",open_loans);
+            if(parts){position(parts,.225f,.068f,.22f,.068f);*(float*)(parts+24)=0;}
+        }
+    }
     if(!at_title()){
         if(party_active)left_title=true;
-        if(hosting&&party_active&&GetTickCount64()-sample_time>1000){sample_time=GetTickCount64();eval_local("dr-sample-unlocks");}
         return;
     }
+    draft_guard::finish();
     restore_run_setup();
     in_lobby_picker=false;
-    if(hosting&&setup_announced&&!party_active&&state()==0x4d147c){setup_announced=false;uint8_t back=0;broadcast(Type::Activity,&back,1);} // backed out
-    if(party_active&&left_title&&(!lobby_id||hosting)){if(hosting)eval_local("dr-sample-unlocks");party_active=town_session=in_shared_run=left_title=false;reset_run_navigation();
+    if(hosting&&setup_announced&&!party_active&&state()==0x4d147c){fair::decided=false;setup_announced=false;uint8_t back=0;broadcast(Type::Activity,&back,1);} // backed out
+    if(party_active&&left_title&&(!lobby_id||hosting)){if(hosting&&fair::practice&&!town_session)eval_local("gstats{ load }");
+        fair::decided=false;fair::pool.frozen=false;party_active=town_session=in_shared_run=left_title=false;reset_run_navigation();
         if(hosting){uint8_t end=0;broadcast(Type::Activity,&end,1);
             for(int i=0;i<3;i++)if(!peers[i].connection)seats[i+1]={};
             if(recovery_lobby&&open_lobby)p_SteamAPI_ISteamMatchmaking_SetLobbyType(matchmaking,lobby_id,k_ELobbyTypeFriendsOnly);
             recovery_lobby=false;memset(skipped_members,0,sizeof(skipped_members));push_roster();joinable(true);}}
-    if(!party_active)memset(progress_baseline,-1,sizeof(progress_baseline));
-    static bool library_loaded;if(!library_loaded){library_loaded=true;eval_local("gstats{ load } filesave{ load-custchars }");}
+    static bool library_loaded;
+    if(!library_loaded){
+        library_loaded=true;eval_local("gstats{ load } filesave{ load-custchars }");
+#ifdef DRTC_ROAD_BENCH
+        if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_FAIR_CHEATS")&&atoi(getenv("DRTC_FAKE_STEAM"))==1)
+            local_cheats.unlocked=true;
+        if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_FAIR_GROUP")){
+            int seat=atoi(getenv("DRTC_FAKE_STEAM"));
+            if(seat==1||seat==4)eval_local("gstats{ 1 to perk-exwrestler 1 to ugnome-raretrader 1 to ugnome-rarelocs 4 to ugnome-extraZP save }");
+            if(seat==4)eval_local("gstats{ 1 to perk-haggler 1 to perk-hiddenpotential 1 to perk-trademark 1 to perk-naturalshot 1 to perk-tstc 1 to perk-shieldofhope 1 to perk-archer 1 to perk-pyro 1 to perk-fierce 1 to perk-support 1 to perk-jackall 1 to perk-tavern 1 to perk-kensai 1 to perk-ranger 1 to perk-fencer 1 to perk-bigshot 1 to trait-specialist 1 to trait-animefan 1 to trait-travellight 1 to trait-grappler 1 to trait-herotype 1 to trait-soundsleep 1 to perk-pathfinder 20 to ZOMBOP_CAP save }");
+            if(seat==3)eval_local("gstats{ 2 to ugnome-extraZP 1 to perk-pathfinder save }");
+            text_size::level=seat%2?0:6;
+        }
+#endif
+        fair::renew();
+        if(!fair::refresh_store())set_status("Locked list unavailable. Check your save folder.");
+        else {fair::renew();fair::promote(true);}
+    }
+    static uint64_t next_check;
+    if(!party_active&&GetTickCount64()>=next_check){
+        next_check=GetTickCount64()+2000;
+        fair::renew();fair::promote(false);
+    }
+#ifdef DRTC_ROAD_BENCH
+    if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_FAIR_GROUP")&&lobby_id){
+        static int stage;
+        static uint64_t start;
+        int i=local_slot();
+        if(i>0&&i<4&&!stage&&fair::pool.slots[0].player==host_id){
+            if(getenv("DRTC_TEST_FAIR_LENDER")){
+                selected_seat=i;
+                if(fair::menu(112,0)&&fair::menu(113,0)&&fair::menu(115,0)){
+                    log_line("test: fair covered by second host");stage=1;
+                    eval_local("dr-saved-detail");
+                }
+                return;
+            }
+            Character c=roll();memset(c.perk,0,40);strcpy(c.perk,"Ex-Wrestler");selected_seat=i;
+            auto r=fair::inspect(c);
+            if(select_character(c)){
+                log_line(!r.permanent&&r.playable?"test: fair borrowed":"test: fair owned");stage=1;
+                if(i==1)log_line(fair::save_copy(c)==-1?"test: fair sidecar":"test: fair missed save");
+            }
+        }
+        if(hosting&&!stage&&seats[1].character.name[0]&&seats[2].character.name[0]&&seats[3].character.name[0]){
+            auto good=seats[1].character;
+            memset(seats[1].character.perk,0,40);strcpy(seats[1].character.perk,"Pathfinder");
+            bool refused=!freeze_party();
+            seats[1].character=good;
+            log_line(refused&&fair::check(1,good)?"test: fair forged refused and valid accepted":"test: fair start failure");
+            stage=1;start=GetTickCount64();
+        }
+        if(hosting&&stage==1&&GetTickCount64()>start+4300&&!getenv("DRTC_TEST_FAIR_ROAD")){
+            eval_local("0 14 dr-party-action drop");
+            log_line(party_active?"test: fair frozen":"test: fair start denied");stage++;
+        }else if(hosting&&stage==2&&party_active&&run_announced&&GetTickCount64()>start+6100){
+            eval_local("gstats{ 4 zombop+! 4 zombop+! 1 121 dr-party-action drop 1 zombop+! 2 121 dr-party-action drop 1 zombop+! save }");
+            if(getenv("DRTC_TEST_FAIR_EVENTS")){
+                auto c=roll();c.rare=1;c.special=8;c.large=0;c.slots=1;c.health=3;
+                portable_text(c.name,40,"Sample");
+                memset(c.perk,0,40);memset(c.trait,0,40);
+                if(engine_valid(c)){
+                    broadcast(Type::Recruit,(const uint8_t*)&c,sizeof(c));award_rare(c,true);
+                    log_line(fair::mine.parts.has(8)&&!fair::mine.characters.has(8)?
+                        "test: fair parts first":"test: fair parts failure");
+                    broadcast(Type::Collect,(const uint8_t*)&c,sizeof(c));award_rare(c,false);
+                    log_line(fair::mine.characters.has(8)?"test: fair extraction":"test: fair extraction failed");
+                }
+            }
+            log_line("test: fair shared events");stage++;
+        }else if(hosting&&stage==3&&GetTickCount64()>start+8200){
+            run_ending=3;stage++;
+        }
+    }
+#endif
     title_layout();
     if(picker_pending>=0){
         int seat=picker_pending;picker_pending=-1;
@@ -943,6 +1215,10 @@ static void party_frame(){
         char nick[20];portable_text(nick,sizeof(nick),occupied(i)?persona(seats[i].id):"EMPTY");
         snprintf(name_labels[i],sizeof(name_labels[i]),"%s %d  %.15s",i?"BUDDY":"LEADER",i+1,nick);
         snprintf(character_labels[i],sizeof(character_labels[i]),"%.17s",seats[i].character.name[0]?seats[i].character.name:"?");
+        if(lobby_id&&text_size::level>=5){
+            snprintf(name_labels[i],sizeof(name_labels[i]),"P%d  %.10s",i+1,nick);
+            character_labels[i][13]=0;
+        }
         uppercase_title_label(name_labels[i]);
         uppercase_title_label(character_labels[i]);
     }

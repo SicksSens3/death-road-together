@@ -4,7 +4,42 @@ defer dr-party-label
 defer dr-friends
 defer dr-party-picker
 defer dr-library
+defer dr-saved-detail
+defer dr-loan-menu
+0 value dr-loan-page
+: dr-unlocked
+ dr-panel "SURVIVOR UNLOCKED" cyoa-title!
+ dr-online-status text!
+ choice( "OK" )choice back-esc ;
+: dr-borrow 127 dr-party-action 0= if "Choose a custom survivor compatible with this part." topmsg then ;
+: dr-borrow-perk 0 dr-borrow ;
+: dr-borrow-trait 1 dr-borrow ;
+: dr-borrow-face 2 dr-borrow ;
+: dr-borrow-outfit 3 dr-borrow ;
+: dr-loan-detail
+ cyoa-chosen-num 126 dr-party-action 0= if exit then
+ dr-panel 0 19 dr-party-label cyoa-title!
+ "Borrowed from the host. Recruit this survivor to keep these parts." text!
+ choice( "PERK - " .. 1 19 dr-party-label )choice: dr-borrow-perk
+ choice( "TRAIT - " .. 2 19 dr-party-label )choice: dr-borrow-trait
+ choice( "HEAD" )choice: dr-borrow-face
+ choice( "OUTFIT" )choice: dr-borrow-outfit
+ choice( "BACK" )choice: dr-loan-menu back-esc ;
+: dr-loan-prev dr-loan-page 1- to dr-loan-page dr-loan-menu ;
+: dr-loan-next dr-loan-page 1+ to dr-loan-page dr-loan-menu ;
+: dr-loan-list
+ dr-panel "HOST PARTS" cyoa-title!
+ "Choose a rare to borrow an option." text!
+ 5 for dr-loan-page 5 * 5 i - + dup 0 125 dr-party-action < if
+  dup 18 dr-party-label cyoa-add-choice cyoa-choice-text! cyoa-choice-num! ' dr-loan-detail cyoa-choice-handler!
+ else drop then next
+ dr-loan-page if choice( "PREVIOUS" )choice: dr-loan-prev then
+ dr-loan-page 1+ 5 * 0 125 dr-party-action < if choice( "NEXT" )choice: dr-loan-next then
+ choice( "BACK" )choice back-esc ;
+last to dr-loan-menu
+: dr-host-parts 0 to dr-loan-page dr-loan-menu ;
 0 value dr-library-page
+0 value dr-library-total
 0 value dr-library-mode
 0 value dr-friend-offset
 0 value dr-joining-friend
@@ -12,29 +47,55 @@ defer dr-library
 : dr-pick-auto 0 3 dr-party-action drop ;
 : dr-pick-edited 0 9 dr-party-action 0= if "Character unavailable in this mod pack. No files can be transferred." topmsg then ;
 : dr-edit-pick 0 8 dr-party-action drop ;
-: dr-save-pick 0 21 dr-party-action args( slot ) <- slot if ($ "Saved to custom slot " .. <- slot $) else "Custom character pages are full." then topmsg ;
-: dr-library-size dr-library-mode if 0 6 dr-party-action else 96 then ;
-: dr-library-name dr-library-mode if 3 else 2 then dr-party-label ;
-: dr-library-load cyoa-chosen-num dr-library-mode if 5 else 4 then dr-party-action 0= if "Character unavailable in this mod pack. No files can be transferred." topmsg then ;
+: dr-save-pick 0 21 dr-party-action args( slot ) <- slot -1 = if "Saved in the locked list." topmsg exit then <- slot -2 = if "Cannot save to the locked list." topmsg exit then <- slot if ($ "Saved to custom slot " .. <- slot $) else "Custom character pages are full." then topmsg ;
+: dr-library-size dr-library-mode 2 = if 0 112 dr-party-action exit then dr-library-mode if 0 6 dr-party-action else 0 128 dr-party-action then ;
+: dr-library-name dr-library-mode 2 = if 12 dr-party-label exit then dr-library-mode if 3 else 129 dr-party-action 2 then dr-party-label ;
+: dr-library-load dr-library-mode 2 = if cyoa-chosen-num 113 dr-party-action if dr-saved-detail then exit then cyoa-chosen-num dr-library-mode if 5 else 129 dr-party-action 4 then dr-party-action 0= if "Character unavailable in this mod pack. No files can be transferred." topmsg then ;
 : dr-library-prev dr-library-page 1- 0 max to dr-library-page dr-library ;
 : dr-library-next dr-library-page 1+ to dr-library-page dr-library ;
+: dr-saved-use 0 116 dr-party-action drop ;
+: dr-saved-edit 0 117 dr-party-action drop ;
+: dr-saved-own 1 117 dr-party-action drop ;
+: dr-saved-delete 0 118 dr-party-action if "Character deleted." else "List changed. Open it again." then topmsg dr-library ;
+: dr-saved-confirm
+ dr-panel "DELETE CHARACTER?" cyoa-title!
+ ($ "Delete " .. 0 13 dr-party-label .. " from your saved list?" $) text!
+ choice( "DELETE" )choice: dr-saved-delete
+ choice( "CANCEL" )choice: dr-saved-detail back-esc ;
+: dr-saved-screen
+ dr-panel 0 13 dr-party-label cyoa-title!
+ 0 16 dr-party-label text!
+ 7 for 7 i - 14 dr-party-label dup $len if +crtext else drop then next
+ 0 115 dr-party-action if choice( "PLAY THIS CHARACTER" )choice: dr-saved-use then
+ choice( "EDIT IN CHARACTER MAKER" )choice: dr-saved-edit
+ choice( "USE MY UNLOCKS" )choice: dr-saved-own
+ choice( "DELETE" )choice: dr-saved-confirm
+ choice( "BACK" )choice: dr-library back-esc ;
+last to dr-saved-detail
+: dr-filter-saved 0 114 dr-party-action drop 0 to dr-library-page dr-library ;
 : dr-library-screen
- dr-panel dr-library-mode if "UNLOCKED RARES" else "CUSTOM CHARACTERS" then cyoa-title!
- ($ "Page " .. dr-library-page 1+ .. " / " .. dr-library-size 4 + 5 / >int 1 max $) text!
- "Only characters using this mod pack's cosmetics are listed." +crtext
- 5 for dr-library-page 5 * 5 i - + dup dr-library-size < if
+ dr-panel dr-library-mode 2 = if "SAVED SURVIVORS" else dr-library-mode if "UNLOCKED RARES" else "CUSTOM CHARACTERS" then then cyoa-title!
+ ($ "Page " .. dr-library-page 1+ .. " / " .. dr-library-size dup to dr-library-total 4 + 5 / >int 1 max $) text!
+ dr-library-mode 2 = if
+  "Open a character to see what it needs." +crtext
+ else "Only characters using this mod pack's cosmetics are listed." +crtext then
+ dr-library-mode 1 <> if choice( 0 15 dr-party-label )choice: dr-filter-saved then
+ 5 for dr-library-page 5 * 5 i - + dup dr-library-total < if
    dup dr-library-name dup $len if cyoa-add-choice cyoa-choice-text! cyoa-choice-num! ' dr-library-load cyoa-choice-handler! else 2drop then
  else drop then next
  dr-library-page if choice( "PREVIOUS" )choice: dr-library-prev then
- dr-library-page 1+ 5 * dr-library-size < if choice( "NEXT" )choice: dr-library-next then
+ dr-library-page 1+ 5 * dr-library-total < if choice( "NEXT" )choice: dr-library-next then
  choice( "BACK" )choice: dr-party-picker back-esc ;
 last to dr-library
+: dr-saved-library 2 to dr-library-mode 0 to dr-library-page dr-library ;
 : dr-custom-library 0 to dr-library-mode 0 to dr-library-page dr-library ;
 : dr-rare-library 1 to dr-library-mode 0 to dr-library-page dr-library ;
 : dr-picker-screen
  dr-panel "CHOOSE SURVIVOR" cyoa-title!
  0 7 dr-party-action dup 0 dr-party-label text! 1 dr-party-label +crtext
  choice( "LOAD CUSTOM CHARACTER" )choice: dr-custom-library
+ choice( "SAVED SURVIVORS" )choice: dr-saved-library
+ 0 125 dr-party-action if choice( "HOST PARTS" )choice: dr-host-parts then
  choice( "ROLL RANDOM" )choice: dr-pick-random
  choice( "UNLOCKED RARES" )choice: dr-rare-library
  0 7 dr-party-action 46 dr-party-action if
@@ -87,20 +148,21 @@ defer dr-invite-screen
  choice( "BACK" )choice back-esc ;
 last to dr-friends
 ' dr-join-friend to dr-open-friend-list
- : dr-toggle-join-warning 0 38 dr-party-action drop dr-multiplayer-settings ;
+ : dr-toggle-progress 0 38 dr-party-action drop dr-multiplayer-settings ;
 : dr-toggle-local-ping 1 58 dr-party-action drop dr-multiplayer-settings ;
 : dr-toggle-local-console 1 57 dr-party-action drop dr-multiplayer-settings ;
 : dr-cloud-toggle 1 52 dr-party-action drop dr-multiplayer-settings ;
 : dr-consent 1 37 dr-party-action drop ;
 : dr-cancel-consent 0 37 dr-party-action drop ;
-: dr-accept-quietly 2 37 dr-party-action drop ;
-: dr-show-upgrade-warning
- dr-panel "DIFFERENT UNLOCKS UPGRADES" cyoa-title!
- "Joining permanently adds any missing host Unlocks upgrades to your online profile. You keep your higher upgrades. Zombo Points and rare characters are earned during play." text!
- choice( "OK - JOIN" )choice: dr-consent
- choice( "JOIN AND DO NOT WARN AGAIN" )choice: dr-accept-quietly
+: dr-show-world
+ dr-panel "THE HOST'S WORLD" cyoa-title!
+ ($ "Mode: " .. 0 11 dr-party-label $) text!
+ 53 36 dr-party-action if "Rare traders: Yes" else "Rare traders: No" then +crtext
+ 54 36 dr-party-action if "Rare locations: Yes" else "Rare locations: No" then +crtext
+ "Build with your unlocks plus the host's. Borrowed parts last for this run. Your shop stays yours." +crtext
+ choice( "JOIN" )choice: dr-consent
  choice( "CANCEL" )choice: dr-cancel-consent back-esc ;
-last to dr-upgrade-warning
+last to dr-world-preview
 : dr-check-extract args( body )
  <- body .typeid@ THING_HUMAN <> if exit then
  <- body .absent? if exit then
@@ -122,13 +184,13 @@ defer dr-feature-screen
  choice( "BACK" )choice: dr-multiplayer-settings back-esc ;
 : dr-feature-remote? 0 10 dr-party-action 2 = 8 34 dr-party-action and ;
 defer dr-recovery-options
-: dr-recovery-warning 0 38 dr-party-action drop dr-recovery-options ;
+: dr-recovery-progress 0 38 dr-party-action drop dr-recovery-options ;
 : dr-wait-next 1 56 dr-party-action drop dr-recovery-options ;
 : dr-wait-toggle 2 56 dr-party-action drop dr-recovery-options ;
 : dr-recovery-options-screen
  dr-panel "RECONNECT WAIT" cyoa-title!
  0 8 dr-party-label text!
- choice( 0 6 dr-party-label )choice: dr-recovery-warning
+ choice( 0 6 dr-party-label )choice: dr-recovery-progress
  choice( "CHANGE WAIT (+30 SECONDS)" )choice: dr-wait-next
  choice( 0 56 dr-party-action 0= if "[X] WAIT INDEFINITELY" else "[ ] WAIT INDEFINITELY" then )choice: dr-wait-toggle
  choice( "BACK" )choice: dr-multiplayer-settings back-esc ;
@@ -143,7 +205,7 @@ last to dr-recovery-options
  0 10 dr-party-action 0= 0 15 dr-party-action 0= and if choice( "JOIN A FRIEND" )choice: dr-join-friend choice( "JOIN WITH FRIEND CODE" )choice: dr-join-code then
  0 10 dr-party-action 2 <> 0 15 dr-party-action 0= and if
    choice( "LOBBY OPTIONS" )choice: dr-recovery-options
- else choice( 0 6 dr-party-label )choice: dr-toggle-join-warning then
+ else choice( 0 6 dr-party-label )choice: dr-toggle-progress then
  choice( "CHANGE EVENT MODE" )choice: dr-change-vote-mode
  choice( "FIVE SECONDS LESS" )choice: dr-vote-shorter
  choice( "FIVE SECONDS MORE" )choice: dr-vote-longer
@@ -162,7 +224,7 @@ last to dr-multiplayer-settings
 : dr-online-read-rules
  dr-cheats-permitted? 0= if 0 1 0 exit then
  dr-god if 1 else 0 then dr-stamina if 2 else 0 then + dr-freeze if 4 else 0 then +
- dr-car-enabled if 8 else 0 then + dr-prechoice if 16 else 0 then + dr-rare-recruit-enabled if 32 else 0 then +
+ dr-car-enabled if 8 else 0 then + dr-prechoice dr-next-card or dr-next-camp or if 16 else 0 then + dr-rare-recruit-enabled if 32 else 0 then +
  dr-car-id "dr-start-season" find if execute else 0 then ;
 : dr-rule 34 dr-party-action ;
 : dr-locked-setting noop ;
@@ -195,8 +257,13 @@ last to dr-multiplayer-settings
 last to dr-peer-cheat-page
 
 : dr-return-party 0 48 dr-party-action drop ;
+: dr-team-result
+ 0 17 dr-party-label text!
+ 1 17 dr-party-label dup $len if +crtext else drop then
+ "Borrowed this run" +crtext
+ 7 for 9 i - 17 dr-party-label dup $len if +crtext else drop then next ;
 : dr-show-victory
- dr-panel "YOU MADE IT TO CANADA!" cyoa-title!
+ dr-panel "YOU MADE IT TO CANADA!" cyoa-title! dr-team-result
  choice( "QUIT TO MAIN MENU" )choice: dr-return-party ;
 \ START GAME uses the native list of modes. The host's choice begins the lobby countdown.
 \ 60 picks the mode, 61 counts them; label 9 is mode n, 10 the last choice.
@@ -210,7 +277,9 @@ defer dr-mode-page
  gamedef{ modedefs }
  dr-panel "PICK A GAME MODE" cyoa-title!
  "Now: " 0 10 dr-party-label .. text!
- 0 10 dr-party-action if "Choose a mode to start the countdown." +crtext then
+ 0 10 dr-party-action if
+  0 124 dr-party-action if "Cheats on: this run won't count toward progress." else "Cheats stay off for this run." then +crtext
+  "Choose a mode to start the countdown." +crtext then
  5 for 5 i - dr-mode-offset + dr-mode-choice next
  dr-mode-offset 5 + 0 61 dr-party-action < if choice( "NEXT" )choice: dr-mode-next then
  dr-mode-offset if choice( "PREVIOUS" )choice: dr-mode-prev then
@@ -218,7 +287,7 @@ defer dr-mode-page
 ' dr-mode-page-native to dr-mode-page
 : dr-mode-screen 0 to dr-mode-offset dr-mode-page ;
 : dr-show-defeat
- dr-panel "YOU HAVE DIED" cyoa-title!
+ dr-panel "YOU HAVE DIED" cyoa-title! dr-team-result
  choice( "QUIT TO MAIN MENU" )choice: dr-return-party ;
 
 : dr-online-riders
@@ -238,132 +307,10 @@ last to dr-road-page
 : dr-road-roster dr-road-first ;
 
 : dr-party-award args( key amount )
-gstats{
-<- key 0= if <- amount zombop+! save exit then
-<- key 1 = if <- amount perk-healthcare max to perk-healthcare save perkdef{ defperks } exit then
-<- key 2 = if <- amount perk-mechanic max to perk-mechanic save perkdef{ defperks } exit then
-<- key 3 = if <- amount perk-athlete max to perk-athlete save perkdef{ defperks } exit then
-<- key 4 = if <- amount perk-fighter max to perk-fighter save perkdef{ defperks } exit then
-<- key 5 = if <- amount perk-surgeon max to perk-surgeon save perkdef{ defperks } exit then
-<- key 6 = if <- amount perk-gungineer max to perk-gungineer save perkdef{ defperks } exit then
-<- key 7 = if <- amount perk-guncrazy max to perk-guncrazy save perkdef{ defperks } exit then
-<- key 8 = if <- amount perk-carnut max to perk-carnut save perkdef{ defperks } exit then
-<- key 9 = if <- amount perk-megabuff max to perk-megabuff save perkdef{ defperks } exit then
-<- key 10 = if <- amount perk-ultrafit max to perk-ultrafit save perkdef{ defperks } exit then
-<- key 11 = if <- amount perk-bruiser max to perk-bruiser save perkdef{ defperks } exit then
-<- key 12 = if <- amount perk-martialartist max to perk-martialartist save perkdef{ defperks } exit then
-<- key 13 = if <- amount perk-dogfriend max to perk-dogfriend save perkdef{ defperks } exit then
-<- key 14 = if <- amount perk-explorer max to perk-explorer save perkdef{ defperks } exit then
-<- key 15 = if <- amount perk-pathfinder max to perk-pathfinder save perkdef{ defperks } exit then
-<- key 16 = if <- amount perk-haggler max to perk-haggler save perkdef{ defperks } exit then
-<- key 17 = if <- amount perk-hiddenpotential max to perk-hiddenpotential save perkdef{ defperks } exit then
-<- key 18 = if <- amount perk-exwrestler max to perk-exwrestler save perkdef{ defperks } exit then
-<- key 19 = if <- amount perk-trademark max to perk-trademark save perkdef{ defperks } exit then
-<- key 20 = if <- amount perk-naturalshot max to perk-naturalshot save perkdef{ defperks } exit then
-<- key 21 = if <- amount perk-tstc max to perk-tstc save perkdef{ defperks } exit then
-<- key 22 = if <- amount perk-shieldofhope max to perk-shieldofhope save perkdef{ defperks } exit then
-<- key 23 = if <- amount perk-archer max to perk-archer save perkdef{ defperks } exit then
-<- key 24 = if <- amount perk-pyro max to perk-pyro save perkdef{ defperks } exit then
-<- key 25 = if <- amount perk-barbarian max to perk-barbarian save perkdef{ defperks } exit then
-<- key 26 = if <- amount perk-homerun max to perk-homerun save perkdef{ defperks } exit then
-<- key 27 = if <- amount perk-fierce max to perk-fierce save perkdef{ defperks } exit then
-<- key 28 = if <- amount perk-support max to perk-support save perkdef{ defperks } exit then
-<- key 29 = if <- amount perk-jackall max to perk-jackall save perkdef{ defperks } exit then
-<- key 30 = if <- amount perk-tavern max to perk-tavern save perkdef{ defperks } exit then
-<- key 31 = if <- amount perk-kensai max to perk-kensai save perkdef{ defperks } exit then
-<- key 32 = if <- amount perk-ranger max to perk-ranger save perkdef{ defperks } exit then
-<- key 33 = if <- amount perk-fencer max to perk-fencer save perkdef{ defperks } exit then
-<- key 34 = if <- amount perk-bigshot max to perk-bigshot save perkdef{ defperks } exit then
-<- key 35 = if <- amount trait-specialist max to trait-specialist save perkdef{ defperks } exit then
-<- key 36 = if <- amount trait-animefan max to trait-animefan save perkdef{ defperks } exit then
-<- key 37 = if <- amount trait-travellight max to trait-travellight save perkdef{ defperks } exit then
-<- key 38 = if <- amount trait-grappler max to trait-grappler save perkdef{ defperks } exit then
-<- key 39 = if <- amount trait-herotype max to trait-herotype save perkdef{ defperks } exit then
-<- key 40 = if <- amount trait-soundsleep max to trait-soundsleep save perkdef{ defperks } exit then
-<- key 41 = if <- amount trait-cityseek max to trait-cityseek save perkdef{ defperks } exit then
-<- key 42 = if <- amount trait-tinyeat max to trait-tinyeat save perkdef{ defperks } exit then
-<- key 43 = if <- amount trait-gourmand max to trait-gourmand save perkdef{ defperks } exit then
-<- key 44 = if <- amount trait-phoenix max to trait-phoenix save perkdef{ defperks } exit then
-<- key 45 = if <- amount trait-fireproof max to trait-fireproof save perkdef{ defperks } exit then
-<- key 46 = if <- amount trait-fastlearn max to trait-fastlearn save perkdef{ defperks } exit then
-<- key 47 = if <- amount trait-rand max to trait-rand save perkdef{ defperks } exit then
-<- key 48 = if <- amount trait-backwall max to trait-backwall save perkdef{ defperks } exit then
-<- key 49 = if <- amount ugnome-unlocks max to ugnome-unlocks save perkdef{ defperks } exit then
-<- key 50 = if <- amount ugnome-found max to ugnome-found save perkdef{ defperks } exit then
-<- key 51 = if <- amount ugnome-jerkstore max to ugnome-jerkstore save perkdef{ defperks } exit then
-<- key 52 = if <- amount ugnome-trader max to ugnome-trader save perkdef{ defperks } exit then
-<- key 53 = if <- amount ugnome-toilet max to ugnome-toilet save perkdef{ defperks } exit then
-<- key 54 = if <- amount ugnome-extraZP max to ugnome-extraZP save perkdef{ defperks } exit then
-<- key 55 = if <- amount ugnome-raretrader max to ugnome-raretrader save perkdef{ defperks } exit then
-<- key 56 = if <- amount ugnome-rarelocs max to ugnome-rarelocs save perkdef{ defperks } exit then
-<- key 57 = if <- amount ugnome-tnomemax max to ugnome-tnomemax save perkdef{ defperks } exit then
-<- key 58 = if <- amount ZOMBOP_CAP max to ZOMBOP_CAP save perkdef{ defperks } exit then
-<- key 59 = if <- amount challenge-statue1 max to challenge-statue1 save perkdef{ defperks } exit then
-<- key 60 = if <- amount tutorial-done max to tutorial-done save perkdef{ defperks } exit then
-} ;
-: dr-sample-unlocks gstats{
-128 perk-healthcare 0 max 99 min + 20 dr-party-action drop
-256 perk-mechanic 0 max 99 min + 20 dr-party-action drop
-384 perk-athlete 0 max 99 min + 20 dr-party-action drop
-512 perk-fighter 0 max 99 min + 20 dr-party-action drop
-640 perk-surgeon 0 max 99 min + 20 dr-party-action drop
-768 perk-gungineer 0 max 99 min + 20 dr-party-action drop
-896 perk-guncrazy 0 max 99 min + 20 dr-party-action drop
-1024 perk-carnut 0 max 99 min + 20 dr-party-action drop
-1152 perk-megabuff 0 max 99 min + 20 dr-party-action drop
-1280 perk-ultrafit 0 max 99 min + 20 dr-party-action drop
-1408 perk-bruiser 0 max 99 min + 20 dr-party-action drop
-1536 perk-martialartist 0 max 99 min + 20 dr-party-action drop
-1664 perk-dogfriend 0 max 99 min + 20 dr-party-action drop
-1792 perk-explorer 0 max 99 min + 20 dr-party-action drop
-1920 perk-pathfinder 0 max 99 min + 20 dr-party-action drop
-2048 perk-haggler 0 max 99 min + 20 dr-party-action drop
-2176 perk-hiddenpotential 0 max 99 min + 20 dr-party-action drop
-2304 perk-exwrestler 0 max 99 min + 20 dr-party-action drop
-2432 perk-trademark 0 max 99 min + 20 dr-party-action drop
-2560 perk-naturalshot 0 max 99 min + 20 dr-party-action drop
-2688 perk-tstc 0 max 99 min + 20 dr-party-action drop
-2816 perk-shieldofhope 0 max 99 min + 20 dr-party-action drop
-2944 perk-archer 0 max 99 min + 20 dr-party-action drop
-3072 perk-pyro 0 max 99 min + 20 dr-party-action drop
-3200 perk-barbarian 0 max 99 min + 20 dr-party-action drop
-3328 perk-homerun 0 max 99 min + 20 dr-party-action drop
-3456 perk-fierce 0 max 99 min + 20 dr-party-action drop
-3584 perk-support 0 max 99 min + 20 dr-party-action drop
-3712 perk-jackall 0 max 99 min + 20 dr-party-action drop
-3840 perk-tavern 0 max 99 min + 20 dr-party-action drop
-3968 perk-kensai 0 max 99 min + 20 dr-party-action drop
-4096 perk-ranger 0 max 99 min + 20 dr-party-action drop
-4224 perk-fencer 0 max 99 min + 20 dr-party-action drop
-4352 perk-bigshot 0 max 99 min + 20 dr-party-action drop
-4480 trait-specialist 0 max 99 min + 20 dr-party-action drop
-4608 trait-animefan 0 max 99 min + 20 dr-party-action drop
-4736 trait-travellight 0 max 99 min + 20 dr-party-action drop
-4864 trait-grappler 0 max 99 min + 20 dr-party-action drop
-4992 trait-herotype 0 max 99 min + 20 dr-party-action drop
-5120 trait-soundsleep 0 max 99 min + 20 dr-party-action drop
-5248 trait-cityseek 0 max 99 min + 20 dr-party-action drop
-5376 trait-tinyeat 0 max 99 min + 20 dr-party-action drop
-5504 trait-gourmand 0 max 99 min + 20 dr-party-action drop
-5632 trait-phoenix 0 max 99 min + 20 dr-party-action drop
-5760 trait-fireproof 0 max 99 min + 20 dr-party-action drop
-5888 trait-fastlearn 0 max 99 min + 20 dr-party-action drop
-6016 trait-rand 0 max 99 min + 20 dr-party-action drop
-6144 trait-backwall 0 max 99 min + 20 dr-party-action drop
-6272 ugnome-unlocks 0 max 99 min + 20 dr-party-action drop
-6400 ugnome-found 0 max 99 min + 20 dr-party-action drop
-6528 ugnome-jerkstore 0 max 99 min + 20 dr-party-action drop
-6656 ugnome-trader 0 max 99 min + 20 dr-party-action drop
-6784 ugnome-toilet 0 max 99 min + 20 dr-party-action drop
-6912 ugnome-extraZP 0 max 99 min + 20 dr-party-action drop
-7040 ugnome-raretrader 0 max 99 min + 20 dr-party-action drop
-7168 ugnome-rarelocs 0 max 99 min + 20 dr-party-action drop
-7296 ugnome-tnomemax 0 max 99 min + 20 dr-party-action drop
-7424 ZOMBOP_CAP 0 max 99 min + 20 dr-party-action drop
-7552 challenge-statue1 0 max 99 min + 20 dr-party-action drop
-7680 tutorial-done 0 max 99 min + 20 dr-party-action drop
-} ;
+ <- key 0= if gstats{ <- amount zombop+! save } then ;
 : dr-read-shop gstats{
+best-endless 111 dr-party-action drop
+zombo-point 123 dr-party-action drop
 0 perk-healthcare 0 max 99 min + 35 dr-party-action drop
 128 perk-mechanic 0 max 99 min + 35 dr-party-action drop
 256 perk-athlete 0 max 99 min + 35 dr-party-action drop
@@ -423,66 +370,6 @@ gstats{
 7168 ZOMBOP_CAP 0 max 99 min + 35 dr-party-action drop
 7296 challenge-statue1 0 max 99 min + 35 dr-party-action drop
 } ;
-: dr-merge-shop gstats{
-0 36 dr-party-action perk-healthcare max to perk-healthcare
-1 36 dr-party-action perk-mechanic max to perk-mechanic
-2 36 dr-party-action perk-athlete max to perk-athlete
-3 36 dr-party-action perk-fighter max to perk-fighter
-4 36 dr-party-action perk-surgeon max to perk-surgeon
-5 36 dr-party-action perk-gungineer max to perk-gungineer
-6 36 dr-party-action perk-guncrazy max to perk-guncrazy
-7 36 dr-party-action perk-carnut max to perk-carnut
-8 36 dr-party-action perk-megabuff max to perk-megabuff
-9 36 dr-party-action perk-ultrafit max to perk-ultrafit
-10 36 dr-party-action perk-bruiser max to perk-bruiser
-11 36 dr-party-action perk-martialartist max to perk-martialartist
-12 36 dr-party-action perk-dogfriend max to perk-dogfriend
-13 36 dr-party-action perk-explorer max to perk-explorer
-14 36 dr-party-action perk-pathfinder max to perk-pathfinder
-15 36 dr-party-action perk-haggler max to perk-haggler
-16 36 dr-party-action perk-hiddenpotential max to perk-hiddenpotential
-17 36 dr-party-action perk-exwrestler max to perk-exwrestler
-18 36 dr-party-action perk-trademark max to perk-trademark
-19 36 dr-party-action perk-naturalshot max to perk-naturalshot
-20 36 dr-party-action perk-tstc max to perk-tstc
-21 36 dr-party-action perk-shieldofhope max to perk-shieldofhope
-22 36 dr-party-action perk-archer max to perk-archer
-23 36 dr-party-action perk-pyro max to perk-pyro
-24 36 dr-party-action perk-barbarian max to perk-barbarian
-25 36 dr-party-action perk-homerun max to perk-homerun
-26 36 dr-party-action perk-fierce max to perk-fierce
-27 36 dr-party-action perk-support max to perk-support
-28 36 dr-party-action perk-jackall max to perk-jackall
-29 36 dr-party-action perk-tavern max to perk-tavern
-30 36 dr-party-action perk-kensai max to perk-kensai
-31 36 dr-party-action perk-ranger max to perk-ranger
-32 36 dr-party-action perk-fencer max to perk-fencer
-33 36 dr-party-action perk-bigshot max to perk-bigshot
-34 36 dr-party-action trait-specialist max to trait-specialist
-35 36 dr-party-action trait-animefan max to trait-animefan
-36 36 dr-party-action trait-travellight max to trait-travellight
-37 36 dr-party-action trait-grappler max to trait-grappler
-38 36 dr-party-action trait-herotype max to trait-herotype
-39 36 dr-party-action trait-soundsleep max to trait-soundsleep
-40 36 dr-party-action trait-cityseek max to trait-cityseek
-41 36 dr-party-action trait-tinyeat max to trait-tinyeat
-42 36 dr-party-action trait-gourmand max to trait-gourmand
-43 36 dr-party-action trait-phoenix max to trait-phoenix
-44 36 dr-party-action trait-fireproof max to trait-fireproof
-45 36 dr-party-action trait-fastlearn max to trait-fastlearn
-46 36 dr-party-action trait-rand max to trait-rand
-47 36 dr-party-action trait-backwall max to trait-backwall
-48 36 dr-party-action ugnome-unlocks max to ugnome-unlocks
-49 36 dr-party-action ugnome-jerkstore max to ugnome-jerkstore
-50 36 dr-party-action ugnome-trader max to ugnome-trader
-51 36 dr-party-action ugnome-toilet max to ugnome-toilet
-52 36 dr-party-action ugnome-extraZP max to ugnome-extraZP
-53 36 dr-party-action ugnome-raretrader max to ugnome-raretrader
-54 36 dr-party-action ugnome-rarelocs max to ugnome-rarelocs
-55 36 dr-party-action ugnome-tnomemax max to ugnome-tnomemax
-56 36 dr-party-action ZOMBOP_CAP max to ZOMBOP_CAP
-57 36 dr-party-action challenge-statue1 max to challenge-statue1
-save perkdef{ defperks } } ;
 : dr-read-counters gstats{
 total-kills 64 dr-party-action drop
 total-med+ 65 dr-party-action drop

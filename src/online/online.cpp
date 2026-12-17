@@ -67,6 +67,9 @@ static DWORD main_thread;
 static uint64_t self_id,lobby_id,host_id;
 static HSteamListenSocket listener;
 struct Peer {
+    uint64_t option_start=0;
+    unsigned option_records=0,loan_records=0;
+    drfair::Bits sent_parts{};
     bool invite_verified=false;
     HSteamNetConnection connection{};
     uint64_t road_layer_sent[drroad::Layers]{};
@@ -135,6 +138,24 @@ struct Peer {
 };
 static Peer peers[3];
 static drnet::Seat seats[4];
+namespace fair {
+static bool decided,practice,ignore_upgrade;
+static bool protected_run(){return lobby_id&&decided&&!practice;}
+static drfair::Party pool;
+static drfair::Loan lent_parts[512];
+static drfair::Options claims[4];
+static drfair::Summary cards[4];
+static bool receive(Peer &,const drnet::Packet &);
+static bool receive_loans(Peer &,const drnet::Packet &);
+static bool send_options(Peer &);
+static void renew();
+static void clear(){
+    for(auto &l:lent_parts)l={};
+    pool={};decided=practice=ignore_upgrade=false;
+    for(auto &o:claims)o={};
+    for(auto &c:cards)c={};
+}
+}
 static bool guest_on_road, in_shared_run, left_title;
 // Death Road Together: the host is in the game's own start menus (activity 6); guests wait on the title and may
 // pick their character. setup_announced: the host told guests so.
@@ -183,6 +204,7 @@ static void draw();
 static void open_friend_picker();
 static void push_roster();
 static bool receive_rare(const drnet::Character &c);
+static bool award_rare(const drnet::Character &,bool);
 static bool mission_receive(Peer &,const drnet::Packet &,bool soft_dropped=false);
 static void mission_tick();
 static void mission_reset(bool recovering=false);
@@ -223,6 +245,7 @@ static void clear_guest_ui();
 static void tick();
 static void capture();
 static bool receive(Peer &,const drnet::Packet &);
+static bool receive_loans(Peer &,const drnet::Packet &);
 static bool escape_key();
 static bool host_viewing();
 static bool guest_viewing();
@@ -235,7 +258,7 @@ static void on_disconnect(int);
 }
 static bool mission_cycle_key();
 static void received_award(unsigned key,unsigned amount);
-static void clear_party(){start_countdown::reset();memset(seats,0,sizeof(seats));seats[0].id=self_id;guest_on_road=in_shared_run=left_title=host_setting_up=setup_announced=false;guest_draft={};party_active=town_session=false;selected_seat=0;}
+static void clear_party(){fair::clear();start_countdown::reset();memset(seats,0,sizeof(seats));seats[0].id=self_id;guest_on_road=in_shared_run=left_title=host_setting_up=setup_announced=false;guest_draft={};party_active=town_session=false;selected_seat=0;}
 static Peer *by_handle(HSteamNetConnection h){for(auto &p:peers)if(h&&p.connection==h)return &p;return nullptr;}
 static Peer *by_id(uint64_t id){for(auto &p:peers)if(id&&p.peer_id==id)return &p;return nullptr;}
 static Peer *unused(){for(auto &p:peers)if(!p.connection)return &p;return nullptr;}
@@ -406,9 +429,11 @@ static Peer *admission_slot(uint64_t id){
     for(int i=0;i<3;i++)if(!peers[i].connection&&seats[i+1].id==id)return &peers[i];
     return nullptr;
 }
-namespace road_order {static bool receive(Peer &,const drnet::Packet &);}
+namespace road_order {static bool receive(Peer &,const drnet::Packet &);
+static bool receive_loans(Peer &,const drnet::Packet &);}
 namespace shared_drag {
 static bool receive(Peer &,const drnet::Packet &);
+static bool receive_loans(Peer &,const drnet::Packet &);
 static bool allow_swap(int,int,int,uint32_t);
 static void forget(int);
 }
@@ -504,6 +529,7 @@ static bool send_packet(Peer &peer,Type type,const void *body,size_t size){
     if(!connection||session.tx==UINT32_MAX)return false;
     uint8_t envelope[drnet::RewardHeader+sizeof(drnet::Character)];
     if(drnet::reward_type(type)){
+        if(fair::practice)return true;
         if(!hosting||!body||size+drnet::RewardHeader!=drnet::body_bytes(type))return false;
         if(!party_active||!run_announced||!run_serial||reward_sequence==UINT32_MAX)return true;
         drnet::wr32(envelope,run_serial);drnet::wr32(envelope+4,++reward_sequence);
@@ -783,6 +809,7 @@ static void reconnect_owner(){
 static void push_roster(){
     uint8_t wire[drnet::SeatBytes];
     for(auto &p:peers)if(p.connection&&p.session.phase==drnet::Phase::Ready){
+        if(game_mode&&!fair::send_options(p)){close_connection(p,"Lobby options send failed");continue;}
         for(int i=0;i<4;i++){drnet::write_seat(wire,i,seats[i]);if(!send_packet(p,Type::SeatUpdate,wire,sizeof(wire))){close_connection(p,"Roster send failed");break;}}
     }
 }
@@ -871,7 +898,7 @@ static void poll_messages(Peer &peer,uint64_t now){
             last_message=now;
             if(drnet::reward_type(packet.type)){
                 if(hosting||!game_mode||!party_active||(!guest_on_road&&!(town_session&&packet.type==Type::Award))||!rewards.take(remote_run,packet.body)||
-                   !rewards_allowed()){
+                   fair::practice||!rewards_allowed()){
                     message->Release();continue;
                 }
                 packet.body+=drnet::RewardHeader;packet.size-=drnet::RewardHeader;
@@ -915,6 +942,12 @@ static void poll_messages(Peer &peer,uint64_t now){
             if(packet.type==Type::Recovery){valid=recovery_record(peer,packet);}
             else if(hosting&&drnet::blocked_command(packet.type,hold_since!=0,peer.input_barrier!=0)){
                 // The old connection can have reliable gameplay commands in flight.
+            }else if(packet.type==Type::LoanPage){
+                if(now-peer.option_start>=1000){peer.option_records=peer.loan_records=0;peer.option_start=now;}
+                valid=game_mode&&!hosting&&++peer.loan_records<=102&&fair::receive_loans(peer,packet);
+            }else if(packet.type==Type::Options||packet.type==Type::LobbyOptions){
+                if(now-peer.option_start>=1000){peer.option_records=peer.loan_records=0;peer.option_start=now;}
+                valid=game_mode&&++peer.option_records<=(hosting?4u:32u)&&fair::receive(peer,packet);
             }else if(packet.type==Type::Pick){
                 drnet::Character c{};memcpy(&c,packet.body,sizeof(c));
                 valid=drnet::valid_character(c)&&engine_valid(c);
@@ -925,16 +958,16 @@ static void poll_messages(Peer &peer,uint64_t now){
                     if(valid){seats[i]=seat;if(i&&seat.id==self_id&&guest_draft.name[0]){
                         if(!seat.character.name[0])send_packet(peer,Type::Pick,&guest_draft,sizeof(guest_draft));
                         guest_draft={};}}}
-            }else if(packet.type==Type::Collect){
+            }else if(packet.type==Type::Collect||packet.type==Type::Recruit){
                 drnet::Character c{};memcpy(&c,packet.body,sizeof(c));valid=drnet::valid_character(c)&&engine_valid(c)&&c.rare&&c.special&&c.name[0];
-                if(valid&&party_active)valid=receive_rare(c);
+                if(valid&&party_active)valid=award_rare(c,packet.type==Type::Recruit);
             }else if(packet.type==Type::Activity){valid=receive_activity(packet.body[0]);}
             else if(packet.type==Type::RoadPause)valid=receive_road_pause(packet.body[0]);
             else if(packet.type==Type::RoadHud)valid=receive_road_hud(packet);
             else if(packet.type==Type::RoadScenery)valid=receive_road_scenery(packet);
             else if(packet.type==Type::ReturnLobby)valid=receive_return(packet.body[0]);
-            else if(packet.type==Type::Award){valid=packet.body[0]<=60&&packet.body[1]>0&&packet.body[1]<=99;
-                if(valid&&party_active&&rewards.award(packet.body[0],packet.body[1]))received_award(packet.body[0],packet.body[1]);}
+            else if(packet.type==Type::Award){valid=drfair::Event{drfair::Result(packet.body[0]),packet.body[1]}.valid();
+                if(valid&&party_active)received_award(packet.body[0],packet.body[1]);}
             else if(packet.type==Type::LivingSeats)valid=mission_receive(peer,packet);
             else if(packet.type==Type::StatGain)valid=shared_progress(packet);
             else if(packet.type>=Type::VoteOpen&&packet.type<=Type::VoteRoll)valid=vote_receive(peer,packet);
@@ -1123,7 +1156,7 @@ extern "C" __declspec(dllexport) void __cdecl dr_online_tick(){
         auth_status=sockets->GetAuthenticationStatus(&auth);relay_status=netutils->GetRelayNetworkStatus(&relay);
         if(lobby_id&&now-last_poll>1000){
             load_access();last_poll=now;
-            if(game_mode&&hosting&&!party_active)publish_shop();
+            if(game_mode&&!party_active){fair::renew();if(hosting)publish_shop();}
             if(!p_SteamAPI_ISteamUser_BLoggedOn(user)||p_SteamAPI_ISteamMatchmaking_GetLobbyOwner(matchmaking,lobby_id)!=host_id||!member(self_id)){
                 if(party_active&&!hosting){if(peers[0].connection)close_connection(peers[0],"Host unavailable");lose_host();}
                 else if(party_active&&hosting){
@@ -1228,7 +1261,7 @@ static void enforce_console_preference(){
     if(game_mode && (!console_ready || !local_console.enabled) && console_captures())close_local_console();
 }
 static void sync_cheat_effects(bool reload_season){
-    const bool allowed=local_cheats.effective(lobby_id && !hosting);
+    const bool allowed=!fair::protected_run()&&local_cheats.effective(lobby_id && !hosting);
     FN(0x48fb60,void,const char*)(allowed?"0 dr-recruit-starting!":"dr-stop-cheat-effects");
     if(FN(0x4252c0,void*,void*,const char*)((void*)0xa3fb20,"dr-start-season")){
         if(!allowed)FN(0x48fb60,void,const char*)("0 to dr-start-season");
@@ -1248,6 +1281,7 @@ static void submit_console_line(const char *line){
         FN(0x48fb60,void,const char*)("dr-cheat-feature-installed?");
         installed=FN(0x425560,int,void*)((void*)0xa3fb20)!=0;
     }
+    if(fair::protected_run()){set_status("Cheats stay off for this run.");return;}
     const bool previous=local_cheats.unlocked;
     const bool accepted=local_cheats.change(command,available_console,guest,installed);
     if(accepted && previous!=local_cheats.unlocked){sync_cheat_effects(true);refresh_cheat_menu=true;}

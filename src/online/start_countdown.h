@@ -33,6 +33,7 @@ static void tick(){
         reset();log_line("Start Game countdown finished.");enter_run();return;
     }
     if(lobby_id)show(0);
+    if(!party_active)fair::decided=false;
     reset();
 }
 static void text_at(const char *text,float x,float y,float scale,const float rgb[3],float shadow){
@@ -44,7 +45,17 @@ static void text_at(const char *text,float x,float y,float scale,const float rgb
     FN(0x474b80,void,const char*,int)(text,1);
 }
 static void draw(){
-    if(!shown||!lobby_id||party_active||host_setting_up)return;
+    if(!lobby_id||party_active||host_setting_up)return;
+    if(!shown){
+        if(fair::practice){
+            const float w=FN(0x404e00,float,void)(),h=FN(0x404e20,float,void)();
+            uint8_t keep[96];memcpy(keep,(void*)0x4d10c0,sizeof(keep));
+            static const float warning[]={1.f,.79f,.4f};
+            text_at("Cheats on: this run won't count toward progress.",w*.5f,h*.335f,w/490.f,warning,w/740.f);
+            memcpy((void*)0x4d10c0,keep,sizeof(keep));
+        }
+        return;
+    }
     const float w=FN(0x404e00,float,void)(),h=FN(0x404e20,float,void)(),native=*(float*)0x4d14ac;
     char text[4];snprintf(text,sizeof(text),"%u",shown);
     const float scale=native*7.f;

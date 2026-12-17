@@ -6,7 +6,9 @@
 
 The host runs the game; everyone else sees their own view of the same run, with their own camera and controls, so you can split up and explore different rooms.
 
-By default, joining another host leaves your permanent progress alone. To accept rewards and shop upgrades from a trusted host, add `ReceiveRewards=1` under `[Progress]` in `config/multiplayer.ini` before starting the game. The host decides which rewards you earned. Remove the setting to opt out again.
+The host chooses the world and the game mode. Guests can borrow the host's character options during the run. Guests never lend to each other. Borrowing leaves your Zombo Town purchases and statue progress alone. Check **Saved Survivors** for characters waiting on parts you can earn.
+
+**Earn progress in friends' games** starts on. Open Multiplayer Settings to change it. The first time you use this version it preserves your old ReceiveRewards preference. Progress goes to the account that played. A smaller collection earns up to 25% extra ZP, limited by your own wallet. The host decides before the countdown whether to use outcome-changing cheats. A run with those cheats pays no progress.
 
 ## Install (one click)
 

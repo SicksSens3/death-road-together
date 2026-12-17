@@ -1,5 +1,13 @@
 # Where we left off
 
+## Fair progression | Protocol 89 draft
+
+The lobby uses 56 active shop fields. The two inactive positions stay reserved. Fourteen starter perks and the initial wallet count, so a new profile starts at 15. Only the host lends. Statue cosmetics can be borrowed without changing the guest's statue level. Shared results use local upgrade tiers, local wallet space and a fractional catch-up bonus. Choose practice or normal play before the countdown.
+
+The native custom writer also serializes working slot 1. Keep the old working image around each save. Calling the slot resolver during output can change the active bank. Locked characters belong in online-locked-v1.dat and never enter stock slots until all their parts are owned. The file also tracks which recruits still need extraction and records original custom characters once.
+
+This needs the companion maker, wardrobe and recruitment changes in the feature workspace. Build both from source for testing. No generated binaries are included in this change. Protocols 87 and 88 were reserved for separate development. Coordinate protocol numbers with other open branches before integration.
+
 ## 2.8.0 | Protocol 86
 
 Everyone must update together. Changes since 2.7.0 include shared equipment and roster handling, player colours, departure and recovery safeguards, presentation fixes and host-guest admission hardening. The release candidate includes the full local stack through 152f32b. The active shop viewer mask now controls icon suppression. A saved idle conversation is not busy. Keep unrelated icons in a separate bounded bank. In the four-seat muted repeat all three observers received all three clears and drew 9 of 9 changes each. Compare shop icons while the world is visible, since a local NPC panel replaces it.

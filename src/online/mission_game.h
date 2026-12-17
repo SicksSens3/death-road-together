@@ -7058,7 +7058,7 @@ static void activate_resumed_run(){
         }
     }
     party_active=in_shared_run=true;
-    push_roster();eval_local("dr-sample-unlocks");
+    fair::decide();fair::begin_totals();fair::pool.frozen=true;push_roster();
     uint8_t activity=2;broadcast(Type::Activity,&activity,1);
 }
 static drmission::DepartureHold departure_hold;

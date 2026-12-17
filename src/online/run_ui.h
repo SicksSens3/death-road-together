@@ -69,6 +69,7 @@ static bool receive_activity(unsigned activity){
         if(!at_title())eval_local("quit-to-title");
     }
     if(activity!=2)eventvote::end_linger(); // a location starts: the panel kept up since the vote goes first
+    if(!party_active&&activity==2)fair::begin_totals();
     reset_run_navigation();party_active=activity!=0;guest_on_road=activity==2;town_session=activity==1;
     return true;
 }
@@ -1111,6 +1112,10 @@ static void update_online_ui(){
         else if(mission::ending.shown)mission::release_ending(); // the screen was left
     }
     if(run_ending==4&&state()==0x4d13f0){
+        static auto report=+[](){eval_local("dr-show-defeat");};
+        auto button=title_control((void*)report);
+        if(!button)button=action_button("TEAM RESULTS",report);
+        if(button)position(button,.5f,.78f,.36f,.07f);
         for(int i=0;i<*(int*)0x6ca2e0;i++){
             auto b=btn(i);
             if(*(int*)(b+0xe0)!=0x4d147c)continue;

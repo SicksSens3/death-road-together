@@ -20,7 +20,7 @@ defer dr-update-now
 defer dr-online-self-picker
 defer dr-open-friend-list
 defer dr-multiplayer-settings
-defer dr-upgrade-warning
+defer dr-world-preview
 : dr-change-vote-mode 0 28 dr-party-action drop dr-multiplayer-settings ;
 : dr-vote-shorter -5 29 dr-party-action drop dr-multiplayer-settings ;
 : dr-vote-longer 5 29 dr-party-action drop dr-multiplayer-settings ;
