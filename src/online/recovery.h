@@ -26,7 +26,8 @@ static void draw(){
     const float top=eventvote::modal()?6.f:24.f;
     mission::set_position(20*scale,top*scale,scale);
     if((GetTickCount64()/450)%2)FN(0x409d20,void,float,float,float,float)(1,.2f,.2f,1);
-    FN(0x474b80,void,const char*,int)("GAME PAUSED",0);
+    char who[96];journal::waiting(who,sizeof(who),hosting?waiting_seats:host_missing?1:journal::book.waiting);
+    FN(0x474b80,void,const char*,int)(who,0);
     char line[96];auto elapsed=(GetTickCount64()-hold_since)/1000;
     if(hold_limit)snprintf(line,sizeof(line),"Reconnect: %u s   Esc: Skip wait",elapsed<unsigned(hold_limit)?unsigned(hold_limit-elapsed):0);
     else strcpy(line,"Waiting for reconnect   Esc: Skip wait");

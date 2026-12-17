@@ -36,6 +36,10 @@ static void join(){
 }
 static void compare(const Shop &remote){
     offer=remote;
+    if(relaunch::pending(target)){
+        if(relaunch::match(target))join();
+        return;
+    }
     auto value=p_SteamAPI_ISteamMatchmaking_GetLobbyData(matchmaking,target,"drtc-online-mode");
     mode=value&&strlen(value)==2&&strspn(value,"0123456789")==2?atoi(value):-1;
 #ifdef DRTC_ROAD_BENCH
@@ -53,6 +57,7 @@ static bool preview_busy(){return progression::stage!=progression::Idle;}
 static void clear_preview(){
     using namespace progression;
     stage=Idle;target=deadline=0;offer={};mode=-1;
+    relaunch::owner=0;
 }
 static bool publish_shop(){
     using namespace progression;
@@ -78,7 +83,10 @@ static void preview_tick(){
     auto version=data("drtc-online-protocol");auto pack=data("drtc-online-pack");
     if(!version||!*version||!pack||!*pack)return;
     if(strcmp(version,drnet::VersionText)||strcmp(pack,dr_content_fingerprint_hex)){
-        clear_preview();invite_code::clear_joining();show_invite_status("Different online version or installed mod pack.");return;
+        bool wrong_version=strcmp(version,drnet::VersionText)!=0;
+        clear_preview();invite_code::clear_joining();
+        show_invite_status(wrong_version?"X  Mod version mismatch. Update before joining.":"X  Content mismatch. Check your installed mods.");
+        return;
     }
     Shop remote{};if(decode_shop(data(metadata),remote))compare(remote);
 }

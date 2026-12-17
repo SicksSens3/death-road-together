@@ -1,5 +1,15 @@
 # Where we left off
 
+## Team journal and held seats | Protocol 90 draft
+
+Press J or click the notebook during a session. Tabs 1-3 show the last 32 event pages, the eight-member roster and the four player totals. Use arrows, the wheel or Page Up and Page Down. Event results contain the host's chosen label and observed fuel and health changes. The journal stays in memory and does not pause the host.
+
+A fresh guest process can rejoin a Steam friend through the existing reserved-seat path. A short-lived local hint in the per-account recovery INI names the previous owner, lobby, slot, run and time. The host advertises the seat's run number during recovery. The guest rechecks that marker and the lobby metadata and still needs Steam admission, the host handshake, the same Run and the recovery barrier. Let the title fade finish before switching to the replica. Jumping straight from startup can leave a black filter over the resumed scene. The default host hold is 120 seconds. Keep existing custom wait settings.
+
+Both Use paths run on the host. Ammo indices are 4 through 6. Share only carried ammo for an empty equipped gun, rounding up. No input payload specifies a quantity. The searched mark requires a native openable prop to switch from closed to open near a survivor. The prop generation and mission epoch prevent carryover. New observers get the current marks in small batches.
+
+Scoring counts directly observed lethal melee and shot damage, new weapon IDs and carried supply increases. A return to life counts for the same character. Distance uses the road renderer's game pixels and passengers share the trip. Source information can be absent. Preserve the field or road context in that case. Do not attribute a kill to the nearest player.
+
 ## Fair progression | Protocol 89 draft
 
 The lobby uses 56 active shop fields. The two inactive positions stay reserved. Fourteen starter perks and the initial wallet count, so a new profile starts at 15. Only the host lends. Statue cosmetics can be borrowed without changing the guest's statue level. Shared results use local upgrade tiers, local wallet space and a fractional catch-up bonus. Choose practice or normal play before the countdown.

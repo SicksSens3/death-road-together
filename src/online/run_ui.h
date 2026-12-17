@@ -17,9 +17,12 @@ static void set_road_pause(RoadState desired){
     if(current==RoadDriving&&desired==RoadPaused)FN(0x48ae20,void,int)(0x4b4420);
     if(current==RoadPaused&&desired==RoadDriving)FN(0x4749f0,void,void)();
 }
-static bool receive_road_pause(unsigned value){
+static bool receive_road_pause(unsigned value,int seat){
     if(value>RoadPaused||(hosting&&value==RoadUnavailable))return false;
-    if(hosting)set_road_pause(RoadState(value));
+    if(hosting){
+        if(value==RoadPaused&&host_road_state()==RoadDriving)journal::road_pauser=seat;
+        set_road_pause(RoadState(value));
+    }
     else if(party_active&&guest_on_road&&!run_ending)road_state=RoadState(value);
     return true;
 }
@@ -27,7 +30,7 @@ static bool road_pause_key(){
     RoadState current=hosting?host_road_state():road_state;
     if(current==RoadUnavailable)return false;
     RoadState desired=current==RoadDriving?RoadPaused:RoadDriving;
-    if(hosting)set_road_pause(desired);
+    if(hosting){journal::road_pauser=0;set_road_pause(desired);}
     else{
         if(!at_title()||!guest_on_road||run_ending||vote_showing())return false;
         send_packet(peers[0],Type::RoadPause,&desired,1);
@@ -918,7 +921,7 @@ template<uintptr_t State> static void render(){
     }else if((State==0x4d1364||State==0x4d1374)&&hosting&&lobby_id&&party_active&&in_shared_run){
         draw_host_road(original<State>);host_road_hud();
     }else original<State>();
-    if(state()==int(State)){owner_mark::native_cards();shared_drag::draw();road_order::draw();}
+    if(state()==int(State)){owner_mark::native_cards();shared_drag::draw();road_order::draw();journal::draw();}
     if(State!=0x4d1400 && lobby_id && ping_enabled){
         uint8_t saved[96];memcpy(saved,(void*)0x4d10c0,sizeof(saved));
         mission::draw_ping_indicator(false);
@@ -1066,7 +1069,7 @@ static void update_online_ui(){
     if(!hooked){
         hooked=true;
         using namespace native_spectator;
-        install<0x4d14ec>();install<0x4d14fc>();
+        install<0x4d13f0>();install<0x4d14ec>();install<0x4d14fc>();
         install<0x4d1400>();install<0x4d1364>();install<0x4d1374>();
         install<0x4d1354>();install<0x4d1344>();install<0x4d147c>();install<0x4d145c>();
         if(!install_title_scenery())log_line("Guest road scenery hook unavailable.");

@@ -319,6 +319,7 @@ static void clear_prompt(bool linger=false){
     lingering=linger;displayed=false;prompt={};marks={};dice::clear();receivedParts=0;body[0]=0;memset(labels,0,sizeof(labels));
 }
 static void close_host(){
+    if(ballot.id)journal::result();
     if(ballot.id)broadcast(Type::VoteClose,(uint8_t*)&ballot.id,4);
     ballot={};marks={};dice::clear();resolving=false;pending_choice=-1;
 }
@@ -454,6 +455,7 @@ static void open_host(){
     char text[5000];clean(text,sizeof(text),(char*)data()+0x5c,4999);
     // The same event's text opened again (the ballot was closed and reopened) already carries the host's footer.
     if(const size_t n=strlen(text),m=strlen(host_footer);m&&n>=m&&!memcmp(text+n-m,host_footer,m))text[n-m]=0;
+    if(!administrative)journal::page(o.id,o.title,text);
     const auto bytes=strlen(text);o.lines=uint8_t((bytes+198)/199);
     ballot={};ballot.id=o.id;ballot.count=count;ballot.members=mask;ballot.mode=o.mode;
     ballot.deadline=GetTickCount64()+1000*seconds;
@@ -659,7 +661,10 @@ static bool vote_receive(Peer &peer,const drnet::Packet &p){
     }else{
         if(len>=80)return false;memcpy(labels[receivedParts-prompt.lines],t.text,len+1);
     }
-    if(++receivedParts==unsigned(prompt.lines+prompt.count)&&icon.id)display(); // and the picture (Protocol 35)
+    if(++receivedParts==unsigned(prompt.lines+prompt.count)){
+        journal::page(prompt.id,prompt.title,body);
+        if(icon.id)display();
+    } // and the picture (Protocol 35)
     return true;
 }
 // Tests only: DRTC_TEST_VOTE_CLICKS="ms:choice,..." clicks choice buttons (event 3 on the button's own handler, as the
@@ -834,6 +839,7 @@ static void vote_tick(){
             if(!winner)mission::bench_regroup=mission::epoch;
         }
 #endif
+        journal::pick(winner);
         num(0x13e8)=num(0x13ec);num(0x179c)=winner;num(0x17a4)=winner;
         num(0x17a0)=1;resolving=true;
     }

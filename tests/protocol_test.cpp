@@ -427,7 +427,7 @@ int main(int argc,char **argv){
     }
     {
         using namespace drmission;
-        CHECK(Version==89);
+        CHECK(Version==90);
         CHECK(drmission::valid_default_action(0,0));
         CHECK(drmission::valid_default_action(1025,1026));
         CHECK(!drmission::valid_default_action(1025,1025));
@@ -3751,6 +3751,22 @@ int main(int argc,char **argv){
         CHECK(deliver(host,guest,Type::LoanPage,&page,sizeof(page)));
         CHECK(!deliver(guest,host,Type::LoanPage,&page,sizeof(page)));guest.tx--;
         CHECK(!mutate(page));
+        drjournal::Snapshot book{};
+        drjournal::Result result{1,"Leave","-2 fuel"};
+        drjournal::Mark mark{7,4,3,2};
+        for(auto kind:{Type::Journal,Type::Result,Type::Searched}){
+            const void *data=kind==Type::Journal?(void*)&book:kind==Type::Result?(void*)&result:(void*)&mark;
+            size_t size=kind==Type::Journal?sizeof(book):kind==Type::Result?sizeof(result):sizeof(mark);
+            CHECK(deliver(host,guest,kind,data,size));
+            CHECK(!deliver(guest,host,kind,data,size));guest.tx--;
+        }
+        CHECK(!mutate(book));CHECK(!mutate(result));CHECK(!mutate(mark));
+        mark.x=512;CHECK(!mark.valid());
+        book.dry=16;CHECK(!book.valid());
+        CHECK(drjournal::current(100,220,120)&&!drjournal::current(100,221,120));
+        CHECK(!drjournal::current(100,99,120)&&!drjournal::current(1,20,0));
+        CHECK(!drjournal::share(-1)&&!drjournal::share(0));
+        for(int i=1;i<=999;i++)CHECK(drjournal::share(i)==unsigned(i+3)/4);
         page.size=2;page.items[1]=page.items[0];CHECK(!page.valid());
         page.items[1].row=3;CHECK(page.valid());
         page.items[0].name[0]='$';CHECK(!page.valid());

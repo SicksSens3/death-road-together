@@ -371,7 +371,7 @@ static void pump_invite(){
     AcquireSRWLockExclusive(&invite_lock);
     auto invite=queued_invite;queued_invite={};
     ReleaseSRWLockExclusive(&invite_lock);
-    if(!invite.lobby)return;
+    if(!invite.lobby||relaunch::pending(invite.lobby))return;
     // In your own lobby with nobody else: leave it for the friend's (with others there, say so).
     if(lobby_id&&!pending_call&&!party_active&&invite.deadline>=GetTickCount64()){
         bool alone=hosting;for(int i=1;i<4;i++)if(seats[i].id)alone=false;
@@ -692,7 +692,11 @@ static void seat_frame_plot(void *sprite,int flip,int index){
 }
 static float card_text_factor();
 static void progress_card(uint8_t *b,int i){
-    if(!lobby_id||!occupied(i)||!fair::cards[i].count)return;
+    if(!lobby_id||!occupied(i))return;
+    float bx=*(float*)(b+16),by=*(float*)(b+20),bw=*(float*)(b+32),bh=*(float*)(b+36);
+    bool checked=hosting?(i==0||peers[i-1].session.phase==drnet::Phase::Ready):(journal::book.checked&(1u<<i));
+    journal::badge(bx+bw*.425f,by+bh*.20f,bh*.021f,checked);
+    if(!fair::cards[i].count)return;
     auto stats=fair::cards[i];char text[64];
     snprintf(text,sizeof(text),"%u/56   %u RARE   DAY %u",stats.count,stats.rares(),stats.day());
     float w=*(float*)(b+32),h=*(float*)(b+36),x=*(float*)(b+16),y=*(float*)(b+20);
