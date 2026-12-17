@@ -325,6 +325,24 @@ inline uint8_t vehicle_menu_pose(int state,bool ready){
     return uint8_t(InVehicle|((ready&&state!=2)?CarReady:0)|(state==-2?CarArriving:0)|
                    ((state==0||state==3)?CarStopped:0));
 }
+// Allow the native AI to act first. A parked follower can otherwise stay
+// seated indefinitely. Measure consecutive simulation ticks, never wall time.
+struct RideFollow {
+    unsigned rider,leader,car;
+    uint32_t last;
+    unsigned ticks;
+    bool boarding;
+    bool due(unsigned bot,unsigned owner,unsigned vehicle,bool enter,uint32_t tick){
+        if(!bot||!owner||bot==owner||!vehicle){*this={};return false;}
+        if(bot!=rider||owner!=leader||vehicle!=car||boarding!=enter||tick-last>1){
+            *this={bot,owner,vehicle,tick,0,enter};return false;
+        }
+        if(tick==last)return false;
+        last=tick;
+        if(++ticks<(enter?30u:10u))return false;
+        ticks=0;return true;
+    }
+};
 // The native menu is built on arrival and outlives the drive-in animation.
 // Remember the initial attachment per seat, without changing the vehicle
 // animation, available drive actions or the authoritative ignition state.

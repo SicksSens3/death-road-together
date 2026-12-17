@@ -4160,6 +4160,18 @@ int main(int argc,char **argv){
              CHECK(!use_vehicle_camera({64,128},true,true));
              CHECK(!use_vehicle_camera({64,128},false,false));
              CHECK(use_vehicle_camera({64,128},false,true));
+             RideFollow ride{};
+             for(unsigned tick=0;tick<10;tick++)CHECK(!ride.due(4,2,1,false,tick));
+             CHECK(!ride.due(4,2,1,false,9)); // no progress while paused
+             CHECK(!ride.due(4,3,1,false,10)); // reassigned on the last tick
+             for(unsigned tick=11;tick<20;tick++)CHECK(!ride.due(4,3,1,false,tick));
+             CHECK(ride.due(4,3,1,false,20));
+             for(unsigned tick=21;tick<51;tick++)CHECK(!ride.due(4,3,1,true,tick));
+             CHECK(ride.due(4,3,1,true,51));
+             CHECK(!ride.due(4,4,1,false,52)&&!ride.due(4,0,1,false,53));
+             CHECK(!ride.due(4,2,0,false,54));
+             for(unsigned tick=55;tick<65;tick++)CHECK(!ride.due(4,2,1,false,tick));
+             CHECK(!ride.due(4,2,1,false,70)&&!ride.due(4,2,6,false,71));
              ArrivalMenu arrival{};
              const auto driving=vehicle_menu_pose(1,true);
              CHECK(arrival.project(driving)==driving);

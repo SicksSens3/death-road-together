@@ -2171,6 +2171,46 @@ static void bench_crew_trace(){
     }
 }
 #endif
+// Some followers never run the car branch of their native AI. Resolve only
+// a persistent difference with their own live leader, using the same native
+// leave, reach and enter operations as the follower routine at 0x4694a0.
+static void follow_parked_car(bool enabled){
+    static RideFollow waits[4]{};
+    const auto v=mission_car;
+    auto car=v&&v<=Capacity&&mission_car_epoch==epoch?thing(v):nullptr;
+    if(!enabled||!car||field(car,0)!=v||car[2]!=3||!car_menu_ready(car)||
+       int8_t(car[0x23a])==-2||int8_t(car[0x23a])==2){
+        for(auto &wait:waits)wait={};
+        return;
+    }
+    const auto tick=*(const uint32_t*)0x7cba40;
+    for(int i=0;i<4;i++){
+        auto &wait=waits[i];
+        int id=road_team[i];
+        auto bot=field_npc(id)?crew_body(id):nullptr;
+        int seat=bot?follow_seat(id):-1;
+        auto leader=seat>=0?survivor[seat]:nullptr;
+        if(!leader||seat_of(bot)>=0||!alive_on_team(character[seat])||
+           bot[4]!=car[4]||leader[4]!=car[4]||field(bot,0x2d4)!=field(leader,0)){
+            wait={};continue;
+        }
+        const unsigned riding=field(bot,0x54),target=field(leader,0x54);
+        const bool board=!riding&&target==v;
+        if(!board&&!(riding==v&&!target)){wait={};continue;}
+        if(!wait.due(id,character[seat],v,board,tick))continue;
+        if(board){
+            // Do not pull anyone across the map or through a wall.
+            if(!FN(0x45b980,int,uint8_t*,uint8_t*,int)(bot,car,8))continue;
+            FN(0x44ae10,void,uint8_t*,int)(bot,v);
+        }else{
+            *(float*)(bot+0x170)=*(float*)(leader+0x30)<*(float*)(bot+0x30)?-1.f:1.f;
+            FN(0x44adb0,void,uint8_t*)(bot);
+        }
+#ifdef DRTC_ROAD_BENCH
+        if(getenv("DRTC_TEST_CREW_RIDE"))log_line(board?"test: recovered boarding":"test: recovered exit");
+#endif
+    }
+}
 static void reconcile_team(bool entering){
     assign_living();find_survivors();
     for(int id=1;id<256;id++)if(follow_player[id]&&!field_npc(id))follow_player[id]=0;
@@ -7944,8 +7984,9 @@ static void mission_tick(){
         }
         panel::refresh();
         bool frozen=panel::freeze();
-        if(!frozen&&!vote_showing()&&!hold_since&&!panel::opened&&!npcdlg::host_viewing())
-            departure_hold.advance(epoch,*(const uint32_t*)0x7cba40);
+        bool live=!frozen&&!vote_showing()&&!hold_since&&!panel::opened&&!npcdlg::host_viewing();
+        follow_parked_car(live&&!entering);
+        if(live)departure_hold.advance(epoch,*(const uint32_t*)0x7cba40);
         // car_menu_pick still validates native menu state, P1 and the per-tick
         // action limit shared with reliable presses and immediate input samples.
         for(int seat=1;seat<4;++seat){
