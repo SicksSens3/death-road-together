@@ -383,6 +383,7 @@ template<class Action> static int with_owner(uint8_t *t,Action action){
 static int dialogue_seat=-1,dialogue_character;
 static uint32_t dialogue_epoch;
 static void open_dialogue(uint8_t *target,uint8_t *hero){
+    journal::targeted(target);
     const int seat=seat_of(hero);
     if(hosting&&active&&seat>=0&&target&&target[2]==1&&seat_of(target)<0&&npcdlg::is_safe_area()){
         if(npcdlg::interact_safe(seat,target,hero))return;
@@ -392,6 +393,7 @@ static void open_dialogue(uint8_t *target,uint8_t *hero){
     dialogue_character=*(int*)(hero+0x148);
 }
 static void host_interact_cyoa(uint8_t *target,uint8_t *hero){
+    journal::targeted(target);
     if(hosting&&active&&target&&hero&&target[2]==1&&seat_of(target)<0&&seat_of(hero)==0&&npcdlg::is_safe_area()){
         if(npcdlg::interact_safe(0,target,hero))return;
     }
@@ -419,7 +421,9 @@ static int thing_timer(uint8_t *t,uint8_t *other,int event,void *handler,int fla
 static int actor_event(uint8_t *t,int event,void *other){
     const int prev=fx_actor_room;
     if(t&&t[4]<200)fx_actor_room=int(t[4]);
+    auto observation=journal::before_actor(t,event);
     const int r=with_owner(t,[&]{return FN(0x4468a0,int,uint8_t*,int,void*)(t,event,other);});
+    journal::after_actor(observation);
     fx_actor_room=prev;
     return r;
 }
@@ -746,7 +750,7 @@ static bool give_ammo(int seat,uint8_t *t){
        (panel::view.opened&(1u<<seat))||npcdlg::seat_viewing(seat))return false;
     auto from=FN(0x45c500,uint8_t*,void*)(t);
     if(!from)return false;
-    int *debit=nullptr,*credit=nullptr;int recipient=-1,kind=0;
+    int *debit=nullptr,*credit=nullptr;
     float best=24.f*24.f;
     for(int i=0;i<4;i++){
         auto u=survivor[i];
@@ -759,11 +763,11 @@ static bool give_ammo(int seat,uint8_t *t){
         if(!to||to==from)continue;
         auto a=(int*)(from+0x288)+k,b=(int*)(to+0x288)+k;
         if(*a<=0||*a>65535||*b!=0)continue;
-        best=d;debit=a;credit=b;recipient=i;kind=k;
+        best=d;debit=a;credit=b;
     }
     if(!credit)return false;
     int amount=int(drjournal::share(*debit));*debit-=amount;*credit+=amount;
-    journal::handed[recipient][kind]+=amount;
+
     *(uint32_t*)(t+0x270)=0;
     return true;
 }
@@ -894,6 +898,14 @@ static void read_human_input(uint8_t *t){
         }
         p.playback={};p.seen_delay_ms=0;p.latch.clear_presses(); // stale input (no packet for 350 ms) or this seat's menu is open
     }
+#ifdef DRTC_ROAD_BENCH
+    if(seat==1&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_FINDS")&&!field(t,0x54)){
+        static uint64_t start;
+        if(!start)start=GetTickCount64();
+        auto now=GetTickCount64()-start;
+        v.buttons=(now%1200<90)?4:0;
+    }
+#endif
     memcpy(t+0x174,t+0x16c,8);memcpy(t+0x264,t+0x260,4);
     *(uint32_t*)(t+0x260)=v.buttons;
     float x=v.x/127.f,y=v.y/127.f,mag=std::sqrt(x*x+y*y);
@@ -1846,7 +1858,7 @@ static int damage(uint8_t *t,int amount){
     const auto gen=life[id];const unsigned room=t[4];const int hp=*(int*)(t+0x254);
     const int ret=FN(0x4c38f0,int,uint8_t*,int)(t,amount);
     const bool valid=field(t,0)==id&&t[2]==2&&t[4]==room&&life[id]==gen;
-    if(valid&&hp>0&&*(int*)(t+0x254)<=0)++journal::book.score[action.seat-1].kills;
+    if(valid&&hp>0&&*(int*)(t+0x254)<=0)journal::kill(action.seat-1,id,gen);
 #ifdef DRTC_ROAD_BENCH
     if(enabled())if(auto *f=animlog::open(save_dir))
         fprintf(f,"D,%llu,%u,%u,%u,%u,%u,%u,%u,%u,%u,%d,%d,%d,%d\n",
@@ -2176,7 +2188,6 @@ static bool alive_on_team(int id){
 }
 #include "crew_game.h"
 static void find_survivors(){
-    journal::on_death();
     memset(survivor,0,sizeof(survivor));
     for(int id=1;id<=Capacity;id++){
         auto t=thing(id);
@@ -2186,6 +2197,7 @@ static void find_survivors(){
     }
 }
 static void assign_living(){
+    journal::on_death();
     auto team=road_team;
     for(int i=0;i<4;i++)if(!seats[i].id||!alive_on_team(character[i])){
         if(i&&character[i]){
@@ -2277,7 +2289,7 @@ static int collect(){
         auto t=thing(id);
         if(field(t,0)!=id||t[4]>=200)continue;
         Actor a{};a.id=id;a.generation=life[id]?life[id]:1;a.room=t[4];
-        if(t[2]==3)journal::observe(t,id,a.generation);
+
         a.x=coordinate(t,0x2c);a.y=coordinate(t,0x30);a.z=coordinate(t,0x34);
         a.facing=t[8]!=0;a.draw_layer=int8_t(t[0xb]);
         if(t[2]==1||t[2]==2){
@@ -2502,7 +2514,7 @@ static int collect(){
                 (unsigned long long)monotonic_us(),epoch,a.room,id,a.generation,a.action.serial,
                 host_actions[id].last,a.action.start,a.weapon);
 #endif
-        if(a.kind==3&&!a.step&&!a.pose&&!(a.prop_flags>>1)&&t[2]==3&&t[3]!=2){
+        if(a.kind==3&&!a.step&&!a.pose&&!parked_frame(a)&&t[2]==3&&t[3]!=2){
             for(auto *owner:survivor){
                 if(!owner||owner[4]!=a.room||field(owner,0x200)!=a.id||field(owner,0x54))continue;
                 const unsigned parent=field(owner,0);
@@ -2512,6 +2524,8 @@ static int collect(){
                 break;
             }
         }
+        if(a.kind==3&&!a.step&&!parked_frame(a)&&t[2]==3&&t[3]==0&&
+           !fire_only(a)&&journal::checked(id,a.generation))a.prop_flags|=PropSearched;
         fill_fire(t,a);
         outbound.actors[n++]=a;
     }
@@ -4409,7 +4423,7 @@ static void draw_scenery_shadow(const Actor &a,DrawPosition at,float x,float y,f
     if(a.size_x)FN(0x409d00,void,double)(scale*(1.+a.size_x/32.));
     if(a.size_y)FN(0x409d10,void,double)(scale*(1.+a.size_y/32.));
     FN(0x409d20,void,float,float,float,float)(0.f,0.f,0.f,alpha);
-    if(const unsigned parked=a.prop_flags>>1){
+    if(const unsigned parked=parked_frame(a)){
         const auto pose=car_shake(0.f,float(a.item_turn)*360.f/256.f,0,0.f);
         FN(0x409f60,void,double)(pose.lift);
         FN(0x409bb0,void,double)(pose.turn);
@@ -5029,7 +5043,7 @@ static void guest_trail(const Scene &s,Input &v){
     }
     if(leader&&bench_exit_case()==road_bench::ExitCase::Spare){
         for(const auto &car:s.actors){
-            if(!car.id||car.kind!=3||car.room!=room||!(car.prop_flags>>1))continue;
+            if(!car.id||car.kind!=3||car.room!=room||!parked_frame(car))continue;
             const Point centre{car.x*.25f,car.y*.25f};
             if(trail.gap(centre,{leader->x*.25f,leader->y*.25f})>26*26||trail.gap(centre,at)>40*40)continue;
             dx=centre.x-at.x;dy=centre.y-at.y;moving=true;
@@ -6275,6 +6289,7 @@ static void render(){
         }
     }
     fx::play_at=fx_target_ms;
+    static DrawPosition mark_positions[Capacity];unsigned mark_count=0;
     const bool fx_view=(blood||prefix_fx)&&fx::emitters.count;
     fire_source_count=0;
     DrawPosition car_hint_position{};const Actor *hint_car=nullptr;
@@ -6421,6 +6436,8 @@ static void render(){
                     [&](const Actor &known){return known.id==a.id&&known.generation==a.generation&&known.room==a.room;}))))
                 pickup::add_weapon(a,items[k].xy.x,items[k].xy.y,a.z*.25f);
             const float visual_y=projected_y(items[k].xy.y,items[k].z);
+            if(!preview&&searched_prop(a)&&!a.carrier&&mark_count<Capacity)
+                mark_positions[mark_count++]={items[k].xy.x,visual_y};
             if(!preview)floats::place(s.header.epoch,a,items[k].xy.x,visual_y,items[k].xy.y);
             if(blood&&!in_vehicle(*items[k].raw)){ // Protocol 43: its flames start where its body is drawn
                 Actor burning=*items[k].raw;burning.id=a.id;burning.generation=a.generation;
@@ -6468,7 +6485,7 @@ static void render(){
                             a.id,a.visual,a.step,off(a.visual,0x14),off(a.visual,0x16),xy.x,xy.y,base,wheel,off(wheel,0x14),off(wheel,0x16),
                             a.pose,lying_angle(a));log_line(l);}
                 }
-                if(const unsigned parked=a.prop_flags>>1){
+                if(const unsigned parked=parked_frame(a)){
                     // Native car origin is eight game pixels below the body
                     // even while stationary. Both layers share the lift.
                     const auto pose=car_shake(0.f,float(a.item_turn)*360.f/256.f,0,0.f);
@@ -6846,8 +6863,9 @@ static void render(){
     if(blood)floats::draw(s.header.epoch,hero->room,ox,oy,scale); // the host's lines over things (Protocol 42)
     const bool car_hint=(blood||ready_preview)&&hint_car&&!hints.spectator&&!vote_showing()&&!panel::opened&&
         draw_mission_car_hint(hints.interaction,hint_car,1,*hero,center,car_hint_position,ox,oy,scale);
+    if(blood&&!preview)for(unsigned i=0;i<mark_count;i++)
+        journal::marker(ox+mark_positions[i].x*scale,oy+mark_positions[i].y*scale,scale);
     if(blood&&!preview&&journal::book.epoch==s.header.epoch){
-        journal::marks(s.header.room,ox,oy,scale);
         for(unsigned i=0;i<pickup::survivor_count;i++){
             auto &a=pickup::survivors[i];journal::head(a.seat,ox+a.x*scale,oy+a.y*scale,scale);
         }
@@ -7935,6 +7953,7 @@ static void mission_tick(){
         bool entering=!active;
         if(entering){active=true;if(!++epoch)++epoch;fx::reset_host();sent_at=0;sent_at_us=0;last_motion_us=last_step_us=0;memset(appearance,0,sizeof(appearance));memset(published_actors,0,sizeof(published_actors));memset(actor_stream,0,sizeof(actor_stream));}
         reconcile_team(entering);
+        journal::world();
         // Observe actual attachments, including arrival and native player actions.
         // A command alone need not have boarded or released anyone.
         static unsigned occupants[4]{};

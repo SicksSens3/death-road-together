@@ -1102,6 +1102,7 @@ static void update_online_ui(){
             // for the game-over screen instead of dropping it first.
             uint8_t result=run_ending==4&&mission::native_siege_caption_live()?
                 drnet::DefeatWithSiegeCaption:uint8_t(run_ending);
+            journal::on_death(); // preserve the final field context before ending the view
             broadcast(Type::Activity,&result,1);
             for(auto &p:peers)if(p.connection)mission::end_view(p);
             mission::active=false;mission::panel::reset();

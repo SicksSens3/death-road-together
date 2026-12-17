@@ -1,6 +1,5 @@
 // Main-thread journal. Never execute history strings or use them for gameplay.
 namespace journal {
-using drjournal::Mark;
 struct Page {
     uint32_t id;
     char title[40],text[5000];
@@ -9,15 +8,14 @@ struct Page {
 static Page pages[32];
 static int count,index,tab,scroll,member_index;
 static bool opened,ended,playing;
-static std::vector<Mark> searched;
 static uint32_t area;
 static int before_gas,hp[8],ids[8];
 static uint32_t pending;
 static uint64_t sampled;
 static void reset(){
     book={};count=index=scroll=tab=member_index=0;area=pending=0;
-    searched.clear();opened=ended=playing=false;sampled=0;
-    memset(handed,0,sizeof(handed));road_pauser=0;
+    opened=ended=playing=false;sampled=0;
+    road_pauser=0;
 }
 static void page(uint32_t id,const char *title,const char *text){
     if(!party_active||!id||!text[0]||(count&&pages[0].id==id))return;
@@ -58,115 +56,211 @@ static void result(){
     }
     broadcast(Type::Result,(uint8_t*)&r,sizeof(r));
 }
-static void scene(uint32_t epoch){
-    if(area==epoch)return;
-    area=epoch;searched.clear();
-    if(hosting)for(auto &p:peers)p.last_mark=0;
-}
-static void mark(Mark m){
-    if(searched.size()>=512)return;
-    for(auto a:searched)if(m.room==a.room&&a.x==m.x&&a.y==m.y)return;
-    searched.push_back(m);
-}
 static bool receive(const drnet::Packet &p){
     if(p.type==Type::Journal){
         auto v=mission_value<drjournal::Snapshot>(p);if(!v.valid())return false;
-        book=v;scene(v.epoch);return true;
-    }
-    if(p.type==Type::Searched){
-        auto v=mission_value<Mark>(p);if(!v.valid())return false;
-        if(v.epoch==area)mark(v);return true;
+#ifdef DRTC_ROAD_BENCH
+        if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_FINDS")&&v.score[1].items!=book.score[1].items){
+            char line[60];snprintf(line,sizeof(line),"journal QA received P2=%u",v.score[1].items);log_line(line);
+        }
+#endif
+        book=v;return true;
     }
     auto r=mission_value<drjournal::Result>(p);if(!r.valid())return false;
     for(int i=0;i<count;i++)if(pages[i].id==r.id){pages[i].result=r;break;}
     return true;
 }
-// Only an unopened -> opened transition of the same prop near a survivor.
-// Never infer a search from a button press alone or from an empty room.
-static void observe(uint8_t *t,unsigned id,unsigned gen){
-    if(t[3]>=2||!t[0xde]||!mission::epoch||!hosting||!party_active)return;
-    struct Last {unsigned epoch,gen;uint8_t phase;};
-    static Last last[drmission::Capacity+1];
-    auto old=last[id];last[id]={mission::epoch,gen,t[0xdf]};
-    if(old.epoch!=mission::epoch||old.gen!=gen||old.phase||t[0xdf]!=1)return;
-    float x=*(float*)(t+0x2c),y=*(float*)(t+0x30);
-    if(!(x>=0&&x<8192&&y>=0&&y<8192))return;
-    for(auto u:mission::survivor)if(u&&u[4]==t[4]&&
-        std::hypot(*(float*)(u+0x2c)-x,*(float*)(u+0x30)-y)<=36.f){
-        scene(mission::epoch);
-        mark({area,uint16_t(x/16),uint16_t(y/16),t[4]});break;
+// These observations are local to the host. Only the totals and the
+// searched bit on an existing actor enter the replication stream.
+struct Object {
+    drjournal::Search search;
+    uint32_t taken,lethal,targeted;
+};
+static Object objects[drmission::Capacity+1];
+static drjournal::Life lives[4];
+static drjournal::Road roads[4];
+static uint32_t generation(unsigned id){return mission::life[id]?mission::life[id]:1;}
+static void scene(){
+    if(area==mission::epoch)return;
+    area=mission::epoch;
+    for(auto &o:objects)o={};
+}
+static bool checked(unsigned id,unsigned gen){
+    if(area!=mission::epoch||!id||id>drmission::Capacity)return false;
+    auto &s=objects[id].search;
+    return s.searched&&s.prior.generation==gen;
+}
+static void kill(unsigned seat,unsigned id,unsigned gen){
+    if(!hosting||!playing||!mission::active||!id||id>drmission::Capacity||seat>=4)return;
+    scene();
+    auto &v=objects[id];gen=gen?gen:1;
+    if(v.lethal!=gen){v.lethal=gen;++book.score[seat].kills;}
+}
+static drjournal::Prop prop(uint8_t *t,unsigned gen){
+    return {gen,*(int*)(t+0xe4),*(int*)(t+0xf0),t[0xe8],bool(t[0xdf]),bool(t[0xde]),
+        bool(t[0xe0]),bool(*(int*)(t+0x9c)),bool(*(int*)(t+0x94))};
+}
+static void targeted(uint8_t *t){
+    if(!hosting||!playing||!mission::active||!t||t[2]!=3||t[3]!=0)return;
+    unsigned id=field(t,0);
+    if(!id||id>drmission::Capacity||mission::thing(id)!=t)return;
+    scene();auto &o=objects[id];
+    o.targeted=generation(id);
+    if(o.search.prior.generation!=o.targeted)o.search.sample(prop(t,o.targeted),true);
+}
+static bool sample_prop(unsigned id,uint8_t *t,bool touched){
+    auto &o=objects[id];unsigned gen=generation(id);
+    if(touched)o.targeted=gen;
+    bool marked=o.search.searched;
+    bool found=o.search.sample(prop(t,gen),o.targeted==gen);
+    if(marked&&!o.search.searched)o.taken=0;
+    if(o.search.searched||t[0xe0])o.targeted=0;
+#ifdef DRTC_ROAD_BENCH
+    if(found&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_FINDS"))log_line("journal QA searched");
+#endif
+    return found;
+}
+static void world(){
+    if(!hosting||!playing||!mission::active)return;
+    scene();
+    // A script can resolve after the player's input event has returned.
+    // Observe every resident room even when no network frame is due.
+    for(int id=1;id<=drmission::Capacity;id++){
+        auto t=mission::thing(id);
+        if(field(t,0)==id&&t[2]==3&&t[3]==0&&t[4]<200)sample_prop(id,t,false);
     }
 }
-struct Track {
-    int id,health;
-    uint16_t gear[3],bags[8];
-    unsigned epoch;
-    double trip;
-};
-static Track tracks[4];
-static drroad::Motion last_motion;
-// Preserve death context before assign_living can move the seat to a recruit.
-// A missing source stays unspecified. Never award a kill by proximity.
+static uint8_t *person(int id){return id>0&&id<=255?FN(0x428ae0,uint8_t*,int)(id):nullptr;}
+static uint32_t identity(uint8_t *c){return *(uint32_t*)(c+8);}
+static void died(int i,int cause){
+    auto &l=lives[i];auto c=person(l.id);
+    if(!c||identity(c)!=l.seed||!l.died(*(int*)(c+320)))return;
+    auto &s=book.score[i];s.alive=0;s.outcome=uint8_t(cause);
+    if(s.deaths<65535)++s.deaths;
+    portable_text(s.last,sizeof(s.last),(char*)c+28);
+}
 static void on_death(){
-    if(!hosting||!playing||!mission::active)return;
+    if(!hosting||!playing||ended)return;
     for(int i=0;i<4;i++){
-        auto &prev=tracks[i];
-        if(!prev.health||prev.epoch!=mission::epoch||prev.id<1||prev.id>255)continue;
-        auto c=FN(0x428ae0,uint8_t*,int)(prev.id);
-        if(*(int*)(c+320)>0)continue;
-        auto t=mission::survivor[i];
-        auto &s=book.score[i];s.outcome=1;prev.health=0;
-        if(!t||t[2]!=1||*(int*)(t+0x148)!=prev.id)continue;
-        if(*(int*)(t+0x68)>0)s.outcome=3;
-        else if(auto id=field(t,0x56);id&&id<=drmission::Capacity){
-            auto hit=mission::thing(id);
-            if(field(hit,0)==id&&hit[2]==2&&hit[4]==t[4])s.outcome=4;
+        auto &l=lives[i];
+        if(!l.id||l.down)continue;
+        int cause=pending?5:mission::active?1:2;
+        if(mission::active){
+            auto t=mission::survivor[i];
+            if(t&&t[2]==1&&*(int*)(t+0x148)==l.id&&*(int*)(t+0x68)>0)cause=3;
         }
+        died(i,cause);
+    }
+}
+static void bind(int i,int id){
+    auto c=person(id);if(!c||*(int*)(c+320)<=0)return;
+    auto &s=book.score[i];
+    if(lives[i].bind(id,identity(c)))++s.revives;
+    s.alive=1;
+}
+static drjournal::Inventory inventory(uint8_t *c){
+    drjournal::Inventory v{};
+    memcpy(v.supply,c+0x288,sizeof(v.supply));
+    int slots=std::clamp(FN(0x429b50,int,void*)(c),0,3);
+    for(int i=0;i<slots;i++){
+        int w=FN(0x429b80,int,void*,int)(c,i);
+        if(w>0&&w<weapon_limit)v.gear[i]=uint16_t(w);
+    }
+    return v;
+}
+struct Candidate { uint32_t gen;int amount;uint16_t id,kind;uint8_t sub; };
+struct Nearby { Candidate items[drmission::Capacity];int n; };
+static Nearby nearby[4];
+static drjournal::Observation before_actor(uint8_t *t,int event){
+    drjournal::Observation v;
+    if(event!=4||!playing||!hosting||!mission::active||!t||hold_since||t[4]>=200)return v;
+    if(t[2]==2){
+        // Only the target of this actual zombie update can get this cause.
+        unsigned id=field(t,0x1ec);
+        if(!id||id>drmission::Capacity)return v;
+        auto victim=mission::thing(id);
+        if(field(victim,0)!=id||victim[2]!=1||victim[4]!=t[4])return v;
+        v.seat=mission::seat_of(victim);v.zombie=true;t=victim;
+    }else if(t[2]==1)v.seat=mission::seat_of(t);
+    if(v.seat<0||v.seat>=4||!seats[v.seat].id)return {};
+    v.character=*(int*)(t+0x148);auto c=person(v.character);
+    if(!c||mission::character[v.seat]!=v.character||*(int*)(c+320)<=0)return {};
+    v.epoch=mission::epoch;
+    if(v.zombie)return v;
+    scene();bind(v.seat,v.character);v.before=inventory(c);
+    auto &list=nearby[v.seat];list.n=0;
+    for(int id=1;id<=drmission::Capacity;id++){
+        auto a=mission::thing(id);
+        if(field(a,0)!=id||a[2]!=3||a[3]>2||a[4]!=t[4])continue;
+        float dx=*(float*)(a+0x2c)-*(float*)(t+0x2c),dy=*(float*)(a+0x30)-*(float*)(t+0x30);
+        if(!(dx*dx+dy*dy<=48.f*48.f))continue;
+        auto gen=generation(id);
+        if(!a[3])sample_prop(id,a,field(t,0x52)==id);
+        if(a[0xe0]||a[0x11]||field(a,0x25e)||objects[id].taken==gen)continue;
+        unsigned kind=a[3]==2?field(a,0xdc):a[0xe8];
+        if(!kind||(a[3]!=2&&kind>=8))continue;
+        list.items[list.n++]={gen,*(int*)(a+0xe4),uint16_t(id),uint16_t(kind),a[3]};
+    }
+    return v;
+}
+static void after_actor(const drjournal::Observation &v){
+    if(v.seat<0||!mission::active||v.epoch!=mission::epoch||mission::character[v.seat]!=v.character)return;
+    if(v.zombie){if(lives[v.seat].id==v.character)died(v.seat,4);return;}
+    auto c=person(v.character);auto hero=mission::survivor[v.seat];
+    if(!hero||!c||*(int*)(c+320)<=0)return;
+    auto &list=nearby[v.seat];if(!list.n)return;
+    drjournal::Gains gains{v.before,inventory(c)};
+    for(int k=0;k<list.n;k++){
+        auto p=list.items[k];auto a=mission::thing(p.id);
+        if(generation(p.id)!=p.gen||objects[p.id].taken==p.gen)continue;
+        bool same=field(a,0)==p.id&&a[2]==3&&a[3]==p.sub;
+        bool consumed=false;
+        if(!p.sub){
+            if(!same)continue;
+            consumed=sample_prop(p.id,a,field(hero,0x52)==p.id);
+        }else consumed=!same||a[0xe0]||(p.sub==1&&!a[0xe8]);
+        if(!consumed)continue;
+        if(!(p.sub==2?gains.weapon(p.kind):gains.take(p.kind,p.amount)))continue;
+        objects[p.id].taken=p.gen;++book.score[v.seat].items;
+#ifdef DRTC_ROAD_BENCH
+        if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_FINDS")){
+            char line[100];snprintf(line,sizeof(line),"journal QA item seat=%d sub=%d total=%u",
+                v.seat+1,p.sub,book.score[v.seat].items);log_line(line);
+        }
+#endif
     }
 }
 static void score(){
-    float distance=0;
-    if(road_motion_sent.generation&&last_motion.generation==road_motion_sent.generation&&host_road_state()==RoadDriving){
-        distance=std::abs(road_motion_sent.trip-last_motion.trip);
-        if(!(distance<2048.f))distance=0;
-    }
-    last_motion=road_motion_sent;
+    const bool driving=host_road_state()==RoadDriving&&*(int*)0xa102f8!=0&&*(float*)0xa10308>0;
     for(int i=0;i<4;i++){
-        if(!seats[i].id)continue;
-        auto &s=book.score[i];auto &prev=tracks[i];
+        auto &s=book.score[i];int id=mission::character[i];
+        if(!seats[i].id){s.alive=0;lives[i]={};roads[i].moving=false;continue;}
         if(!s.name[0])portable_text(s.name,sizeof(s.name),persona(seats[i].id));
-        if(prev.id>0&&prev.id<256&&prev.health>0){
-            auto c=FN(0x428ae0,uint8_t*,int)(prev.id);
-            if(*(int*)(c+320)<=0){
-                s.outcome=mission::active?1:2;prev.health=0;
-            }
-        }
-        for(auto &v:mission::crew)if(v.id&&v.owner==i+1){
-            bool same=prev.id==v.id;
-            auto c=FN(0x428ae0,uint8_t*,int)(v.id);
-            if(*(int*)(c+320)<=0)continue;
-            if(same&&prev.health==0&&s.outcome&&v.health){++s.revives;s.outcome=0;}
-            prev.trip+=distance;s.travel=uint32_t(prev.trip);
-            if(same&&mission::active&&prev.epoch==mission::epoch){
-                for(auto w:v.weapons)if(w&&std::find(prev.gear,prev.gear+3,w)==prev.gear+3)++s.items;
-                for(int k=1;k<8;k++)if(v.carried[k]>prev.bags[k]+handed[i][k])++s.items;
-            }
-            memset(handed[i],0,sizeof(handed[i]));
-            prev.id=v.id;prev.health=v.health;prev.epoch=mission::active?mission::epoch:0;
-            memcpy(prev.gear,v.weapons,sizeof(prev.gear));memcpy(prev.bags,v.carried,sizeof(prev.bags));break;
-        }
+        if(mission::alive_on_team(id))bind(i,id);else s.alive=0;
+        roads[i].advance(road_motion_sent.generation,road_motion_sent.trip,driving&&s.alive);
+        s.travel=uint32_t(std::min(roads[i].total,4294967295.));
     }
 }
 static void tick(){
     if(!lobby_id)return;
     if(playing&&!party_active)reset();
     if(party_active&&!playing){
-        playing=true;last_motion=road_motion_sent;
-        for(auto &t:tracks)t={};
+        playing=true;area=0;
+        for(auto &l:lives)l={};
+        for(auto &r:roads)r={};
         if(hosting)for(auto &s:book.score)s={};
     }
-    if(run_ending&&!ended&&party_active){ended=opened=true;tab=2;}
+    if(run_ending&&!ended&&party_active){on_death();ended=opened=true;tab=2;}
 #ifdef DRTC_ROAD_BENCH
+    if(playing&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_FINDS")){
+        static uint64_t start;
+        if(!start)start=GetTickCount64();
+        if(GetTickCount64()-start>33500&&!opened){
+            opened=true;tab=2;
+            char l[100];snprintf(l,sizeof(l),"journal QA totals P1=%u P2=%u road=%u",
+                book.score[0].items,book.score[1].items,book.score[1].travel);log_line(l);
+        }
+    }
     if(playing&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_FAIR_NOTEBOOK")){
         static uint64_t since;
         if(!since)since=GetTickCount64();
@@ -174,12 +268,24 @@ static void tick(){
         if(elapsed>1200){opened=true;tab=elapsed<6500?1:elapsed<11500?2:0;}
     }
 #endif
+#ifdef DRTC_ROAD_BENCH
+    if(playing&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_FAIR_COMBAT")){
+        static drjournal::Score last[4]{};
+        for(int i=0;i<4;i++){
+            auto &s=book.score[i];
+            if(s.kills==last[i].kills&&s.deaths==last[i].deaths&&s.revives==last[i].revives)continue;
+            last[i]=s;
+            char line[100];snprintf(line,sizeof(line),"journal QA seat=%d kills=%u deaths=%u rev=%u cause=%u",
+                i+1,s.kills,s.deaths,s.revives,s.outcome);log_line(line);
+        }
+    }
+#endif
     if(!hosting)return;
-    auto now=GetTickCount64();if(now<sampled&&!hold_since)return;sampled=now+120;
+    auto now=GetTickCount64();if(now<sampled&&!hold_since&&!run_ending)return;sampled=now+120;
     book.checked=1;book.waiting=uint8_t(waiting_seats);
     book.dry=book.loading=book.menus=0;
     memset(book.trading,0,sizeof(book.trading));
-    book.epoch=mission::active?mission::epoch:0;scene(book.epoch);
+    book.epoch=mission::active?mission::epoch:0;
     for(int i=1;i<4;i++)if(peers[i-1].session.phase==drnet::Phase::Ready){
         book.checked|=1<<i;
         if(mission::active&&!peers[i-1].has_view)book.loading|=1<<i;
@@ -202,16 +308,12 @@ static void tick(){
             auto c=(int8_t*)FN(0x428ae0,uint8_t*,int)(s.id);
             for(int k=0;k<13;k++)s.stats[k]=int8_t(std::clamp(int(c[457+k])+c[470+k]+c[483+k],-64,99));
         }
-        on_death();score();
+        if(!ended){on_death();score();}
     }
     for(auto &p:peers)if(p.session.phase==drnet::Phase::Ready){
         if(memcmp(&p.last_book,&book,sizeof(book))){
             if(!send_packet(p,Type::Journal,&book,sizeof(book)))continue;
             p.last_book=book;
-        }
-        for(int n=0;n<4&&p.last_mark<searched.size();n++){
-            if(!send_packet(p,Type::Searched,&searched[p.last_mark],sizeof(Mark)))break;
-            ++p.last_mark;
         }
     }
 }
@@ -251,11 +353,24 @@ static void head(int seat,float x,float y,float u){
     }else if((book.dry&(1<<seat))&&int(seat)!=local_slot())
         text("OUT OF AMMO",x,std::max(y-34*u,12*u),u*.83f,time/380%2?0xffea38:0xffb921,true);
 }
+static void marker(float x,float y,float u){
+    y-=17*u;
+    if(x<0||y<0||x>=FN(0x404e00,float,void)()||y>=FN(0x404e20,float,void)())return;
+    badge(x,y,u*.62f,true);
+#ifdef DRTC_ROAD_BENCH
+    static bool seen;
+    if(!seen&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_FINDS")){
+        log_line(hosting?"journal QA host check":"journal QA guest check");seen=true;
+    }
+#endif
+}
 static void marks(int room,float x,float y,float u){
-    for(auto &m:searched)if(m.room==room){
-        float px=x+(m.x*16+8)*u,py=y+(m.y*16-5)*u;
-        if(px>=0&&py>=0&&px<FN(0x404e00,float,void)()&&py<FN(0x404e20,float,void)())
-            badge(px,py,u*.62f,true);
+    if(!hosting||area!=mission::epoch)return;
+    for(int id=1;id<=drmission::Capacity;id++)if(checked(id,generation(id))){
+        auto t=mission::thing(id);
+        if(field(t,0)!=id||t[2]!=3||t[3]||t[4]!=room||field(t,0x202)||
+           drmission::hidden_prop(t[0x13],*(float*)(t+0xcc)))continue;
+        marker(x+*(float*)(t+0x2c)*u,y+*(float*)(t+0x30)*u,u);
     }
 }
 static void waiting(char *out,size_t cap,unsigned mask){
@@ -378,20 +493,26 @@ static void crew(Layout &l){
     }else l.line("<   PREV       PARTY MEMBER       NEXT   >",159,164,.84f,paper);
 }
 static void scores(Layout &l){
-    const int col[]={60,115,146,180,217,267};
-    const char *labels[]={"PLAYER","KILLS","ITEMS","REV","ROAD","STATUS"};
-    for(int i=0;i<6;i++)l.line(labels[i],col[i],42,.78f,red);
+    const int col[]={53,105,137,167,204,259};
+    const char *labels[]={"PLAYER","KILLS","FINDS","REV","ROAD PX","LAST LOSS"};
+    for(int i=0;i<6;i++)l.line(labels[i],col[i],38,.76f,red);
+    const char *cause[]={"","In field","Road event","Burning","Zombie","Event"};
     for(int i=0;i<4;i++){
         auto &s=book.score[i];if(!s.name[0])continue;
-        char line[40];int y=61+i*19;
-        snprintf(line,sizeof(line),"P%d %.10s",i+1,s.name);l.line(line,col[0],y,.83f,teal);
+        char line[48];int y=53+i*23;
+        snprintf(line,sizeof(line),"P%d %.10s",i+1,s.name);l.line(line,col[0],y,.81f,teal);
+        l.line(s.alive?"Playing":s.deaths?"Fallen":"Watching",col[0],y+8,.68f);
         uint32_t values[]={s.kills,s.items,s.revives,s.travel};
         for(int j=0;j<4;j++){
-            snprintf(line,sizeof(line),"%u",values[j]);l.line(line,col[j+1],y,.81f);
+            snprintf(line,sizeof(line),"%u",values[j]);l.line(line,col[j+1],y+3,values[j]>=100000?.66f:.8f);
         }
-        l.line(s.outcome==1?"Field KO":s.outcome==2?"Road event":s.outcome==3?"Burning":s.outcome==4?"Zombie hit":"Alive",col[5],y,.79f);
+        l.line(s.deaths?cause[s.outcome]:"-",col[5],y,.8f,s.deaths?red:ink);
+        if(s.deaths){
+            snprintf(line,sizeof(line),"%.10s x%u",s.last,s.deaths);
+            l.line(line,col[5],y+9,.67f);
+        }
     }
-    l.line("Road in game pixels    /    REV = returns to life",159,141,.75f,red);
+    l.line("FINDS = pickups    /    REV = revivals",159,145,.72f,teal);
     l.line("RUN REPORT     /     J TO CLOSE",159,164,.85f,paper);
 }
 static void draw(){

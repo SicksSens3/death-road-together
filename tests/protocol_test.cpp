@@ -427,7 +427,7 @@ int main(int argc,char **argv){
     }
     {
         using namespace drmission;
-        CHECK(Version==90);
+        CHECK(Version==91);
         CHECK(drmission::valid_default_action(0,0));
         CHECK(drmission::valid_default_action(1025,1026));
         CHECK(!drmission::valid_default_action(1025,1025));
@@ -3753,15 +3753,60 @@ int main(int argc,char **argv){
         CHECK(!mutate(page));
         drjournal::Snapshot book{};
         drjournal::Result result{1,"Leave","-2 fuel"};
-        drjournal::Mark mark{7,4,3,2};
-        for(auto kind:{Type::Journal,Type::Result,Type::Searched}){
-            const void *data=kind==Type::Journal?(void*)&book:kind==Type::Result?(void*)&result:(void*)&mark;
-            size_t size=kind==Type::Journal?sizeof(book):kind==Type::Result?sizeof(result):sizeof(mark);
+        for(auto kind:{Type::Journal,Type::Result}){
+            const void *data=kind==Type::Journal?(void*)&book:(void*)&result;
+            size_t size=kind==Type::Journal?sizeof(book):sizeof(result);
             CHECK(deliver(host,guest,kind,data,size));
             CHECK(!deliver(guest,host,kind,data,size));guest.tx--;
         }
-        CHECK(!mutate(book));CHECK(!mutate(result));CHECK(!mutate(mark));
-        mark.x=512;CHECK(!mark.valid());
+        CHECK(!mutate(book));CHECK(!mutate(result));
+        {
+            auto bad=book;bad.score[1].alive=2;CHECK(!bad.valid());
+            bad=book;bad.score[1].outcome=6;CHECK(!bad.valid());
+            bad=book;memset(bad.score[0].last,'a',16);CHECK(!bad.valid());
+            drjournal::Prop cabinet{12,4,0,4,false,true,false,true,false};
+            auto locked=cabinet;locked.locked=true;
+            drjournal::Search search{},other{};
+            CHECK(!search.sample(locked,true)&&!search.sample(locked,true));
+            CHECK(!search.sample(cabinet,true)&&!search.searched);
+            CHECK(!other.sample(cabinet,false));
+            auto spent=cabinet;spent.open=true;spent.amount=0;
+            CHECK(search.sample(spent,false)&&search.searched&&!other.searched);
+            CHECK(!search.sample(spent,true)&&search.searched); // no duplicate
+            CHECK(!search.sample(cabinet,false)&&!search.searched); // restocked
+            auto empty=cabinet;empty.loot=0;empty.amount=0;
+            CHECK(!search.sample(empty,false));empty.open=true;
+            CHECK(search.sample(empty,false));
+            empty.generation++;CHECK(!search.sample(empty,false)&&!search.searched);
+            auto script=cabinet;script.openable=false;script.charges=2;
+            drjournal::Search box{};
+            CHECK(!box.sample(script,true)&&!box.sample(script,true)); // cancelled
+            script.charges--;script.amount=2;CHECK(!box.sample(script,true)&&!box.searched);
+            script.charges=0;script.amount=0;
+            CHECK(box.sample(script,true)&&box.searched);
+            script.charges=1;CHECK(!box.sample(script,false)&&!box.searched);
+            script.charges=0;script.action=false;CHECK(box.sample(script,false));
+            drjournal::Gains gain{};
+            gain.before.supply[4]=3;gain.after.supply[4]=9;
+            CHECK(!gain.take(0,1)&&!gain.take(3,1)&&!gain.take(8,1)&&!gain.take(4,0));
+            CHECK(gain.take(4,4)&&gain.take(4,2)&&!gain.take(4,1));
+            gain.before.gear[1]=3;gain.after.gear[0]=3;
+            CHECK(!gain.weapon(3)); // same weapon in another slot
+            gain.after.gear[1]=gain.after.gear[2]=3;
+            CHECK(gain.weapon(3)&&gain.weapon(3)&&!gain.weapon(3));
+            drjournal::Life life{};
+            CHECK(!life.died(0)&&!life.bind(3,100)&&!life.died(1));
+            CHECK(life.died(0)&&!life.died(-1)&&!life.bind(3,101));
+            CHECK(life.died(0)&&!life.bind(4,101));
+            CHECK(life.died(0)&&life.bind(4,101)&&!life.bind(4,101));
+            drjournal::Road trip{};
+            trip.advance(1,9000,true);trip.advance(1,8997.5f,true);
+            trip.advance(1,8997.5f,true);trip.advance(1,9000,true);
+            trip.advance(1,8997.5f,true);CHECK(trip.total==2.5);
+            trip.advance(1,3000,true);trip.advance(2,2500,true);
+            trip.advance(2,2300,false);trip.advance(2,2100,true);trip.advance(2,2099,true);
+            CHECK(trip.total==3.5);
+        }
         book.dry=16;CHECK(!book.valid());
         CHECK(drjournal::current(100,220,120)&&!drjournal::current(100,221,120));
         CHECK(!drjournal::current(100,99,120)&&!drjournal::current(1,20,0));
@@ -4384,6 +4429,25 @@ int main(int argc,char **argv){
             {Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
             bz.values[2].weapon=0;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(tmp2.actors(bz,33));}
             CHECK(encode_car_speed(0,0)==0&&encode_car_speed(100.f,0)==3600&&encode_car_speed(NAN,1)==0);
+            // Same reliable image on first sync and on a change of state.
+            {
+                auto &cabinet=bz.values[2];const Actor saved=cabinet;
+                cabinet.prop_flags=PropSearched;
+                CHECK(!streamed_change(saved,cabinet)&&!streamed_change(cabinet,saved));
+                auto moved=cabinet;moved.x+=4;CHECK(streamed_change(cabinet,moved));
+                CHECK(!parked_frame(cabinet)&&searched_prop(cabinet));
+                uint8_t wire[drnet::MaxPacketBytes]{};drnet::Packet packet{};
+                const size_t bytes=drnet::encode(wire,drnet::Type::MissionActors,1,seed,&bz,sizeof(bz));
+                CHECK(bytes>0&&drnet::decode(wire,bytes,packet));
+                Actors copy{};memcpy(&copy,packet.body,sizeof(copy));
+                Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(tmp2.actors(copy,33));
+                CHECK(searched_prop(tmp2.shown.actors[2]));
+                cabinet.prop_flags|=2;CHECK(!prop_style_valid(cabinet));
+                cabinet.prop_flags=PropSearched;cabinet.pose=LyingWeapon;CHECK(!prop_style_valid(cabinet));
+                cabinet.pose=PropBlocker;CHECK(prop_style_valid(cabinet));
+                cabinet.prop_flags|=16;CHECK(!prop_style_valid(cabinet));
+                cabinet=saved;
+            }
             // A dropped ember uses the existing actor record and keeps the host's randomized green.
             {
                 const Actor prop=bz.values[2];

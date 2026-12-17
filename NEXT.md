@@ -1,5 +1,15 @@
 # Where we left off
 
+## Run reports and shared searches | Protocol 91 draft
+
+Use matching P91 builds on every seat. The journal snapshot now includes the current playing state and the name of the last character lost. Count a revival only after observing zero health and a living return with the same native character ID and seed. A replacement preserves the seat's losses. Observe death before ownership changes and freeze totals at the ending. A zombie label requires a lethal change during that zombie's update. Burning is the victim's observed condition. Keep the field or road context when there is no more specific evidence.
+
+Count a find when a world pickup or container is consumed during that player's update and the matching inventory increases. One stack counts once. Moving items in a pack, changing loadouts and receiving ammo from teammates cannot create a find on their own. Indirect kills and scripted grants without a matching world transition can be missing. Road pixels are shared by living passengers across consecutive driving samples. Ignore resets, menus, walking and backwards motion.
+
+The P90 list of positions has been retired. PropSearched rides on the reliable actor image, keyed by mission, object and generation. This also supplies current state on a fresh view. Check the actual opening, depleted contents, charges and retired interactions in every resident room. A cancelled or partial search stays available. A fresh generation or restock loses the check. Scripts with no observable change remain unmarked. A returning guest refreshes Steam lobby data during the existing preview window in case the host had yet to advertise the hold.
+
+For regression testing, compare guest and host after a guest searches a stocked container and picks up a loose stack. In a disposable two-copy bench with fake Steam, set DRTC_TEST_FINDS on both seats to exercise guest Use and open the report. The host can use DRTC_TEST_GUEST_DROPS for the two pickups. Run combat separately with DRTC_TEST_FAIR_COMBAT to compare journal changes against the existing damage trace. Verify the same two finds on the guest row only. Try an inventory grant and gear swap separately. Rejoin during the hold and compare totals and marks after the fade. On a real Steam pair, also check full-run victory, defeat and character reassignment.
+
 ## Team journal and held seats | Protocol 90 draft
 
 Press J or click the notebook during a session. Tabs 1-3 show the last 32 event pages, the eight-member roster and the four player totals. Use arrows, the wheel or Page Up and Page Down. Event results contain the host's chosen label and observed fuel and health changes. The journal stays in memory and does not pause the host.

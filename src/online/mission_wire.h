@@ -139,6 +139,7 @@ struct Actor {
     int8_t size_x=0,size_y=0;
     // Bit zero bypasses the corner shader (thing +0x6f). Bits 1..2
     // optionally select a parked wheel frame without setting vehicle state.
+    // Bit 3 is the searched state of this specific container (P91).
     uint8_t prop_flags=0;
     uint8_t zombie_gait=0; // bits 0–1 native leg step, bit 2 alternate head frame
     int8_t shake_x=0,shake_y=0; // native scale coefficients, in sixty-fourths
@@ -156,9 +157,17 @@ inline void capture_prop_style(Actor &a,const float *v){
         std::lround(std::clamp(s,.03125f,4.f)*32.f)-32:0);};
     a.size_x=size(v[4]);a.size_y=size(v[5]);
 }
+constexpr uint8_t LyingWeapon=1,WeaponCentred=2,FireOnly=4,DroppedEmber=8,PropBlocker=16,PropNotMelee=32;
+// P91. The check travels in the reliable actor image. A moved cabinet
+// keeps its check, and removal or slot reuse retires it with that actor.
+constexpr uint8_t PropSearched=8;
+inline unsigned parked_frame(const Actor &a){return (a.prop_flags>>1)&3;}
+inline bool searched_prop(const Actor &a){return a.kind==3&&(a.prop_flags&PropSearched);}
 inline bool prop_style_valid(const Actor &a){
     if(!a.prop_flags&&!a.size_x&&!a.size_y&&!(a.dim[0]|a.dim[1]|a.dim[2]|a.dim[3]))return true;
-    if(a.prop_flags>5||((a.prop_flags>>1)&&(a.step||a.pose||a.carrier)))return false;
+    if(a.prop_flags&~15u||parked_frame(a)>2)return false;
+    if(parked_frame(a)&&(a.step||a.pose||a.carrier||searched_prop(a)))return false;
+    if(searched_prop(a)&&(a.step||a.weapon||(a.pose&~(PropBlocker|PropNotMelee))))return false;
     return a.kind==3&&a.size_x>=-31&&a.size_x<=96&&a.size_y>=-31&&a.size_y<=96;
 }
 constexpr int FlashLimit=64,FatigueLimit=100;
@@ -194,7 +203,7 @@ constexpr uint8_t ZombiePoseMax=63;
 // Protocol 50: any other prop (no step, no pose) that a melee swing can strike sends its hit box for the guest's own
 // hit pause (guestanim::swing_lands): seat = its half width 0xac in half pixels (1..255), aim_angle = its half
 // height 0xb0 in tenths of a pixel (0: a circle of the half width). seat 0: the swing passes through it.
-constexpr uint8_t LyingWeapon=1,WeaponCentred=2,FireOnly=4,DroppedEmber=8,PropBlocker=16,PropNotMelee=32;
+
 struct HitBox {float w=0,h=0;};
 inline void encode_hit_box(Actor &a,float w,float h){
     if(!std::isfinite(w)||!std::isfinite(h)||w<=0.f||h<0.f){a.seat=0;a.aim_angle=0;return;}

@@ -1,7 +1,7 @@
 // A local, expiring hint. Steam membership, identity, lobby owner, content,
 // reserved slot, Run and the existing recovery barrier remain authoritative.
 namespace relaunch {
-static uint64_t lobby,refresh,ready_at;
+static uint64_t lobby,refresh,ready_at,reread_at;
 static unsigned title_frames;
 static bool written;
 static uint64_t seconds(){
@@ -36,7 +36,18 @@ static void tick(){
     auto now=seconds();
     // Entering the replica on the first title frame freezes the game's startup
     // fade over the new world. Keep pumping the title through the transition.
-    if(owner&&!lobby_id&&at_title()&&title_frames<90)++title_frames;
+    if(owner&&!lobby_id&&at_title()){
+        if(title_frames<90)++title_frames;
+        // A fast restart can read the lobby before the host has detected
+        // the loss. Refresh only the pending preview, with its original
+        // deadline. Never join directly on a metadata callback.
+        const auto ms=GetTickCount64();
+        if(!pending_call&&progression::stage==progression::Reading&&
+           pending(progression::target)&&ms>=reread_at&&ms<progression::deadline){
+            reread_at=ms+2000;
+            p_SteamAPI_ISteamMatchmaking_RequestLobbyData(matchmaking,lobby);
+        }
+    }
     if(!checked&&(at_title()||lobby_id)){
         checked=true;
         char line[160]{};
@@ -48,7 +59,7 @@ static void tick(){
                 sscanf(line,"%u %llu %llu %u %u %llu %u",&v,&id,&host,&i,&r,&stamp,&limit)==7&&
                 v==drnet::Version&&id&&CSteamID(id).IsLobby()&&drnet::individual_steam_id(host)&&
                 host!=self_id&&friend_and_allowed(host)&&i>0&&i<4&&r&&drjournal::current(stamp,now,limit)){
-                title_frames=0;ready_at=GetTickCount64()+2400;
+                title_frames=0;ready_at=GetTickCount64()+2400;reread_at=ready_at;
                 preview_join(id);
                 if(preview_busy())progression::deadline=GetTickCount64()+30000;
                 if(preview_busy()){owner=host;lobby=id;seat=i;run=r;set_status("Checking your held seat...");}
