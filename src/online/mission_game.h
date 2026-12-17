@@ -1833,6 +1833,23 @@ struct QueryHealth {
                             (unsigned long long)monotonic_us(),epoch,*(const uint32_t*)0x7cba40,
                             unsigned(room),origin.seat,mode,origin.id,origin.serial,v.id,v.generation,
                             unsigned(*(const uint32_t*)(source+0x110)!=0));
+            // Compare the same two vectors as the native melee obstacle
+            // branch. Record only the comparison, never change the attack.
+            if(origin.seat&&origin.serial&&!mode&&v.hp>0&&v.id==selected&&
+               *(const uint32_t*)(source+0x110)&&field(thing(v.id),0)==v.id&&life[v.id]==v.generation){
+                auto target=thing(v.id);
+                const float x=*(const float*)(source+0x2c),y=*(const float*)(source+0x30);
+                const float dx=x-*(const float*)(source+0x140),dy=y-*(const float*)(source+0x144);
+                const auto nearest=FN(0x4481b0,uint64_t,float,float,uint8_t*)(x,y,target);
+                float delta[2];memcpy(delta,&nearest,sizeof(delta));
+                float victim2=delta[0]*delta[0]+delta[1]*delta[1],wall2=dx*dx+dy*dy;
+                if(std::isfinite(victim2)&&std::isfinite(wall2))
+                    if(auto *f=animlog::open(save_dir))
+                        fprintf(f,"QAobstacle,%llu,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+                            (unsigned long long)monotonic_us(),epoch,*(const uint32_t*)0x7cba40,
+                            unsigned(room),origin.seat,mode,origin.id,origin.serial,v.id,v.generation,
+                            unsigned(target[0x27a]!=0),unsigned(victim2>wall2));
+            }
             // Keep the historical HP metric limited to eligible, living targets.
             if(v.hp<=0||!query.seat)continue;
             auto t=thing(v.id);
@@ -2129,6 +2146,7 @@ static void assign_living(){
         if(i&&character[i]){
             auto &p=peers[i-1];p.playback={};p.seen_delay_ms=0;p.latch.reset();p.input={};p.input_at=0;
             p.pending_door={};p.door_tap={};p.accelerator={};p.evaluation={};p.attack_wait={};
+            p.eval_attack_seq=p.last_attack_ack=0;p.last_attack_accepted=false;
         }
         character[i]=0;
     }
@@ -2159,7 +2177,10 @@ static void bench_crew_command(const char *cmd){
     if(!getenv("DRTC_FAKE_STEAM")||!getenv("DRTC_TEST_CREW_RIDE")||
        !active||!hosting||hold_since||vote_showing())return;
     int slot=0;
-    if(sscanf(cmd,"!crew-down %d",&slot)==1&&slot>=1&&slot<=4&&survivor[slot-1]){
+    if(!strcmp(cmd,"!crew-pair")&&survivor[0]&&survivor[1]&&survivor[0]!=survivor[1]){
+        as_player(survivor[0],"player .character@ .kill");
+        as_player(survivor[1],"player .character@ .kill");
+    }else if(sscanf(cmd,"!crew-down %d",&slot)==1&&slot>=1&&slot<=4&&survivor[slot-1]){
         as_player(survivor[slot-1],"player .character@ .kill");
     }else if(sscanf(cmd,"!crew-menu %d",&slot)==1&&slot>=0&&slot<=8){
         panel::bench_follow_menu(slot);
@@ -7043,6 +7064,21 @@ static void apply_pending_weapon(Peer &p,int seat,uint64_t now_ms){
     p.latch.pending_weapon_steps=0;p.last_weapon_at=now_ms;
     cycle_weapon(survivor[seat],steps);
 }
+// A spectator receives the watched player's motion, never a final personal
+// attack acknowledgement. End the old body's cues without giving a hit,
+// resending the press or calling an unacknowledged press a rejection.
+static void interrupt_control(){
+    feedback.interrupt([]([[maybe_unused]] const auto &action){
+#ifdef DRTC_ROAD_BENCH
+        if(animlog::enabled())
+            animlog::event(animlog::open(save_dir),monotonic_us(),"action-interrupted",
+                int(action.number),int(action.press),int(action.epoch));
+#endif
+    });
+    feedback.interaction={};
+    pending_interaction_epoch=0;
+    predicted_attack={};guest_camera_rumble={};
+}
 static void clear_view(bool recovering){
     const auto &old=replica.shown.header;
     if(recovering&&hold_since&&old.epoch==terrain_cache.epoch&&old.room<TerrainRooms)
@@ -7073,15 +7109,7 @@ static void clear_view(bool recovering){
     vote_return={};own_prediction.reset();own_clock3=0;remote_interpolation.reset();remote_player_interp.reset();carrier_history={};visible_motion={};door_motion={};last_input={};
     reset_net_telemetry();
     latched_buttons=0;prev_raw_buttons=0;pending_weapon_steps=0;
-#ifdef DRTC_ROAD_BENCH
-    // A connection reset cannot establish whether an outstanding press
-    // reached the host. Preserve this boundary without retrying the action.
-    if(recovering&&animlog::enabled()){
-        for(const auto &action:feedback.actions)if(action.pending)
-            animlog::event(animlog::open(save_dir),monotonic_us(),"action-interrupted",
-                int(action.number),int(action.press),int(action.epoch));
-    }
-#endif
+    interrupt_control();
     const auto last_action=feedback.serial;
     feedback={};feedback.serial=last_action;camera_offset={};pending_interaction_epoch=0;
     if(!recovering)vehicle_view={};
@@ -7319,7 +7347,10 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
     if(!game_mode||!installed)return false;
     if(packet.type==Type::LivingSeats){
         if(hosting||packet.body[0]>15||!party_active)return false;
-        remote_living=packet.body[0];return true;
+        remote_living=packet.body[0];
+        const int local=local_slot();
+        if(local>=0&&local<4&&!(remote_living&(1<<local)))interrupt_control();
+        return true;
     }
     if(packet.type==Type::FloatText)return receive_effects<drfloat::Text>(packet,p.seen_lines,
         [](const auto &v){return drfloat::valid(v);},[&](const auto &v,uint64_t seq){
@@ -7624,6 +7655,8 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
                     const auto &a=replica.shown.actors[i];
                     if(a.kind==1&&a.seat==my_seat&&a.room==m.room){self=&a;break;}
                 }
+            if(self&&predicted_attack.id&&(predicted_attack.id!=self->id||
+               predicted_attack.generation!=self->generation))interrupt_control();
             carrier_history.observe(m,self,now_us);
             if(self&&own_predicting()&&(m.own.flags&OwnPresent)&&!(m.own.flags&OwnUnsupported)){
                 const unsigned snaps=own_prediction.snaps;

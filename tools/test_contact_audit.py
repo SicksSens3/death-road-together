@@ -13,6 +13,15 @@ class Contacts(unittest.TestCase):
         a = analyze(trace+['QAapply,4'+base])['by_seat']['P4-swing']
         self.assertFalse(a['unapplied_with_obstacle'])
 
+    def test_obstacle_distance_needs_the_same_target_and_nonexempt_state(self):
+        base = ',1,10,0,4,0,3,16,65,7'
+        trace = ['QAcontact,1'+base+',65,0', 'QAswingGate,2'+base+',1']
+        for sample in (',1,1', ',0,0', ',0,1'):
+            result = analyze(trace+['QAobstacle,3'+base+sample])['by_seat']['P4-swing']
+            self.assertEqual(result['nearer_obstacle_all_queries'], int(sample == ',0,1'))
+        result = analyze(trace+['QAobstacle,3'+base[:-1]+'8,0,1'])['by_seat']['P4-swing']
+        self.assertFalse(result['nearer_obstacle_all_queries'])
+
     def test_selection_lifetime_and_disposition(self):
         base = ',1,10,0,3,1,12,7,65,'
         trace = ['QAcontact,1'+base+'4,65,0', 'QAapply,2'+base+'4',

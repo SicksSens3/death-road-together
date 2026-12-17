@@ -235,6 +235,12 @@ int main(int argc,char **argv){
         CHECK(closed==2);
         q.observe(1,9,3,1,true,150,close);CHECK(closed==5);
         q.begin(1,9,3,2,160);q.observe(1,9,3,2,false,200,close);CHECK(closed==6);
+        q.begin(1,9,3,85,210);
+        int interrupted=0;
+        auto stop=[&](const auto &entry){interrupted+=entry.press==85&&!entry.pending?1:10;};
+        q.interrupt(stop);q.interrupt(stop);
+        q.observe(1,9,3,85,true,215,close);CHECK(interrupted==1&&closed==6);
+        q.begin(1,11,4,86,216);q.observe(1,11,4,86,true,217,close);CHECK(closed==8);
         q.interaction.sent(1,2,10,220);
         CHECK(q.interaction.amount(1,2,230)>0&&q.interaction.amount(1,3,230)==0);
         q.interaction.acknowledge(1,2,9,250);CHECK(!q.interaction.echo);
