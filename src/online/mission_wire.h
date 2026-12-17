@@ -131,7 +131,7 @@ struct Actor {
     uint32_t generation;
     int16_t x,y,z; // quarter pixels
     uint8_t room, kind, seat, facing;
-    uint16_t visual; // prop sprite id, or zombie head and lower body indices
+    uint16_t visual; // prop sprite, zombie parts, pet body, or human death marker
     uint8_t upper, step, pose;
     uint16_t weapon=0, aim_angle=0; // 0 = unarmed/default; aim_angle 1..3600 tenths of a degree
     uint8_t swing_ticks=0; // 0..15 host swing/recoil countdown
@@ -308,14 +308,20 @@ inline float zombie_arm(const Actor &a){return a.aim_angle?(a.aim_angle-1)*.1f:0
 // swing tilts (under 30) from the swing. pose 0: standing, as before.
 constexpr uint8_t Lying=0x80;
 constexpr float BodyTiltMin=30.f;
-inline uint8_t encode_body(float tilt,bool lying){
+// Protocol 87: carry the whole death animation, including the first small tilt.
+// Only a non-pet survivor or resident can use this marker in visual.
+constexpr uint16_t DeadHuman=9;
+inline uint8_t encode_body(float tilt,bool lying,bool dead=false){
     if(!std::isfinite(tilt))tilt=0.f;
-    if(!lying&&std::fabs(tilt)<BodyTiltMin)return 0;
+    if(!lying&&!dead&&std::fabs(tilt)<BodyTiltMin)return 0;
     const int code=std::clamp(int(std::lround(tilt/3.f)),-31,31)+32;
     return uint8_t((lying?Lying:0)|(code<<1));
 }
 inline bool body_down(const Actor &a){return (a.kind==1||a.kind==4)&&!(a.pose&InVehicle)&&((a.pose>>1)&63);}
 inline bool body_lying(const Actor &a){return body_down(a)&&(a.pose&Lying);}
+inline bool dead_human(const Actor &a){
+    return !a.upper&&a.visual==DeadHuman&&body_down(a)&&!body_lying(a);
+}
 inline float body_tilt(const Actor &a){return body_down(a)?float((((a.pose>>1)&63)-32)*3):0.f;}
 inline bool survivor_pose_ok(uint8_t pose){return !pose||((pose&InVehicle)&&pose<16)||(!(pose&InVehicle)&&((pose>>1)&63));}
 // Protocol 52: a pet (kind 1 or 4 with upper) sends its character's foot offset (.footoff.x and .footoff.y, floats
@@ -997,7 +1003,7 @@ struct Receiver {
                                  (!v.step&&(v.flash||((v.seat||v.aim_angle)&&(v.pose||!v.seat))))||v.pose>(LyingWeapon|WeaponCentred)||
                                  ((v.step||!(v.pose&LyingWeapon))&&(v.pose||v.upper))))return false;
             if((v.kind==1||v.kind==4)&&(v.upper>drnet::MaxPetBank||v.step>2||!survivor_pose_ok(v.pose)||v.fatigue>FatigueLimit||
-                                        (v.upper&&v.aim_angle>PetFootMax)))return false;
+                                        (v.upper&&v.aim_angle>PetFootMax)||(!v.upper&&v.visual&&!dead_human(v))))return false;
             if(prefix){
                 if(!near_position(staging.header,v))return false;
                 if(v.kind==1){

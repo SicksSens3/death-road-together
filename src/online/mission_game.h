@@ -2377,7 +2377,11 @@ static int collect(){
             }
             a.pose=car_pose(t);
             // Protocol 51: knocked down, dead or falling (see encode_body): its tilt, and Lying while state 0x23a is 10.
-            if(!a.pose)a.pose=encode_body(*(const float*)(t+0x44),int8_t(t[0x23a])==10); // in the car: the game doesn't draw them; the car's state for the guest's menu
+            if(!a.pose){
+                const bool dead=t[0x23a]==9&&!field(c,0x96)&&*(const int*)(c+320)<=0;
+                if(dead)a.visual=DeadHuman;
+                a.pose=encode_body(*(const float*)(t+0x44),t[0x23a]==10,dead);
+            }
             // Signed native shudder countdown and fatigue.
             a.flash=int8_t(std::clamp(int(int8_t(t[0x190])),-FlashLimit,FlashLimit));
             a.fatigue=uint8_t(std::min<int>(t[0x278]<0x80?t[0x278]:0,FatigueLimit));
@@ -4824,7 +4828,8 @@ static int acquire_human_cache_slot(const HumanCacheKey &key){
     if(key.upper){Actor pet{};pet.upper=key.upper;pet.visual=key.visual;pet.aim_angle=key.foot;apply_pet(ch,pet);}
     else apply_character(ch,key.look,false);
     for(int off=268;off<=280;off+=4)*(float*)(ch+off)=1.f;
-    *(int*)(ch+320)=6;ch[684]=1;*(int*)(ch+692)=key.weapon;
+    // Scratch character only. The native draw tests health even with a death pose.
+    *(int*)(ch+320)=!key.upper&&key.visual==DeadHuman?0:6;ch[684]=1;*(int*)(ch+692)=key.weapon;
     e.valid=true;e.used=++char_cache_tick;e.key=key;++char_cache_misses;
     return CacheFirstSlot+idx;
 }
@@ -6871,6 +6876,7 @@ static void render(){
                     *(float*)(model+0x44)=body_tilt(a);
                     *(float*)(model+0x24c)=0.f;*(float*)(model+0x250)=0.f;
                     if(body_lying(a))model[0x23a]=10;
+                    else if(dead_human(a))model[0x23a]=9;
                 }
                 // Protocol 33: the hurt flash wins over the swing's (both live in 0x190 on the host too), and
                 // fatigue, which the draw reads for the tired look (above 59).
@@ -6899,7 +6905,7 @@ static void render(){
                     else if(a.kind==4)apply_character(ch,look.look,false);
                     else apply_character(ch,appearance[a.seat].name[0]?appearance[a.seat]:seats[a.seat].character,false);
                     for(int off=268;off<=280;off+=4)*(float*)(ch+off)=1;
-                    *(int*)(ch+320)=6;ch[684]=1;*(int*)(ch+692)=eff_weapon;
+                    *(int*)(ch+320)=dead_human(a)?0:6;ch[684]=1;*(int*)(ch+692)=eff_weapon;
                     *(int*)(model+0x148)=255;
                     draw_human_model(model,a.id,a.generation,a.room);memcpy(ch,original,sizeof(original));
                 }

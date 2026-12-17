@@ -348,7 +348,7 @@ int main(int argc,char **argv){
     }
     {
         using namespace drmission;
-        CHECK(Version==86);
+        CHECK(Version==87);
         CHECK(drmission::valid_default_action(0,0));
         CHECK(drmission::valid_default_action(1025,1026));
         CHECK(!drmission::valid_default_action(1025,1025));
@@ -4098,6 +4098,17 @@ int main(int argc,char **argv){
             {Receiver tmp=r;CHECK(tmp.begin(bf,1));ba.values[0].pose=encode_body(-90.f,true);CHECK(tmp.actors(ba,33));
              const auto &b=tmp.shown.actors[0];CHECK(body_down(b)&&body_lying(b)&&body_tilt(b)==-90.f&&!in_vehicle(b));
              CHECK(!body_down(tmp.shown.actors[1]));}
+            {
+                Actors dead=ba;auto &a=dead.values[0];a.visual=DeadHuman;a.pose=encode_body(-6.f,false,true);
+                Receiver tmp=r;CHECK(tmp.begin(bf,1));CHECK(tmp.actors(dead,33));
+                CHECK(dead_human(tmp.shown.actors[0])&&body_tilt(tmp.shown.actors[0])==-6.f);
+                a.kind=4;CHECK(dead_human(a));a.upper=1;CHECK(!dead_human(a));a.upper=0;a.kind=1;
+                for(uint8_t pose:{uint8_t(0),uint8_t(InVehicle),encode_body(-90.f,true)}){
+                    Receiver invalid=r;CHECK(invalid.begin(bf,1));a.pose=pose;CHECK(!invalid.actors(dead,33));
+                }
+                a.visual=DeadHuman+1;a.pose=encode_body(-90.f,false);
+                Receiver other=r;CHECK(other.begin(bf,1));CHECK(!other.actors(dead,33));
+            }
             CHECK(encode_body(10.f,false)==0&&encode_body(-29.f,false)==0&&encode_body(NAN,false)==0);
             CHECK(encode_body(45.f,false)==uint8_t((15+32)<<1)&&body_tilt(Actor{1,1,0,0,0,0,1,0,0,0,0,0,uint8_t((15+32)<<1)})==45.f);
             CHECK(encode_body(0.f,true)==uint8_t(Lying|(32<<1))&&encode_body(500.f,false)==uint8_t(63<<1)&&encode_body(-500.f,true)==uint8_t(Lying|2));
