@@ -1,5 +1,18 @@
 # Where we left off
 
+## Local follow-up | Survivor takeover, doors and guest death rendering | Protocol 87
+
+When a player dies the host keeps every living player in place, reserves explicitly assigned followers for their owners first, then fills vacancies with free companions before taking another available NPC. Only controllable bodies qualify in a mission. Empty seats spectate. A simultaneous P1 and P2 death handed #4 to P1 and #3 to P2 in both protocol builds. The isolated checks also exercised the Status portrait and Follow control, reconnect countdown, lagged P3, repeated fallback and all four seats occupied. A character change now retires pending attack feedback.
+
+In the garage a living follower kept circling the correct doorway after the other players left. The host now retries the native action after 30 ticks apart only for an aligned follower within 10 pixels of its open target tile leading directly to its assigned player. No teleport or automatic unlocking. Two retests got both followers through rooms 1–6 and back to 5 with 17 successful retries. The short detour into room 7 ended before the bots caught up. The second timer expired with P2's bot approaching the next door. In a longer run both followers reached the exit after six successful retries. Both copies reached MISSION SUMMARY without an OH NO vote. Road display sequence 59 agreed on hash, 100 gas and all four portrait slots.
+
+Protocol 87 sends native human death state separately from lying and falling. Keep host and guests on the same build. The new scratch character and cached path use zero health for this pose. An outdoor death gave 1,272 host and 1,270 guest death samples including the early tilt. All 192 post-death guest look records agreed with a nearby host record. A loose hat was not isolated.
+
+P2 closed five upgrade menus across two runs using simulated Escape. Setup invoked a nearby NPC through the dialogue handler. Exercise physical input and walk-up separately. Four players under 450 ms simulated RTT recorded 105 selections, 105 callbacks, 82 positive losses and 23 zero requests. All 28 tracked guest actions closed. No visible actor sample gap over 36 ms in these logs. Keep the obstruction probe for a run with filtered targets. This does not rule out a longer intermittent stall.
+
+The isolated production build passed 70,619 checks, 100,000 malformed packets, 20,000 structured hostile payloads, 3,920 generated records across 66 message types and 107 Python tests. All nine overlay hashes and six startup helper hashes matched. Four binaries had zero matches for the selected privacy and bench strings. Two temporary 27-file packages matched byte for byte. Rebuild the tracked distribution from the reviewed branch before shipping. No release. Keep the original pre-lobby // failure and call trace from owner95a for separate analysis. Next cover doors with active enemies and reversals, mid-combat takeover after reconnect, and a natural upgrade-vendor approach.
+
+
 ## Local follow-up | Zombo Town, companion vehicles and incident evidence | Protocol 86
 
 Upgrade choices now bind native Escape, with a local first-choice check while text is printing. All 18 timed SDL Escape presses in Zombo Town reached the correct screen, including confirmations that offered a purchase. The funded balance stayed at 10. Vendor scripts were invoked directly. Still exercise the remote walk-up and physical Back paths.
