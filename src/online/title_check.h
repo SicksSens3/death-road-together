@@ -44,13 +44,23 @@ static void qa_menu_focus(){
     }
 }
 static void qa_title_logo(){
-    // Cycle the five native road themes in bench captures. P2 also checks
-    // the night tint. Only the private title scene changes.
+    // Show each theme by day, at sunset and at night. P2 hovers the
+    // board through the game's own event queue, without moving the mouse.
     if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_GUARDRAIL")&&title_logo_scale&&
        native_title_logo==(int(*)(void*,int))0xab3010&&title_exit_behind_bushes){
         static const uint64_t start=GetTickCount64();
-        *(unsigned*)0xab0c88=unsigned((GetTickCount64()-start)/2000%5);
-        *(unsigned*)0xab0c8c=getenv("DRTC_TEST_HOST")?0:2;
+        const unsigned step=unsigned((GetTickCount64()-start)/2000%15);
+        *(unsigned*)0xab0c88=step%5;
+        *(unsigned*)0xab0c8c=step/5;
+        static bool sent=false;
+        if(!sent&&!getenv("DRTC_TEST_HOST")&&title_exit_button){
+            if(auto push=resolve<int(__cdecl*)(void*)>(GetModuleHandleA("SDL2.dll"),"SDL_PushEvent")){
+                int32_t motion[14]{};motion[0]=0x400;
+                motion[5]=int(*(float*)(title_exit_button+16));
+                motion[6]=int(*(float*)(title_exit_button+20));motion[7]=1;
+                sent=push(motion)==1;
+            }
+        }
         return;
     }
     if(!getenv("DRTC_FAKE_STEAM")||!getenv("DRTC_TEST_LOGO_HIT")||!title_logo_scale)return;

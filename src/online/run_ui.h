@@ -850,15 +850,6 @@ __attribute__((regparm(2))) static void title_bushes_with_exit_sign(int layer,in
             t[1]=g.scene_y*road_scale-lift;
             t[3]=t[4]=scale;
             FN(0x409c60,void,double)(0.);
-            const auto *amb=(const float*)0x9d62d0;
-            if(hovered){
-                FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
-            }else{
-                FN(0x409d20,void,float,float,float,float)(
-                    std::clamp(.55f+.45f*amb[0],0.f,1.f),
-                    std::clamp(.55f+.45f*amb[1],0.f,1.f),
-                    std::clamp(.55f+.45f*amb[2],0.f,1.f),1.f);
-            }
             draw_title_sign(atlas+id*32,road_scale,true);
             memcpy((void*)0x4d10c0,saved_turtle,sizeof(saved_turtle));
             memcpy((void*)0x4d1110,saved_color,sizeof(saved_color));

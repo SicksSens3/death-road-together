@@ -668,9 +668,21 @@ static bool place_extra_in_menu(uint8_t *button){
 #include "title_exit.h"
 static uint8_t *title_exit_button;
 static bool title_exit_behind_bushes;
-// Use the sign's own materials for its one-pixel edge. The board and
-// posts share the sign's lighting and hover tint on every road.
+static bool title_road_known();
+// Use the foreground light on the board, ink and posts together. Focus
+// lifts the sign without washing out its colour at sunset or at night.
 static void draw_title_sign(const uint8_t *sign,float road_scale,bool extend){
+    const float *light=nullptr;
+    if(extend){
+        // During the bush pass the renderer has installed the road's RGB.
+        if(*(int*)0x9d62b4)light=(const float*)0x9d62d0;
+    }else if(title_road_known()){
+        // The fallback button draws after the title restores gameplay light.
+        const auto row=*(const uint32_t*)0xab0c8c;
+        if(row<3)light=(const float*)0xab1ca0+9*row;
+    }
+    if(light)FN(0x409d20,void,float,float,float,float)(light[0],light[1],light[2],1.f);
+    else FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
     auto *t=(double*)0x4d10c0;
     const double x=t[0],y=t[1],scale=t[4];
     const unsigned height=*(const uint16_t*)(sign+6);
@@ -734,7 +746,6 @@ static int title_exit_sign_button(void *ptr,int event){
         t[1]=*(const float*)(b+20)+road_scale*(drexit::board_offset-(hovered?drexit::hover_lift:0.f));
         t[3]=t[4]=scale;
         FN(0x409c60,void,double)(0.);
-        FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
         draw_title_sign(atlas+id*32,road_scale,false);
         memcpy((void*)0x4d10c0,saved,sizeof(saved));
         return 1;
