@@ -1,5 +1,11 @@
 # Where we left off
 
+## Script lookup controls | Protocol 86 bench only
+
+A deliberate missing word during first boot at trader-camp-shared.df line 1116 showed compile mode on and vocabulary depth 3 immediately before lookup. The existing script error callback saw compile mode off and depth 0 before the original cleanup. All five reference words resolved at both points. A zero depth in this callback cannot establish the cause of an earlier lookup failure. The original intermittent fault remains open.
+
+Use tools/lookup_order.py only on isolated road-bench copies. The first-boot and title evaluation control pairs each had identical native error bodies and traces with and without the observer. The launcher preserved all four failed seats. A normal two-seat startup passed. The separate feature workspace has an opt-in diagnostic build. No first-boot mod initialization marker preceded the deliberate startup failure. No native pre-reset observer, spontaneous baseline or production fix. Do not count the controls as failures in a rate estimate. No protocol change.
+
 ## 2.8.0 | Protocol 86
 
 Everyone must update together. Changes since 2.7.0 include shared equipment and roster handling, player colours, departure and recovery safeguards, presentation fixes and host-guest admission hardening. The release candidate includes the full local stack through 152f32b. The active shop viewer mask now controls icon suppression. A saved idle conversation is not busy. Keep unrelated icons in a separate bounded bank. In the four-seat muted repeat all three observers received all three clears and drew 9 of 9 changes each. Compare shop icons while the world is visible, since a local NPC panel replaces it.
