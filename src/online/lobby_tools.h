@@ -181,6 +181,26 @@ static void prompt(){
     if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_JOIN_DETAILS")&&progression::stage==progression::DetailsOpen){
         static uint64_t until;
         if(!until){until=GetTickCount64()+(getenv("DRTC_TEST_MISSING_SEATS")?6000:1700);log_line("test: reviewing host settings");}
+        // Exercise the real first choice in the 16:9 host settings panel.
+        // Only address our own SDL queue, never the desktop cursor.
+        if(getenv("DRTC_TEST_MATCH_CLICK")&&(compatible||local!=offer.features)){
+            static unsigned step;
+            static uint64_t due=GetTickCount64()+5000;
+            if(step>=3||GetTickCount64()<due)return;
+            auto lib=GetModuleHandleA("SDL2.dll");
+            auto window=resolve<void*(__cdecl*)()>(lib,"SDL_GL_GetCurrentWindow");
+            auto id=resolve<uint32_t(__cdecl*)(void*)>(lib,"SDL_GetWindowID");
+            auto push=resolve<int(__cdecl*)(void*)>(lib,"SDL_PushEvent");
+            void *win=window?window():nullptr;
+            if(!win||!id||!push)return;
+            uint32_t e[14]{};
+            e[0]=0x400+step;e[2]=id(win);
+            e[5]=uint32_t(FN(0x404e00,float,void)()*.25f);
+            e[6]=uint32_t(FN(0x404e20,float,void)()*.89f);
+            if(!step)e[7]=1;else e[4]=step==1?0x10101:0x10001;
+            if(push(e)==1&&++step==3)log_line(compatible?"test: clicked CONTINUE":"test: clicked MATCH HOST");
+            due=GetTickCount64()+150;return;
+        }
         if(!compatible&&getenv("DRTC_TEST_MISSING_SEATS")&&GetTickCount64()>=until){
             log_line("test: feature mismatch blocked");
             mismatch_checked=true;

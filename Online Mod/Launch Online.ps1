@@ -23,21 +23,62 @@ function New-OnlineMatchCopy($Source,$Stage,$InstalledGame,$Original,$Selection,
         [IO.File]::Copy((Online-Child $Source $from),$to)
     }
     $mods=Join-Path $Stage 'deathforth/mods'
-    $module=[IO.File]::ReadAllText((Join-Path $mods 'modular.df'))
+    $loader=Join-Path $mods 'modular.df'
+    $legacy=!(Test-Path -LiteralPath $loader)
+    if($legacy){
+        # The all-in-one pack has the same core, with the optional loader omitted.
+        if(!$files.Contains('deathforth/mods/vehicle-seats.df') -or !$files.Contains('deathforth/mods/cheats.df') -or
+           !$files.Contains('deathforth/boot.df') -or
+           [IO.File]::ReadAllLines((Join-Path $Stage 'deathforth/boot.df')) -cnotcontains 'load? mods/modular.df'){
+            throw 'This game cannot switch features. Install a compatible feature pack first.'
+        }
+        $module=''
+        foreach($key in $names){$module+="0 to dr-feature-$key`n"}
+        foreach($key in $names){$module+="load? mods/features/$key.df`n"}
+        [IO.File]::WriteAllText($loader,$module,[Text.Encoding]::ASCII)
+    }else{$module=[IO.File]::ReadAllText($loader)}
     [void][IO.Directory]::CreateDirectory((Join-Path $mods 'features'))
     for($i=0;$i -lt $names.Count;$i++){
         $key=$names[$i]
         $path=Join-Path $mods "features/$key.df"
         if($Selection -band (1 -shl $i)){
             if(!$module.Contains("dr-feature-$key")){throw "Missing local feature $key."}
-            if(!(Test-Path -LiteralPath $path)){[IO.File]::WriteAllText($path,"1 to dr-feature-$key`n",[Text.Encoding]::ASCII)}
+            $marker="1 to dr-feature-$key"
+            if(!(Test-Path -LiteralPath $path) -or ($legacy -and [IO.File]::ReadAllText($path) -ceq "$marker`r`n")){
+                [IO.File]::WriteAllText($path,"$marker`n",[Text.Encoding]::ASCII)
+            }
         }elseif(Test-Path -LiteralPath $path){Remove-Item -LiteralPath $path}
     }
     [IO.File]::Copy((Join-Path $root 'overlay/party.df'),(Join-Path $mods 'party.df'))
     [IO.File]::WriteAllText((Join-Path $mods 'display.df'),$DisplayText,[Text.Encoding]::ASCII)
     Online-WriteFeatureSettings $Stage
     Online-WriteContentCatalog $Stage
-    $result=Online-Fingerprint (Online-Inventory $Stage -Runtime)
+    $inventory=Online-Inventory $Stage -Runtime
+    $result=Online-Fingerprint $inventory
+    if($result -ne $Expected){
+        # A pack installed without an option can also omit its accompanying files.
+        # Try this fixed local file list only in the disposable copy.
+        $extras=@{
+            cheats=@('gfx/misc/icons16x16.png')
+            'vehicle-seats'=@('deathforth/mods/features/vehicle-seats.online.json')
+            'rare-recruitment'=@('deathforth/mods/features/rare-recruitment.online.json')
+            'purrmz-cats'=@('gfx/chars/pets24.png','gfx/chars/superpets24.png')+
+                @('additions','blurbs','events','recruits' | ForEach-Object {"deathforth/mods/purrmz-$_.df"})
+            'map-builder'=@('assets.js','editor.js','index.html','model.js','style.css','WebView2-LICENSE.txt','WebView2Loader.dll' |
+                ForEach-Object {"deathforth/mods/map-builder/$_"})
+        }
+        $omit=@()
+        for($i=0;$i -lt $names.Count;$i++){
+            if($Selection -band (1 -shl $i)){continue}
+            foreach($rel in $extras[$names[$i]]){
+                if($inventory.Contains($rel)){$inventory.Remove($rel);$omit+=$rel}
+            }
+        }
+        if($omit.Count -and (Online-Fingerprint $inventory) -eq $Expected){
+            foreach($rel in $omit){Remove-Item -LiteralPath (Online-Child $Stage $rel)}
+            $result=Online-Fingerprint (Online-Inventory $Stage -Runtime)
+        }
+    }
     if($result -ne $Expected){throw 'Feature selection alone cannot match this host. Check both game and feature pack versions.'}
 }
 $lock=Online-Lock
