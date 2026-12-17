@@ -309,7 +309,17 @@ static void pump_invite(){
     approved_host=invite.sender;accepted_lobby=owner_from_invite=invite.lobby;command=2;
     set_status("Accepted Steam invite. Checking the lobby...");
 }
+extern "C" void *dr_make_presence_callback();
+static_assert(sizeof(GameRichPresenceJoinRequested_t)==264,"Steam presence callback");
+extern "C" void dr_on_presence_invite(void *v){
+    if(!v)return;
+    auto &e=*static_cast<GameRichPresenceJoinRequested_t*>(v);
+    uint64_t id=0;
+    if(drjoin::connect_id(e.m_rgchConnect,sizeof(e.m_rgchConnect),id))
+        queue_invite(CSteamID(id),e.m_steamIDFriend.ConvertToUint64());
+}
 static void register_invites(){
+    p_SteamAPI_RegisterCallback(static_cast<CCallbackBase*>(dr_make_presence_callback()),GameRichPresenceJoinRequested_t::k_iCallback);
     char startup[24]{};
     DWORD size=GetEnvironmentVariableA("DRTC_CONNECT_LOBBY",startup,sizeof(startup));
     if(size&&size<=20&&strspn(startup,"0123456789")==size){
@@ -370,6 +380,9 @@ static void party_number(void *vm){
     }
 #endif
     if(op==104){FN(0x424b00,void,void*,int)(vm,car_departure_hold(arg));return;}
+    if(op==117){FN(0x424b00,void,void*,int)(vm,arg==1?lobbytools::report_copy():0);return;}
+    if(op>=113&&op<=116){FN(0x424b00,void,void*,int)(vm,lobbytools::action(op,arg));return;}
+    if(op>=110&&op<=112){FN(0x424b00,void,void*,int)(vm,teamui::option(op,arg));return;}
     if(op>=35){FN(0x424b00,void,void*,int)(vm,progress_action(op,arg));return;}
     switch(op){
     case 0: result=local_slot();break;
@@ -437,10 +450,15 @@ static void party_label(void *vm){
         FN(0x424b80,void,void*,const char*)(vm,op==0&&i>=0&&i<4?labels[i]:"");return;
     }
     if(op==0&&i>=0&&i<4)s=occupied(i)?persona(seats[i].id):"Empty seat";
+    char tag[48];
+    if(op==0&&i>=0&&i<4&&lobby_id&&occupied(i)&&teamui::symbol(i)!=' '){
+        snprintf(tag,sizeof(tag),"%c P%d %.30s",teamui::symbol(i),i+1,s);s=tag;
+    }
     if(op==1&&i>=0&&i<4)s=seats[i].character.name[0]?seats[i].character.name:"?";
     if(op==2&&i>=0&&i<96&&engine_valid(describe(custom(i+2))))s=(char*)custom(i+2)+28;
     Character entry{};if(op==3&&i>=0&&i<library_size()){entry=library_character(i);if(engine_valid(entry))s=entry.name;}
     if(op==4&&i>=0&&i<5&&friend_page_ids[i])s=persona(friend_page_ids[i]);
+    if(op==11){FN(0x424b80,void,void*,const char*)(vm,lobbytools::details());return;}
     if(op==5)s=vote_setting_text();
     if(op==6)s=warning_label();
     if(op==7)s=road_crew_name(i);
@@ -941,7 +959,9 @@ static void party_frame(){
     static uint64_t refresh;uint64_t now=GetTickCount64();if(now-refresh<100)return;refresh=now;
     for(int i=0;i<4;i++){
         char nick[20];portable_text(nick,sizeof(nick),occupied(i)?persona(seats[i].id):"EMPTY");
-        snprintf(name_labels[i],sizeof(name_labels[i]),"%s %d  %.15s",i?"BUDDY":"LEADER",i+1,nick);
+        if(lobby_id&&occupied(i)&&teamui::symbol(i)!=' ')
+            snprintf(name_labels[i],sizeof(name_labels[i]),"%c P%d  %.15s",teamui::symbol(i),i+1,nick);
+        else snprintf(name_labels[i],sizeof(name_labels[i]),"%s %d  %.15s",i?"BUDDY":"LEADER",i+1,nick);
         snprintf(character_labels[i],sizeof(character_labels[i]),"%.17s",seats[i].character.name[0]?seats[i].character.name:"?");
         uppercase_title_label(name_labels[i]);
         uppercase_title_label(character_labels[i]);

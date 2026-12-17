@@ -1,5 +1,6 @@
 #include <array>
 #include "../src/online/protocol.h"
+#include "../src/online/join_details.h"
 #include "../src/online/light_governor.h"
 #include "../src/online/trunk_layout.h"
 #include "../src/online/content.h"
@@ -348,7 +349,43 @@ int main(int argc,char **argv){
     }
     {
         using namespace drmission;
-        CHECK(Version==87);
+        CHECK(Version==88);
+        {
+            using namespace drteam;
+            CHECK(focus_change(Signal{0,2,0,0,0})&&!focus_change(Signal{0,3,0,0,0}));
+            drjoin::Details d{};
+            CHECK(d.parse("8,3,5,2,1,15,0,1,1,0,5,1,0")&&d.features==8&&d.day==5&&d.drop);
+            CHECK(!d.parse("1024,3,5,2,1,15,0,1")&&!d.parse("8,3,5,0,1,15,0,1"));
+            CHECK(!d.parse("0,0,5,2,1,15,0,1x")&&!d.parse("8,3,5,2,1,15,0,"));
+            auto review=d;review.players=3;CHECK(review.same(d));review.deploy=7;CHECK(!review.same(d));
+            CHECK(!d.parse("8,3,5,2,1,15,0,1,1,0,9,1,0")&&!d.parse("8,3,5,2,1,15,0,1,1,0,5,1,0!"));
+            uint64_t cid=0;
+            CHECK(drjoin::connect_id("+connect_lobby 42",18,cid)&&cid==42);
+            CHECK(!drjoin::connect_id("+connect_lobby 42",17,cid));
+            CHECK(!drjoin::connect_id("+connect_lobby 42 --",21,cid));
+            CHECK(!drjoin::connect_id("+connect_lobby 18446744073709551616",36,cid));
+            Signal sig{42,10,20,1,Look};CHECK(valid(sig)&&in_range(10,30,sig));
+            CHECK(!in_range(800,30,sig));sig.room=200;CHECK(!valid(sig));sig.room=0;
+            sig.phrase=Wait+1;CHECK(!valid(sig));sig.phrase=Loot;
+            Pulse data{};data.mark=sig;data.serial=1;CHECK(!valid(data));data.epoch=42;CHECK(valid(data));
+            data.notes[0].seat=4;CHECK(!valid(data));data.notes[0]={1026,0,0};CHECK(!valid(data));
+            CHECK(wheel(1,1,10)==Look&&wheel(0,-40,10)==Help&&wheel(-100,0,10)==Wait);
+            CHECK(edge(100,90,200,180,10).arrow==0&&edge(220,90,200,180,10).x==190);
+            uint16_t a[3]={2,1,0},b[3]={1,2,1};
+            CHECK(!gained(a,b,0)&&!gained(a,b,1)&&gained(a,b,2));
+            CHECK(body_size_ok(Type::TeamPulse,sizeof(Pulse))&&!body_size_ok(Type::TeamSignal,sizeof(Signal)+1));
+            uint8_t wire[HeaderBytes+sizeof(Pulse)]{},session[16]={1};
+            data.notes[0]={2,2,1};
+            for(Type kind:{Type::TeamSignal,Type::TeamPulse}){
+                const void *body=kind==Type::TeamPulse?(const void*)&data:(const void*)&sig;
+                const size_t bytes=kind==Type::TeamPulse?sizeof(data):sizeof(sig);
+                auto size=drnet::encode(wire,kind,32,session,body,bytes);
+                drnet::Packet packet{};
+                CHECK(size==HeaderBytes+bytes&&drnet::decode(wire,size,packet)&&packet.type==kind);
+                CHECK(packet.size==bytes&&!memcmp(packet.body,body,bytes));
+                CHECK(!drnet::decode(wire,size-1,packet));
+            }
+        }
         CHECK(drmission::valid_default_action(0,0));
         CHECK(drmission::valid_default_action(1025,1026));
         CHECK(!drmission::valid_default_action(1025,1025));

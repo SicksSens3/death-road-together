@@ -1420,6 +1420,11 @@ static void host_mission_render(){
     if(lobby_id && (net_debug_overlay || ping_enabled || local_exit)){
         uint8_t turtle[96];memcpy(turtle,(void*)0x4d10c0,96);
         if(local_exit)draw_host_exit();
+        if(hosting&&active){
+            float z=*(const float*)0x4d14ac;
+            teamui::field(FN(0x404e00,float,void)()*.5f-*(float*)0xa10340*z,
+                          FN(0x404e20,float,void)()*.5f-*(float*)0xa10344*z,z,*(int*)0x9d6294,epoch);
+        }
         if(net_debug_overlay)draw_net_debug_overlay();
         draw_ping_indicator(true);
         memcpy((void*)0x4d10c0,turtle,96);
@@ -1504,6 +1509,7 @@ static void draw_player_ring(int seat,float pulse=0.f){
     float rgb[4]{};FN(0x4319c0,void,float*,int)(rgb,seat);
     for(int i=0;i<3;++i)rgb[i]+=(1.f-rgb[i])*pulse;
     for(int j=0;j<count;j++){
+        if(teamui::symbol(seat)!=' '&&seat&&j%(12-seat*2)<seat)continue;
         memcpy((void*)0x4d10c0,keep,sizeof(keep));
         FN(0x409f10,void,double,double)(pixels[j][0],pixels[j][1]);
         *(double*)0x4d10d8*=.5;*(double*)0x4d10e0*=.5;
@@ -7042,6 +7048,7 @@ static void render(){
         draw_siege_label(w);
     if(net_debug_overlay)draw_net_debug_overlay();
     draw_ping_indicator(true);
+    if(!cover&&!preview&&state()!=(int)0x4d13f0)teamui::field(ox,oy,scale,s.header.room,s.header.epoch);
     memcpy((void*)0x4d10c0,turtle,96);
     FN(0x47c7d0,void,void)();++rendered_frames;rendered_tiles=tiles;rendered_zombies=zombies;
     if(animlog::enabled())animlog::flush(animlog::open(save_dir),now_us);

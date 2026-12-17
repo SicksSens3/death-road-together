@@ -65,6 +65,7 @@ defer dr-invite-screen
 : dr-invite-screen-native
  dr-panel "INVITE FRIENDS" cyoa-title!
  dr-online-status text!
+ 0 11 dr-party-label +crtext
  "To join a friend: copy their friend code (DRT-...), then choose JOIN WITH FRIEND CODE here." +crtext
  choice( "INVITE" )choice: dr-invite-overlay
  choice( "COPY FRIEND CODE" )choice: dr-copy-code
@@ -122,17 +123,60 @@ defer dr-feature-screen
  choice( "BACK" )choice: dr-multiplayer-settings back-esc ;
 : dr-feature-remote? 0 10 dr-party-action 2 = 8 34 dr-party-action and ;
 defer dr-recovery-options
+: dr-join-continue 1 115 dr-party-action drop ;
+: dr-join-decline 0 115 dr-party-action drop ;
+: dr-match-features 2 115 dr-party-action drop ;
+: dr-join-details
+ dr-panel "HOST SETTINGS" cyoa-title!
+ 0 11 dr-party-label text!
+ 0 116 dr-party-action 1 = if choice( "CONTINUE" )choice: dr-join-continue then
+ 0 116 dr-party-action 2 = if
+ "Matching uses a temporary local copy. Confirm quit to restart. You will need a compatible feature pack." +crtext
+ choice( "MATCH HOST AND RESTART" )choice: dr-match-features then
+ choice( "CANCEL" )choice: dr-join-decline back-esc ;
+: dr-last-lobby 1 114 dr-party-action drop dr-close ;
+: dr-toggle-drop 1 113 dr-party-action drop dr-recovery-options ;
+: dr-whats-new
+ dr-panel "WHAT'S NEW" cyoa-title!
+ "Team health, player patterns and off-screen indicators are available in TEAM TOOLS. Click the middle mouse button to ping. Hold to choose a call." text!
+ "You can review host settings before joining. On death you take over your follower first." +crtext
+ choice( "GOT IT" )choice back-esc ;
 : dr-recovery-warning 0 38 dr-party-action drop dr-recovery-options ;
 : dr-wait-next 1 56 dr-party-action drop dr-recovery-options ;
 : dr-wait-toggle 2 56 dr-party-action drop dr-recovery-options ;
 : dr-recovery-options-screen
- dr-panel "RECONNECT WAIT" cyoa-title!
+ dr-panel "LOBBY OPTIONS" cyoa-title!
  0 8 dr-party-label text!
+ choice( 0 113 dr-party-action if "FRIEND DROP-IN: ON" else "FRIEND DROP-IN: OFF" then )choice: dr-toggle-drop
  choice( 0 6 dr-party-label )choice: dr-recovery-warning
  choice( "CHANGE WAIT (+30 SECONDS)" )choice: dr-wait-next
  choice( 0 56 dr-party-action 0= if "[X] WAIT INDEFINITELY" else "[ ] WAIT INDEFINITELY" then )choice: dr-wait-toggle
  choice( "BACK" )choice: dr-multiplayer-settings back-esc ;
 last to dr-recovery-options
+defer dr-team-screen
+: dr-team-names 1 110 dr-party-action drop dr-team-screen ;
+: dr-team-shapes 1 111 dr-party-action drop dr-team-screen ;
+: dr-team-health 1 112 dr-party-action drop dr-team-screen ;
+: dr-report-copy
+ 1 117 dr-party-action
+ dr-panel "BUG REPORT" cyoa-title!
+ dup 2 = if "ZIP copied. Paste the file into your bug report." else
+  dup if "ZIP saved in your online profile. Clipboard unavailable." else "Could not save a report." then then text! drop
+ "Contains network samples and error counts. No raw logs or profile files." +crtext
+ choice( "BACK" )choice: dr-team-screen back-esc ;
+: dr-team-options
+ dr-panel "TEAM TOOLS" cyoa-title!
+ "Click the middle mouse button to mark a spot or loot. Hold and move to choose a call, then release. On a controller hold and tilt the right stick." text!
+ choice( 0 58 dr-party-action if "Ping Indicator (local): ON" else "Ping Indicator (local): OFF" then )choice: dr-toggle-local-ping
+ choice( 0 57 dr-party-action if "Console (local): ON" else "Console (local): OFF" then )choice: dr-toggle-local-console
+ choice( 0 52 dr-party-action if "Steam Cloud: ON" else "Steam Cloud: OFF" then )choice: dr-cloud-toggle
+ choice( "COPY BUG REPORT" )choice: dr-report-copy
+ choice( "WHAT'S NEW" )choice: dr-whats-new
+ choice( 0 110 dr-party-action if "NAMES: ON" else "NAMES: OFF" then )choice: dr-team-names
+ choice( 0 111 dr-party-action if "PLAYER PATTERNS: ON" else "PLAYER PATTERNS: OFF" then )choice: dr-team-shapes
+ choice( 0 112 dr-party-action if "TEAM HEALTH: ON" else "TEAM HEALTH: OFF" then )choice: dr-team-health
+ choice( "BACK" )choice: dr-multiplayer-settings back-esc ;
+last to dr-team-screen
 : dr-multiplayer-settings-screen
  dr-panel "MULTIPLAYER SETTINGS" cyoa-title!
  0 5 dr-party-label text!
@@ -140,16 +184,16 @@ last to dr-recovery-options
  0 10 dr-party-action 2 = if "The host controls these settings." +crtext
   0 34 dr-party-action 1 34 dr-party-action or 2 34 dr-party-action or 3 34 dr-party-action or 4 34 dr-party-action or if "Host cheats are active." +crtext then
   choice( "VIEW HOST RULES" )choice: dr-peer-cheat-page then
- 0 10 dr-party-action 0= 0 15 dr-party-action 0= and if choice( "JOIN A FRIEND" )choice: dr-join-friend choice( "JOIN WITH FRIEND CODE" )choice: dr-join-code then
+ 0 10 dr-party-action 0= 0 15 dr-party-action 0= and if
+  0 114 dr-party-action if choice( "REJOIN LAST GAME" )choice: dr-last-lobby then
+  choice( "JOIN A FRIEND" )choice: dr-join-friend choice( "JOIN WITH FRIEND CODE" )choice: dr-join-code then
  0 10 dr-party-action 2 <> 0 15 dr-party-action 0= and if
    choice( "LOBBY OPTIONS" )choice: dr-recovery-options
  else choice( 0 6 dr-party-label )choice: dr-toggle-join-warning then
  choice( "CHANGE EVENT MODE" )choice: dr-change-vote-mode
  choice( "FIVE SECONDS LESS" )choice: dr-vote-shorter
  choice( "FIVE SECONDS MORE" )choice: dr-vote-longer
- choice( 0 58 dr-party-action if "Ping Indicator (local): ON" else "Ping Indicator (local): OFF" then )choice: dr-toggle-local-ping
- choice( 0 57 dr-party-action if "Console (local): ON" else "Console (local): OFF" then )choice: dr-toggle-local-console
- choice( 0 52 dr-party-action if "Steam Cloud: ON" else "Steam Cloud: OFF" then )choice: dr-cloud-toggle
+ choice( "TEAM TOOLS" )choice: dr-team-screen
  dr-feature-pages if choice( "FEATURE SETTINGS" )choice: dr-feature-open then
  choice( "BACK" )choice: dr-close back-esc ;
 last to dr-multiplayer-settings
@@ -159,6 +203,10 @@ last to dr-multiplayer-settings
  "dr-release-time" find if execute then
  "dr-undo-cheat-protection" find if execute then
  0 to dr-next-card 0 to dr-next-camp 1 dr-recruit-starting! ;
+: dr-preview-options
+ "dr-deploy-limit" find if execute else 0 then
+ "dr-fit-car-events" find if execute else 0 then
+ dr-rare-recruit-enabled ;
 : dr-online-read-rules
  dr-cheats-permitted? 0= if 0 1 0 exit then
  dr-god if 1 else 0 then dr-stamina if 2 else 0 then + dr-freeze if 4 else 0 then +

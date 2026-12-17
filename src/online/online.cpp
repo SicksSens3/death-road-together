@@ -28,6 +28,7 @@ static_assert(!release_key("DRTC_TEST_EVAL")&&!release_key("DRTC_QA_ROAD_AUTOPIC
 #define getenv(key) (release_key(key)?(std::getenv)(key):nullptr)
 #endif
 #include "protocol.h"
+#include "join_details.h"
 #include "light_governor.h"
 #include "trunk_layout.h"
 #include "line_vary.h"
@@ -129,11 +130,35 @@ struct Peer {
     uint64_t scene_probe_at{};
     bool repairing_scene{};
     uint32_t mission_epoch{};
+    bool team_away{};
     bool has_view{};int last_living=-1;
     drvote::Rules last_rules{};
     drmission::CrewEntry last_crew[8]{};
 };
 static Peer peers[3];
+namespace lobbytools {
+static bool permitted(uint64_t);
+static void assign_bot(int);
+static bool verified(uint64_t);
+static void closed();
+static int report_copy();
+static void clear();
+static void remember();
+static void tick(uint64_t);
+static void prompt();
+static bool confirm(uint64_t,const char*,const char*);
+static int action(int,int);
+static const char *details();
+}
+namespace teamui {
+static void reset();
+static bool receive(Peer &,const drnet::Packet &);
+static void tick(uint64_t);
+static void field(float,float,float,int,uint32_t);
+static void menu();
+static int option(int,int);
+static char symbol(int);
+}
 static drnet::Seat seats[4];
 static bool guest_on_road, in_shared_run, left_title;
 // Death Road Together: the host is in the game's own start menus (activity 6); guests wait on the title and may
@@ -235,7 +260,7 @@ static void on_disconnect(int);
 }
 static bool mission_cycle_key();
 static void received_award(unsigned key,unsigned amount);
-static void clear_party(){start_countdown::reset();memset(seats,0,sizeof(seats));seats[0].id=self_id;guest_on_road=in_shared_run=left_title=host_setting_up=setup_announced=false;guest_draft={};party_active=town_session=false;selected_seat=0;}
+static void clear_party(){teamui::reset();start_countdown::reset();memset(seats,0,sizeof(seats));seats[0].id=self_id;guest_on_road=in_shared_run=left_title=host_setting_up=setup_announced=false;guest_draft={};party_active=town_session=false;selected_seat=0;}
 static Peer *by_handle(HSteamNetConnection h){for(auto &p:peers)if(h&&p.connection==h)return &p;return nullptr;}
 static Peer *by_id(uint64_t id){for(auto &p:peers)if(id&&p.peer_id==id)return &p;return nullptr;}
 static Peer *unused(){for(auto &p:peers)if(!p.connection)return &p;return nullptr;}
@@ -404,6 +429,8 @@ static Peer *admission_slot(uint64_t id){
         return nullptr;
     }
     for(int i=0;i<3;i++)if(!peers[i].connection&&seats[i+1].id==id)return &peers[i];
+    if(lobbytools::permitted(id))for(int i=0;i<3;i++)
+        if(!seats[i+1].id&&!peers[i].connection)return &peers[i];
     return nullptr;
 }
 namespace road_order {static bool receive(Peer &,const drnet::Packet &);}
@@ -429,6 +456,7 @@ static void close_connection(Peer &peer,const char *why,int reason=1001){
     peer=Peer{};
 }
 static void leave(bool explicit_leave=false){
+    lobbytools::clear();
     end_hold();host_missing=authority_lost=session_abandoned=false;present_guests=0;remote_run=0;rewards={};reward_sequence=0;run_announced=verify_returning_run=false;remote_wait=120;remote_generation=0;
     clear_preview();reset_run_navigation();reset_road_scenery();removed_guests.clear();
     vote_reset();
@@ -760,7 +788,7 @@ static void poll_lobby(){
             log_line(t);clear_preview();invite_code::clear_joining();approved_host=accepted_lobby=0;show_invite_status(t);return;}
         if(game_mode)dismiss_local_panel();
         lobby_id=r.m_ulSteamIDLobby;hosting=false;host_id=p_SteamAPI_ISteamMatchmaking_GetLobbyOwner(matchmaking,lobby_id);
-        if(game_mode&&!preview_matches(lobby_id)){leave();show_invite_status("The host upgrades changed. Join again to review them.");return;}
+        if(game_mode&&!preview_matches(lobby_id)){leave();show_invite_status("Host settings or upgrades changed. Join again to review them.");return;}
         if(!lobby_pack_matches()){
             leave();set_status("Mod pack ID differs. Install the same mods and online version. No files will be downloaded.");return;
         }
@@ -881,7 +909,12 @@ static void poll_messages(Peer &peer,uint64_t now){
                 valid=invite_code::proof(invite_code::joining,host_id,self_id,session.nonce,proof)&&send_packet(peer,Type::CodeHello,proof,sizeof(proof));
             }else if(packet.type==Type::Challenge)valid=send_packet(peer,Type::Hello,dr_content_fingerprint,32);
             else if(packet.type==Type::Ready){peer.invite_verified=invite_code::joining[0]!=0;invite_code::clear_joining();}
-            else if(packet.type==Type::Hello)valid=send_packet(peer,Type::Ready,dr_content_fingerprint,32);
+            else if(packet.type==Type::Hello){
+                if(party_active&&!returning_seat(peer_id)&&!lobbytools::permitted(peer_id)){
+                    message->Release();close_connection(peer,"No free companion",1002);continue;
+                }
+                valid=send_packet(peer,Type::Ready,dr_content_fingerprint,32);
+            }
             else if(packet.type==Type::Ping)valid=send_packet(peer,Type::Pong,packet.body,8);
             else if(packet.type==Type::Pong){
                 uint64_t stamp;memcpy(&stamp,packet.body,8);
@@ -896,7 +929,10 @@ static void poll_messages(Peer &peer,uint64_t now){
                 if(game_mode)valid=send_wait_policy(peer);
                 if(valid){
                     if(granted(peer_id)){peer.invite_verified=true;for(auto &g:guests)if(g==peer_id)g=0;}
-                    seats[1+(&peer-peers)].id=peer_id;push_roster();
+                    const int seat=1+int(&peer-peers);
+                    bool takeover=party_active&&!returning_seat(peer_id);
+                    seats[seat].id=peer_id;push_roster();
+                    if(takeover)lobbytools::assign_bot(seat);
                 }
                 if(valid&&peer.connection&&party_active){
                     valid=restore_guest(peer)&&recovery_snapshot(peer);
@@ -911,7 +947,7 @@ static void poll_messages(Peer &peer,uint64_t now){
                 // through Run, the restored scene and the ordered barrier.
                 verify_returning_run=true;vote_reset(true);mission_reset(true);host_missing=false;
             }
-            if(valid&&packet.type==Type::Ready){guest_draft=seats[0].character;memset(seats,0,sizeof(seats));if(game_mode)finish_join();set_status("Joined the party.");}
+            if(valid&&packet.type==Type::Ready){guest_draft=seats[0].character;memset(seats,0,sizeof(seats));if(game_mode){finish_join();lobbytools::remember();}set_status("Joined the party.");}
             if(packet.type==Type::Recovery){valid=recovery_record(peer,packet);}
             else if(hosting&&drnet::blocked_command(packet.type,hold_since!=0,peer.input_barrier!=0)){
                 // The old connection can have reliable gameplay commands in flight.
@@ -940,6 +976,7 @@ static void poll_messages(Peer &peer,uint64_t now){
             else if(packet.type>=Type::VoteOpen&&packet.type<=Type::VoteRoll)valid=vote_receive(peer,packet);
             else if(packet.type==Type::StartCountdown)start_countdown::receive(packet.body[0]);
             else if(packet.type==Type::VoteIcon)valid=vote_receive(peer,packet);
+            else if(packet.type==Type::TeamSignal||packet.type==Type::TeamPulse)valid=teamui::receive(peer,packet);
             else if(packet.type==Type::RosterInput||packet.type==Type::RosterView)valid=road_order::receive(peer,packet);
             else if(packet.type==Type::DragInput||packet.type==Type::DragView)valid=shared_drag::receive(peer,packet);
             else if(packet.type>=Type::NpcOpen&&packet.type<=Type::NpcAction)valid=npcdlg::receive(peer,packet);
@@ -1020,7 +1057,12 @@ static void bench_host(){
     if(!on||!available||!game_mode)return;
     if(!at)at=GetTickCount64()+6000;
     if(GetTickCount64()<at)return;
-    if(stage==0&&!lobby_id&&!pending_call&&!command){command=1;stage=1;log_line("test: creating a lobby");}
+    if(stage==0&&!lobby_id&&!pending_call&&!command){
+        command=1;
+#ifdef DRTC_ROAD_BENCH
+        if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_LATE_FRIEND")){command=6;lobbytools::action(113,1);}
+#endif
+        stage=1;log_line("test: creating a lobby");}
     else if(stage==1&&lobby_id&&hosting&&private_listener_created){
         int n=p_SteamAPI_ISteamFriends_GetFriendCount(friends_api,k_EFriendFlagImmediate);
         for(int i=0;i<n;i++){uint64_t id=p_SteamAPI_ISteamFriends_GetFriendByIndex(friends_api,i,k_EFriendFlagImmediate);
@@ -1047,7 +1089,9 @@ static void bench_eval(){
         static const char *signal=getenv("DRTC_TEST_SEAT_BARRIER");
         if(gate.state==road_bench::Admission::Failed)return;
         if(!joined_at){
-            const int wanted=atoi(count);
+            // A late-join fixture starts two players first. The third waits on
+            // the preview until a live NPC becomes available.
+            const int wanted=getenv("DRTC_TEST_LATE_FRIEND")&&atoi(count)==3?2:atoi(count);
             int participants=1;
             for(const auto &peer:peers)
                 if(peer.connection&&peer.session.phase==drnet::Phase::Ready)++participants;
@@ -1186,7 +1230,7 @@ extern "C" __declspec(dllexport) void __cdecl dr_online_tick(){
             else if(action==5)load_access();
         }
     }else command=0;
-    if(game_mode&&available){checkpoint_notice_tick();recovery_tick();}
+    if(game_mode&&available){checkpoint_notice_tick();recovery_tick();teamui::tick(now);lobbytools::tick(now);lobbytools::prompt();}
     if(game_mode&&hold_since)return;
     if(game_mode){update_online_ui();seat_tick();progression_tick();npcdlg::tick();vote_tick();mission_tick();update_tick();start_countdown::tick();party_frame();text_size::menu_button_gaps();}
     if(available&&sockets){for(auto &p:peers)if(p.connection)sockets->FlushMessagesOnConnection(p.connection);}
@@ -1390,7 +1434,7 @@ static bool restore_guest(Peer &peer){
     bool missing=false;
     for(int seat=1;seat<4;seat++)
         if(seats[seat].id&&peers[seat-1].session.phase!=drnet::Phase::Ready)missing=true;
-    if(!missing)joinable(false);
+    if(!missing&&joinable(false))lobbytools::closed();
     uint8_t activity=town_session?1:2;
     if(!send_packet(peer,Type::Activity,&activity,1))return false;
     if(run_ending){uint8_t ending=uint8_t(run_ending);return send_packet(peer,Type::Activity,&ending,1);}
@@ -1450,6 +1494,18 @@ static void version_label(){
     memcpy((void*)0x4d10c0,keep,sizeof(keep));
 }
 #include "recovery.h"
+#include "team_report.h"
+#include "team_game.h"
+#include "lobby_tools.h"
+static int lobbytools::report_copy(){return teamdiag::copy();}
+static const char *lobbytools::details(){
+    if(hosting){
+        Details data{};
+        if(!data.parse(previous))return "Reading settings...";
+        compatible=true;format(data);
+    }
+    return summary;
+}
 #include "test_shot.h" // tests only: DRTC_TEST_SHOT
 // Boot reloads Online before the main addon registers its native words. Seal
 // once its extension callback returns control to us, or on the next game tick.
@@ -1653,6 +1709,7 @@ extern "C" __declspec(dllexport) int __cdecl dr_online_start(const char *game,co
     if(installed&&*installed)snprintf(config_dir,sizeof(config_dir),"%s",installed);
     else snprintf(config_dir,sizeof(config_dir),"%s\\..\\config",game_dir);
     if(register_vm && snprintf(presentation_path,sizeof(presentation_path),"%s\\online-presentation.ini",save_dir)<int(sizeof(presentation_path))){
+        teamui::init();
         ping_enabled=GetPrivateProfileIntA("Presentation","PingIndicator",1,presentation_path)!=0;
         local_console.enabled=GetPrivateProfileIntA("Presentation","Console",0,presentation_path)==1;
     }else presentation_path[0]=0;

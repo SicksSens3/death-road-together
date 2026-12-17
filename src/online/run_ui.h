@@ -918,9 +918,10 @@ template<uintptr_t State> static void render(){
         draw_host_road(original<State>);host_road_hud();
     }else original<State>();
     if(state()==int(State)){owner_mark::native_cards();shared_drag::draw();road_order::draw();}
-    if(State!=0x4d1400 && lobby_id && ping_enabled){
+    if(State!=0x4d1400 && lobby_id){
         uint8_t saved[96];memcpy(saved,(void*)0x4d10c0,sizeof(saved));
-        mission::draw_ping_indicator(false);
+        if(ping_enabled&&(!at_title()||party_active))mission::draw_ping_indicator(false);
+        teamui::menu();
         memcpy((void*)0x4d10c0,saved,sizeof(saved));FN(0x47c7d0,void,void)();
     }
     int seat=local_slot();if(!lobby_id||!party_active||run_ending||seat<0)return;

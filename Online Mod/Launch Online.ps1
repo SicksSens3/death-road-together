@@ -7,6 +7,39 @@ $root=[IO.Path]::GetFullPath($PSScriptRoot)
 . (Join-Path $root 'Sync Online.ps1')
 . (Join-Path $root 'Cloud Profile.ps1')
 $priorAudioDriver=$env:SDL_AUDIODRIVER
+# Only reproduce a known local selection. Never accept scripts, paths or URLs from a peer.
+function New-OnlineMatchCopy($Source,$Stage,$InstalledGame,$Original,$Selection,$Expected,$DisplayText){
+    $names=@('main-menu','rare-rewards','cheats','vehicle-seats','rare-recruitment','mouse-bindings','mission-clock','purrmz-cats','fullscreen','map-builder')
+    if($Selection -lt 0 -or $Selection -gt 1023 -or $Expected -cnotmatch '^[a-f0-9]{64}\z'){throw 'Invalid feature selection.'}
+    $files=Online-Inventory $Source -Runtime -Installed:$InstalledGame
+    if((Online-Fingerprint $files) -ne $Original){throw 'Local game changed. Relaunch before matching.'}
+    if(Test-Path -LiteralPath $Stage){throw 'Match directory already exists.'}
+    [void][IO.Directory]::CreateDirectory($Stage)
+    foreach($name in $files.Keys){
+        if($name -eq 'deathforth/mods/party.df'){continue}
+        $from=if($InstalledGame -and $name -eq 'prog.exe'){'drtc-game.exe'}else{$name}
+        $to=Online-Child $Stage $name
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($to))
+        [IO.File]::Copy((Online-Child $Source $from),$to)
+    }
+    $mods=Join-Path $Stage 'deathforth/mods'
+    $module=[IO.File]::ReadAllText((Join-Path $mods 'modular.df'))
+    [void][IO.Directory]::CreateDirectory((Join-Path $mods 'features'))
+    for($i=0;$i -lt $names.Count;$i++){
+        $key=$names[$i]
+        $path=Join-Path $mods "features/$key.df"
+        if($Selection -band (1 -shl $i)){
+            if(!$module.Contains("dr-feature-$key")){throw "Missing local feature $key."}
+            if(!(Test-Path -LiteralPath $path)){[IO.File]::WriteAllText($path,"1 to dr-feature-$key`n",[Text.Encoding]::ASCII)}
+        }elseif(Test-Path -LiteralPath $path){Remove-Item -LiteralPath $path}
+    }
+    [IO.File]::Copy((Join-Path $root 'overlay/party.df'),(Join-Path $mods 'party.df'))
+    [IO.File]::WriteAllText((Join-Path $mods 'display.df'),$DisplayText,[Text.Encoding]::ASCII)
+    Online-WriteFeatureSettings $Stage
+    Online-WriteContentCatalog $Stage
+    $result=Online-Fingerprint (Online-Inventory $Stage -Runtime)
+    if($result -ne $Expected){throw 'Feature selection alone cannot match this host. Check both game and feature pack versions.'}
+}
 $lock=Online-Lock
 try {
     if($SmokeTest -or $TitleTest -or $Probe -or $HostTest){$env:SDL_AUDIODRIVER='dummy'}
@@ -89,6 +122,8 @@ try {
             Remove-Item Env:\DRTC_RARE_QA_FILE -ErrorAction SilentlyContinue
         }
     }else{
+        $env:DRTC_FEATURE_SWITCH=[Guid]::NewGuid().ToString('N')
+        $request=Join-Path $save ($env:DRTC_FEATURE_SWITCH+'.ini')
         $cloudAccount='skip'
         try{$cloudAccount=Online-SyncSteamProfile $root $game $save $false $profileAccount}catch{Write-Warning $_}
         if((Online-ProfileId $game) -ne $profileAccount){throw 'Steam account changed before launch.'}
@@ -104,6 +139,35 @@ try {
         }
         try{Update-OnlineIncidentWatch $watch -ExitCode $proc.ExitCode}catch{Write-Warning 'Could not save local diagnostics.'}
         if($proc.ExitCode -ne 0){throw "The game exited with code $($proc.ExitCode)."}
+        if(Test-Path -LiteralPath $request -PathType Leaf){
+            $selection=[IO.File]::ReadAllText($request)
+            Remove-Item -LiteralPath $request
+            if($selection -cnotmatch '(?m)^Selection=([0-9]{1,4}) ([a-f0-9]{64}) ([0-9]{1,20})\r?$'){throw 'Invalid match request.'}
+            $mask=[int]$Matches[1];$expected=$Matches[2];$dest=$Matches[3]
+            $stage=Join-Path $profile ('TeamSession-'+[Guid]::NewGuid().ToString('N'))
+            try{
+                New-OnlineMatchCopy $game $stage $useInstalled $state.Fingerprint $mask $expected $display
+                if((Online-ProfileId $game) -ne $profileAccount){throw 'Account changed during feature switch.'}
+                $env:DRTC_CONNECT_LOBBY=$dest
+                $env:DRTC_ONLINE_FINGERPRINT=$expected
+                $env:DRTC_FEATURE_SWITCH=$null
+                $watch=$null
+                try{$watch=New-OnlineIncidentWatch $save $stage}catch{Write-Warning 'Local diagnostics unavailable.'}
+                $proc=Start-Process -FilePath (Join-Path $stage 'prog.exe') -WorkingDirectory $stage -WindowStyle Normal -PassThru
+                while(!$proc.WaitForExit(5000)){
+                    if($watch){try{Update-OnlineIncidentWatch $watch}catch{}}
+                }
+                try{Update-OnlineIncidentWatch $watch -ExitCode $proc.ExitCode}catch{Write-Warning 'Could not save local diagnostics.'}
+                if($proc.ExitCode -ne 0){throw "Game exited with code $($proc.ExitCode)."}
+            }finally{
+                if((Test-Path -LiteralPath $stage) -and $proc.HasExited){
+                    $dir=Get-Item -LiteralPath $stage
+                    if($dir.Parent.FullName -eq [IO.Path]::GetFullPath($profile) -and $dir.Name -cmatch '^TeamSession-[a-f0-9]{32}\z' -and !($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+                        Remove-Item -LiteralPath $dir.FullName -Recurse -Force
+                    }
+                }
+            }
+        }
         if($proc.ExitCode -eq 0 -and $cloudAccount -ne 'skip'){
             try{$null=Online-SyncSteamProfile $root $game $save $true $cloudAccount}catch{Write-Warning $_}
         }
@@ -112,6 +176,7 @@ try {
     if($Installed){[IO.File]::WriteAllText((Join-Path $root 'launch-error.txt'),$_.Exception.Message)}
     throw
 }finally{
+    Remove-Item Env:\DRTC_FEATURE_SWITCH -ErrorAction SilentlyContinue
     Remove-Item Env:\DRTC_ONLINE_FINGERPRINT -ErrorAction SilentlyContinue
     $env:SDL_AUDIODRIVER=$priorAudioDriver
     $lock.Dispose()

@@ -5,7 +5,7 @@ struct Shop { uint8_t level[58]{}; };
 static constexpr char metadata[]="drtc-online-shop";
 static Shop sampled,offer;
 static uint64_t target,deadline;
-enum Stage {Idle,Reading,Confirming,Joining};
+enum Stage {Idle,Reading,DetailsOpen,Reviewed,Confirming,Joining};
 static Stage stage;
 static bool remember_off;
 static bool warnings(){
@@ -74,20 +74,18 @@ static void preview_join(uint64_t id){
 }
 static void preview_tick(){
     using namespace progression;
-    if(stage!=Reading)return;
+    if(stage!=Reading&&stage!=Reviewed)return;
     if(GetTickCount64()>deadline){clear_preview();invite_code::clear_joining();show_invite_status("Cannot verify lobby upgrades. Check the host's online version.");return;}
     auto data=[&](const char *key){return p_SteamAPI_ISteamMatchmaking_GetLobbyData(matchmaking,target,key);};
     auto version=data("drtc-online-protocol");auto pack=data("drtc-online-pack");
     if(!version||!*version||!pack||!*pack)return;
-    if(strcmp(version,drnet::VersionText)||strcmp(pack,dr_content_fingerprint_hex)){
-        clear_preview();invite_code::clear_joining();show_invite_status("Different online version or installed mod pack.");return;
-    }
-    Shop remote{};if(decode_shop(data(metadata),remote))compare(remote);
+    Shop remote{};
+    if(decode_shop(data(metadata),remote)&&lobbytools::confirm(target,version,pack))compare(remote);
 }
 static bool preview_matches(uint64_t id){
     using namespace progression;
     Shop remote{};
-    return stage==Joining&&id==target&&decode_shop(p_SteamAPI_ISteamMatchmaking_GetLobbyData(matchmaking,id,metadata),remote)&&
+    return stage==Joining&&id==target&&lobbytools::verified(id)&&decode_shop(p_SteamAPI_ISteamMatchmaking_GetLobbyData(matchmaking,id,metadata),remote)&&
         !memcmp(&offer,&remote,sizeof(Shop));
 }
 static void finish_join(){
