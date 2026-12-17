@@ -1,62 +1,106 @@
 // Main-thread journal. Never execute history strings or use them for gameplay.
 namespace journal {
-struct Page {
-    uint32_t id;
-    char title[40],text[5000];
-    drjournal::Result result;
-};
-static Page pages[32];
+using drjournal::Page;
+static Page pages[drjournal::PageLimit];
+static drjournal::Reader incoming;
 static int count,index,tab,scroll,member_index;
 static bool opened,ended,playing;
 static uint32_t area;
-static int before_gas,hp[8],ids[8];
-static uint32_t pending;
+static int supplies[7],hp[8],ids[8];
+static uint32_t seeds[8];
+static uint8_t *person(int);
+static uint32_t identity(uint8_t *);
+static uint32_t pending,chosen;
 static uint64_t sampled;
 static void reset(){
-    book={};count=index=scroll=tab=member_index=0;area=pending=0;
+    incoming={};
+    for(auto &peer:peers)peer.history={};
+    book={};count=index=scroll=tab=member_index=0;area=pending=chosen=0;
     opened=ended=playing=false;sampled=0;
     road_pauser=0;
 }
+static void sample_party(){
+    // Same six shared supply slots as the host inventory panel. Take the
+    // health baseline from live characters, not a delayed roster refresh.
+    memcpy(supplies,(const void*)0x9e2260,sizeof(supplies));
+    for(int i=0;i<8;i++){
+        ids[i]=mission::crew[i].id;
+        auto c=person(ids[i]);
+        if(!c)continue;
+        seeds[i]=identity(c);
+        hp[i]=std::clamp(*(int*)(c+320),0,255);
+    }
+}
 static void page(uint32_t id,const char *title,const char *text){
     if(!party_active||!id||!text[0]||(count&&pages[0].id==id))return;
-    if(opened&&tab==0&&count)index=std::min(index+1,31);
-    if(count<32)++count;
+    if(opened&&tab==0&&count)index=std::min(index+1,int(drjournal::PageLimit)-1);
+    if(count<int(drjournal::PageLimit))++count;
     memmove(pages+1,pages,sizeof(Page)*(count-1));
     auto &p=pages[0];p={};p.id=id;
     portable_text(p.title,sizeof(p.title),title[0]?title:"Road event");
-    for(int i=0;i<4999&&text[i];i++)p.text[i]=text[i]=='\n'?'\n':
+    for(unsigned i=0;i+1<sizeof(p.text)&&text[i];i++)p.text[i]=text[i]=='\n'?'\n':
         (text[i]>=32&&text[i]<=126&&text[i]!='$'?text[i]:' ');
     if(!hosting)return;
-    pending=p.result.id=id;before_gas=*(int*)0x9e2268;
-    for(int i=0;i<8;i++){ids[i]=mission::crew[i].id;hp[i]=mission::crew[i].health;}
+    pending=p.result.id=id;chosen=0;
 }
 static void pick(int i){
-    if(!pending||i<0||i>=eventvote::host_prompt.count)return;
+    if(!pending||pending!=eventvote::host_prompt.id||chosen||i<0||i>=eventvote::host_prompt.count)return;
+    chosen=pending;
+    sample_party(); // exclude changes made during the vote itself
     portable_text(pages[0].result.choice,80,eventvote::host_parts[eventvote::host_prompt.lines+i].text);
 }
 static void result(){
     if(!pending||!hosting||!count||pages[0].id!=pending)return;
     pending=0;
+    if(chosen!=pages[0].id)return; // cancelled or replaced before the choice took effect
+    chosen=0;
     auto &r=pages[0].result;
-    auto add=[&](const char *s){
-        size_t n=strlen(r.changes);
-        snprintf(r.changes+n,sizeof(r.changes)-n,"%s%s",n?"  /  ":"",s);
-    };
+    r.supplies(supplies,(const int*)0x9e2260);
     char part[48];
-    auto delta=int64_t(*(int*)0x9e2268)-before_gas;
-    if(delta&&delta>=-99999&&delta<=99999){
-        snprintf(part,sizeof(part),"%+d fuel",int(delta));add(part);
-    }
     for(int i=0;i<8;i++)if(ids[i]){
-        auto c=FN(0x428ae0,uint8_t*,int)(ids[i]);
+        auto c=person(ids[i]);
+        if(!c||identity(c)!=seeds[i])continue;
         int health=std::clamp(*(int*)(c+320),0,255);
         if(hp[i]==health)continue;
         char name[16];portable_text(name,sizeof(name),(char*)c+28);
-        snprintf(part,sizeof(part),"%s %+d HP",name,health-hp[i]);add(part);
+        snprintf(part,sizeof(part),"%s %+d HP",name,health-hp[i]);r.add(part);
     }
     broadcast(Type::Result,(uint8_t*)&r,sizeof(r));
 }
+static void replay(Peer &peer){
+    // The current prompt already arrives through the normal vote snapshot.
+    peer.history.begin(run_serial,pages,count,pending);
+}
+static void send_history(Peer &peer,uint64_t now){
+    auto &cursor=peer.history;
+    if(!cursor.id||now<cursor.due)return;
+    if(cursor.run!=run_serial||!party_active){cursor={};return;}
+    cursor.due=now+100;
+    // Keep history behind the recovery barrier and regular game updates.
+    for(int n=0;n<4&&cursor.id;n++){
+        const auto *page=cursor.find(pages,count);
+        drjournal::HistoryChunk part{};
+        if(!page||!cursor.make(*page,part)){cursor={};return;}
+        if(!send_packet(peer,Type::History,&part,sizeof(part)))return;
+        cursor.advance(pages,count,part);
+    }
+}
 static bool receive(const drnet::Packet &p){
+    if(p.type==Type::History){
+        const auto part=mission_value<drjournal::HistoryChunk>(p);
+        if(!party_active||verify_returning_run||!incoming.accept(part,remote_run))return false;
+        if(incoming.complete()){
+            incoming.merge(pages,count,index,opened&&tab==0);
+#ifdef DRTC_ROAD_BENCH
+            if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_FAIR_RESTART")){
+                char line[96];snprintf(line,sizeof(line),"journal QA replay pages=%d choice=%d changes=%d",
+                    count,int(incoming.page.result.choice[0]!=0),int(incoming.page.result.changes[0]!=0));
+                log_line(line);
+            }
+#endif
+        }
+        return true;
+    }
     if(p.type==Type::Journal){
         auto v=mission_value<drjournal::Snapshot>(p);if(!v.valid())return false;
 #ifdef DRTC_ROAD_BENCH
@@ -261,6 +305,9 @@ static void tick(){
                 book.score[0].items,book.score[1].items,book.score[1].travel);log_line(l);
         }
     }
+    if(playing&&!hosting&&incoming.complete()&&!hold_since&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_FAIR_RESTART")){
+        opened=true;tab=0;
+    }
     if(playing&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_FAIR_NOTEBOOK")){
         static uint64_t since;
         if(!since)since=GetTickCount64();
@@ -315,6 +362,7 @@ static void tick(){
             if(!send_packet(p,Type::Journal,&book,sizeof(book)))continue;
             p.last_book=book;
         }
+        send_history(p,now);
     }
 }
 

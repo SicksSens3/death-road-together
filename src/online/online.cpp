@@ -136,6 +136,7 @@ struct Peer {
     drvote::Rules last_rules{};
     drmission::CrewEntry last_crew[8]{};
     drjournal::Snapshot last_book{};
+    drjournal::Replay history{};
 };
 static Peer peers[3];
 static drnet::Seat seats[4];
@@ -392,6 +393,7 @@ static uint64_t skipped_members[3];
 static void checkpoint_notice_tick();
 namespace journal {
 static drjournal::Snapshot book;
+static void replay(Peer &);
 static drjournal::Observation before_actor(uint8_t *,int);
 static void targeted(uint8_t *);
 static void after_actor(const drjournal::Observation &),world(),kill(unsigned,unsigned,unsigned);
@@ -905,7 +907,7 @@ static void poll_messages(Peer &peer,uint64_t now){
         if(valid&&verified)peer.invite_verified=true;
         if(valid)netlog::record(false,packet.type,drnet::terrain_type(packet.type)?2u:1u,packet.size,size_t(message->m_cbSize));
         if(valid){
-            if(!hosting&&(packet.type==Type::Journal||packet.type==Type::PlayerMotion||drnet::terrain_type(packet.type)||packet.type==Type::MissionTileCol||packet.type==Type::MissionActorRemovals||(packet.type>=Type::MissionFrame&&packet.type<=Type::MissionActors)||packet.type==Type::VoteText||
+            if(!hosting&&(packet.type==Type::Journal||packet.type==Type::History||packet.type==Type::PlayerMotion||drnet::terrain_type(packet.type)||packet.type==Type::MissionTileCol||packet.type==Type::MissionActorRemovals||(packet.type>=Type::MissionFrame&&packet.type<=Type::MissionActors)||packet.type==Type::VoteText||
                          packet.type==Type::CrewEntry||packet.type==Type::Resident||packet.type==Type::Appearance||packet.type==Type::MenuState)){
                 if(now-peer.world_window>=1000){peer.world_window=now;peer.world_packets=0;}
                 // 20 Hz delta scenes + 60 Hz player poses + room keyframes with room for roster updates.
@@ -962,6 +964,7 @@ static void poll_messages(Peer &peer,uint64_t now){
                 }
                 if(valid&&peer.connection&&party_active){
                     valid=restore_guest(peer)&&recovery_snapshot(peer);
+                    if(valid)journal::replay(peer);
                     if(valid&&hold_since)restored_connection=true;
                 }
                 if(valid&&peer.connection&&game_mode&&!party_active)valid=start_countdown::sync_peer(peer);}
@@ -977,7 +980,7 @@ static void poll_messages(Peer &peer,uint64_t now){
             if(packet.type==Type::Recovery){valid=recovery_record(peer,packet);}
             else if(hosting&&drnet::blocked_command(packet.type,hold_since!=0,peer.input_barrier!=0)){
                 // The old connection can have reliable gameplay commands in flight.
-            }else if(packet.type==Type::Journal||packet.type==Type::Result){
+            }else if(packet.type==Type::Journal||packet.type==Type::Result||packet.type==Type::History){
                 valid=game_mode&&!hosting&&journal::receive(packet);
             }else if(packet.type==Type::LoanPage){
                 if(now-peer.option_start>=1000){peer.option_records=peer.loan_records=0;peer.option_start=now;}

@@ -1,5 +1,13 @@
 # Where we left off
 
+## Rejoining the event journal | Protocol 92 draft
+
+Use matching P92 builds on every seat. After a returning guest passes the run and recovery checks, the host sends the current notebook, newest first. Up to 32 pages stay in host memory for this run only. An active vote uses its normal snapshot. History fills missing entries and choices without replaying actions, duplicating events or moving the reader off a retained page. It cannot restore a closed host's notebook.
+
+Start measuring when the host applies the winning choice. The notebook lists immediate changes in food, fuel, meds, bullets, rifle ammo, shells and HP for the same character. Ignore cancelled choices and changes during voting. A delayed effect can still fall outside the observation window. Keep authored stories separate from measured outcomes.
+
+For a disposable two-copy test with simulated Steam, interrupt the guest after several votes and relaunch during the seat hold. With DRTC_TEST_FAIR_RESTART, confirm the recovered page count and choices. Separately use DRTC_TEST_FINDS to verify the same guest's two finds and only the opened fridge checked after a restart. Real Steam on separate PCs and a complete victory run still need testing.
+
 ## Notebook contrast and story references | Protocol 91 draft
 
 Render only the original dark notebook text in the binding rings' gold (#FFC554) with the original black shadow. Keep the cream paper, binding, tab colors, red headings, teal results, font sizes and positions as in 09a423a. This is a display change only. All three tabs were inspected in a two-copy bench. The item badges, mission HUD and network layout are unchanged.

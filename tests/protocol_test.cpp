@@ -427,7 +427,7 @@ int main(int argc,char **argv){
     }
     {
         using namespace drmission;
-        CHECK(Version==91);
+        CHECK(Version==92);
         CHECK(drmission::valid_default_action(0,0));
         CHECK(drmission::valid_default_action(1025,1026));
         CHECK(!drmission::valid_default_action(1025,1025));
@@ -3760,6 +3760,100 @@ int main(int argc,char **argv){
             CHECK(!deliver(guest,host,kind,data,size));guest.tx--;
         }
         CHECK(!mutate(book));CHECK(!mutate(result));
+        {
+            using namespace drjournal;
+            {
+                drjournal::Result changes{1};
+                int a[]={0,11,10,1,0,0,10},b[]={9,8,8,2,15,9,0};
+                changes.supplies(a,b);
+                CHECK(!strcmp(changes.changes,"-3 food / -2 fuel / +1 meds / +15 bullets / +9 rifle ammo / -10 shells"));
+                changes={1};changes.supplies(a,a);CHECK(!*changes.changes);
+                int invalid[]={0,-1,10,1,0,0,INT32_MAX};
+                changes.supplies(a,invalid);CHECK(!*changes.changes);
+                int low[7]{},high[]={0,99999,99999,99999,99999,99999,99999};
+                changes.supplies(low,high);
+                for(int i=0;i<8;i++)changes.add("ABCDEFGHIJKLMNO -255 HP");
+                CHECK(changes.valid()&&strlen(changes.changes)>270);
+                CHECK(!strcmp(changes.changes+strlen(changes.changes)-7,"-255 HP"));
+            }
+            static Page hostPages[PageLimit]{}, restored[PageLimit]{};
+            auto &page=hostPages[1];
+            hostPages[0].id=51;page.id=page.result.id=50;
+            strcpy(page.title,"Rail yard");strcpy(page.result.choice,"Leave");
+            strcpy(page.result.changes,"-2 fuel");
+            hostPages[2].id=hostPages[2].result.id=47;
+            strcpy(hostPages[2].text,"Short page");
+            Replay cursor{};Reader reader{};HistoryChunk chunk{};
+            int num=0,selected=0;
+            for(unsigned length:{1u,199u,200u,201u,400u,4999u}){
+                memset(page.text,'a',length);page.text[length]=0;page.text[0]='\n';
+                cursor.begin(8,hostPages,3,51);
+                CHECK(cursor.id==50&&cursor.run==8);
+                unsigned parts=0;
+                while(cursor.id==50){
+                    CHECK(cursor.make(page,chunk));
+                    CHECK(deliver(host,guest,Type::History,&chunk,sizeof(chunk)));
+                    CHECK(!deliver(guest,host,Type::History,&chunk,sizeof(chunk)));guest.tx--;
+                    CHECK(!reader.accept(chunk,9));
+                    CHECK(reader.accept(chunk,8));
+                    cursor.advance(hostPages,3,chunk);
+                    CHECK(reader.complete()==(cursor.id==47));++parts;
+                }
+                CHECK(parts==(length+ChunkBytes-1)/ChunkBytes);
+                CHECK(!strcmp(reader.page.text,page.text)&&!strcmp(reader.page.result.changes,"-2 fuel"));
+                CHECK(cursor.id==47&&cursor.offset==0);
+            }
+            CHECK(!mutate(chunk));
+            auto bad=chunk;bad.text[0]='$';CHECK(!bad.valid());
+            bad=chunk;bad.text[1]=0;CHECK(!bad.valid());
+            bad=chunk;bad.text[ChunkBytes-1]='x';CHECK(!bad.valid());
+            bad=chunk;bad.result.id=0;CHECK(!bad.valid());
+            bad=chunk;bad.title[0]='\r';CHECK(!bad.valid());
+            bad=chunk;bad.offset=2;CHECK(!bad.valid());
+            bad=chunk;bad.length=5000;CHECK(!bad.valid());
+            bad=chunk;bad.run=0;CHECK(!bad.valid());
+            reader.merge(restored,num,selected,true);
+            reader.merge(restored,num,selected,true);
+            CHECK(num==1&&selected==0&&restored[0].id==50);
+            CHECK(cursor.make(hostPages[2],chunk)&&reader.accept(chunk,8));
+            reader.merge(restored,num,selected,true);
+            CHECK(num==2&&restored[1].id==47&&selected==0);
+            cursor.advance(hostPages,3,chunk);CHECK(!cursor.id);
+            page.id=page.result.id=53;cursor.begin(8,hostPages+1,1,0);
+            CHECK(cursor.make(page,chunk)&&reader.accept(chunk,8)&&!reader.complete());
+            reader.merge(restored,num,selected,true);CHECK(num==2);
+            cursor.advance(hostPages+1,1,chunk);
+            CHECK(cursor.make(page,chunk));
+            bad=chunk;bad.result.id=54;CHECK(!reader.accept(bad,8));
+            bad=chunk;bad.run=9;CHECK(!reader.accept(bad,9));
+            bad=chunk;bad.result.choice[0]='X';CHECK(!reader.accept(bad,8));
+            bad=chunk;bad.offset+=ChunkBytes;CHECK(!reader.accept(bad,8));
+            Reader fresh{};CHECK(!fresh.accept(chunk,8));
+            while(cursor.id){
+                CHECK(cursor.make(page,chunk)&&reader.accept(chunk,8));
+                cursor.advance(hostPages+1,1,chunk);
+            }
+            reader.merge(restored,num,selected,true);
+            CHECK(num==3&&selected==1&&restored[1].id==50);
+            for(unsigned i=0;i<40;i++){
+                reader.page.id=100+i;reader.merge(restored,num,selected,true);
+            }
+            CHECK(num==32&&selected==31&&restored[31].id==108);
+            reader.page.id=1;reader.merge(restored,num,selected,true);CHECK(restored[31].id==108);
+            // A new event arrives during the transfer. Continue the pinned event even
+            // when it has moved a slot, then stop at the oldest remaining entry.
+            cursor.begin(8,hostPages+1,1,0);
+            CHECK(cursor.find(hostPages,3)==hostPages+1);
+            CHECK(!cursor.find(hostPages+2,1));
+            cursor.begin(8,hostPages,1,51);CHECK(!cursor.id);
+            // A missed live result can be repaired without overwriting a newer result.
+            num=1;selected=0;restored[0]={};restored[0].id=reader.page.id;
+            reader.page.result.id=reader.page.id;strcpy(reader.page.result.choice,"repaired");
+            reader.merge(restored,num,selected,false);
+            CHECK(!strcmp(restored[0].result.choice,"repaired")&&num==1);
+            strcpy(reader.page.result.choice,"stale");reader.merge(restored,num,selected,false);
+            CHECK(!strcmp(restored[0].result.choice,"repaired")&&num==1);
+        }
         {
             auto bad=book;bad.score[1].alive=2;CHECK(!bad.valid());
             bad=book;bad.score[1].outcome=6;CHECK(!bad.valid());
