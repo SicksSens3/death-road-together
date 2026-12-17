@@ -405,7 +405,7 @@ struct Layout {
     float u=std::min(w/330.f,h/205.f),x=(w-306*u)*.5f,y=(h-178*u)*.5f;
     void box(float a,float b,float c,float d,unsigned color){rect(x+a*u,y+b*u,c*u,d*u,color);}
     void line(const char *s,float a,float b,float size=1.f,unsigned color=ink){
-        text(s,x+a*u,y+b*u,size*u,color==ink?0xffffff:color);
+        text(s,x+a*u,y+b*u,size*u,color==ink?gold:color);
     }
 };
 static int max_scroll;
