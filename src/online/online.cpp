@@ -1687,6 +1687,22 @@ extern "C" __declspec(dllexport) int __cdecl dr_online_start(const char *game,co
     report();
     return available;
 }
+// The native back button is not enabled yet while the text is typing.
+// Let the game execute the same first choice and its normal return handler.
+static bool upgrade_back_key(){
+    using namespace eventvote;
+    if(!modal()||vote_showing()||displayed||resolving||administrative||num(0x17a0)||
+       (party_active&&lobby_id&&!local_menu&&(in_shared_run||town_session)))return false;
+    const char *base=(const char*)data();
+    if(!drvote::upgrade_exit(base+0x1404,base+0x5c,num(0x13fc)))return false;
+    num(0x13e8)=num(0x13ec);
+    num(0x179c)=num(0x17a4)=0;
+    num(0x17a0)=1;
+#ifdef DRTC_ROAD_BENCH
+    if(getenv("DRTC_FAKE_STEAM"))log_line("test: upgrade back");
+#endif
+    return true;
+}
 extern "C" __declspec(dllexport) int __cdecl dr_online_key(uint8_t *event){
     // The game bridge may still forward input after a failed initial
     // registration or reload. Do not call console or menu words then.
@@ -1715,10 +1731,10 @@ extern "C" __declspec(dllexport) int __cdecl dr_online_key(uint8_t *event){
     }
     if(road_order::input(type,scan,event))return 1;
     if(((type==0x300&&!event[13]&&(scan==41||scan==44))||(type==0x651&&event[12]==6))&&road_pause_key())return 1;
-    if(type==0x651&&event[12]==6&&npcdlg::escape_key())return 1;
+    if(type==0x651&&event[12]==6&&(npcdlg::escape_key()||upgrade_back_key()))return 1;
     if(type==0x651&&event[12]==6&&mission::panel::key(41))return 1;
     if(type!=0x300||event[13])return 0;
-    if(scan==41&&npcdlg::escape_key())return 1;
+    if(scan==41&&(npcdlg::escape_key()||upgrade_back_key()))return 1;
     if(mission::panel::key(scan))return 1;
     if(scan==43&&mission_cycle_key())return 1;
     if(scan!=41)return 0;

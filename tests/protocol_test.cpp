@@ -5069,6 +5069,14 @@ int main(int argc,char **argv){
     }
     {
         using namespace drvote;
+        char label[80]="BACK",description[5000]="Description  ZOMBO POINTS: 9 / 10";
+        CHECK(upgrade_exit(label,description,2));
+        strcpy(label,"Leave for now");CHECK(upgrade_exit(label,description,8));
+        strcpy(label,"Leave this thing be");CHECK(upgrade_exit(label,description,1));
+        CHECK(!upgrade_exit(label,description,9)&&!upgrade_exit(label,description,0));
+        strcpy(label,"Unlock");CHECK(!upgrade_exit(label,description,2));
+        strcpy(label,"BACK");strcpy(description,"Other dialogue");CHECK(!upgrade_exit(label,description,2));
+        memset(description,'a',sizeof(description));CHECK(!upgrade_exit(label,description,2));
         Rules rules{First,60,63,30,6}; CHECK(rules.valid());
         int lo[]={4,0},hi[]={8,1};
         rules.count=2;rules.values[0]=8;rules.values[1]=1;CHECK(rules.matches(2,lo,hi));
