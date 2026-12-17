@@ -1011,6 +1011,7 @@ static void party_frame(){
     static bool library_loaded;if(!library_loaded){library_loaded=true;eval_local("gstats{ load } filesave{ load-custchars }");}
     title_layout();
 #ifdef DRTC_ROAD_BENCH
+    qa_title_resize();
     qa_title_logo();
     qa_menu_focus();
 #endif

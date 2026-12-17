@@ -1,5 +1,9 @@
 # Where we left off
 
+## Title lighting and resize | Protocol 88
+
+The EXIT board, posts and outlines take the full foreground light even on hover. Both players passed all five road themes in daylight, sunset and night. DRTC_TEST_TITLE_RESIZE queues mouse motion, press and release in the isolated game window. On two fake-Steam copies the old spot left the seed alone and the new logo changed it at 1024x576, 1280x720, 1920x1080, 2560x1440 and back to 1024x576. START GAME and EXIT passed centre hit tests. These were resized windows. Exclusive fullscreen and physical controllers remain unverified.
+
 ## Menu navigation | Protocol 88
 
 The local moki/p88-menu-focus branch uses native button bounds for mouse hover and the active selection for keyboard or controller navigation. The pointer and click handlers stay native. The field HUD keeps seat rings, explicit calls, loot history and connection status. Protocol 88 is unchanged.
