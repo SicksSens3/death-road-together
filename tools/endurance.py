@@ -206,6 +206,8 @@ def first_script_error(origin):
                     return 'workbench-nip'
                 if ' drop ' in line and 'charmisc.df' in line:
                     return 'charmisc-drop'
+                if 'trader-camp-shared.df' in line and re.search(r'not found at\s*"\s*//\s*"', line):
+                    return 'trader-comment'
                 if 'dr-title-news' in line:
                     return 'title'
                 return 'missing_word'

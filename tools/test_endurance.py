@@ -326,6 +326,16 @@ Save-SeatFailure 'duplicate'
             log.write_text('ERROR: not found at private\nERROR: INVALID TYPE')
             self.assertEqual(e.first_script_error(root), 'missing_word')
 
+    def test_comment_lookup_is_distinct_from_nested_compilation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            log = root/'dr2c_log_test.txt'
+            log.write_text('ERROR: not found at " // " in INTERPRET on line 1116, stack: '
+                           '[ "road.df" "events/trade/trader-camp-shared.df" ]\n'
+                           'CALL TRACE:\n  <RUN>: //\n  <token>: $loadfile\n')
+            self.assertEqual(e.first_script_error(root), 'trader-comment')
+            self.assertEqual(e.script_context(root), dict(line=1116, context='file_load', trace_depth=2))
+
     def test_first_native_error_survives_early_stop(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
