@@ -668,9 +668,8 @@ static bool place_extra_in_menu(uint8_t *button){
 #include "title_exit.h"
 static uint8_t *title_exit_button;
 static bool title_exit_behind_bushes;
-// The rail has its own ink in each roadview sheet. Multiplying the
-// green sign sprite by this colour would lose the red channel. Draw the
-// backing with the engine's white tile instead, then the original artwork.
+// Use the sign's own materials for its one-pixel edge. The board and
+// posts share the sign's lighting and hover tint on every road.
 static void draw_title_sign(const uint8_t *sign,float road_scale,bool extend){
     auto *t=(double*)0x4d10c0;
     const double x=t[0],y=t[1],scale=t[4];
@@ -680,19 +679,13 @@ static void draw_title_sign(const uint8_t *sign,float road_scale,bool extend){
     if(standard&&base>0&&base<FN(0x406960,int,void)()-63){
         const auto *atlas=*(const uint8_t**)0x86ca3c;
         const auto *white=atlas+(base+63)*32;
-        // Guardrail at (32,240), in title theme order. Snow covers the
-        // rail in Canada, so use the exposed snow edge at (32,238).
-        static constexpr uint8_t ink[][3]={
-            {57,0,56},{45,3,0},{58,34,47},{58,35,57},{124,153,181}
-        };
-        const unsigned theme=*(const unsigned*)0x9d62ac;
-        const auto &rgb=ink[theme<5?theme:3];
-        const auto *ambient=(const float*)0x9d62d0;
-        auto channel=[&](int i){
-            return rgb[i]/255.f*(extend&&*(int*)0x9d62b4?ambient[i]:1.f);
-        };
         float tint[4];memcpy(tint,(void*)0x4d1110,sizeof(tint));
-        FN(0x409d20,void,float,float,float,float)(channel(0),channel(1),channel(2),1.f);
+        // Base paint and dark post pixels from dr2c_particles32 tile 24.
+        auto outline=[&](int r,int g,int b){
+            constexpr float shade=.40f/255.f;
+            FN(0x409d20,void,float,float,float,float)(
+                r*shade*tint[0],g*shade*tint[1],b*shade*tint[2],tint[3]);
+        };
         // The atlas trims two empty rows at the bottom, but UVULA still
         // anchors the sign at the centre of its original 32-pixel cell.
         const double top=y-16.*scale;
@@ -703,9 +696,11 @@ static void draw_title_sign(const uint8_t *sign,float road_scale,bool extend){
         // Board rows 0..20 have clipped corners. Leave one road pixel
         // around them and around each three-pixel post, including the join.
         const double edge=road_scale,mid=top+10.5*scale;
+        outline(0,112,84);
         fill(x,mid,32*scale+2*edge,19*scale);
         fill(x,mid,30*scale+2*edge,21*scale);
         fill(x,mid,30*scale,21*scale+2*edge);
+        outline(51,51,51);
         const double post=(height-21+(extend?4:0))*scale+edge;
         for(int side:{-1,1})fill(x+side*12.5*scale,top+21*scale+post*.5,3*scale+2*edge,post);
         t[0]=x;t[1]=y;t[3]=t[4]=scale;
