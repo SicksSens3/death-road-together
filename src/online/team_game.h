@@ -4,7 +4,7 @@ namespace teamui {
 using namespace drteam;
 static Pulse pulse{};
 static uint64_t next_send,mark_until,feed_until,accepted[4],last_click;
-static bool tags,patterns=true,strip=true,held,ignore_down;
+static bool patterns=true,held,ignore_down;
 static float mx,my,origin_x,origin_y;
 static uint32_t anchor_epoch;
 static int anchor_room,selection;
@@ -18,14 +18,11 @@ static void reset(){
     held=ignore_down=false;memset(accepted,0,sizeof(accepted));
 }
 static void init(){
-    tags=GetPrivateProfileIntA("Presentation","Names",0,presentation_path)!=0;
     patterns=GetPrivateProfileIntA("Presentation","Shapes",1,presentation_path)!=0;
-    strip=GetPrivateProfileIntA("Presentation","Health",1,presentation_path)!=0;
 }
-static int option(int key,int change){
-    bool &flag=key==110?tags:key==111?patterns:strip;
-    if(change==1&&WritePrivateProfileStringA("Presentation",key==110?"Names":key==111?"Shapes":"Health",flag?"0":"1",presentation_path))flag=!flag;
-    return flag;
+static int player_patterns(int change){
+    if(change==1&&WritePrivateProfileStringA("Presentation","Shapes",patterns?"0":"1",presentation_path))patterns=!patterns;
+    return patterns;
 }
 static uint8_t *location(uint8_t *body){
     using namespace mission;
@@ -268,27 +265,6 @@ static void field(float ox,float oy,float scale,int room,uint32_t epoch){
     int me=local_slot();
     controls(w,h,scale,ox,oy,room,epoch,live&&me>=0&&me<4&&pulse.team[me].state==1);
     if(!live||pulse.epoch!=epoch)return;
-    for(int i=0;i<4;i++){
-        const auto &p=pulse.team[i];if(!p.state||!seats[i].id)continue;
-        const drmission::CrewEntry *e=nullptr;
-        for(auto &candidate:crew)if(candidate.owner==i+1&&candidate.id){e=&candidate;break;}
-        char line[56];
-        if(strip){
-            char health[20]="--";if(e)snprintf(health,sizeof(health),"%u HP",unsigned(e->health));
-            snprintf(line,sizeof(line),"%c P%d %s%s",symbol(i),i+1,p.state==3?"SPEC":p.state==2?"DOWN":health,p.state!=3&&p.room!=room?" / ROOM":"");
-            label(line,54*s,h-(40-i*10)*s,s,i);
-        }
-        if(p.state==3||room!=p.room)continue;
-        auto pos=edge(ox+p.x*scale,oy+p.y*scale,w,h,23*s);
-        if(pos.arrow&&i!=me){
-            snprintf(line,sizeof(line),"%c P%d %c",pos.arrow,i+1,symbol(i));
-            label(line,pos.x,pos.y,s,i);
-        }else if(tags&&e&&!pos.arrow){
-            auto look=crew_look(*e);
-            snprintf(line,sizeof(line),"%c P%d %.12s",symbol(i),i+1,look.name);
-            label(line,pos.x,std::max(20*s,pos.y-32*scale),s,i);
-        }
-    }
     if(pulse.waiting){char l[32];snprintf(l,sizeof(l),"WAITING FOR P%u...",unsigned(pulse.waiting));label(l,w/2,31*s,s);}
     if(now<feed_until)note(0,w/2,h-17*s,s);
     if(pulse.mark.phrase&&now<mark_until){

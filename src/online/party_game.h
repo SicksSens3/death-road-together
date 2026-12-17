@@ -382,7 +382,7 @@ static void party_number(void *vm){
     if(op==104){FN(0x424b00,void,void*,int)(vm,car_departure_hold(arg));return;}
     if(op==117){FN(0x424b00,void,void*,int)(vm,arg==1?lobbytools::report_copy():0);return;}
     if(op>=113&&op<=116){FN(0x424b00,void,void*,int)(vm,lobbytools::action(op,arg));return;}
-    if(op>=110&&op<=112){FN(0x424b00,void,void*,int)(vm,teamui::option(op,arg));return;}
+    if(op==111){FN(0x424b00,void,void*,int)(vm,teamui::player_patterns(arg));return;}
     if(op>=35){FN(0x424b00,void,void*,int)(vm,progress_action(op,arg));return;}
     switch(op){
     case 0: result=local_slot();break;
@@ -953,6 +953,7 @@ static void party_frame(){
     title_layout();
 #ifdef DRTC_ROAD_BENCH
     qa_title_logo();
+    qa_menu_focus();
 #endif
     if(picker_pending>=0){
         int seat=picker_pending;picker_pending=-1;

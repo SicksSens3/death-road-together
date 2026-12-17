@@ -45,6 +45,57 @@ static void layout_kick(bool full,float offset){
     position(button,x+name_width*.5f,y,kick_width,.044f);*(float*)(button+24)=0;button[0xbd]=0;
 }
 
+static drlocal::MenuFocus menu_focus;
+// Only the two menu brackets pass here. The pointer, focus, confirmation
+// and the game's button navigation remain under native control.
+static void menu_bracket(int player,float x,float y,float value,int shadow,int mode){
+    if(player<0||player>3)return;
+    auto *cursor=(uint8_t*)0x79da80+player*0x38;
+    auto *selected=*(uint8_t**)(cursor+0x34);
+    const uintptr_t offset=uintptr_t(selected)-uintptr_t(btn(0));
+    const int count=*(int*)0x6ca2e0;
+    if(count<=0||count>300)return;
+    const bool valid=offset<uintptr_t(count)*0x150&&offset%0x150==0&&!selected[0xbd]&&!selected[0xbe];
+    const bool nav=menu_focus.navigating(state());
+    auto *hover=nav||player||!menu_focus.inside?nullptr:
+        FN(0x431460,uint8_t*,float,float)(float(*(int*)0x9525a0),float(*(int*)0x9525a4));
+    const bool visible=menu_focus.show(player,nav,valid,hover!=nullptr);
+#ifdef DRTC_ROAD_BENCH
+    static const bool trace=getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_MENU_FOCUS");
+    if(trace&&!player&&mode==1){
+        static int last=-1;
+        int key=menu_focus.device*8+(valid?4:0)+(hover?2:0)+int(visible);
+        if(last!=key){
+            char info[104];last=key;
+            snprintf(info,sizeof(info),"test: menu input=%d selected=%d hover=%d visible=%d",int(menu_focus.device),valid,hover!=nullptr,visible);
+            log_line(info);
+        }
+    }
+#endif
+    if(!visible)return;
+    // Some R5 title bridges recheck WASD with a Windows poll and drop
+    // gamepad focus. Use their original draw trampoline only on this exact
+    // title layout. Keep the roster drag and other non-title hooks intact.
+    uintptr_t draw=0x431b60;
+    if(at_title()&&*(uint8_t*)draw==0xe9&&*(int32_t*)(draw+1)==0xab0710-0x431b65){
+        static constexpr uint8_t original[]={0x55,0x57,0xb8,0x80,0xda,0x79,0,0xe9,0x5b,0x14,0x98,0xff};
+        if(!memcmp((void*)0xab0700,original,sizeof(original)))draw=0xab0700;
+    }
+    if(nav){
+        FN(draw,void,int,float,float,float,int,int)(player,x,y,value,shadow,mode);
+        return;
+    }
+    // Mouse users get the current hit rectangle, never the last focused
+    // button or a frame of interpolation from another menu.
+    const float scale=*(float*)0x4d14ac;
+    if(!(scale>0.f))return;
+    float &w=*(float*)(cursor+0x18),&h=*(float*)(cursor+0x1c);
+    const float old_w=w,old_h=h;
+    w=*(float*)(hover+0x28)/scale;h=*(float*)(hover+0x2c)/scale;
+    FN(draw,void,int,float,float,float,int,int)(player,*(float*)(hover+16),*(float*)(hover+20),value,shadow,mode);
+    w=old_w;h=old_h;
+}
+
 namespace text_size {
 #include "../menu_layout.h"
 static int &level=menu_scale_level;

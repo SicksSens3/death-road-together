@@ -138,7 +138,7 @@ defer dr-recovery-options
 : dr-toggle-drop 1 113 dr-party-action drop dr-recovery-options ;
 : dr-whats-new
  dr-panel "WHAT'S NEW" cyoa-title!
- "Team health, player patterns and off-screen indicators are available in TEAM TOOLS. Click the middle mouse button to ping. Hold to choose a call." text!
+ "Use TEAM TOOLS to change player patterns or copy a bug report. Click the middle mouse button to ping. Hold to choose a call." text!
  "You can review host settings before joining. On death you take over your follower first." +crtext
  choice( "GOT IT" )choice back-esc ;
 : dr-recovery-warning 0 38 dr-party-action drop dr-recovery-options ;
@@ -154,9 +154,7 @@ defer dr-recovery-options
  choice( "BACK" )choice: dr-multiplayer-settings back-esc ;
 last to dr-recovery-options
 defer dr-team-screen
-: dr-team-names 1 110 dr-party-action drop dr-team-screen ;
 : dr-team-shapes 1 111 dr-party-action drop dr-team-screen ;
-: dr-team-health 1 112 dr-party-action drop dr-team-screen ;
 : dr-report-copy
  1 117 dr-party-action
  dr-panel "BUG REPORT" cyoa-title!
@@ -172,9 +170,7 @@ defer dr-team-screen
  choice( 0 52 dr-party-action if "Steam Cloud: ON" else "Steam Cloud: OFF" then )choice: dr-cloud-toggle
  choice( "COPY BUG REPORT" )choice: dr-report-copy
  choice( "WHAT'S NEW" )choice: dr-whats-new
- choice( 0 110 dr-party-action if "NAMES: ON" else "NAMES: OFF" then )choice: dr-team-names
  choice( 0 111 dr-party-action if "PLAYER PATTERNS: ON" else "PLAYER PATTERNS: OFF" then )choice: dr-team-shapes
- choice( 0 112 dr-party-action if "TEAM HEALTH: ON" else "TEAM HEALTH: OFF" then )choice: dr-team-health
  choice( "BACK" )choice: dr-multiplayer-settings back-esc ;
 last to dr-team-screen
 : dr-multiplayer-settings-screen

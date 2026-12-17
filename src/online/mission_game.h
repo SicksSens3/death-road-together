@@ -2031,6 +2031,7 @@ static bool hook_sites(){
         {0x489f14,0x47a720,(uintptr_t)test_pet_plot<0>},{0x489fdb,0x47a720,(uintptr_t)test_pet_plot<1>},
         {0x48a162,0x47a720,(uintptr_t)test_pet_plot<1>},{0x48a20f,0x47a720,(uintptr_t)test_pet_plot<0>},
 #endif
+        {0x432164,0x431b60,(uintptr_t)menu_bracket},{0x43219d,0x431b60,(uintptr_t)menu_bracket},
         {0x4759c5,0x4343a0,(uintptr_t)text_size::cursor_typing}, // Native menu cursors yield to text entry.
         {0x42e9b5,0x475770,(uintptr_t)text_size::console_buttons}, // Only the console widget draw pass.
         {0x4304e9,0x48f9c0,(uintptr_t)submit_console_line}, // Native console submission only.

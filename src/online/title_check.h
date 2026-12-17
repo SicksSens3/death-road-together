@@ -10,6 +10,39 @@ static void qa_title_click(uint8_t *button){
     if(button&&*(void**)(button+0xe4))FN(*(void**)(button+0xe4),int,void*,int)(button,3);
 }
 #ifdef DRTC_ROAD_BENCH
+// Exercise the normal SDL event path without moving the desktop pointer.
+static void qa_menu_focus(){
+    static const bool enabled=getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_MENU_FOCUS");
+    if(!enabled||!title_logo_scale)return;
+    static auto push=resolve<int(__cdecl*)(void*)>(GetModuleHandleA("SDL2.dll"),"SDL_PushEvent");
+    static uint64_t start=GetTickCount64();
+    static int previous=-1;
+    int step=int((GetTickCount64()-start)/1550);
+    if(step==previous||step>5||!push)return;
+    previous=step;
+    // SDL_PushEvent does not change the physical keyboard or pad state
+    // polled by UVULA. Supply the corresponding native focus change too.
+    if(step==3||step==4){
+        const float w=FN(0x404e00,float,void)(),h=FN(0x404e20,float,void)();
+        FN(0x4326d0,void,int,float,float)(0,.201f*w,(step==3?.662f:.715f)*h);
+    }
+    uint8_t event[56]{};
+    int32_t type=step==3?0x300:step==4?0x651:0x400;
+    memcpy(event,&type,4);
+    if(type==0x400){
+        int x=int(FN(0x404e00,float,void)()*(step==1?.201f:.72f));
+        int y=int(FN(0x404e20,float,void)()*(step==1?.609f:.615f));
+        memcpy(event+20,&x,4);memcpy(event+24,&y,4);
+        event[28]=1;
+    }else if(type==0x300){
+        event[12]=1;event[16]=81;
+        int key=0x40000051;memcpy(event+20,&key,4);
+    }else{event[12]=12;event[13]=1;}
+    push(event);
+    if(type!=0x400){
+        event[0]++;event[type==0x300?12:13]=0;push(event);
+    }
+}
 static void qa_title_logo(){
     if(!getenv("DRTC_FAKE_STEAM")||!getenv("DRTC_TEST_LOGO_HIT")||!title_logo_scale)return;
     static uint64_t start=GetTickCount64();

@@ -1354,6 +1354,24 @@ int main(int argc,char **argv){
         for(auto input:{"","enabled","CHEATS ENABLED"," cheats enabled","cheats enabled ","cheats enabled x","cheats  enabled","cheats enabled\n"})
             CHECK(drlocal::cheat_command(input)==CheatCommand::Other);
         CHECK(drlocal::cheat_command(nullptr)==CheatCommand::Other);
+        drlocal::MenuFocus focus;
+        auto selected=[&](int player,bool valid,bool hit,int screen=1){
+            return focus.show(player,focus.navigating(screen),valid,hit);
+        };
+        CHECK(!selected(0,true,false));
+        CHECK(selected(0,false,true)&&!selected(1,true,true));
+        focus.input(0x300,40,0,0,1,true);CHECK(!selected(0,true,false));
+        focus.input(0x300,80,0,0,1,true);CHECK(selected(0,true,false)&&!selected(0,false,true));
+        CHECK(!selected(0,true,false,2));
+        focus.input(0x300,26,0,0,1,false);CHECK(!selected(0,true,false));
+        focus.input(0x300,22,0,0,1,true);CHECK(selected(0,true,false));
+        focus.input(0x400,0,0,0,1,true);CHECK(!selected(0,true,false)&&selected(0,true,true));
+        focus.input(0x200,0,11,0,1,true);CHECK(!selected(0,true,true));
+        focus.input(0x650,0,1,1200,1,true);CHECK(!selected(0,true,false));
+        focus.input(0x650,0,0,-22000,1,true);CHECK(selected(0,true,false,2));
+        focus.input(0x401,0,0,0,1,true);CHECK(!selected(0,true,false));
+        focus.input(0x651,0,0,0,1,true);CHECK(selected(1,true,false));
+        focus.input(0x654,0,0,0,1,true);CHECK(!selected(1,true,false));
         int native_calls=0;
         auto native_typing=[&]{++native_calls;return 7;};
         CHECK(drlocal::cursor_typing(true,native_typing)==1 && native_calls==0);

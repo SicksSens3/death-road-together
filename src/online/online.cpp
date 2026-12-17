@@ -156,7 +156,7 @@ static bool receive(Peer &,const drnet::Packet &);
 static void tick(uint64_t);
 static void field(float,float,float,int,uint32_t);
 static void menu();
-static int option(int,int);
+static int player_patterns(int);
 static char symbol(int);
 }
 static drnet::Seat seats[4];
@@ -1781,6 +1781,10 @@ extern "C" __declspec(dllexport) int __cdecl dr_online_key(uint8_t *event){
         if(type>=0x300&&type<=0x6ff)return 1;
     }
     if(((type==0x300&&scan==41)||(type==0x401&&event[16]==3)||(type==0x651&&event[12]==6))&&shared_drag::back())return 1;
+    int16_t axis=0;
+    memcpy(&axis,event+16,sizeof(axis));
+    const bool menu=type==0x300&&!mission::local_weapon_control()&&!mission::replica_control();
+    menu_focus.input(type,scan,event[12],type==0x602?event[13]:axis,menu?state():0,menu);
     if(type>=0x200&&type<=0x403)
         dr_mouse_event(event,mission::replica_control(),mission::local_weapon_control());
     if(type==0x400||type==0x401||type==0x402){

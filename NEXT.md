@@ -1,5 +1,11 @@
 # Where we left off
 
+## Menu navigation | Protocol 88
+
+The local moki/p88-menu-focus branch uses native button bounds for mouse hover and the active selection for keyboard or controller navigation. The pointer and click handlers stay native. The field HUD keeps seat rings, explicit calls, loot history and connection status. Protocol 88 is unchanged.
+
+Two muted fake-Steam windows passed DRTC_TEST_MENU_FOCUS at 1024x576. The test queues SDL events and supplies native focus for the keyboard and pad steps. Both showed brackets on hover and focused controls, then cleared them over empty space. Both entered the UNLOCKS town. The build passed 70,742 checks and 107 tool tests. Physical pad navigation still needs a hardware check.
+
 ## Title logo click target | Protocol 88
 
 The local moki/p88-logo-hitbox branch keeps the logo and its native button together above START GAME. The scenery renderer still sees the original road placement. Both muted fake-Steam clients passed DRTC_TEST_LOGO_HIT at 1024x576. The logo changed the background, the old area was clear and START GAME retained its own target. The Steam Play cache and local test copies match their respective builds. Real Steam and fullscreen mouse input remain untested for this change.
@@ -9,7 +15,7 @@ The local moki/p88-logo-hitbox branch keeps the logo and its native button toget
 The local branch moki/team-tools builds against Protocol 88. Both players must update. The source commit excludes generated overlays. Use build.py before running from source. Keep the test ZIP private.
 
 - Host Settings lists mode, day, rule flags, known feature switches, seats and voting. Admission still checks the complete fingerprint and reviews upgrades. A match request gives the Windows launcher only the selection, digest and lobby number. It stages an isolated copy using local files and rejects a different final fingerprint. No remote code or friend secret enters the launcher.
-- Team Tools in Multiplayer Settings controls survivor names, patterned seat identifiers and team health. Same-room edge directions and other-room labels use the host's snapshot. A middle click marks the map. Hold and gesture for five fixed calls. Right-stick press and tilt is the gamepad alternative. The host checks the sender, epoch, room, point and cooldown. The latest call wins. Loot uses a white marker.
+- Team Tools in Multiplayer Settings controls patterned seat identifiers. A middle click marks the map. Hold and gesture for five fixed calls. Right-stick press and tilt is the gamepad alternative. The host checks the sender, epoch, room, point and cooldown. The latest call wins. Loot uses a white marker.
 - The connection display reports each guest's latency to the host. The waiting indicator checks focus and message gaps. Inventory history retains four recent sampled equipment changes. It cannot reliably distinguish drops from breaks or show actions between samples. Copy Bug Report creates a new ZIP with up to 120 recent numeric samples and counts from fixed error categories. It never includes the raw player log.
 - Added Steam status and Join Game handling, a local last-lobby link for eligible Steam friends, What's New, and opt-in friend drop-in. Open the lobby and turn on Friend Drop-In before the run. A bot and a free seat are required. Waits, votes and locked panels restrict joins.
 - Offline grid search, F1 favourites, feature defaults and verified backup and restore live in the separate offline project. Launch Modded handles backup requests after a clean exit. It preserves the previous profile on restore.
