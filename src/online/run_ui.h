@@ -859,20 +859,7 @@ __attribute__((regparm(2))) static void title_bushes_with_exit_sign(int layer,in
                     std::clamp(.55f+.45f*amb[1],0.f,1.f),
                     std::clamp(.55f+.45f*amb[2],0.f,1.f),1.f);
             }
-            // Low points in the animated hedge can expose a gap. Extend
-            // just the posts behind it, keeping the board and hit area fixed.
-            const auto *sign=atlas+id*32;
-            const unsigned height=*(const uint16_t*)(sign+6);
-            if(*(const uint16_t*)(sign+4)==32&&height>=29&&height<=32){
-                alignas(4) uint8_t posts[32];memcpy(posts,sign,sizeof(posts));
-                *(uint16_t*)(posts+2)+=uint16_t(height-6);
-                *(uint16_t*)(posts+6)=6;
-                const double y=t[1];
-                t[1]=y+(height*.5+1.)*scale;
-                FN(0x47a720,void,void*,int,int)(posts,0,0);
-                t[1]=y;
-            }
-            FN(0x47a720,void,void*,int,int)((void*)sign,0,0);
+            draw_title_sign(atlas+id*32,road_scale,true);
             memcpy((void*)0x4d10c0,saved_turtle,sizeof(saved_turtle));
             memcpy((void*)0x4d1110,saved_color,sizeof(saved_color));
         }

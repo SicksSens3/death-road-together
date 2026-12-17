@@ -668,6 +668,36 @@ static bool place_extra_in_menu(uint8_t *button){
 #include "title_exit.h"
 static uint8_t *title_exit_button;
 static bool title_exit_behind_bushes;
+// The roadside props have a one-scene-pixel ink edge. Stamp the alpha
+// silhouette first so the cut corners and the gap between the legs stay
+// intact. Both pieces share one outline, even when the hedge dips.
+static void draw_title_sign(const uint8_t *sign,float road_scale,bool extend){
+    auto *t=(double*)0x4d10c0;
+    const double x=t[0],y=t[1];
+    const unsigned height=*(const uint16_t*)(sign+6);
+    const bool legs=extend&&*(const uint16_t*)(sign+4)==32&&height>=29&&height<=32;
+    alignas(4) uint8_t posts[32];
+    if(legs){
+        memcpy(posts,sign,sizeof(posts));
+        *(uint16_t*)(posts+2)+=uint16_t(height-6);
+        *(uint16_t*)(posts+6)=6;
+    }
+    auto stamp=[&](double dx,double dy){
+        t[0]=x+dx;
+        if(legs){
+            t[1]=y+dy+(height*.5+1.)*t[4];
+            FN(0x47a720,void,void*,int,int)(posts,0,0);
+        }
+        t[1]=y+dy;
+        FN(0x47a720,void,void*,int,int)((void*)sign,0,0);
+    };
+    float tint[4];memcpy(tint,(void*)0x4d1110,sizeof(tint));
+    FN(0x409d20,void,float,float,float,float)(0.f,0.f,0.f,1.f);
+    stamp(-road_scale,0);stamp(road_scale,0);
+    stamp(0,-road_scale);stamp(0,road_scale);
+    memcpy((void*)0x4d1110,tint,sizeof(tint));
+    stamp(0,0);
+}
 static int title_exit_sign_button(void *ptr,int event){
     if(event==6)return 1; // no framed button box around the roadside sign
     if(event==7){
@@ -687,7 +717,7 @@ static int title_exit_sign_button(void *ptr,int event){
         t[3]=t[4]=scale;
         FN(0x409c60,void,double)(0.);
         FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
-        FN(0x47a720,void,void*,int,int)((void*)(atlas+id*32),0,0);
+        draw_title_sign(atlas+id*32,road_scale,false);
         memcpy((void*)0x4d10c0,saved,sizeof(saved));
         return 1;
     }
