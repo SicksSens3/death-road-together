@@ -44,6 +44,15 @@ static void qa_menu_focus(){
     }
 }
 static void qa_title_logo(){
+    // Cycle the five native road themes in bench captures. P2 also checks
+    // the night tint. Only the private title scene changes.
+    if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_GUARDRAIL")&&title_logo_scale&&
+       native_title_logo==(int(*)(void*,int))0xab3010&&title_exit_behind_bushes){
+        static const uint64_t start=GetTickCount64();
+        *(unsigned*)0xab0c88=unsigned((GetTickCount64()-start)/2000%5);
+        *(unsigned*)0xab0c8c=getenv("DRTC_TEST_HOST")?0:2;
+        return;
+    }
     if(!getenv("DRTC_FAKE_STEAM")||!getenv("DRTC_TEST_LOGO_HIT")||!title_logo_scale)return;
     static uint64_t start=GetTickCount64();
     static bool done=false;
