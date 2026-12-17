@@ -19,12 +19,18 @@ static char prefix[MAX_PATH];
 static uint64_t first_ms,next_ms,every_ms;static bool by_ms;
 // A 24-bit bottom-up BMP: the row order glReadPixels gives, so the rows go out as read.
 static bool write_bmp(const char *path,int w,int h,const uint8_t *bgr,int stride){
-    FILE *f=fopen(path,"wb");if(!f)return false;
+    // The bench stops each process at a deadline. Publish a frame only
+    // after the complete pixel buffer and header have reached the file.
+    char partial[MAX_PATH+64];
+    int len=snprintf(partial,sizeof(partial),"%s.partial",path);
+    if(len<1||size_t(len)>=sizeof(partial))return false;
+    FILE *f=fopen(partial,"wb");if(!f)return false;
     const uint32_t image=uint32_t(stride)*uint32_t(h),size=54+image;
     uint8_t head[54]{};head[0]='B';head[1]='M';memcpy(head+2,&size,4);head[10]=54;head[14]=40;
     memcpy(head+18,&w,4);memcpy(head+22,&h,4);head[26]=1;head[28]=24;memcpy(head+34,&image,4);
     const bool ok=fwrite(head,1,54,f)==54&&fwrite(bgr,1,image,f)==image;
-    fclose(f);return ok;
+    if(fclose(f)!=0||!ok)return false;
+    return MoveFileExA(partial,path,MOVEFILE_REPLACE_EXISTING)!=0;
 }
 static void save_frame(unsigned burst=0){
     HDC dc=wglGetCurrentDC();HWND window=dc?WindowFromDC(dc):nullptr;RECT r{};

@@ -1,5 +1,21 @@
 # Where we left off
 
+## Local team tools and lobby review | Protocol 88
+
+The local branch moki/team-tools builds against Protocol 88. Both players must update. The source commit excludes generated overlays. Use build.py before running from source. Keep the test ZIP private.
+
+- Host Settings lists mode, day, rule flags, known feature switches, seats and voting. Admission still checks the complete fingerprint and reviews upgrades. A match request gives the Windows launcher only the selection, digest and lobby number. It stages an isolated copy using local files and rejects a different final fingerprint. No remote code or friend secret enters the launcher.
+- Team Tools in Multiplayer Settings controls survivor names, patterned seat identifiers and team health. Same-room edge directions and other-room labels use the host's snapshot. A middle click marks the map. Hold and gesture for five fixed calls. Right-stick press and tilt is the gamepad alternative. The host checks the sender, epoch, room, point and cooldown. The latest call wins. Loot uses a white marker.
+- The connection display reports each guest's latency to the host. The waiting indicator checks focus and message gaps. Inventory history retains four recent sampled equipment changes. It cannot reliably distinguish drops from breaks or show actions between samples. Copy Bug Report creates a new ZIP with up to 120 recent numeric samples and counts from fixed error categories. It never includes the raw player log.
+- Added Steam status and Join Game handling, a local last-lobby link for eligible Steam friends, What's New, and opt-in friend drop-in. Open the lobby and turn on Friend Drop-In before the run. A bot and a free seat are required. Waits, votes and locked panels restrict joins.
+- Offline grid search, F1 favourites, feature defaults and verified backup and restore live in the separate offline project. Launch Modded handles backup requests after a clean exit. It preserves the previous profile on restore.
+
+### Evidence and follow-up
+
+The production and road bench builds ran 70,728 checks, 100,000 malformed packets, 20,000 structured hostile payloads and 3,952 generated records across 68 types. The production build also ran 107 tool tests. Local fake-Steam runs use separate profiles and muted audio. In late106 two players started and a third took over a live companion during the mission. In mismatch107 a simulated feature difference blocked joining until it was resolved. A forced P2 disconnect produced recovery holds of 5,156 and 5,171 ms. The four-seat mismatch108 run produced all three guest ping records. Screenshot conversion failed after shutdown on the last P3 bitmap, 54 bytes short. The recorder now renames a partial file only after close. In mismatch109 all four clients completed the test with zero critical markers, all three guests received the call, all four diagnostic ZIPs passed inspection, and all 262 captured PNGs passed verification. The simulated missing Vehicle Seats marker was cleared by the harness. Separate launcher checks reproduced the desired fingerprint from a temporary modular fixture, rejected an incorrect digest and verified the source was unchanged. The full restart through the UI remains untested.
+
+Verify the real Steam presence display, join callbacks, account-scoped crash rejoin and the complete click-to-relaunch route. Exercise physical controller models, actual clipboard paste, concurrent item movement, and restores interrupted at each filesystem step. A real Steam session remains separate from the local evidence.
+
 ## Local follow-up | Survivor takeover, doors and guest death rendering | Protocol 87
 
 When a player dies the host keeps every living player in place, reserves explicitly assigned followers for their owners first, then fills vacancies with free companions before taking another available NPC. Only controllable bodies qualify in a mission. Empty seats spectate. A simultaneous P1 and P2 death handed #4 to P1 and #3 to P2 in both protocol builds. The isolated checks also exercised the Status portrait and Follow control, reconnect countdown, lagged P3, repeated fallback and all four seats occupied. A character change now retires pending attack feedback.
