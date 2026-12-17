@@ -345,6 +345,31 @@ static void rebuild_tab(int tab){
     if(hosting)wrap_host_layouts();else project_roster();
     FN(0x478e70,void,void)();
 }
+#ifdef DRTC_ROAD_BENCH
+static void bench_follow_menu(int slot){
+    if(!opened||!hosting||!shared()||state()!=0x4d14ec||*(int*)0x87b164!=0x4b4640)return;
+    if(!slot){
+        if(*(int*)0x86d9f8>=2&&*(int*)0x86d9f8<=4){
+            wrap_host_layouts();
+            if(original_layout[1]){
+                *(int*)0x86d9f4=1;rebuild_tab(1);
+                log_line("test: opened status tab");
+            }
+        }
+        return;
+    }
+    if(!status_open()||!field_npc(road_team[slot-1]))return;
+    int id=road_team[slot-1];
+    auto handler=selected_follower()==id?follow_button:status_portrait;
+    for(int i=0;i<std::min(299,*(int*)0x6ca2e0);i++){
+        auto b=btn(i);
+        if(*(uintptr_t*)(b+0xe4)!=uintptr_t(handler)||*(int*)(b+4)!=id||b[0xbd]||b[0xbe])continue;
+        log_line(handler==follow_button?"test: clicked follow button":"test: clicked status portrait");
+        handler(b,3);return;
+    }
+    log_line("test: status control unavailable");
+}
+#endif
 static int crew_page_button(void *ptr,int event){
     if(event!=3)return FN(0x47acf0,int,void*,int)(ptr,event);
     if(opened&&state()==0x4d14ec&&page_count>1){

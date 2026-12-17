@@ -2116,32 +2116,54 @@ static void find_survivors(){
         for(int i=0;i<4;i++)if(ch&&ch==character[i]&&seats[i].id&&alive_on_team(ch))survivor[i]=t;
     }
 }
+static int host_takeover;
 static void assign_living(){
-    auto team=road_team;
-    for(int i=0;i<4;i++)if(!seats[i].id||!alive_on_team(character[i])){
+    unsigned lost=0;
+    uint64_t players[4]{};
+    bool vacant=false;
+    for(int i=0;i<4;i++){
+        players[i]=seats[i].id;
+        if(players[i]&&alive_on_team(character[i]))continue;
+        if(players[i])vacant=true;
+        if(players[i]&&character[i])lost|=1u<<i;
         if(i&&character[i]){
             auto &p=peers[i-1];p.playback={};p.seen_delay_ms=0;p.latch.reset();p.input={};p.input_at=0;
+            p.pending_door={};p.door_tap={};p.accelerator={};p.evaluation={};p.attack_wait={};
         }
         character[i]=0;
     }
-    // Reserve all surviving owners before assigning any vacant seat.
-    for(int i=0;i<4;i++)if(!character[i]&&seats[i].id){
-        for(int k=0;k<8;k++){
-            int id=team[(i+k)%8];
-            if(alive_on_team(id)&&std::find(character,character+4,id)==character+4){
-                character[i]=id;roster_started=true;break;
-            }
-        }
+    if(!vacant)return;
+    fill_survivors(character,road_team,players,follow_player,lost,[](int id){
+        // Undeployed reserves have no controllable body during a mission.
+        return alive_on_team(id)&&(!active||crew_body(id));
+    });
+    for(int i=0;i<4;i++)if(character[i]){
+        roster_started=true;
+        // A former follower must not inherit a stale order when it becomes
+        // an NPC again after a manual survivor switch.
+        follow_player[character[i]]=0;
     }
+    if(lost&1)host_takeover=active?character[0]:0;
+#ifdef DRTC_ROAD_BENCH
+    if(lost&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_CREW_RIDE")){
+        char msg[112];snprintf(msg,sizeof(msg),"test: lost mask %u owners %d %d %d %d",
+                              lost,character[0],character[1],character[2],character[3]);log_line(msg);
+    }
+#endif
 }
 #ifdef DRTC_ROAD_BENCH
 // Test the same status-menu assignment and car paths on isolated copies.
 // All trace identifiers below are local crew slots or entity numbers.
+namespace panel { static void bench_follow_menu(int slot); }
 static void bench_crew_command(const char *cmd){
     if(!getenv("DRTC_FAKE_STEAM")||!getenv("DRTC_TEST_CREW_RIDE")||
        !active||!hosting||hold_since||vote_showing())return;
     int slot=0;
-    if(sscanf(cmd,"!crew-cycle %d",&slot)==1&&slot>=1&&slot<=8){
+    if(sscanf(cmd,"!crew-down %d",&slot)==1&&slot>=1&&slot<=4&&survivor[slot-1]){
+        as_player(survivor[slot-1],"player .character@ .kill");
+    }else if(sscanf(cmd,"!crew-menu %d",&slot)==1&&slot>=0&&slot<=8){
+        panel::bench_follow_menu(slot);
+    }else if(sscanf(cmd,"!crew-cycle %d",&slot)==1&&slot>=1&&slot<=8){
         cycle_follower(road_team[slot-1]);
     }else if(sscanf(cmd,"!crew-out %d",&slot)==1&&slot>=1&&slot<=4&&survivor[slot-1]){
         if(slot>1)car_menu_pick(slot-1,0);
@@ -2224,8 +2246,12 @@ static void reconcile_team(bool entering){
         }
         return;
     }
+    // Native leader selection may already point at a different free NPC.
+    // Bind P1 to the chosen replacement once, then allow manual switching.
+    bool replacing=host_takeover&&host_takeover==character[0];
+    host_takeover=0;
     if(local==survivor[0])return;
-    if(!local||local[2]!=1||seat_of(local)>0||!alive_on_team(*(int*)(local+0x148))){
+    if(replacing||!local||local[2]!=1||seat_of(local)>0||!alive_on_team(*(int*)(local+0x148))){
         // A native pause-menu selection cannot take another connected seat.
         local=survivor[0];*(int*)0x9e2238=character[0];
         FN(0x4548f0,void,int)(local[4]);memcpy((void*)0xa10340,local+0x2c,8);
@@ -7213,7 +7239,7 @@ static void mission_reset(bool recovering){
     memset(mission::appearance,0,sizeof(mission::appearance));
     memset(mission::residents,0,sizeof(mission::residents));
     memset(mission::published_actors,0,sizeof(mission::published_actors));
-    mission::switch_requested=false;mission::roster_started=false;mission::remote_living=-1;
+    mission::switch_requested=false;mission::roster_started=false;mission::remote_living=-1;mission::host_takeover=0;
 }
 static void cycle_survivor(int seat){
     using namespace mission;

@@ -11,6 +11,25 @@
 // UVULA uses a 600-entry thing pool. A complete snapshot replaces the
 // previous one, including removals. No native addresses cross this boundary.
 namespace drmission {
+// Reserve every living player first. A simultaneous death must not let
+// an earlier seat claim a later seat's assigned companion as its fallback.
+template<class Available>
+inline void fill_survivors(int (&owned)[4],const int (&team)[8],const uint64_t (&players)[4],
+                           const uint64_t (&follows)[256],unsigned lost,Available available){
+    // Prefer assigned followers, then unassigned companions, then any NPC.
+    // Initial seats and spectators keep the existing rotating roster order.
+    for(int pass=0;pass<4;pass++){
+        for(int seat=0;seat<4;seat++){
+            if(owned[seat]||!players[seat]||(pass<3&&!(lost&(1u<<seat))))continue;
+            for(int k=0;k<8;k++){
+                const int id=team[(seat+k)%8];
+                if(id<=0||id>255||std::find(owned,owned+4,id)!=owned+4)continue;
+                if((pass==0&&follows[id]!=players[seat])||(pass==1&&follows[id]))continue;
+                if(available(id)){owned[seat]=id;break;}
+            }
+        }
+    }
+}
 // At the native 2x scale, 63 rows cover a 1920-pixel portrait window
 // with a tile of margin on each side of the vertical viewport.
 constexpr int Columns=63, Rows=63, Capacity=599, Batch=8, RemovalBatch=64;

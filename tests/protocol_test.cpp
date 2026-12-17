@@ -4160,6 +4160,27 @@ int main(int argc,char **argv){
              CHECK(!use_vehicle_camera({64,128},true,true));
              CHECK(!use_vehicle_camera({64,128},false,false));
              CHECK(use_vehicle_camera({64,128},false,true));
+             // P2's follower is last in the roster. P1 must not take it,
+             // even when both players die in a single host tick.
+             {
+                 int team[8]={1,2,3,4,5,0,0,0},owners[4]={1,0,0,0};
+                 uint64_t players[4]={11,22,0,0},orders[256]={};
+                 unsigned live=(1u<<1)|(1u<<3)|(1u<<4);
+                 auto pick=[&](unsigned lost){
+                     fill_survivors(owners,team,players,orders,lost,[&](int id){return id<8&&(live&(1u<<id));});
+                 };
+                 orders[4]=22;pick(2);CHECK(owners[0]==1&&owners[1]==4);
+                 owners[0]=owners[1]=0;live&=~(1u<<1);orders[3]=22;orders[4]=11;
+                 pick(3);CHECK(owners[0]==4&&owners[1]==3);
+                 owners[0]=owners[1]=0;orders[4]=0;pick(3);CHECK(owners[0]==4&&owners[1]==3);
+                 owners[0]=owners[1]=0;live=1u<<3;pick(3);CHECK(!owners[0]&&owners[1]==3);
+                 owners[1]=0;orders[3]=11;pick(2);CHECK(!owners[0]&&owners[1]==3);
+                 owners[1]=0;orders[3]=0;live|=1u<<4;orders[4]=11;
+                 pick(2);CHECK(owners[1]==3&&owners[0]==4);
+                 owners[1]=0;live=0;pick(2);CHECK(!owners[1]);
+                 owners[0]=0;orders[3]=22;team[0]=-1;team[1]=256;team[2]=3;team[3]=3;
+                 live=1u<<3;pick(3);CHECK(!owners[0]&&owners[1]==3);
+             }
              RideFollow ride{};
              for(unsigned tick=0;tick<10;tick++)CHECK(!ride.due(4,2,1,false,tick));
              CHECK(!ride.due(4,2,1,false,9)); // no progress while paused
