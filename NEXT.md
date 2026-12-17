@@ -1,5 +1,9 @@
 # Where we left off
 
+## Title logo click target | Protocol 88
+
+The local moki/p88-logo-hitbox branch keeps the logo and its native button together above START GAME. The scenery renderer still sees the original road placement. Both muted fake-Steam clients passed DRTC_TEST_LOGO_HIT at 1024x576. The logo changed the background, the old area was clear and START GAME retained its own target. The Steam Play cache and local test copies match their respective builds. Real Steam and fullscreen mouse input remain untested for this change.
+
 ## Local team tools and lobby review | Protocol 88
 
 The local branch moki/team-tools builds against Protocol 88. Both players must update. The source commit excludes generated overlays. Use build.py before running from source. Keep the test ZIP private.

@@ -777,7 +777,17 @@ static void __cdecl title_scenery(){
     if(!hosting&&party_active&&state()==0x4d14ec)return;
     const bool victory_road=!hosting&&party_active&&run_ending==3&&road_hud.seq;
     if(!guest_road_view()&&!victory_road){
-        FN(0x4512c0,void,void)();
+        // Only the scenery needs the pre-layout edge. Restore the live
+        // button before the run card, hover, controller and click processing.
+        auto *logo=btn(0);
+        const bool moved=title_logo_scale>0&&*(int*)0x6ca2e0>0&&*(void**)(logo+0xe4)==(void*)title_logo;
+        if(moved){
+            auto &x=*(float*)(logo+16);
+            const float saved=x;
+            x=title_logo_road_left*FN(0x404e00,float,void)()+*(float*)(logo+0x28);
+            FN(0x4512c0,void,void)();
+            x=saved;
+        }else FN(0x4512c0,void,void)();
         title_run::draw();
         return;
     }

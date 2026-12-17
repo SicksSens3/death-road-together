@@ -738,13 +738,13 @@ static bool place_lower_title_menu(uint8_t *extra){
     return true;
 }
 static int (*native_title_logo)(void*,int);
-static float title_logo_x,title_logo_y,title_logo_scale;
+static float title_logo_road_left,title_logo_scale;
 static int title_logo(void *button,int event){
     if(event!=7||!title_logo_scale)return native_title_logo(button,event);
-    // The road renderer uses this widget's original bounds to position the car.
-    // Move the sprite at draw time while leaving the native layout intact.
+    // Use the native hit target as the sprite origin, including after a resize.
+    const auto *b=static_cast<const uint8_t*>(button);
     uint8_t turtle[96];memcpy(turtle,(void*)0x4d10c0,sizeof(turtle));
-    FN(0x409ca0,void,double,double)(title_logo_x,title_logo_y);
+    FN(0x409ca0,void,double,double)(*(const float*)(b+16),*(const float*)(b+20));
     FN(0x409ce0,void,double)(title_logo_scale);
     const int result=FN(0x47c050,int,void*,int)(button,event);
     memcpy((void*)0x4d10c0,turtle,sizeof(turtle));
@@ -757,6 +757,7 @@ static void place_title_logo(float multiplayer_bottom){
     const int width=*(const int16_t*)(sprite+4),height=*(const int16_t*)(sprite+6);
     if(width<=0||height<=0)return;
     const float w=FN(0x404e00,float,void)(),h=FN(0x404e20,float,void)();
+    if(w<=0||h<=0)return;
     const float x=*(const float*)(first+16)/w;
     const float top=*(const float*)(first+20)/h-*(const float*)(first+36)/h*.5f;
     const float gap=top-multiplayer_bottom;
@@ -768,12 +769,14 @@ static void place_title_logo(float multiplayer_bottom){
         const uintptr_t callback=*(const uintptr_t*)(b+0xe4);
         if(*(const int*)(b+0xfc)!=id||(callback!=0x47c050&&callback!=0xab3010&&callback!=(uintptr_t)title_logo))continue;
         if(callback!=(uintptr_t)title_logo){
+            // car_target() reads the original logo's left edge when placing
+            // the car and roadside zombies. Save that edge before moving it.
+            title_logo_road_left=(*(float*)(b+16)-*(float*)(b+0x28))/w;
             native_title_logo=(int(*)(void*,int))callback;
             *(void**)(b+0xe4)=(void*)title_logo;
         }
-        title_logo_x=x*w;
-        title_logo_y=(top-gap*.5f)*h;
         title_logo_scale=logo_w*w/width;
+        position(b,x,top-gap*.5f,logo_w,title_logo_scale*height/h);
         break;
     }
 }
@@ -948,6 +951,9 @@ static void party_frame(){
     if(!party_active)memset(progress_baseline,-1,sizeof(progress_baseline));
     static bool library_loaded;if(!library_loaded){library_loaded=true;eval_local("gstats{ load } filesave{ load-custchars }");}
     title_layout();
+#ifdef DRTC_ROAD_BENCH
+    qa_title_logo();
+#endif
     if(picker_pending>=0){
         int seat=picker_pending;picker_pending=-1;
         if(editable(seat)){
