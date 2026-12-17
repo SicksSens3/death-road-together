@@ -1,5 +1,11 @@
 # Where we left off
 
+## Notebook contrast and story references | Protocol 91 draft
+
+Render the open notebook with white glyphs, a black edge and dark pages. Use the teal strip for the chosen response and observed changes. This is a display change only. All three tabs were inspected in a two-copy bench. The item badges, mission HUD and network layout are unchanged.
+
+The event history stores a temporary choice prompt number. Future authored pages need the host's stable encounter or selected stop and actual forecast. Two stops can share a title and a single stop can have different picker and panel names. Resolve the chosen stop separately from the route selection page. Preserve original text for an ambiguous match, never infer actual rewards from a story, and keep host outcomes separate.
+
 ## Run reports and shared searches | Protocol 91 draft
 
 Use matching P91 builds on every seat. The journal snapshot now includes the current playing state and the name of the last character lost. Count a revival only after observing zero health and a living return with the same native character ID and seed. A replacement preserves the seat's losses. Observe death before ownership changes and freeze totals at the ending. A zombie label requires a lethal change during that zombie's update. Burning is the victim's observed condition. Keep the field or road context when there is no more specific evidence.
