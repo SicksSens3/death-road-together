@@ -404,19 +404,8 @@ struct Layout {
     float w=FN(0x404e00,float,void)(),h=FN(0x404e20,float,void)();
     float u=std::min(w/330.f,h/205.f),x=(w-306*u)*.5f,y=(h-178*u)*.5f;
     void box(float a,float b,float c,float d,unsigned color){rect(x+a*u,y+b*u,c*u,d*u,color);}
-    // A solid black edge keeps small pixel glyphs legible at fractional
-    // window scales. Limit this treatment to the open notebook.
-    void line(const char *s,float a,float b,float size=1.f){
-        if(!*s)return;
-        const float cx=std::round(x+a*u),cy=std::round(y+b*u);
-        const float edge=std::max(1.f,std::round(.45f*u)),scale=size*u/card_text_factor();
-        auto pass=[&](float dx,float dy,float brightness){
-            mission::set_position(cx+dx,cy+dy,scale);
-            FN(0x409d20,void,float,float,float,float)(brightness,brightness,brightness,1.f);
-            FN(0x474b80,void,const char*,int)(s,1);
-        };
-        pass(-edge,0,0);pass(edge,0,0);pass(0,-edge,0);pass(0,edge,0);
-        pass(0,0,1);
+    void line(const char *s,float a,float b,float size=1.f,unsigned color=ink){
+        text(s,x+a*u,y+b*u,size*u,color==ink?0xffffff:color);
     }
 };
 static int max_scroll;
@@ -461,7 +450,7 @@ static bool input(uint32_t type,uint32_t scan,uint8_t *e){
 static void events(Layout &l){
     if(!count){l.line("No road events yet",159,86,1.1f);return;}
     auto &p=pages[index];
-    l.line(p.title,159,40,1.f);
+    l.line(p.title,159,40,1.f,red);
     std::vector<std::string> lines;
     auto wrap=[&](const char *s){
         while(*s){
@@ -476,14 +465,11 @@ static void events(Layout &l){
     int end=int(lines.size());wrap(p.result.choice);wrap(p.result.changes);
     max_scroll=std::max(0,int(lines.size())-8);
     scroll=std::min(scroll,max_scroll);
-    for(int k=0;k<8&&k+scroll<int(lines.size());k++){
-        const int row=k+scroll;
-        if(row>=end)l.box(19,51+12*k,276,12,0x17444b);
-        l.line(lines[row].c_str(),157,57+12*k,.97f);
-    }
+    for(int k=0;k<8&&k+scroll<int(lines.size());k++)
+        l.line(lines[k+scroll].c_str(),159,57+12*k,.91f,k+scroll<end?ink:teal);
     if(max_scroll){l.box(296,52,2,92,0xd4be8a);l.box(295,52+scroll*77.f/max_scroll,4,15,red);}
     char pos[80];snprintf(pos,sizeof(pos),"<  NEWER       %02d / %02d       OLDER  >",index+1,count);
-    l.line(pos,159,164,.83f);
+    l.line(pos,159,164,.83f,paper);
 }
 static void crew(Layout &l){
     if(!mission::crew[member_index].id)page_move(1);
@@ -491,9 +477,9 @@ static void crew(Layout &l){
     if(!v.id){l.line("Waiting for the roster",159,86);return;}
     auto who=mission::crew_look(v);
     char line[112];snprintf(line,sizeof(line),"%.24s    /    HP %u",who.name,v.health);
-    l.line(line,159,39,1.1f);
+    l.line(line,159,39,1.1f,red);
     snprintf(line,sizeof(line),"%.21s   /   %.21s",who.perk[0]?who.perk:"No perk",who.trait[0]?who.trait:"No trait");
-    l.line(line,159,53,.85f);
+    l.line(line,159,53,.85f,teal);
     auto &s=book.sheet[member_index];
     const char *labels[]={"Morale","Attitude","Composure","Charm","Wits","Loyalty","Medical","Mechanical","Shooting","Strength","Dexterity","Fitness","Vitality"};
     for(int i=0;i<13;i++){
@@ -503,31 +489,31 @@ static void crew(Layout &l){
     }
     if(v.owner&&v.owner<=4&&book.trading[v.owner-1][0]){
         snprintf(line,sizeof(line),"<   P%u at %.26s   >",v.owner,book.trading[v.owner-1]);
-        l.line(line,159,164,.84f);
-    }else l.line("<   PREV       PARTY MEMBER       NEXT   >",159,164,.84f);
+        l.line(line,159,164,.84f,gold);
+    }else l.line("<   PREV       PARTY MEMBER       NEXT   >",159,164,.84f,paper);
 }
 static void scores(Layout &l){
     const int col[]={53,105,137,167,204,259};
     const char *labels[]={"PLAYER","KILLS","FINDS","REV","ROAD PX","LAST LOSS"};
-    for(int i=0;i<6;i++)l.line(labels[i],col[i],38,.82f);
+    for(int i=0;i<6;i++)l.line(labels[i],col[i],38,.76f,red);
     const char *cause[]={"","In field","Road event","Burning","Zombie","Event"};
     for(int i=0;i<4;i++){
         auto &s=book.score[i];if(!s.name[0])continue;
         char line[48];int y=53+i*23;
-        snprintf(line,sizeof(line),"P%d %.10s",i+1,s.name);l.line(line,col[0],y,.81f);
-        l.line(s.alive?"Playing":s.deaths?"Fallen":"Watching",col[0],y+9,.76f);
+        snprintf(line,sizeof(line),"P%d %.10s",i+1,s.name);l.line(line,col[0],y,.81f,teal);
+        l.line(s.alive?"Playing":s.deaths?"Fallen":"Watching",col[0],y+8,.68f);
         uint32_t values[]={s.kills,s.items,s.revives,s.travel};
         for(int j=0;j<4;j++){
             snprintf(line,sizeof(line),"%u",values[j]);l.line(line,col[j+1],y+3,values[j]>=100000?.66f:.8f);
         }
-        l.line(s.deaths?cause[s.outcome]:"-",col[5],y,.8f);
+        l.line(s.deaths?cause[s.outcome]:"-",col[5],y,.8f,s.deaths?red:ink);
         if(s.deaths){
             snprintf(line,sizeof(line),"%.10s x%u",s.last,s.deaths);
-            l.line(line,col[5],y+9,.75f);
+            l.line(line,col[5],y+9,.67f);
         }
     }
-    l.line("FINDS = pickups    /    REV = revivals",159,145,.82f);
-    l.line("RUN REPORT     /     J TO CLOSE",159,164,.85f);
+    l.line("FINDS = pickups    /    REV = revivals",159,145,.72f,teal);
+    l.line("RUN REPORT     /     J TO CLOSE",159,164,.85f,paper);
 }
 static void draw(){
     if(!lobby_id||hold_since||console_captures())return;
@@ -555,15 +541,14 @@ static void draw(){
     }else{
         rect(0,0,w,l.h,0x0e111a,.57f);
         l.box(3,4,306,178,0x0f0f18);l.box(0,0,306,178,navy);
-        l.box(4,25,298,128,0x101521);l.box(16,25,1,128,0x804646);
+        l.box(4,25,298,128,paper);l.box(16,25,1,128,0xda8f72);
         for(int i=0;i<8;i++){l.box(3,32+15*i,9,5,ink);l.box(0,32+15*i,10,3,gold);}
         const char *names[]={"1  EVENTS","2  CREW","3  REPORT"};
         for(int i=0;i<3;i++){
-            l.box(8+i*92,4,89,22,tab==i?teal:0x343e55);
-            if(tab==i)l.box(8+i*92,24,89,2,gold);
-            l.line(names[i],52+i*92,15,.95f);
+            l.box(8+i*92,4,89,22,tab==i?paper:teal);
+            l.line(names[i],52+i*92,15,.95f,i==tab?ink:paper);
         }
-        l.line("X",293,14,1.f);
+        l.line("X",293,14,1.f,gold);
         if(!tab)events(l);else if(tab==1)crew(l);else scores(l);
     }
     memcpy((void*)0x4d10c0,saved,96);FN(0x47c7d0,void,void)();

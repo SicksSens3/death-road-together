@@ -2,7 +2,7 @@
 
 ## Notebook contrast and story references | Protocol 91 draft
 
-Render the open notebook with white glyphs, a black edge and dark pages. Use the teal strip for the chosen response and observed changes. This is a display change only. All three tabs were inspected in a two-copy bench. The item badges, mission HUD and network layout are unchanged.
+Render only the original dark notebook text in white with the original black shadow. Keep the cream paper, binding, tab colors, red headings, teal results, font sizes and positions as in 09a423a. This is a display change only. All three tabs were inspected in a two-copy bench. The item badges, mission HUD and network layout are unchanged.
 
 The event history stores a temporary choice prompt number. Future authored pages need the host's stable encounter or selected stop and actual forecast. Two stops can share a title and a single stop can have different picker and panel names. Resolve the chosen stop separately from the route selection page. Preserve original text for an ambiguous match, never infer actual rewards from a story, and keep host outcomes separate.
 
