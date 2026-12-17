@@ -1,5 +1,18 @@
 # Where we left off
 
+## Local follow-up | Zombo Town, companion vehicles and incident evidence | Protocol 86
+
+Upgrade choices now bind native Escape, with a local first-choice check while text is printing. All 18 timed SDL Escape presses in Zombo Town reached the correct screen, including confirmations that offered a purchase. The funded balance stayed at 10. Vendor scripts were invoked directly. Still exercise the remote walk-up and physical Back paths.
+
+The follower target could be correct yet its rider stayed seated for 3 to 6 seconds until the leader returned. Host recovery rechecks a live owner and car ready for interaction, then uses native leave and nearby enter after a short wait. Five fresh tests recorded 19 NPC exits in 172–203 ms and 14 boardings in 219–1,375 ms. All 78 sampled guest visibility windows agreed. A rider still approaching after reassignment had one second before its owner exited again. Keep the reach check. Four humans exited independently. Further checks should cover assignment through the status UI, owner reconnect and split rooms.
+
+A fresh three-seat launch failed before lobby creation on the comment word // in trader-camp-shared.df line 1116. Preserve the failed owner95a bench. All 1,797 before and after file records were identical. The 600 files on the failed host matched a successful launch. The incident watcher and endurance report now identify this failure without exposing raw traces. Root cause still open. Continue testing in fresh profiles.
+
+Compact vehicle retest matched 1,494 aligned shadows. The hat run matched 523 appearance samples and 32 skull draws without isolating a detached hat. In a four-seat 450 ms round-trip run, all 73 applications reached damage. The other 19 selections all had an obstacle flag. Check distance and one pending P4 action before adjusting hit logic. The six-minute run reached game over after roughly two active minutes. No shared 50 ms sampler gap.
+
+Isolated production passed 70,559 checks plus packet tests, 106 Python tests, incident checks and repeat packaging. Rebuild the tracked overlay and launcher together before distribution. The helper pin changed. No protocol change or release.
+
+
 ## Post-2.8.0 | Local only, Protocol 86
 
 On the local follow-up stack through moki/tail-lamp, the driver keeps the same action through arrival menu changes. Press age no longer counts the road as a receive gap. Reject retired mission inputs and still reject genuinely stale presses. After P1 died the other two players reached the next playable mission. All 41 P2 presses there reached host polling in sequence. Both garage exits and sewer traversal reached matching summaries. Four-way competing equipment releases preserved the items. The lagged roster swap cleared all holds.
