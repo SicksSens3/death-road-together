@@ -3463,6 +3463,40 @@ static bool room_built(int room){
     const auto grid=resident_grid(unsigned(room));
     return grid.base && grid.w>=1 && grid.w<=512 && grid.h>=1 && grid.h<=512;
 }
+// A trailing bot can keep aiming at the link but oscillate at its lip.
+// Retry native entry only for a resolved adjacent room, never a map exit.
+// No moving the bot, opening a closed door or overriding a combat target.
+static void follow_open_door(bool enabled){
+    static DoorFollow waits[4]{};
+    const auto tick=*(const uint32_t*)0x7cba40;
+    for(int i=0;i<4;i++){
+        auto &wait=waits[i];
+        const int id=road_team[i];
+        auto bot=enabled&&field_npc(id)?crew_body(id):nullptr;
+        const int seat=bot?follow_seat(id):-1;
+        auto leader=seat>=0?survivor[seat]:nullptr;
+        if(!leader||seat_of(bot)>=0||!alive_on_team(character[seat])||field(bot,0x54)||
+           field(bot,0x2d4)!=field(leader,0)||bot[0xe]||bot[0x64]||field(bot,0x25e)||
+           bot[0x23a]>1||*(int*)(bot+0x22c)>0){wait={};continue;}
+        if(!wait.waiting(id,character[seat],bot[4],leader[4],tick))continue;
+        const float gx=*(float*)(bot+0x2dc),gy=*(float*)(bot+0x2e0);
+        if(!(gx>=0&&gy>=0&&gx<8192&&gy<8192))continue;
+        const int x=int(gx)/16,y=int(gy)/16;
+        const auto tile=resident_grid(bot[4]).at(x,y);
+        if(!tile||tile[0xfa]!=leader[4]||!can_enter_link(tile[0],int8_t(tile[0xe8]))||
+           !drstudy::resolved_link(bot[4],tile[0],tile[0xfa],tile[0xfc],tile[0xfd])||
+           !resident_grid(leader[4]).at(tile[0xfc],tile[0xfd])||
+           !follower_at_door(*(float*)(bot+0x2c),*(float*)(bot+0x30),gx,gy,x,y,tile[0xfb]&3))continue;
+        const auto old=FN(0x47d2e0,int,int)(bot[4]);
+        auto link=FN(0x47d730,uint8_t*,int,int)(x,y);
+        if(link==tile)follow_link(bot,link,x,y);
+        FN(0x47d2e0,int,int)(old);
+#ifdef DRTC_ROAD_BENCH
+        if(getenv("DRTC_TEST_CREW_RIDE"))log_line(bot[4]==leader[4]?"test: crew door recovered":"test: crew door deferred");
+#endif
+        wait={};
+    }
+}
 struct TerrainDoorCandidates {
     struct Tile { uint16_t column,row; };
     Tile tiles[TerrainLinkCap]{};
@@ -8063,6 +8097,7 @@ static void mission_tick(){
         bool frozen=panel::freeze();
         bool live=!frozen&&!vote_showing()&&!hold_since&&!panel::opened&&!npcdlg::host_viewing();
         follow_parked_car(live&&!entering);
+        follow_open_door(live&&!entering);
         if(live)departure_hold.advance(epoch,*(const uint32_t*)0x7cba40);
         // car_menu_pick still validates native menu state, P1 and the per-tick
         // action limit shared with reliable presses and immediate input samples.

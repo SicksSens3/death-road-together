@@ -675,6 +675,24 @@ inline bool touches_door(float x,float y,float dx,float dy,unsigned tx,unsigned 
     };
     return axis(x,dx,float(tx*16)) && axis(y,dy,float(ty*16));
 }
+// The AI target must be the centre of the actual open door. The follower
+// must already be aligned with its mouth and within normal interaction reach.
+inline bool follower_at_door(float x,float y,float gx,float gy,unsigned tx,unsigned ty,unsigned facing){
+    if(tx>=512||ty>=512||facing>3||gx!=16*tx+8||gy!=16*ty+8)return false;
+    int dx=(facing==1)-(facing==3),dy=(facing==2)-(facing==0);
+    return toward_door(gx-x,gy-y,facing)&&touches_door(x,y,float(dx),float(dy),tx,ty,10.f);
+}
+struct DoorFollow {
+    unsigned bot=0,leader=0,from=0,to=0;
+    uint32_t since=0,last=0;
+    bool waiting(unsigned id,unsigned owner,unsigned source,unsigned dest,uint32_t tick){
+        if(!id||!owner||id==owner||source==dest||source>=200||dest>=200){*this={};return false;}
+        if(id!=bot||owner!=leader||source!=from||dest!=to||tick-last>1)
+            *this={id,owner,source,dest,tick,tick};
+        last=tick;
+        return tick-since>=30;
+    }
+};
 inline DoorIntent predict_door(const Frame &f,const Actor &self,float x,float y,int8_t ix,int8_t iy,float reach=10.f){
     if(f.door_count>DoorSites || f.spectator || self.kind!=1 || self.seat!=f.seat || self.room!=f.room)return {};
     float dx=ix/127.f,dy=iy/127.f,mag=std::hypot(dx,dy);

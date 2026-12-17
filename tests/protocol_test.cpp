@@ -1661,6 +1661,17 @@ int main(int argc,char **argv){
         CHECK(!predict_door(f,hero,148,198,127,0).id && !predict_door(f,hero,151,198,-127,0).id);
         CHECK(!predict_door(f,hero,165,198,-127,0).id);
         CHECK(!predict_door(f,hero,151,175,127,0).id && !predict_door(f,hero,151,198,0,0).id);
+        {
+            DoorFollow wait{};
+            for(unsigned j=0;j<30;j++)CHECK(!wait.waiting(4,2,2,3,100+j));
+            CHECK(wait.waiting(4,2,2,3,130));
+            CHECK(!wait.waiting(4,1,2,3,131)&&!wait.waiting(4,1,2,3,170));
+            CHECK(!wait.waiting(4,1,2,2,171)&&!wait.waiting(4,4,2,3,172));
+            CHECK(follower_at_door(50,38,56,24,3,1,0));
+            CHECK(!follower_at_door(47,38,56,24,3,1,0)&&!follower_at_door(56,43,56,24,3,1,0));
+            CHECK(!follower_at_door(50,38,55,24,3,1,0)&&!follower_at_door(50,38,56,24,3,1,2));
+            CHECK(!follower_at_door(NAN,38,56,24,3,1,0));
+        }
         CHECK(touches_door(145,198,1,0,10,12,16) && !touches_door(140,198,1,0,10,12,16));
         CHECK(!touches_door(176,198,1,0,10,12,16) && !touches_door(160,198,1,0,512,12,16));
         CHECK(!can_enter_link(16,1) && !can_enter_link(4,0) && can_enter_link(16,0) && can_enter_link(15,0));
