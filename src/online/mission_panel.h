@@ -300,13 +300,7 @@ static int follow_button(void *ptr,int event){
     if(event!=3)return FN(0x47acf0,int,void*,int)(ptr,event);
     int id=selected_follower();
     if(!id||id!=*(int*)((uint8_t*)ptr+4))return 0;
-    int current=follow_seat(id);if(current<0)return 0;
-    for(int step=1;step<=4;step++){
-        int next=(current+step)%4;
-        if(!seats[next].id||!survivor[next]||(next&&peers[next-1].session.phase!=drnet::Phase::Ready))continue;
-        follow_player[id]=seats[next].id;break;
-    }
-    return 1;
+    return cycle_follower(id);
 }
 static void follower_controls(){
     if(!status_open()){selected_follow_id=0;return;}

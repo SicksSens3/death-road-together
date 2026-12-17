@@ -331,6 +331,16 @@ static int follow_seat(int id){
     }
     return first;
 }
+static int cycle_follower(int id){
+    if(!field_npc(id))return 0;
+    int current=follow_seat(id);if(current<0)return 0;
+    for(int step=1;step<=4;step++){
+        int next=(current+step)%4;
+        if(!seats[next].id||!survivor[next]||(next&&peers[next-1].session.phase!=drnet::Phase::Ready))continue;
+        follow_player[id]=seats[next].id;return 1;
+    }
+    return 0;
+}
 static uint8_t *new_actor(int kind){
     auto t=FN(0x452710,uint8_t*,int)(kind);
     if(t){unsigned id=field(t,0);if(id&&id<=Capacity&&!++life[id])++life[id];}
@@ -2124,6 +2134,43 @@ static void assign_living(){
         }
     }
 }
+#ifdef DRTC_ROAD_BENCH
+// Test the same status-menu assignment and car paths on isolated copies.
+// All trace identifiers below are local crew slots or entity numbers.
+static void bench_crew_command(const char *cmd){
+    if(!getenv("DRTC_FAKE_STEAM")||!getenv("DRTC_TEST_CREW_RIDE")||
+       !active||!hosting||hold_since||vote_showing())return;
+    int slot=0;
+    if(sscanf(cmd,"!crew-cycle %d",&slot)==1&&slot>=1&&slot<=8){
+        cycle_follower(road_team[slot-1]);
+    }else if(sscanf(cmd,"!crew-out %d",&slot)==1&&slot>=1&&slot<=4&&survivor[slot-1]){
+        if(slot>1)car_menu_pick(slot-1,0);
+        else if(field(survivor[0],0x54))eval_local("car-get-out");
+    }else if(sscanf(cmd,"!crew-in %d",&slot)==1&&slot>=1&&slot<=4&&survivor[slot-1]){
+        get_in_car(slot-1,survivor[slot-1]);
+    }
+}
+static void bench_crew_trace(){
+    static const bool enabled=getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_CREW_RIDE");
+    if(!enabled||!active||!hosting)return;
+    static char previous[8][136];
+    for(unsigned i=0;i<8;i++){
+        const int id=road_team[i];
+        auto actor=crew_body(id);
+        if(!actor){previous[i][0]=0;continue;}
+        const int player=seat_of(actor);
+        const int owner=player<0&&field_npc(id)?follow_seat(id):-1;
+        char msg[136];
+        snprintf(msg,sizeof(msg),"test: crew slot %u char %d actor %u player %d owner %d target %u room %u vehicle %u",
+                 i+1,id,unsigned(field(actor,0)),player+1,owner+1,unsigned(field(actor,0x2d4)),
+                 unsigned(actor[4]),unsigned(field(actor,0x54)));
+        if(strcmp(msg,previous[i])){
+            snprintf(previous[i],sizeof(previous[i]),"%s",msg);
+            log_line(msg);
+        }
+    }
+}
+#endif
 static void reconcile_team(bool entering){
     assign_living();find_survivors();
     for(int id=1;id<256;id++)if(follow_player[id]&&!field_npc(id))follow_player[id]=0;
@@ -7868,6 +7915,9 @@ static void mission_tick(){
         bool entering=!active;
         if(entering){active=true;if(!++epoch)++epoch;fx::reset_host();sent_at=0;sent_at_us=0;last_motion_us=last_step_us=0;memset(appearance,0,sizeof(appearance));memset(published_actors,0,sizeof(published_actors));memset(actor_stream,0,sizeof(actor_stream));}
         reconcile_team(entering);
+#ifdef DRTC_ROAD_BENCH
+        bench_crew_trace();
+#endif
         // Observe actual attachments, including arrival and native player actions.
         // A command alone need not have boarded or released anyone.
         static unsigned occupants[4]{};

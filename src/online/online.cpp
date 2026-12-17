@@ -1034,6 +1034,7 @@ static void enter_run();static void enter_town();static bool at_title();
 namespace npcdlg { static bool bench_cmd(const char *cmd); }
 #endif
 #ifdef DRTC_ROAD_BENCH
+namespace mission { static void bench_crew_command(const char *cmd); }
 static void bench_start_choice(int step);
 #endif
 static void bench_eval(){
@@ -1085,6 +1086,7 @@ static void bench_eval(){
         if(colon&&i>=done&&GetTickCount64()-start>=strtoull(item,nullptr,10)){
             done=i+1;log_line("test: eval");
 #ifdef DRTC_ROAD_BENCH
+            if(!strncmp(colon+1,"!crew-",6)){mission::bench_crew_command(colon+1);return;}
             if(!strcmp(colon+1,"!qa-town")){
                 if(getenv("DRTC_FAKE_STEAM")&&hosting&&at_title()&&!party_active)enter_town();
                 return;
