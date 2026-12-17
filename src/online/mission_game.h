@@ -2203,6 +2203,18 @@ static void bench_crew_trace(){
         if(!actor){previous[i][0]=0;continue;}
         const int player=seat_of(actor);
         const int owner=player<0&&field_npc(id)?follow_seat(id):-1;
+        // A room with no remaining human stops producing visible actor rows.
+        // Keep enough off-camera samples to separate a blocked path from death.
+        static uint64_t next_sample[8];
+        if(owner>=0&&survivor[owner]&&actor[4]!=survivor[owner][4]&&
+           GetTickCount64()>=next_sample[i]){
+            next_sample[i]=GetTickCount64()+500;
+            char path[144];
+            snprintf(path,sizeof(path),"test: crew trail %d room %u leader %u xy %.1f %.1f state %d target %.1f %.1f",
+                     id,unsigned(actor[4]),unsigned(survivor[owner][4]),*(float*)(actor+0x2c),*(float*)(actor+0x30),
+                     int(actor[0x23a]),*(float*)(actor+0x2dc),*(float*)(actor+0x2e0));
+            log_line(path);
+        }
         char msg[136];
         snprintf(msg,sizeof(msg),"test: crew slot %u char %d actor %u player %d owner %d target %u room %u vehicle %u",
                  i+1,id,unsigned(field(actor,0)),player+1,owner+1,unsigned(field(actor,0x2d4)),
