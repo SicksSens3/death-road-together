@@ -1,5 +1,11 @@
 # Where we left off
 
+## Road-only notebook | Protocol 97
+
+The red book sits to the right of the speedometer. Use the icon or J while driving. Both go through journal::on_road. Hosts and solo games use the native travel screens. Guests use the title renderer, so require the live road state and exclude any replicated mission. Leaving the road dismisses the book. Entries still record while it is closed. Keep field input, waiting banners, awards and the separate final report independent.
+
+The opening and sheet turns use a local clock. The paper fold clips the outgoing sheet only and restores the previous scissor state. Keep the click target aligned with the art using drnotebook::Button. No wire or save format change. For disposable simulated Steam tests, DRTC_TEST_ROAD_BOOK exercises the icon, keyboard, tab turns, vote and field gates.
+
 ## Notebook catalog | Protocol 97
 
 The host now chooses from all 48 batches. The 757 IDs include 192 stops, 92 areas and 473 events. There are 37,620 stories. Keep the 89 existing forecast sets and the 1,260 outcome entries, including Arq's entries. Use a shared P97 build for online play. The packed vote note now carries a 16-bit ID. A saved journal still holds rendered text.

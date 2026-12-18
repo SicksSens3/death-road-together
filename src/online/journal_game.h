@@ -1,13 +1,23 @@
 // Main-thread journal. Never execute history strings or use them for gameplay.
 #include "outcome.h"
 #include "story.h"
+#include "notebook.h"
 #include "campaign.h"
 namespace journal {
 using drjournal::Page;
 static Page pages[drjournal::PageLimit];
 static drjournal::Reader incoming;
 static int count,index,tab,scroll,member_index;
-static bool opened,ended,playing;
+static bool opened,ended,playing,final_report;
+static drnotebook::Motion motion;
+static void close_book(){opened=false;motion={};}
+static bool on_road(){
+    const bool guest=lobby_id&&!hosting;
+    const bool blocked=!party_active||(!in_shared_run&&!guest)||town_session||hold_since||run_ending||ended||
+        vote_showing()||room_loading||mission::active||road_order::expanded||road_order::hand.token||
+        (guest&&mission::replica.shown.header.number);
+    return drnotebook::road(guest,state(),guest_on_road&&road_state==RoadDriving,blocked);
+}
 static uint64_t reveal;
 static void start_awards();
 namespace field_ui {static void sample(),clear(),reset_calls(),receive_times(const drjournal::Snapshot &),stamp(drjournal::Snapshot &,uint64_t);}
@@ -134,7 +144,7 @@ static void reset(){
     incoming={};
     for(auto &peer:peers)peer.history={};
     book={};cast={};count=index=scroll=tab=member_index=0;area=pending=chosen=settling=0;
-    opened=ended=playing=false;sampled=0;
+    close_book();final_report=ended=playing=false;sampled=0;
     road_pauser=0;local_team={};
 }
 static void sample_party(){
@@ -561,6 +571,7 @@ static void score(){
 }
 static void tick(){
     if(playing&&!party_active)reset();
+    if(opened&&!on_road())close_book();
     if(!lobby_id&&!solo())return;
     if(party_active&&!playing){
         playing=true;area=0;
@@ -601,7 +612,7 @@ static void tick(){
 #endif
             book.final=1;
         }
-        ended=opened=true;tab=2;start_awards();
+        close_book();ended=final_report=true;start_awards();
     }
 #ifdef DRTC_ROAD_BENCH
     if(playing&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_FINDS")){
@@ -888,57 +899,91 @@ static bool head(Layout &l,int seat,float x,float y,float scale){
 #include "awards_game.h"
 #include "field_game.h"
 static int max_scroll;
+static drnotebook::Sheet sheet(){return {tab,index,member_index,scroll};}
+static void changed(drnotebook::Sheet before,int direction){
+    if(before.tab==tab&&before.page==index&&before.member==member_index)return;
+    motion={GetTickCount64(),direction,before};
+    max_scroll=0;
+}
+static void show_tab(int next){
+    auto before=sheet();
+    tab=next;
+    changed(before,next>before.tab?1:-1);
+}
 static void page_move(int dir){
-    if(tab==0&&count){index=std::clamp(index+dir,0,count-1);scroll=0;}
+    auto before=sheet();
+    if(tab==0&&count){
+        index=std::clamp(index+dir,0,count-1);
+        if(index!=before.page)scroll=0;
+    }
     if(tab==1)for(int k=0;k<8;k++){
         member_index=(member_index+dir+8)%8;
         if(mission::crew[member_index].id)break;
     }
+    changed(before,dir);
 }
 static void turn(int dir){
     if(tab||!max_scroll||(dir>0&&scroll==max_scroll)||(dir<0&&!scroll))page_move(dir);
     else scroll=std::clamp(scroll+dir*3,0,max_scroll);
 }
+static void toggle_book(){
+    opened=!opened;
+    motion={};
+    if(opened)motion.start=GetTickCount64();
+}
 static bool input(uint32_t type,uint32_t scan,uint8_t *e){
-    if(!party_active||hold_since)return false;
-    if(!lobby_id&&!solo())return false;
+    if(!party_active||hold_since||(!lobby_id&&!solo()))return false;
+    const bool road=on_road();
+    if(!road)close_book();
     bool click=type==0x401&&e[16]==1;
-    if(click&&!reveal&&!field_ui::wheel&&!field_ui::map){
-        Layout l;int x,y;memcpy(&x,e+20,4);memcpy(&y,e+24,4);
-        if(x>=l.w-37*l.u&&y<=23*l.u){opened=!opened;return true;}
-        if(opened){
-            float a=(x-l.x)/l.u,b=(y-l.y)/l.u;
-            if(a<0||a>306||b<0||b>178)opened=false;
-            else if(b<25){if(a>284)opened=false;else tab=std::clamp(int((a-8)/92),0,2);}
-            else if(b>150)page_move(a<153?-1:1);
-            return true;
-        }
-    }
-    if(field_ui::input(type,scan,e))return true;
+    const bool key=type==0x300&&!e[13];
     if(reveal){
-        if(type==0x300&&!e[13]&&scan==41)reveal=0;
-        else if(click||(type==0x300&&!e[13]&&scan==40)){
+        if(key&&scan==41)reveal=0;
+        else if(click||(key&&scan==40)){
             auto now=GetTickCount64();reveal=now-((now-reveal)/3400+1)*3400;
         }
         return type==0x300||type==0x401;
     }
-    if(ended&&opened&&tab==2&&type==0x300&&!e[13]&&scan==21){start_awards();return true;}
-    if(type==0x300&&!e[13]&&scan==13){opened=!opened;return true;}
+    if(final_report){
+        if(key&&scan==21)start_awards();
+        if(key&&(scan==41||scan==40))final_report=false;
+        if(click){
+            Layout l;int x,y;memcpy(&x,e+20,4);memcpy(&y,e+24,4);
+            const float a=(x-l.x)/l.u,b=(y-l.y)/l.u;
+            if(a<0||a>306||b<0||b>178||(a>284&&b<25)||b>150)final_report=false;
+        }
+        return type==0x300||type==0x401||type==0x403;
+    }
+    if(!road)return field_ui::input(type,scan,e);
+    if(key&&scan==13){toggle_book();return true;}
+    if(click){
+        Layout l;int x,y;memcpy(&x,e+20,4);memcpy(&y,e+24,4);
+        if(!opened){
+            if(!drnotebook::Button(l.w,l.h).hit(x,y))return false;
+            toggle_book();
+        }else{
+            float a=(x-l.x)/l.u,b=(y-l.y)/l.u;
+            if(a<0||a>306||b<0||b>178)close_book();
+            else if(b<25){if(a>284)close_book();else show_tab(std::clamp(int((a-8)/92),0,2));}
+            else if(b>150)page_move(a<153?-1:1);
+        }
+        return true;
+    }
     if(!opened)return false;
     if(type==0x403){int wheel;memcpy(&wheel,e+20,4);if(wheel)turn(wheel<0?1:-1);return true;}
     if(type==0x300){
-        if(scan==41)opened=false;
-        else if(scan==43&&!e[13])tab=(tab+1)%3;
-        else if(scan>=30&&scan<=32)tab=scan-30;
+        if(scan==41)close_book();
+        else if(scan==43&&!e[13])show_tab((tab+1)%3);
+        else if(scan>=30&&scan<=32)show_tab(scan-30);
         else if(scan==79||scan==80)page_move(scan==79?1:-1);
         else if(scan==75||scan==78||scan==81||scan==82)turn(scan==81||scan==78?1:-1);
         return true;
     }
     return type==0x401;
 }
-static void events(Layout &l){
+static void events(Layout &l,drnotebook::Sheet view,bool current){
     if(!count){l.line("No road events yet",159,86,1.1f);return;}
-    auto &p=pages[index];
+    auto &p=pages[view.page];
     l.line(p.title,159,40,1.f,red);
     std::vector<std::string> lines;
     auto wrap=[&](const char *s){
@@ -957,34 +1002,41 @@ static void events(Layout &l){
     const int storyEnd=int(lines.size());
     if(!outcome)wrap(p.result.choice);
     wrap(p.result.changes);
-    max_scroll=std::max(0,int(lines.size())-8);
-    scroll=std::min(scroll,max_scroll);
-    for(int k=0;k<8&&k+scroll<int(lines.size());k++)
-        l.line(lines[k+scroll].c_str(),159,57+12*k,.91f,k+scroll>=storyStart&&k+scroll<storyEnd?ink:teal);
-    if(max_scroll){l.box(296,52,2,92,0xd4be8a);l.box(295,52+scroll*77.f/max_scroll,4,15,red);}
-    char pos[80];snprintf(pos,sizeof(pos),"<  NEWER       %02d / %02d       OLDER  >",index+1,count);
-    l.line(pos,159,164,.83f,paper);
+    const int limit=std::max(0,int(lines.size())-8);
+    const int offset=std::min(view.offset,limit);
+    if(current){scroll=offset;max_scroll=limit;}
+    for(int k=0;k<8&&k+offset<int(lines.size());k++)
+        l.line(lines[k+offset].c_str(),159,57+12*k,.91f,k+offset>=storyStart&&k+offset<storyEnd?ink:teal);
+    if(limit){l.box(296,52,2,92,0xd4be8a);l.box(295,52+offset*77.f/limit,4,15,red);}
 }
-static void crew(Layout &l){
-    if(!mission::crew[member_index].id)page_move(1);
-    auto &v=mission::crew[member_index];
+static void crew(Layout &l,int member){
+    auto &v=mission::crew[member];
     if(!v.id){l.line("Waiting for the roster",159,86);return;}
     auto who=mission::crew_look(v);
     char line[112];snprintf(line,sizeof(line),"%.24s    /    HP %u",who.name,v.health);
     l.line(line,159,39,1.1f,red);
     snprintf(line,sizeof(line),"%.21s   /   %.21s",who.perk[0]?who.perk:"No perk",who.trait[0]?who.trait:"No trait");
     l.line(line,159,53,.85f,teal);
-    auto &s=book.sheet[member_index];
+    auto &s=book.sheet[member];
     const char *labels[]={"Morale","Attitude","Composure","Charm","Wits","Loyalty","Medical","Mechanical","Shooting","Strength","Dexterity","Fitness","Vitality"};
     for(int i=0;i<13;i++){
         int k=i==0?0:i<8?i+5:i-7;
         snprintf(line,sizeof(line),"%s   %d",labels[k],int(v.id==s.id?s.stats[k]:v.stats[k]));
         l.line(line,i<7?91:223,69+(i%7)*12,.91f);
     }
-    if(v.owner&&v.owner<=4&&book.trading[v.owner-1][0]){
-        snprintf(line,sizeof(line),"<   P%u at %.26s   >",v.owner,book.trading[v.owner-1]);
-        l.line(line,159,164,.84f,gold);
-    }else l.line("<   PREV       PARTY MEMBER       NEXT   >",159,164,.84f,paper);
+}
+static void footer(Layout &l){
+    if(!tab){
+        if(!count)return;
+        char pos[80];snprintf(pos,sizeof(pos),"<  NEWER       %02d / %02d       OLDER  >",index+1,count);
+        l.line(pos,159,164,.83f,paper);
+    }else if(tab==1){
+        auto &v=mission::crew[member_index];
+        if(v.owner&&v.owner<=4&&book.trading[v.owner-1][0]){
+            char line[64];snprintf(line,sizeof(line),"<   P%u at %.26s   >",v.owner,book.trading[v.owner-1]);
+            l.line(line,159,164,.84f,gold);
+        }else l.line("<   PREV       PARTY MEMBER       NEXT   >",159,164,.84f,paper);
+    }else l.line("RUN REPORT",159,164,.85f,paper);
 }
 static void scores(Layout &l){
     const int col[]={53,105,137,167,204,259};
@@ -1007,8 +1059,8 @@ static void scores(Layout &l){
         }
     }
     l.line("FINDS = pickups    /    REV = revivals",159,145,.72f,teal);
-    l.line(ended?"R  REPLAY AWARDS     /     J  CLOSE":"RUN REPORT     /     J TO CLOSE",159,164,.85f,paper);
 }
+#include "notebook_game.h"
 #ifdef DRTC_ROAD_BENCH
 // Send the same down/up pair as SDL, through the game's normal event queue.
 static void test_input(int button,int x=0,int y=0,int key=20){
@@ -1022,6 +1074,42 @@ static void test_input(int button,int x=0,int y=0,int key=20){
             memcpy(e+20,&x,4);memcpy(e+24,&y,4);
         }else{e[12]=uint8_t(!up);e[16]=uint8_t(key);e[20]=key==20?'q':0;}
         if(push(e)!=1)log_line("journal QA SDL input failed");
+    }
+}
+static void test_road_book(){
+    if(!getenv("DRTC_FAKE_STEAM")||!getenv("DRTC_TEST_ROAD_BOOK")||!party_active)return;
+    static uint64_t since;
+    static int step;
+    static bool checked_field,checked_vote;
+    auto now=GetTickCount64();
+    if(!on_road()){
+        if(!step)since=0;
+        const bool field=in_field()||state()==0x4d1400||town_session||mission::replica.shown.header.number;
+        if((field&&!checked_field)||(vote_showing()&&!checked_vote)){
+            if(field)checked_field=true;else checked_vote=true;
+            uint8_t e[56]{};input(0x300,13,e);
+            log_line(opened?"book QA unexpected open":field?"book QA field blocked":"book QA vote blocked");
+        }
+        return;
+    }
+    if(!count)return;
+    if(!since)since=now;
+    constexpr unsigned at[]={170,640,980,1310,1440,1840,1950,2010};
+    if(step>=int(sizeof(at)/sizeof(*at))||now-since<at[step])return;
+    Layout l;drnotebook::Button b(l.w,l.h);
+    char trace[128];snprintf(trace,sizeof(trace),"book QA step=%d open=%d tab=%d state=%x pages=%d",step,opened,tab,state(),count);log_line(trace);
+    if(opened!=(step!=0&&step!=4&&step!=6)||(opened&&tab!=(step==2?1:0)))
+        log_line("book QA unexpected step");
+    switch(step++){
+        case 0:
+            if(lobby_id&&!hosting)test_input(0,0,0,13);
+            else test_input(1,int(b.x),int(b.y));
+            break;
+        case 1:test_input(0,0,0,31);break;
+        case 2:test_input(0,0,0,30);break;
+        case 3:case 4:test_input(0,0,0,13);break;
+        case 5:test_input(0,0,0,41);break;
+        case 6:test_input(1,int(b.x),int(b.y));break;
     }
 }
 static void test_solo(){
@@ -1117,7 +1205,7 @@ static void test_town(){
 #endif
 static void draw(){
 #ifdef DRTC_ROAD_BENCH
-    test_solo();test_town();
+    test_solo();test_town();test_road_book();
 #endif
     if(hold_since||console_captures())return;
     if(!lobby_id&&!solo())return;
@@ -1241,28 +1329,17 @@ static void draw(){
         if(!logged&&book.atlas.calls[1]==drjournal::Help){log_line("journal QA signal P2");logged=true;}
     }
 #endif
+    const bool road=on_road();
+    if(!road)close_book();
     if(!award_screen()&&!field_ui::draw(l)){
-        if(!opened){
+        if(final_report){
+            l.box(0,0,306,178,navy);l.box(4,25,298,128,paper);
+            l.line("RUN REPORT",153,14,1.f,paper);l.line("X",293,14,1.f,gold);
+            scores(l);l.line("R  REPLAY AWARDS     /     ESC  CLOSE",153,164,.85f,paper);
+        }else if(opened)draw_book(l);
+        else{
             banner(w,u);
-            rect(w-36*u,3*u,32*u,19*u,navy);
-            rect(w-33*u,5*u,14*u,15*u,red);rect(w-31*u,5*u,12*u,13*u,paper);
-            for(int i=0;i<3;i++){
-                rect(w-34*u,(7+4*i)*u,4*u,u,gold);
-                rect(w-28*u,(8+3*i)*u,7*u,u,teal);
-            }
-            text("J",w-11*u,12*u,u,gold);
-        }else{
-            rect(0,0,w,l.h,0x0e111a,.57f);
-            l.box(3,4,306,178,0x0f0f18);l.box(0,0,306,178,navy);
-            l.box(4,25,298,128,paper);l.box(16,25,1,128,0xda8f72);
-            for(int i=0;i<8;i++){l.box(3,32+15*i,9,5,ringShadow);l.box(0,32+15*i,10,3,gold);}
-            const char *names[]={"1  EVENTS","2  CREW","3  REPORT"};
-            for(int i=0;i<3;i++){
-                l.box(8+i*92,4,89,22,tab==i?paper:teal);
-                l.line(names[i],52+i*92,15,.95f,i==tab?ink:paper);
-            }
-            l.line("X",293,14,1.f,gold);
-            if(!tab)events(l);else if(tab==1)crew(l);else scores(l);
+            if(road)notebook_icon(l);
         }
     }
     memcpy((void*)0x4d10c0,saved,96);FN(0x47c7d0,void,void)();

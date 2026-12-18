@@ -2,6 +2,7 @@
 #include "../src/online/protocol.h"
 #include "../src/online/outcome.h"
 #include "../src/online/story.h"
+#include "../src/online/notebook.h"
 #include "../src/online/campaign.h"
 #include "../src/online/team_result.h"
 #include "../src/online/locked_characters.h"
@@ -565,6 +566,25 @@ int main(int argc,char **argv){
     {
         using namespace drmission;
         CHECK(Version==97);
+        {
+            using namespace drnotebook;
+            for(int screen:{0x4d1364,0x4d1374,0x4d147c,0x4d145c,0x4d13f0,0x4d1400,0x4d14ec,0x4d1344,0x4d1354}){
+                CHECK(road(false,screen,false,false)==(screen==0x4d1364||screen==0x4d1374));
+                CHECK(road(true,screen,true,false)==(screen==0x4d147c||screen==0x4d145c));
+                CHECK(!road(true,screen,false,false));
+                for(bool guest:{true,false})CHECK(!road(guest,screen,true,true));
+            }
+            for(float w:{640.f,1024.f,1920.f,2560.f}){
+                Button b(w,576.f);
+                CHECK(b.hit(b.x,b.y)&&!b.hit(w-24,32)&&!b.hit(.906f*w,b.y));
+                CHECK(b.x+10*b.u<w&&b.y+11*b.u<576.f);
+            }
+            for(int dir:{0,1,-1}){
+                Motion m{200,dir,{}};
+                CHECK(m.progress(200)==0&&m.progress(1000)==1);
+                for(unsigned k=201;k<580;k++)CHECK(m.progress(k)>=m.progress(k-1));
+            }
+        }
         {
             using namespace drteam;
             CHECK(focus_change(Signal{0,2,0,0,0})&&!focus_change(Signal{0,3,0,0,0}));
