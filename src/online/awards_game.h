@@ -51,8 +51,9 @@ static void draw_actor(const title_run::Member &actor,float x,float y,float scal
     if(!enabled)glDisable(fragment);
     bind_program(fragment,old);
 }
-static bool award_screen(Layout &l){
+static bool award_screen(){
     if(!reveal)return false;
+    Layout l(.84f);
     const uint64_t age=GetTickCount64()-reveal;
     constexpr unsigned duration=3400;
     int order[4]{},n=0;
@@ -76,7 +77,7 @@ static bool award_screen(Layout &l){
         case drjournal::Traveller:snprintf(stat,sizeof(stat),"Road pixels   %u",s.travel);break;
         default:strcpy(stat,"Together on the Death Road");
     }
-    rect(0,0,l.w,l.h,menu::black,.70f);
+    rect(0,0,l.w,l.h,menu::black,.52f);
     menu::panel(l,19,7,268,164);
     menu::button(l,21,9,264,21);
     menu::button(l,21,148,264,21);
@@ -104,7 +105,7 @@ static bool award_screen(Layout &l){
     if(actor[0])snprintf(name,sizeof(name),"P%d  %.19s  /  %.20s",seat+1,s.name,actor);
     l.line(name,153,96,strlen(name)>32?.84f:1.f,menu::white);
     if(ms>360){
-        l.line(titles[prize],153,115,1.55f,menu::yellow);
+        l.line(titles[prize],153,115,1.55f,gold);
         l.line(stat,153,134,.95f,menu::cyan);
     }
     l.line("ENTER  NEXT      ESC  REPORT",153,158,.84f,menu::white);

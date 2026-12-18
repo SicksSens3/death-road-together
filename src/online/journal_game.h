@@ -578,8 +578,11 @@ static void banner(float w,float u){
 }
 struct Layout {
     float w=FN(0x404e00,float,void)(),h=FN(0x404e20,float,void)();
-    float u=std::min(w/330.f,h/205.f),x=(w-306*u)*.5f,y=(h-178*u)*.5f;
-    void box(float a,float b,float c,float d,unsigned color){rect(x+a*u,y+b*u,c*u,d*u,color);}
+    float u,x,y;
+    explicit Layout(float scale=1.f):u(scale*std::min(w/330.f,h/205.f)),x((w-306*u)*.5f),y((h-178*u)*.5f){}
+    void box(float a,float b,float c,float d,unsigned color,float alpha=1.f){
+        rect(x+a*u,y+b*u,c*u,d*u,color,alpha);
+    }
     void line(const char *s,float a,float b,float size=1.f,unsigned color=ink){
         // Use the plain sign font for both passes. Menu labels add their own
         // shadow and apply the menu slider. Snap once so the two masks align.
@@ -631,7 +634,7 @@ static void button(Layout &l,float x,float y,float w,float h,int seat=-1){
     frame(l,x,y,w,h,seat);
 }
 static void panel(Layout &l,float x,float y,float w,float h){
-    l.box(x,y,w,h,black);
+    l.box(x,y,w,h,black,.83f);
     frame(l,x,y,w,h);
 }
 static void cursor(Layout &l,float x,float y,int sx,int sy,unsigned color){
@@ -819,17 +822,22 @@ static void draw(){
         static int phase;
         if(age>8500&&phase==0){
             field_ui::wheel=true;
-            field_ui::highlighted=hosting?field_ui::sector(int(w*.5f),int(l.h*.5f-67*u)):
-                field_ui::sector(int(w*.5f-40*u),int(l.h*.5f-54*u));
+            const float r=field_ui::wheel_scale*u;
+            field_ui::highlighted=hosting?field_ui::sector(int(w*.5f),int(l.h*.5f-67*r)):
+                field_ui::sector(int(w*.5f-40*r),int(l.h*.5f-54*r));
             phase=1;
         }
-        // Exercise the same single-key dispatch for the host and the
-        // guest. Log only display IDs observed in the shared snapshot.
+        // Exercise mouse and number key input. Log only display IDs in the snapshot.
         static uint64_t due;
         if(phase>=1&&phase<=8&&age>13000&&age>=due){
             uint8_t event[32]{};
             if(phase!=1)field_ui::input(0x300,25,event);
-            field_ui::input(0x300,hosting?30:39,event);
+            if(hosting){
+                // Click close to the inner edge, inside the old dead zone.
+                int x=int(w*.5f),y=int(l.h*.5f-50*field_ui::wheel_scale*u);
+                memcpy(event+20,&x,4);memcpy(event+24,&y,4);event[16]=1;
+                field_ui::input(0x401,0,event);
+            }else field_ui::input(0x300,39,event);
             due=age+1450;++phase;
         }
         static uint8_t prior[4];
@@ -847,7 +855,7 @@ static void draw(){
         if(!logged&&book.atlas.calls[1]==drjournal::Help){log_line("journal QA signal P2");logged=true;}
     }
 #endif
-    if(!award_screen(l)&&!field_ui::draw(l)){
+    if(!award_screen()&&!field_ui::draw(l)){
         if(!opened){
             banner(w,u);
             rect(w-36*u,3*u,32*u,19*u,navy);

@@ -1,5 +1,9 @@
 # Where we left off
 
+## Compact team menus | Protocol 94 draft
+
+The wheel and its mouse hit test share a 75% centered layout. Mouse coordinates follow the same rounded edges as the rendered wedges. Road Awards uses 84% scale for the entire reveal including the spotlight. The field panels and call backgrounds are translucent. The notebook keeps its original scale and paper. The host bench clicks inside the old center dead zone while the guest uses the number key.
+
 ## One-step Greetings and Taunt | Protocol 94 draft
 
 The wheel sends a category on the first click or number key. After room and cooldown checks the host samples a line from the remaining choices and publishes the same ID to all players. The host keeps the last three accepted lines per player and category across missions and held-seat reconnects. A new host session starts with empty history. Keep at least four distinct entries per list in call_lines.h. Six placeholders per category leave three options after the history fills. See [Team controls](docs/team-journal.md).

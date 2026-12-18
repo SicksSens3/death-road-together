@@ -72,9 +72,12 @@ static void send_call(int kind){
     if(hosting)accept(i,s);
     else if(peers[0].session.phase==drnet::Phase::Ready)send_packet(peers[0],Type::Signal,&s,sizeof(s));
 }
+static constexpr float wheel_scale=.75f;
 static int sector(int x,int y){
-    Layout l;
-    return wedge(int(std::floor((x-l.w*.5f)/l.u)),int(std::floor((y-l.h*.5f)/l.u)));
+    Layout l(wheel_scale);
+    // Invert the rounded edges used by the ring at fractional pixel scales.
+    auto cell=[&](int p,float extent){return int(std::ceil((p+.5f-extent*.5f)/l.u))-1;};
+    return wedge(cell(x,l.w),cell(y,l.h));
 }
 // Each horizontal run has a flat color. Cache once so frame cost is
 // independent of resolution and no trig is needed per pixel during play.
@@ -153,18 +156,20 @@ static void icon(Layout &l,int id,int x,int y){
         }
     }
 }
-static void draw_ring(Layout &l){
+static void draw_ring(){
+    Layout l(wheel_scale);
     static const auto runs=make_ring();
     const unsigned accent=menu::player(local_slot());
-    constexpr unsigned normal[]={0,0x989898,0x656565,0x292929,0x0c4a88,0x0a407a,
-                                0x09366e,0x082959,0x071f49,0x06183f,0x061536};
-    const unsigned active[]={0,accent,accent,0x493a28,0x177ad9,0x106bc2,0x0e59ad,
-                             0x0a478f,0x0c3675,0x082858,0x09224b};
+    constexpr unsigned normal[]={0x060d18,0x67b2ad,0x347d82,0x152f40,0x255b78,0x215270,
+                                 0x1c4865,0x193f59,0x173952,0x15334d,0x142e48};
+    constexpr unsigned active[]={0,gold,0xe19a33,0x562f18,0xb66a24,0xab6022,0x9c551e,
+                                 0x924a1b,0x894218,0x803c17,0x763715};
     for(auto b:runs){
         unsigned color=b.part&&b.part==highlighted?active[b.tone]:normal[b.tone];
         float x=std::round(l.w*.5f+b.x*l.u),y=std::round(l.h*.5f+b.y*l.u);
         float right=std::round(l.w*.5f+(b.x+b.width)*l.u),bottom=std::round(l.h*.5f+(b.y+1)*l.u);
-        rect(x,y,right-x,bottom-y,color);
+        const float opacity=b.tone==0?.81f:b.tone>=4?.96f:1.f;
+        rect(x,y,right-x,bottom-y,color,opacity);
     }
     for(int i=0;i<10;i++){
         float t=i*.62831853f;
@@ -173,8 +178,9 @@ static void draw_ring(Layout &l){
         bool hi=highlighted==i+1;
         char digit[]={char('0'+(i+1)%10),0};
         icon(l,i+1,x-4,y-6);
-        l.line(digit,x+6,y-6,.88f,menu::white);
-        l.line(label(i+1),x,y+6,i==0?.72f:.78f,menu::white);
+        l.box(x+2,y-11,8,10,hi?gold:0x081b29,.93f);
+        l.line(digit,x+6,y-6,.88f,hi?menu::black:0x94efdc);
+        l.line(label(i+1),x,y+6,i==0?.72f:.78f,hi?paper:menu::white);
         if(hi){
             const int shift=int(GetTickCount64()/240%2);
             for(int dx:{-1,1})for(int dy:{-1,1})
@@ -182,8 +188,8 @@ static void draw_ring(Layout &l){
         }
     }
     if(!menu::head(l,local_slot(),153,73,1.15f))icon(l,highlighted?highlighted:Greetings,153,74);
-    l.line(highlighted?label(highlighted):"TEAM CALL",153,91,1.18f,menu::white);
-    l.line("V  CLOSE",153,106,.81f,accent);
+    l.line(highlighted?label(highlighted):"TEAM CALL",153,91,1.18f,gold);
+    l.line("V  CLOSE",153,106,.81f,0x94efdc);
 }
 static bool input(uint32_t type,uint32_t scan,uint8_t *e){
     if(!book.epoch||opened||run_ending||vote_showing()||mission::panel::opened){
@@ -238,7 +244,7 @@ static void pins(int current,float x,float y,float u){
         for(int lane=1;lane<=used&&!fits(ty);lane++)if(fits(base-lane*12*u))ty=base-lane*12*u;
         for(int lane=1;lane<=used&&!fits(ty);lane++)if(fits(base+lane*12*u))ty=base+lane*12*u;
         placed[used++]={tx,ty,half};
-        rect(tx-half*u,ty-5*u,2*half*u,10*u,menu::black,.87f);
+        rect(tx-half*u,ty-5*u,2*half*u,10*u,menu::black,.81f);
         text(tag,tx,ty,std::min(.75f,30.f/strlen(tag))*u,menu::player(i));
     }
     memcpy((void*)0x4d10c0,saved,96);
@@ -250,13 +256,13 @@ static bool draw(Layout &l){
         int row=0;
         for(int i=0;i<4;i++)if(a.calls[i]){
             char line[40];snprintf(line,sizeof(line),"P%d  %s  R%u",i+1,label(a.calls[i]),a.pins[i].room);
-            l.box(2,24+12*row,112,11,menu::black);l.line(line,58,30+12*row,std::min(.81f,20.f/strlen(line)),menu::player(i));row++;
+            l.box(2,24+12*row,112,11,menu::black,.82f);l.line(line,58,30+12*row,std::min(.81f,20.f/strlen(line)),menu::player(i));row++;
         }
         return false;
     }
-    rect(0,0,l.w,l.h,0,.60f);
+    rect(0,0,l.w,l.h,0,.43f);
     if(wheel){
-        draw_ring(l);
+        draw_ring();
     }else{
         menu::panel(l,0,0,306,178);
         menu::button(l,2,2,170,20);menu::button(l,172,2,132,20);
