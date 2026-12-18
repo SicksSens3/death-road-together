@@ -1,5 +1,15 @@
 # Where we left off
 
+## Field and run reports | Protocol 98
+
+The host resolves a middle click against visible loose pickups in the sender's room, then real exit edges. Keep closed container contents private. AmmoPin and FoodPin are display-only values in the existing atlas. Reject those values in guest requests. Only the new field build requires Protocol 98. The notebook and dashboard also work separately on Protocol 97.
+
+Keep the raw allocation counter for kill credit. Generations zero and one are distinct. Score the outgoing life before binding replacements and refresh the final roster before sending awards. A remaining stack or charge prevents a premature searched check. Keep indirect damage without ownership evidence unattributed. Spectator easing lasts 190 ms within a room. Clear it for arrivals, repairs, long jumps, scene changes and player control. A missing target must never display as player five.
+
+Recheck the native finale, simultaneous losses and replacements on two PCs. Local tests jump to the ending sequences on temporary saves. For offline checks use DRTC_TEST_CONTEXT_PING with loose pickups, DRTC_TEST_TEAM_WATCH with at least two remaining targets, DRTC_TEST_FINDS for search observations and DRTC_TEST_FAIR_COMBAT with the host damage log. Ordinary travel and end credits share the same screens. Theme four belongs to the credits.
+
+The first lookup in an incident takes priority over downstream errors. The launcher recognizes lt and .overlap_id@ and records hashes for the two additional weapon scripts. Keep the helper pin and launcher synchronized. A spontaneous startup failure with evidence collected before the compiler resets remains outstanding. The synthetic cases only verify the recorder.
+
 ## Road dashboard | Protocol 97
 
 Centre the fuel and speed dials around the original fuel position. The book and its click target take the original speed position. At 1024 by 576 the original dial centres are 99 and 925 at y 512. The two native captions are separate controls at y 544. Move the dials and captions together for the local road draw, then restore the layout. For guests, use drroad::Dashboard to place the replicated gauges. No change to vehicle data, save format or network packets.

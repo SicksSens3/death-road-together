@@ -1,5 +1,5 @@
 {
-  "version": "2.9.0-dash97",
+  "version": "2.9.0-field98",
   "shared_feature_pack": "DRTC-UVULA-1.3.0-r46",
   "main_online_abi": 1,
   "steam_build": 26930053,
@@ -11,15 +11,15 @@
   "startup_helpers": {
     "Launch Online.ps1": "2ad4d060f0b27c8dca508d909fc981c06272a9278e842c7752dadef2b5c9096f",
     "Installed Online.ps1": "f09cbe99239c0d5e29f980eb357202f252a27cdda3d268d7ac8dcdfa3ffd6d9c",
-    "Sync Online.ps1": "00b3c56310639cd73d8ab418bf4f22820d757196cf8be57aeae1cb1dc72d05d6",
+    "Sync Online.ps1": "4a9a6fcc9eacd3f7dafdfd5d133b6a1287e1e7ddc8e471f48b1c1777fd55ab66",
     "Cloud Profile.ps1": "9e148b2efbadb13a0eab88b246ac92292802caf0bcfb8a65f7f5b60504a9a507",
     "Feature Settings.ps1": "cbf3837b11a3e55ed5cfdb140f0cf31fe8f2d320c1c26821b5ece52a1b052937",
     "Content Catalog.ps1": "219fc199c0da12a4d7f0fd4053557126764330b383d763199a53ce1a68d2d3ca"
   },
   "files": {
-    "steam-entry.exe": "8bc57c2ce8ba2f76fcd409e464b909ae6e8966fc5a1a4be300afd9e0040a5fdf",
-    "dr_online.dll": "7323a65135c8589dc00b445a2360b63de6eeea4fdc834f59899ac29d7140060d",
-    "online-probe.exe": "1291e319f852e02c3ee56b53bd8e84070e8adcfbb9b8b1d0ea9fe5ad1ce4cb1a",
+    "steam-entry.exe": "d99a04188a2e7dc4df90219fc4593d5393deb562096e3d92625c0764c072d4c3",
+    "dr_online.dll": "0fb76ac791c5bb941d90290332d764b3f6f159c7b197edb11ae9aebc34ddae84",
+    "online-probe.exe": "9296fe523cd1b11be0a02dcf5b8b6c1d8e96afa0e6968cadc9d5c529d821d6f4",
     "r5-bridge.dll": "eafb010c6e294911669b1190b8461de7578a929a6dec6e7d7f9b6c677fd74bfe",
     "script-edits.json": "4a0cfc9a1ad32ddaeb4df6034b4f7d60af761ea1fcb62dd13ba12d56d5ce961f",
     "stock-runtime.json": "05e666b5e59d21175c5800181ba6ee4d9c64aeef3457898ae6d0fbc2bc4ae972",

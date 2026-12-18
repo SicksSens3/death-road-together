@@ -565,7 +565,7 @@ int main(int argc,char **argv){
     }
     {
         using namespace drmission;
-        CHECK(Version==97);
+        CHECK(Version==98);
         {
             using namespace drnotebook;
             for(int screen:{0x4d1364,0x4d1374,0x4d147c,0x4d145c,0x4d13f0,0x4d1400,0x4d14ec,0x4d1344,0x4d1354}){
@@ -4111,6 +4111,33 @@ int main(int argc,char **argv){
             CHECK(cast.valid()&&recalled.rare&&recalled.special==4&&recalled.parts[2]==3);
             {
                 using namespace drjournal;
+                for(auto id:{FoodPin,AmmoPin}){
+                    CHECK(!requestable(id)&&displayable(id)&&!on_player(id)&&duration(id)==10000);
+                    Signal forged{1,{1,2,1},uint8_t(id)};
+                    CHECK(!forged.valid());
+                    Snapshot hostPin{};hostPin.atlas.move(0,forged.point);
+                    hostPin.atlas.pins[0]=forged.point;hostPin.atlas.calls[0]=id;
+                    hostPin.remaining[0]=10000;
+                    CHECK(hostPin.valid()&&deliver(host,guest,Type::Journal,&hostPin,sizeof(hostPin)));
+                }
+                PingTarget at({10,20,1},false);
+                at.consider(1,10,20,2,42,1);at.consider(0,10,20,0,1,9);
+                at.consider(0,40,20,1,1,1);at.consider(0,10,20,1,5,0);
+                CHECK(at.kind==Here);
+                at.consider(0,19,20,2,42,1);CHECK(at.kind==Weapon);
+                at.consider(0,14,20,1,1,4);CHECK(at.kind==FoodPin);
+                for(unsigned k:{4,5,6}){
+                    PingTarget edge({10,20,1},true);CHECK(edge.kind==Exit);
+                    edge.consider(0,10,20,1,k,9);CHECK(edge.kind==AmmoPin);
+                }
+                WatchCamera watch{};
+                float x=0,y=10;watch.update(1,1,0,1,x,y);
+                x=80;watch.update(1,1,1,5,x,y);CHECK(x==0);
+                x=80;watch.update(1,1,1,100,x,y);CHECK(x==40);
+                x=80;watch.update(1,1,1,195,x,y);CHECK(x==80);
+                x=50;watch.update(1,2,2,196,x,y);CHECK(x==50);
+                x=90;watch.update(2,2,3,197,x,y);CHECK(x==90);
+                x=500;watch.update(2,2,0,199,x,y);CHECK(x==500);
                 CHECK(duration(Here)==10000&&duration(Weapon)==PinMs&&duration(Help)==5000);
                 CHECK(opacity(Here,2000)==1&&opacity(Here,1000)==.5f&&!opacity(Danger,0));
                 CHECK(cycle(0,5,1)==2&&cycle(0,5,-1)==2&&cycle(3,0,1)==4);
@@ -4328,6 +4355,18 @@ int main(int argc,char **argv){
             empty.openable=false;CHECK(quiet.sample(empty,true));
             empty.openable=true;empty.amount=6;empty.loot=4;
             CHECK(!quiet.sample(empty,false)&&!quiet.searched);
+            drjournal::Search slow{};
+            auto lid=cabinet;slow.sample(lid,false);
+            lid.open=true;CHECK(!slow.sample(lid,true)&&!slow.searched);
+            lid.amount=0;CHECK(slow.sample(lid,true)&&slow.searched);
+            auto special=usable;special.dialogue=false;special.action=true;
+            drjournal::Search custom{};custom.sample(special,true);
+            special.action=false;CHECK(custom.sample(special,true));
+            special.action=true;special.charges=3;CHECK(!custom.sample(special,true)&&!custom.searched);
+            special.action=false;special.charges=2;CHECK(!custom.sample(special,true)&&!custom.searched);
+            special.charges=0;CHECK(custom.sample(special,true));
+            drjournal::KillCredit victim{};
+            CHECK(victim.claim(0)&&!victim.claim(0)&&victim.claim(1)&&!victim.claim(1));
             drjournal::Gains gain{};
             gain.before.supply[4]=3;gain.after.supply[4]=9;
             CHECK(!gain.take(0,1)&&!gain.take(3,1)&&!gain.take(8,1)&&!gain.take(4,0));

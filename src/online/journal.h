@@ -76,6 +76,22 @@ inline int wedge(int x,int y){
     return 1+(nearest+10)%10;
 }
 struct Spot { int16_t x,y;uint8_t room; }; // one-based room, zero means absent
+// Resolve only loose pickups. Closed containers must never reveal contents.
+struct PingTarget {
+    Spot point;
+    uint8_t kind;
+    float best;
+    PingTarget(Spot clicked,bool exit):point(clicked),kind(exit?Exit:Here),best(14.f*14.f){}
+    void consider(int room,float x,float y,unsigned sub,unsigned item,int amount){
+        if(!point.room||room+1!=point.room||!(x>=-8192&&x<=8192&&y>=-8192&&y<=8192))return;
+        const int found=sub==2&&item?Weapon:sub!=1||amount<=0?Quiet:
+                        item==1?FoodPin:item>=4&&item<=6?AmmoPin:Quiet;
+        if(!found)return;
+        float dx=x-point.x,dy=y-point.y,d=dx*dx+dy*dy;
+        if(d>=best)return;
+        best=d;kind=uint8_t(found);
+    }
+};
 struct Signal {
     uint32_t epoch;
     Spot point;
@@ -316,6 +332,38 @@ struct Prop {
     bool stocked()const{return loot>0&&loot<8&&amount>0;}
     bool useful()const{return action||dialogue;}
 };
+// The raw allocation counter starts at zero. Do not conflate it with
+// allocation one, or a recycled zombie slot loses its first real kill.
+struct KillCredit {
+    uint32_t generation=0;
+    bool resolved=false;
+    bool claim(uint32_t gen){
+        if(resolved&&generation==gen)return false;
+        resolved=true;generation=gen;return true;
+    }
+};
+// Ease only a change of watched player within the same room. Store the
+// outgoing offset, so movement of the new target is never delayed.
+struct WatchCamera {
+    uint32_t epoch=0;
+    int room=-1,seat=-1;
+    uint64_t last=0,start=0;
+    float x=0,y=0,dx=0,dy=0;
+    void update(uint32_t scene,int area,int who,uint64_t now,float &cx,float &cy){
+        if(!last||now<last||now-last>300||scene!=epoch||room!=area){
+            start=0;dx=dy=0;
+        }else if(who!=seat){
+            dx=x-cx;dy=y-cy;start=now;
+            if(dx*dx+dy*dy>180.f*180.f)dx=dy=0;
+        }
+        epoch=scene;room=area;seat=who;last=now;
+        if(start&&now-start<190){
+            const float t=float(now-start)/190.f,weight=1-t*t*(3-2*t);
+            cx+=dx*weight;cy+=dy*weight;
+        }
+        x=cx;y=cy;
+    }
+};
 struct Search {
     Prop prior{};
     bool searched=false;
@@ -333,13 +381,14 @@ struct Search {
         const bool retired=p.useful()&&!next.useful();
         // Some scripted searches keep the prompt, but retire the openable
         // flag on the last interaction. A partial stack is still usable.
-        if(next.charges>0&&!retired)return false;
-        if(next.stocked()&&p.stocked()&&next.amount<p.amount)return false;
+        // A lid may animate before the script pays out. Stock and remaining
+        // uses take precedence even if a dialogue was temporarily removed.
+        if(next.charges>0||next.stocked())return false;
         const bool disabled=targeted&&p.openable&&!next.openable&&!next.stocked()&&
             !next.charges&&!next.useful()&&!p.locked;
         // Scripted containers can retire their dialogue without changing
         // the ordinary openable flag. Require an actual use and no stock.
-        const bool exhausted=retired&&(p.openable||p.dialogue)&&!next.stocked();
+        const bool exhausted=retired&&!p.locked;
         searched=opened||disabled||(targeted&&(drained||spent||exhausted))||
             (retired&&(drained||spent));
         return searched;

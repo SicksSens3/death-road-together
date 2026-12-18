@@ -1,4 +1,4 @@
-# Team controls in Protocol 97
+# Team controls in Protocol 98
 
 Everyone in the lobby needs the same build and content pack.
 
@@ -7,7 +7,7 @@ Everyone in the lobby needs the same build and content pack.
 Open Steam and choose **Play Online Mod**. Setup creates this shortcut in the Online Mod folder and checks the game files. The shortcut name stays the same between updates. The version and protocol appear on the title screen.
 
 - Under Multiplayer Settings, choose **Team Tools** for player patterns, the ping display, console, Steam Cloud and a local bug report. The report contains recent numeric samples and counts of known errors. Share it manually if you want help.
-- Review **Host Settings** before joining. If the difference is a supported local feature selection, **Match Host and Restart** checks a temporary copy against the host’s fingerprint. The installed pack stays unchanged.
+- Review **Host Settings** before joining. If the difference is a supported local feature selection, **Match Host and Restart** checks a temporary copy against the hostâ€™s fingerprint. The installed pack stays unchanged.
 - **Lobby Options** lets the host opt in to friend drop-in. An open lobby, a vacant seat and an unclaimed living companion are required. A reserved seat belongs to the returning player.
 - The logo changes the background. Hover a button or navigate with the keyboard or controller to show the selection brackets.
 
@@ -39,7 +39,7 @@ In a mission or the Unlock area, point at a location and press **Q**. Click a we
 
 Greetings and Taunt send immediately. The host picks a random line that the speaker has not used in their last three calls of that type. Greetings and taunts have separate histories for each player. Switching rooms or missions preserves the history. Starting a new host session clears it. Everyone sees the same line. There are 14 lines per category in [call_lines.h](../src/online/call_lines.h). Taunts have no effect on zombie behavior.
 
-**Middle-click** marks the ground under your cursor with a Here ping. In the online mod, you can also practice pings and the wheel in Unlock before joining a lobby. Only you see those calls. Here, Weapon, Exit and Danger show a small icon in your player color. It fades over the last two of its ten seconds. Check the map for pings in other rooms. Spoken calls show text for five seconds. Each player can have one active call. **M** shows visited rooms, recent connections and crew locations. The small grid shows relative positions for your room while the map has ten rooms or fewer. Connections come from actual crossings and do not reveal unexplored rooms.
+**Middle-click** marks the ground under your cursor. The host checks for loose weapons, ammunition and food within 14 game pixels, then for an exit at the edge of your room. Empty ground keeps the normal pin. In the online mod, you can also practice pings and the wheel in Unlock before joining a lobby. Only you see those calls. The blade, bullets, apple and arrow mark weapons, ammo, food and exits. Location pings show a small icon in your player color. It fades over the last two of its ten seconds. Check the map for pings in other rooms. Spoken calls show text for five seconds. Each player can have one active call. **M** shows visited rooms, recent connections and crew locations. The small grid shows relative positions for your room while the map has ten rooms or fewer. Connections come from actual crossings and do not reveal unexplored rooms.
 
 ## Lobby, sharing and spectating
 
@@ -57,4 +57,6 @@ Up to 32 finished entries, totals and character appearances can follow a solo or
 
 Each player gets a spotlight at the end. The report uses the last character they controlled. A player who ended up spectating keeps that character with a muted portrait and skull. **Enter** or a click advances the reveal. **Esc** goes to the report. Press **R** on the final report to replay. This report opens automatically after the awards and has no notebook tabs.
 
-Finds require a pickup and a matching inventory gain. Road distance counts forward travel while alive in road pixels. Revivals count a return by the same character. Some indirect damage, delayed rewards and scripted searches have no reliable evidence for the report.
+The last loss shows the character and cause. The total lost under your player name covers every character you controlled. A replacement keeps your existing totals.
+
+Finds require a pickup and a matching inventory gain. A checkmark is shared when a search finishes. Remaining supplies or uses keep the container available. Road distance counts forward travel while alive in road pixels. Revivals count a return by the same character. Some indirect damage, delayed rewards and scripted searches have no reliable evidence for the report.

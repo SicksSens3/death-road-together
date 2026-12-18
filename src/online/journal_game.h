@@ -325,7 +325,8 @@ static bool receive(const drnet::Packet &p){
 // searched bit on an existing actor enter the replication stream.
 struct Object {
     drjournal::Search search;
-    uint32_t taken,lethal,targeted;
+    uint32_t taken,targeted;
+    drjournal::KillCredit lethal;
     uint64_t targeted_until;
 };
 static Object objects[drmission::Capacity+1];
@@ -345,8 +346,7 @@ static bool checked(unsigned id,unsigned gen){
 static void kill(unsigned seat,unsigned id,unsigned gen){
     if(!authority()||!playing||!in_field()||!id||id>drmission::Capacity||seat>=4)return;
     scene();
-    auto &v=objects[id];gen=gen?gen:1;
-    if(v.lethal!=gen){v.lethal=gen;if(book.score[seat].kills!=UINT32_MAX)++book.score[seat].kills;}
+    if(objects[id].lethal.claim(gen)&&book.score[seat].kills!=UINT32_MAX)++book.score[seat].kills;
 }
 static drjournal::Prop prop(uint8_t *t,unsigned gen){
     return {gen,*(int*)(t+0xe4),*(int*)(t+0xf0),t[0xe8],bool(t[0xdf]),bool(t[0xde]),
@@ -437,7 +437,12 @@ static void remember_actor(int i,uint8_t *c){
 static void bind(int i,int id){
     auto c=person(id);if(!c||*(int*)(c+320)<=0)return;
     auto &s=book.score[i];
-    if(lives[i].id!=id||lives[i].seed!=identity(c))cast.member[i]={};
+    if(lives[i].id!=id||lives[i].seed!=identity(c)){
+        // A replacement can take over between two periodic roster samples.
+        // Record the outgoing death before replacing its identity.
+        if(lives[i].id&&!lives[i].down)died(i,pending?5:in_field()?1:2);
+        cast.member[i]={};
+    }
     if(!cast.member[i].name[0])remember_actor(i,c);
     if(lives[i].bind(id,identity(c)))++s.revives;
     s.observe_hp(*(int*)(c+320));
@@ -597,10 +602,9 @@ static void tick(){
     if(run_ending&&!ended&&party_active&&(authority()||book.final)){
         if(authority()){
             on_death();
-            // An assignment can change between the last sample and the ending.
-            // Keep the last recorded appearance when the seat has no living role.
-            for(int i=0;i<4;i++)if(occupied(i)&&mission::alive_on_team(controlled(i)))
-                bind(i,controlled(i));
+            // Refresh names, distance, life state and the last occupied look
+            // before freezing the same final snapshot for every seat.
+            score();
 #ifdef DRTC_ROAD_BENCH
             if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_AWARD_OUTCOME")){
                 for(int i=0;i<4;i++)if(seats[i].id){
@@ -1048,15 +1052,17 @@ static void scores(Layout &l){
         auto &s=book.score[i];if(!s.name[0])continue;
         char line[48];int y=53+i*23;
         snprintf(line,sizeof(line),"P%d %.10s",i+1,s.name);l.line(line,col[0],y,.81f,teal);
-        l.line(s.alive?"Playing":s.deaths?"Fallen":"Watching",col[0],y+8,.68f);
+        const char *status=s.alive?(book.final?"Survived":"Playing"):s.deaths?"Fallen":"Watching";
+        if(s.deaths)snprintf(line,sizeof(line),"%s / %u lost",status,s.deaths);
+        else snprintf(line,sizeof(line),"%s",status);
+        l.line(line,col[0],y+8,.68f);
         uint32_t values[]={s.kills,s.items,s.revives,s.travel};
         for(int j=0;j<4;j++){
             snprintf(line,sizeof(line),"%u",values[j]);l.line(line,col[j+1],y+3,values[j]>=100000?.66f:.8f);
         }
         l.line(s.deaths?cause[s.outcome]:"-",col[5],y,.8f,s.deaths?red:ink);
         if(s.deaths){
-            snprintf(line,sizeof(line),"%.10s x%u",s.last,s.deaths);
-            l.line(line,col[5],y+9,.67f);
+            l.line(s.last,col[5],y+9,.67f);
         }
     }
     l.line("FINDS = pickups    /    REV = revivals",159,145,.72f,teal);
@@ -1250,17 +1256,45 @@ static void draw(){
     uint8_t saved[96];memcpy(saved,(void*)0x4d10c0,96);
     Layout l;float u=l.u,w=l.w;
 #ifdef DRTC_ROAD_BENCH
+    if(book.epoch&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_CONTEXT_PING")){
+        // The fixture supplies loose items. Aim at their observed floor
+        // position, then exercise ordinary placement and snapshot delivery.
+        static unsigned tested,serial;
+        static uint64_t due;
+        auto &a=book.atlas;
+        if(hosting&&a.players[0].room&&GetTickCount64()>=due){
+            for(int id=1;id<=drmission::Capacity;id++){
+                auto t=mission::thing(id);
+                if(field(t,0)!=id||t[2]!=3||t[4]+1!=a.players[0].room||t[0x11]||t[0xe0])continue;
+                int expected=t[3]==2?drjournal::Weapon:t[3]!=1?0:t[0xe8]==1?drjournal::FoodPin:
+                             t[0xe8]>=4&&t[0xe8]<=6?drjournal::AmmoPin:0;
+                if(!expected||(tested&(1u<<expected)))continue;
+                drjournal::Spot p{int16_t(std::round(*(float*)(t+0x2c))),int16_t(std::round(*(float*)(t+0x30))),a.players[0].room};
+                drjournal::Signal request{book.epoch,p,drjournal::Here};
+                if(!a.accepts(0,request))continue;
+                field_ui::place(0,request,GetTickCount64());
+                if(a.calls[0]!=expected)log_line("journal QA wrong context");
+                tested|=1u<<expected;due=GetTickCount64()+2700;break;
+            }
+        }
+        if(serial!=book.serial[0]){
+            serial=book.serial[0];
+            char line[80];snprintf(line,sizeof(line),"journal QA pin %u %s",serial,drjournal::label(a.calls[0]));log_line(line);
+        }
+    }
     if(book.epoch&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_TEAM_WATCH")){
         const int me=local_slot();
         if(me>=0&&me<4&&(hosting?!mission::survivor[me]:mission::replica.shown.header.spectator!=0)){
             int watch=hosting?mission::watched_survivor(me):int(mission::replica.shown.header.seat);
+            const int alive=hosting?int(living_seats()):mission::remote_living;
             static uint64_t due;
             static int phase,first;
             if(!due){first=watch;due=GetTickCount64()+1500;}
             if(phase<3&&GetTickCount64()>=due){
-                char line[72];snprintf(line,sizeof(line),"journal QA camera step=%d P%d",phase,watch+1);log_line(line);
-                if(phase==1&&watch==first)log_line("journal QA camera unchanged");
-                if(phase==2&&watch!=first)log_line("journal QA camera did not return");
+                char line[90];snprintf(line,sizeof(line),"journal QA camera step=%d P%d living=%d",phase,watch<4?watch+1:0,alive);log_line(line);
+                if(alive>0&&(watch>=4||!(alive&(1<<watch))))log_line("journal QA camera invalid seat");
+                if(phase==1&&watch==first&&alive>0&&(alive&(alive-1)))log_line("journal QA camera unchanged");
+                if(phase==2&&watch!=first&&first<4&&(alive&(1<<first)))log_line("journal QA camera did not return");
                 if(phase<2)test_input(phase?3:1);
                 ++phase;due=GetTickCount64()+4000;
             }

@@ -50,6 +50,22 @@ try{
         $r.hashes.'trader-camp-shared.df' -ne (Online-Hash $script) -or $text.Contains('PRIVATE-MARKER')){
         throw 'Missing comment lookup evidence or unfiltered trace'
     }
+    foreach($case in @(
+        @{word='.overlap_id@';script='weapondef.df';line=6251},
+        @{word='lt';script='Sycamore_workbench.df';line=270}
+    )){
+        $w=New-OnlineIncidentWatch $fixture $fixture
+        [IO.File]::WriteAllText($native,'ERROR: not found at " '+$case.word+' " in INTERPRET on line ')
+        Update-OnlineIncidentWatch $w
+        [IO.File]::AppendAllText($native,(''+$case.line+', stack: [ "boot.df" "'+$case.script+'" ] PRIVATE-MARKER'+[char]10))
+        Update-OnlineIncidentWatch $w
+        [IO.File]::AppendAllText($native,'ERROR: not found at " drop " in INTERPRET on line 99, stack: [ "party.df" ]')
+        Update-OnlineIncidentWatch $w -ExitCode 1
+        $text=Get-Content -Raw -LiteralPath (Join-Path $folder ($w.Id+'.json'))
+        $r=$text | ConvertFrom-Json
+        if($r.events.word -ne $case.word -or $r.events.script -ne $case.script -or $r.events.line -ne $case.line -or
+           $text.Contains('PRIVATE-MARKER')){throw 'Lost first lookup or included private text'}
+    }
     $other=Join-Path $folder 'startup-notes.json'
     [IO.File]::WriteAllText($other,'untouched')
     1..14 | ForEach-Object {
