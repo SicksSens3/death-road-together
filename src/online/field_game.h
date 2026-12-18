@@ -163,7 +163,7 @@ static void share_hud(Layout &l){
         l.line(row,153,162,.82f,recipient<0?gold:menu::player(recipient));
     }else if(book.receipt[i]){
         const char *feedback[]={"","HANDED OVER","OUT OF REACH","CAN'T GIVE THAT","THEIR PACK IS FULL"};
-        l.box(88,154,130,16,menu::black,.86f);
+        if(book.receipt[i]!=Delivered)l.box(88,154,130,16,menu::black,.86f);
         l.line(feedback[book.receipt[i]],153,162,.92f,book.receipt[i]==Delivered?0x82f7ad:gold);
     }
 }
@@ -400,6 +400,13 @@ static bool input(uint32_t type,uint32_t scan,uint8_t *e){
     }
     return false;
 }
+// Use the same small player-colored marker on the floor and the room map.
+static void ping_icon(float x,float y,float u,int seat,float fade){
+    for(int j=0;j<5;j++){
+        float height=(5-std::abs(j-2))*u;
+        rect(x+(j-2.5f)*u,y-height,u,height,menu::player(seat),fade);
+    }
+}
 static void pins(int current,float x,float y,float u){
     room=current;ox=x;oy=y;unit=u;rendered=GetTickCount64();
     if(!book.epoch||u<=0)return;
@@ -412,11 +419,12 @@ static void pins(int current,float x,float y,float u){
         float fade=alpha(i);if(!k||!fade||p.room!=current+1)continue;
         float px=x+p.x*u,py=y+p.y*u;
         if(px<0||py<0||px>=w||py>=h)continue;
-        for(int j=0;j<5;j++)rect(px+(j-2.5f)*u,py-(5-std::abs(j-2))*u,u,(5-std::abs(j-2))*u,menu::player(i),fade);
+        ping_icon(px,py,u,i,fade);
+        if(!on_player(k))continue;
         char tag[64];snprintf(tag,sizeof(tag),"P%d %s",i+1,drjournal::label(k));
         float half=std::min(92.f,std::max(30.f,2.2f*strlen(tag)+4));
         float tx=std::clamp(px,half*u,std::max(half*u,w-half*u));
-        float ty=std::max(6*u,py-(on_player(k)?31:12)*u);
+        float ty=std::max(6*u,py-31*u);
         // Try lanes above, then below. Nearby speakers can share a position.
         const auto fits=[&](float y){
             if(y<6*u||y>h-6*u)return false;
@@ -439,7 +447,7 @@ static bool draw(Layout &l){
     if(!wheel&&!map){
         share_hud(l);
         int row=0;
-        for(int i=0;i<4;i++)if(a.calls[i]&&alpha(i)>0){
+        for(int i=0;i<4;i++)if(a.calls[i]&&on_player(a.calls[i])&&alpha(i)>0){
             char line[40];snprintf(line,sizeof(line),"P%d  %s  R%u",i+1,label(a.calls[i]),a.pins[i].room);
             l.box(2,24+12*row,112,11,menu::black,.82f*alpha(i));l.line(line,58,30+12*row,std::min(.81f,20.f/strlen(line)),menu::player(i),alpha(i));row++;
         }
@@ -527,7 +535,8 @@ static bool draw(Layout &l){
                 if(p.room==center.room){
                     float x=85+std::clamp((p.x-center.x)*scale,-70.f,70.f);
                     float y=116+std::clamp((p.y-center.y)*scale,-26.f,26.f);
-                    l.line("!",x,y,1.1f,menu::player(i),alpha(i));
+                    if(on_player(a.calls[i]))l.line("!",x,y,1.1f,menu::player(i),alpha(i));
+                    else ping_icon(l.x+x*l.u,l.y+(y+2.5f)*l.u,l.u,i,alpha(i));
                 }
             }
         }
@@ -541,9 +550,10 @@ static bool draw(Layout &l){
             }
             else snprintf(b,sizeof(b),"P%d %.12s   R%u",i+1,book.score[i].name,p.room);
             l.line(b,248,33+i*32,.88f,menu::white);
-            if(a.calls[i]&&alpha(i)>0)snprintf(b,sizeof(b),"%s   R%u",label(a.calls[i]),a.pins[i].room);
+            const bool speaking=a.calls[i]&&on_player(a.calls[i])&&alpha(i)>0;
+            if(speaking)snprintf(b,sizeof(b),"%s   R%u",label(a.calls[i]),a.pins[i].room);
             else snprintf(b,sizeof(b),"x %d   y %d",p.x,p.y);
-            l.line(b,248,44+i*32,std::min(.79f,18.f/strlen(b)),menu::white,a.calls[i]&&alpha(i)>0?alpha(i):1.f);
+            l.line(b,248,44+i*32,std::min(.79f,18.f/strlen(b)),menu::white,speaking?alpha(i):1.f);
         }
         l.line("M CLOSE   Q CALL   G GIVE   MIDDLE MOUSE PING",153,165,.84f,menu::white);
     }

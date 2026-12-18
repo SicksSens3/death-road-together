@@ -1,5 +1,9 @@
 # Where we left off
 
+## P95 ping display
+
+Here, Weapon, Exit and Danger show just the player-colored icon on the ground and local map. Keep their names on the wheel. Only spoken calls show text in the field and call list. Successful handoffs keep the green text and its shadow without a backing panel. The transfer prompt and errors retain their panels. Timing and packets are unchanged.
+
 ## Solo play in the online build | Protocol 95
 
 Start, Continue and Unlock now collect journal data without a lobby. The native player controls the P1 report. AI companions appear on the map and can receive handoffs. Keep them out of the Steam roster, player totals and votes. The local team reads the game's current character, active bodies and riding crew. Observe native dialogue choices without taking over the event. A host alone can also record choices without opening a vote.
