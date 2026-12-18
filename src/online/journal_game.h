@@ -738,18 +738,10 @@ static void turn(int dir){
     else scroll=std::clamp(scroll+dir*3,0,max_scroll);
 }
 static bool input(uint32_t type,uint32_t scan,uint8_t *e){
-    if(!party_active||!lobby_id||hold_since)return false;
-    if(field_ui::input(type,scan,e))return true;
+    if(!party_active||hold_since)return false;
+    if(!lobby_id)return field_ui::solo_town()&&field_ui::input(type,scan,e);
     bool click=type==0x401&&e[16]==1;
-    if(reveal){
-        if(type==0x300&&!e[13]&&scan==41)reveal=0;
-        else if(click||(type==0x300&&!e[13]&&scan==40)){
-            auto now=GetTickCount64();reveal=now-((now-reveal)/3400+1)*3400;
-        }
-        return type==0x300||type==0x401;
-    }
-    if(ended&&opened&&tab==2&&type==0x300&&!e[13]&&scan==21){start_awards();return true;}
-    if(click){
+    if(click&&!reveal&&!field_ui::wheel&&!field_ui::map){
         Layout l;int x,y;memcpy(&x,e+20,4);memcpy(&y,e+24,4);
         if(x>=l.w-37*l.u&&y<=23*l.u){opened=!opened;return true;}
         if(opened){
@@ -760,6 +752,15 @@ static bool input(uint32_t type,uint32_t scan,uint8_t *e){
             return true;
         }
     }
+    if(field_ui::input(type,scan,e))return true;
+    if(reveal){
+        if(type==0x300&&!e[13]&&scan==41)reveal=0;
+        else if(click||(type==0x300&&!e[13]&&scan==40)){
+            auto now=GetTickCount64();reveal=now-((now-reveal)/3400+1)*3400;
+        }
+        return type==0x300||type==0x401;
+    }
+    if(ended&&opened&&tab==2&&type==0x300&&!e[13]&&scan==21){start_awards();return true;}
     if(type==0x300&&!e[13]&&scan==13){opened=!opened;return true;}
     if(!opened)return false;
     if(type==0x403){int wheel;memcpy(&wheel,e+20,4);if(wheel)turn(wheel<0?1:-1);return true;}
@@ -846,8 +847,71 @@ static void scores(Layout &l){
     l.line("FINDS = pickups    /    REV = revivals",159,145,.72f,teal);
     l.line(ended?"R  REPLAY AWARDS     /     J  CLOSE":"RUN REPORT     /     J TO CLOSE",159,164,.85f,paper);
 }
+#ifdef DRTC_ROAD_BENCH
+// Send the same down/up pair as SDL, through the game's normal event queue.
+static void test_input(int button,int x=0,int y=0){
+    auto push=resolve<int(__cdecl*)(void*)>(GetModuleHandleA("SDL2.dll"),"SDL_PushEvent");
+    if(!push)return;
+    for(int up=0;up<=1;up++){
+        alignas(8) uint8_t e[56]{};
+        uint32_t type=(button?0x401:0x300)+up;memcpy(e,&type,4);
+        if(button){
+            e[16]=uint8_t(button);e[17]=uint8_t(!up);e[18]=1;
+            memcpy(e+20,&x,4);memcpy(e+24,&y,4);
+        }else{e[12]=uint8_t(!up);e[16]=20;e[20]='q';}
+        if(push(e)!=1)log_line("journal QA SDL input failed");
+    }
+}
+static void test_town(){
+    if(!getenv("DRTC_FAKE_STEAM")||!getenv("DRTC_TEST_TEAM_TOWN")||!town_session)return;
+    static uint64_t start=GetTickCount64();
+    auto age=GetTickCount64()-start;
+    static unsigned phase;
+    if(phase>5||age<2500+phase*3000||(phase==5&&age<19500))return;
+    Layout l;
+    int me=local_slot();
+    if(me<0||me>=4)return;
+    const auto &a=book.atlas;
+    char line[190];snprintf(line,sizeof(line),
+        "journal QA town step=%u epoch=%u wheel=%d room=%d seat=%d pos=%d,%d,%u pins=%d,%d,%u / %d,%d,%u",
+        phase,book.epoch,field_ui::wheel,field_ui::room,me,a.players[me].x,a.players[me].y,a.players[me].room,
+        a.pins[0].x,a.pins[0].y,a.calls[0],a.pins[1].x,a.pins[1].y,a.calls[1]);log_line(line);
+    if(field_ui::wheel!=(phase==1))log_line("journal QA wrong wheel state");
+    if(phase>=3){
+        for(int i=0;i<(lobby_id?2:1);i++){
+            bool marked=a.calls[i]==drjournal::Here&&a.pins[i].room==a.players[i].room&&
+                std::abs(a.pins[i].x-a.players[i].x)>20&&field_ui::alpha(i)>0;
+            if(marked!=(phase<5))log_line("journal QA wrong town marker");
+        }
+    }
+    if(phase<2)test_input(0);
+    if(phase==2)test_input(2,int(l.w*(me?.68f:.32f)),int(l.h*.64f));
+    ++phase;
+}
+#endif
 static void draw(){
-    if(!lobby_id||hold_since||console_captures())return;
+#ifdef DRTC_ROAD_BENCH
+    test_town();
+#endif
+    if(hold_since||console_captures())return;
+    if(!lobby_id){
+        if(!field_ui::solo_town()){
+            if(book.epoch&&(!party_active||!town_session)){field_ui::clear();book={};}
+            else field_ui::wheel=false;
+            return;
+        }
+        field_ui::sample();
+        Layout l;
+        float scale=*(float*)0x4d14ac;
+        pins(*(int*)0x9d6294,l.w*.5f-*(float*)0xa10340*scale,l.h*.5f-*(float*)0xa10344*scale,scale);
+        if(field_ui::wheel){
+            uint8_t saved[96];memcpy(saved,(void*)0x4d10c0,96);
+            field_ui::draw(l);
+            memcpy((void*)0x4d10c0,saved,96);
+        }
+        FN(0x47c7d0,void,void)();
+        return;
+    }
     if(!party_active){
         if(host_setting_up&&!hosting){
             uint8_t state[96];memcpy(state,(void*)0x4d10c0,96);
@@ -871,7 +935,8 @@ static void draw(){
             if(phase<3&&GetTickCount64()>=due){
                 char line[72];snprintf(line,sizeof(line),"journal QA camera step=%d P%d",phase,watch+1);log_line(line);
                 if(phase==1&&watch==first)log_line("journal QA camera unchanged");
-                if(phase<2){uint8_t ev[32]{};field_ui::input(0x300,phase?47:48,ev);}
+                if(phase==2&&watch!=first)log_line("journal QA camera did not return");
+                if(phase<2)test_input(phase?3:1);
                 ++phase;due=GetTickCount64()+4000;
             }
         }
@@ -932,7 +997,7 @@ static void draw(){
         static uint64_t due;
         if(phase>=1&&phase<=8&&age>13000&&age>=due){
             uint8_t event[32]{};
-            if(phase!=1)field_ui::input(0x300,25,event);
+            if(phase!=1)field_ui::input(0x300,20,event);
             if(hosting){
                 // Click close to the inner edge, inside the old dead zone.
                 int x=int(w*.5f),y=int(l.h*.5f-50*field_ui::wheel_scale*u);

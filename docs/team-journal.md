@@ -4,7 +4,7 @@ Everyone in the lobby needs the same build and content pack.
 
 ## Calls and map
 
-During a mission, put the mouse over a location and press **V**. Click a wedge or use its number. The middle of the wheel previews the call under your cursor. Click the center or press V to close without sending. The game keeps running.
+In a mission or the Unlock area, point at a location and press **Q**. Click a wedge or use its number. The middle of the wheel previews the call under your cursor. Click the center or press Q to close without sending. The game keeps running.
 
 | Key | Call | Where teammates see it |
 | --- | --- | --- |
@@ -21,7 +21,7 @@ During a mission, put the mouse over a location and press **V**. Click a wedge o
 
 Greetings and Taunt send immediately. The host picks a random line that the speaker has not used in their last three calls of that type. Greetings and taunts have separate histories for each player. Switching rooms or missions preserves the history. Starting a new host session clears it. Everyone sees the same line. There are 14 lines per category in [call_lines.h](../src/online/call_lines.h). Taunts have no effect on zombie behavior.
 
-**Middle-click** places a Here ping directly. Here, Weapon, Exit and Danger use your player color and last ten seconds. The marker, label and map indicator fade over the last two seconds. Spoken calls last five seconds. Each player can have one active call. Players in another room get the room number. **M** shows visited rooms, recent connections and crew locations. The small grid shows relative positions for your room while the map has ten rooms or fewer. Connections come from actual crossings and do not reveal unexplored rooms.
+**Middle-click** marks the ground under your cursor with a Here ping. In the online mod, you can also practice pings and the wheel in Unlock before joining a lobby. Only you see those calls. Here, Weapon, Exit and Danger use your player color and last ten seconds. The marker, label and map indicator fade over the last two seconds. Spoken calls last five seconds. Each player can have one active call. Players in another room get the room number. **M** shows visited rooms, recent connections and crew locations. The small grid shows relative positions for your room while the map has ten rooms or fewer. Connections come from actual crossings and do not reveal unexplored rooms.
 
 ## Lobby, sharing and spectating
 
@@ -29,7 +29,7 @@ In the lobby, hover over a character card to see the perk and trait beside the p
 
 During a mission, stand close to a teammate and press **G**. Check the highlighted player number and choose within 4.5 seconds. **1** hands over one food, **2** hands over one medicine, and **3**, **4** or **5** hands over the weapon in your first, second or third slot. **Esc** cancels. The recipient needs a free slot for a weapon. A bound, reserved or changed weapon stays put. The host checks both characters and their distance again. For an empty gun, Interact still gives a quarter of matching ammo rounded up.
 
-After losing your last playable survivor, press **[** or **]** to follow the previous or next survivor. The host and each guest can choose independently. Your own camera takes over when you regain a character.
+After losing your last playable survivor, **left-click (MB1)** for the next survivor or **right-click (MB2)** for the previous one. The **]** and **[** keys also work. The host and each guest can choose independently. Your own camera takes over when you regain a character.
 
 ## Journal and awards
 

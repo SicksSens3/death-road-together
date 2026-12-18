@@ -1102,6 +1102,10 @@ static void test_picker(){
 static void party_frame(){
 #ifdef DRTC_ROAD_BENCH
     test_picker();
+    if(!lobby_id&&at_title()&&!party_active&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_SOLO_TOWN")){
+        static uint64_t due=GetTickCount64()+3500;
+        if(GetTickCount64()>=due){due=UINT64_MAX;enter_town();return;}
+    }
 #endif
     if(run_setup.prepared&&run_setup.lobby!=lobby_id)restore_run_setup();
     if(edit_pending>=0&&(state()==0x4d1354||state()==0x4d1344)){

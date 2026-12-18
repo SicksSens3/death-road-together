@@ -5177,11 +5177,11 @@ static void spectator_hud(bool paused){
     const float row=drlocal::spectator_row(native,ui,ping_enabled&&lobby_id);
     int watch=hosting?watched_survivor(0):int(replica.shown.header.seat);
     for(auto &e:crew)if(e.fielded&&e.owner&&watch>=0&&watch<4&&e.owner==watch+1){
-        shared_drag::pip(watch,w*.5f-62.f*ui,row-2.f*ui,native);break;
+        shared_drag::pip(watch,w*.5f-97.f*ui,row-2.f*ui,native);break;
     }
     char caption[48];
-    snprintf(caption,sizeof(caption),"SPECTATING P%d   [ / ]",watch+1);
-    set_position(w*.5f-54.f*ui,row,native);
+    snprintf(caption,sizeof(caption),"SPECTATING P%d   LMB NEXT   RMB PREV",watch+1);
+    set_position(w*.5f-89.f*ui,row,native);
     FN(0x474b80,void,const char*,int)(caption,0);
     if(paused){
         set_position(w*.5f-33.f*ui,row+11.f*ui,native);

@@ -1,5 +1,13 @@
 # Where we left off
 
+## P95 controls and Unlock
+
+Q opens and closes the team wheel. When spectating, left-click follows the next living survivor and right-click follows the previous one. Brackets still work. Keep notebook and wheel clicks ahead of spectator input. Release events still reach the mouse handler to clear held buttons.
+
+Unlock from the online title can run before a lobby exists. In that case use the local player and camera for calls and middle-click floor pings. Keep signals local and clear them on leaving town. Shared sessions continue to use the host's mission and room checks. No packet changes.
+
+For a fake Steam bench set DRTC_TEST_TEAM_TOWN on both copies and DRTC_TEST_HOST_TOWN=2500 on the host after admission. For solo use DRTC_TEST_TEAM_TOWN and DRTC_TEST_SOLO_TOWN without a host. The checks queue SDL events for Q and middle-click, compare floor positions and check expiry. DRTC_TEST_TEAM_WATCH queues left and right clicks after a death. Three-seat checks saw P2 to P3 to P2 for the host and P1 to P3 to P1 for a guest. Physical mouse input on separate PCs remains to test.
+
 ## Team playtest | Protocol 95 draft
 
 Everyone in the run needs P95. See [team controls](docs/team-journal.md). Location pins last 10 seconds with a smooth fade over the last two. This is a playtest estimate. Speech still lasts five seconds. Relative time travels only with a changed journal snapshot. The host validates all G transfers and camera requests against the sending seat, mission and live actors. Keep weapon transfers on the native slot callback with both reservations checked. Lobby cards show the picked perk and trait on hover.

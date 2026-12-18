@@ -135,17 +135,22 @@ static void clear(){
     wheel=map=false;room=-1;rendered=next=0;
     for(auto &e:expire)e=0;
 }
+// A visit through Unlock before creating a lobby has no network mission.
+static bool solo_town(){
+    return !lobby_id&&party_active&&town_session&&state()==0x4d1400;
+}
 static void sample(){
-    if(!hosting)return;
-    uint32_t epoch=mission::active?mission::epoch:0;
+    const bool solo=solo_town();
+    if(!hosting&&!solo)return;
+    uint32_t epoch=solo?1u:(mission::active?mission::epoch:0);
     if(!epoch||epoch!=book.epoch){book.atlas={};clear();}
     book.epoch=epoch;
     if(!epoch)return;
     auto &a=book.atlas;
-    for(int i=0;i<4;i++){
-        auto t=mission::survivor[i];
+    for(int i=0;i<(solo?1:4);i++){
+        auto t=solo?*(uint8_t**)0x9e20e8:mission::survivor[i];
         Spot p{};
-        if(t&&seats[i].id&&t[2]==1&&t[4]<200&&!field(t,0x54)){
+        if(t&&(solo||seats[i].id)&&t[2]==1&&t[4]<200&&!field(t,0x54)){
             float x=*(float*)(t+0x2c),y=*(float*)(t+0x30);
             if(x>=-8192&&x<=8192&&y>=-8192&&y<=8192)
                 p={int16_t(std::round(x)),int16_t(std::round(y)),uint8_t(t[4]+1)};
@@ -155,12 +160,8 @@ static void sample(){
         if(GetTickCount64()>=expire[i]){a.calls[i]=0;a.pins[i]={};}
     }
 }
-static bool accept(int seat,const Signal &s){
-    if(!s.valid()||seat<0||seat>=4)return false;
-    auto now=GetTickCount64();
-    if(!hosting||!party_active||!mission::active||hold_since||run_ending||
-       s.epoch!=mission::epoch||s.epoch!=book.epoch||!book.atlas.accepts(seat,s)||
-       now<cooldown[seat])return true;
+static void place(int seat,const Signal &s,uint64_t now){
+    if(!book.atlas.accepts(seat,s)||now<cooldown[seat])return;
     auto &speaker=speakers[seat];
     if(speaker.owner!=seats[seat].id)speaker={seats[seat].id,{}};
     uint32_t roll=0;
@@ -171,6 +172,11 @@ static bool accept(int seat,const Signal &s){
     book.atlas.pins[seat]=on_player(s.kind)?book.atlas.players[seat]:s.point;
     expire[seat]=now+duration(s.kind);cooldown[seat]=now+1000;
     ++book.serial[seat];sampled=0;
+}
+static bool accept(int seat,const Signal &s){
+    if(!s.valid()||seat<0||seat>=4)return false;
+    if(hosting&&party_active&&mission::active&&!hold_since&&!run_ending&&
+       s.epoch==mission::epoch&&s.epoch==book.epoch)place(seat,s,GetTickCount64());
     return true;
 }
 static Spot target(int x,int y){
@@ -189,7 +195,8 @@ static void send_call(int kind){
     Signal s{book.epoch,on_player(kind)?book.atlas.players[i]:anchor,uint8_t(kind)};
     if(!s.valid())return;
     next=now+1050;
-    if(hosting)accept(i,s);
+    if(solo_town())place(0,s,now);
+    else if(hosting)accept(i,s);
     else if(peers[0].session.phase==drnet::Phase::Ready)send_packet(peers[0],Type::Signal,&s,sizeof(s));
 }
 static constexpr float wheel_scale=.75f;
@@ -309,7 +316,7 @@ static void draw_ring(){
     }
     if(!menu::head(l,local_slot(),153,73,1.15f))icon(l,highlighted?highlighted:Greetings,153,74);
     l.line(highlighted?label(highlighted):"TEAM CALL",153,91,1.18f,menu::white);
-    l.line("V  CLOSE",153,106,.81f,accent);
+    l.line("Q  CLOSE",153,106,.81f,accent);
 }
 static bool input(uint32_t type,uint32_t scan,uint8_t *e){
     if(!book.epoch||opened||run_ending||vote_showing()||mission::panel::opened){
@@ -318,12 +325,14 @@ static bool input(uint32_t type,uint32_t scan,uint8_t *e){
     bool key=type==0x300&&!e[13];
     int me=local_slot();
     if(npcdlg::host_viewing()||npcdlg::guest_viewing()){give_until=0;return false;}
-    if(key&&me>=0&&me<4&&!wheel&&!map){
-        if(scan==47||scan==48){
-            if(hosting?!mission::survivor[0]:mission::replica.shown.header.spectator){
-                request(me,scan==48?WatchNext:WatchPrev);return true;
-            }
-        }
+    const bool cycle_key=key&&(scan==47||scan==48);
+    const bool cycle_click=type==0x401&&(e[16]==1||e[16]==3);
+    if((cycle_key||cycle_click)&&lobby_id&&me>=0&&me<4&&!wheel&&!map&&!mission::panel::freeze()&&
+       (hosting?mission::active&&!mission::survivor[0]:mission::replica.shown.header.spectator!=0)){
+        request(me,(cycle_key?scan==48:e[16]==1)?WatchNext:WatchPrev);
+        return true;
+    }
+    if(lobby_id&&key&&me>=0&&me<4&&!wheel&&!map){
         if(scan==10){
             recipient=nearest(me);give_revision=mission::panel::view.revision;give_until=GetTickCount64()+(recipient<0?1500:4500);return true;
         }
@@ -332,8 +341,8 @@ static bool input(uint32_t type,uint32_t scan,uint8_t *e){
             give_until=0;if(scan==41)return true;
         }
     }
-    if(key&&scan==16){map=!map;wheel=false;return true;}
-    if(key&&scan==25){
+    if(lobby_id&&key&&scan==16){map=!map;wheel=false;return true;}
+    if(key&&scan==20){
         map=false;wheel=!wheel;highlighted=0;anchor=target(lobby_mouse_x,lobby_mouse_y);return true;
     }
     if(key&&scan==41&&(map||wheel)){map=wheel=false;return true;}
@@ -493,7 +502,7 @@ static bool draw(Layout &l){
             else snprintf(b,sizeof(b),"x %d   y %d",p.x,p.y);
             l.line(b,248,44+i*32,std::min(.79f,18.f/strlen(b)),menu::white,a.calls[i]&&alpha(i)>0?alpha(i):1.f);
         }
-        l.line("M CLOSE   V CALL   G GIVE   MIDDLE MOUSE PING",153,165,.84f,menu::white);
+        l.line("M CLOSE   Q CALL   G GIVE   MIDDLE MOUSE PING",153,165,.84f,menu::white);
     }
     return true;
 }
