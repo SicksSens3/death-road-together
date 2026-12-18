@@ -1,5 +1,9 @@
 # Where we left off
 
+## Console-free Play shortcuts | Protocol 94 draft
+
+Setup creates Play Online and Play Vanilla links targeting the GUI launcher inside overlay. Both modes check the same six helper hashes and keep the launcher alive through profile sync. Steam still starts prog.exe with installed mode and lobby invites. Keep the two batch files for diagnostics and compatibility with the existing updater file list. Rebuild the package before testing setup.
+
 ## Play shortcuts | Protocol 94 draft
 
 The two Play batch files return after starting a background PowerShell process. Keep the wait in Launch Online.ps1 so the profile lock, diagnostics and Steam Cloud sync last through game exit. Normal play and vanilla -Windowed show errors in a dialog. Other vanilla switches keep synchronous output for diagnostics. The installed Steam entry already runs without a console.

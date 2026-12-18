@@ -26,6 +26,8 @@ Everyone in a lobby needs the same version. If you had the old Death Road Togeth
 <summary>Install by hand instead</summary>
 
 Download `Online-Mod.zip` from the release, put its `Online Mod` folder into the game's folder (Steam: right-click the game → *Manage* → *Browse local files*), next to `prog.exe`, and run `Online Mod\Setup Online.cmd`.
+
+Use Steam Play as usual. To start from the Online Mod folder without a console flash, double-click the **Play Online** or **Play Vanilla** shortcut created by setup. The older batch files still work for troubleshooting.
 </details>
 
 ## Updating
