@@ -16,7 +16,8 @@ static bool on_road(){
     const bool blocked=!party_active||(!in_shared_run&&!guest)||town_session||hold_since||run_ending||ended||
         vote_showing()||room_loading||mission::active||road_order::expanded||road_order::hand.token||
         (guest&&mission::replica.shown.header.number);
-    return drnotebook::road(guest,state(),guest_on_road&&road_state==RoadDriving,blocked);
+    const unsigned theme=guest?road_hud.theme:*(const uint32_t*)0x9d62ac;
+    return drnotebook::road(guest,state(),guest_on_road&&road_state==RoadDriving,blocked,theme);
 }
 static uint64_t reveal;
 static void start_awards();

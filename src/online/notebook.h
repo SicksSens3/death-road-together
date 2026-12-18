@@ -6,8 +6,9 @@
 namespace drnotebook {
 // A guest uses the title renderer for travel. Receiving a road snapshot
 // alone is insufficient because missions can keep that scenery resident.
-inline bool road(bool guest,int screen,bool driving,bool blocked){
-    if(blocked)return false;
+inline bool road(bool guest,int screen,bool driving,bool blocked,unsigned theme=0){
+    // The credits reuse travel screens with the finale-only scenery set.
+    if(blocked||theme==4)return false;
     if(guest)return driving&&(screen==0x4d147c||screen==0x4d145c);
     return screen==0x4d1364||screen==0x4d1374;
 }

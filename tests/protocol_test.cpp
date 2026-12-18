@@ -572,7 +572,11 @@ int main(int argc,char **argv){
                 CHECK(road(false,screen,false,false)==(screen==0x4d1364||screen==0x4d1374));
                 CHECK(road(true,screen,true,false)==(screen==0x4d147c||screen==0x4d145c));
                 CHECK(!road(true,screen,false,false));
-                for(bool guest:{true,false})CHECK(!road(guest,screen,true,true));
+                for(bool guest:{true,false}){
+                    CHECK(!road(guest,screen,true,true));
+                    CHECK(!road(guest,screen,true,false,4));
+                    CHECK(road(guest,screen,true,false,3)==road(guest,screen,true,false));
+                }
             }
             for(float w:{1024.f,1280.f,1920.f,2560.f}){
                 const float h=w*9/16,native=w<=1280?2:w<=1920?3:4;
