@@ -1,5 +1,9 @@
 # Where we left off
 
+## Play shortcuts | Protocol 94 draft
+
+The two Play batch files return after starting a background PowerShell process. Keep the wait in Launch Online.ps1 so the profile lock, diagnostics and Steam Cloud sync last through game exit. Normal play and vanilla -Windowed show errors in a dialog. Other vanilla switches keep synchronous output for diagnostics. The installed Steam entry already runs without a console.
+
 ## Compact menu colors | Protocol 94 draft
 
 Keep the 75% wheel, 84% award layout and translucent backgrounds. The wheel uses its original blue shading, silver edges, white text and player-colored focus. Road Awards uses the original bright yellow title again.
