@@ -6,7 +6,17 @@ function New-PlayShortcuts {
     $shell=New-Object -ComObject WScript.Shell
     $entry=Join-Path $onlineRoot 'overlay\steam-entry.exe'
     foreach($mode in 'Online','Vanilla'){
-        $path=Join-Path $onlineRoot "Play $mode.lnk"
+        $name=if($mode -eq 'Online'){'Play Online Mod.lnk'}else{'Play Vanilla.lnk'}
+        $path=Join-Path $onlineRoot $name
+        if($mode -eq 'Online' -and !(Test-Path -LiteralPath $path)){
+            $old=Join-Path $onlineRoot 'Play Online.lnk'
+            if(Test-Path -LiteralPath $old){
+                $prior=$shell.CreateShortcut($old)
+                if($prior.TargetPath -eq $entry -and $prior.Arguments -eq '--online'){
+                    Rename-Item -LiteralPath $old -NewName $name
+                }
+            }
+        }
         if(Test-Path -LiteralPath $path){continue}
         $link=$shell.CreateShortcut($path)
         $link.TargetPath=$entry
@@ -46,7 +56,7 @@ try{
     }
     if($direct){Write-Host 'Online co-op installed. Launch Death Road to Canada with Steam Play.';return}
     Write-Host 'Online prototype verified.'
-    if(Test-Path -LiteralPath (Join-Path $onlineRoot 'Play Online.lnk')){Write-Host 'Use the Play Online shortcut to launch it.'}
+    if(Test-Path -LiteralPath (Join-Path $onlineRoot 'Play Online Mod.lnk')){Write-Host 'Use the Play Online Mod shortcut to launch it.'}
     else{Write-Host 'Use Play Online Prototype.cmd to launch it.'}
 }finally{if(!$UpdateLock){$lock.Dispose()}}
 

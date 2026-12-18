@@ -1,5 +1,13 @@
 # Where we left off
 
+## Integrated team build | Protocol 96
+
+The journal and progression branches now include the P87 and P88 follower, lighting, admission, team tools, menu, input and match-copy work through 2d38df2. Keep the three groups of controls separate. Menu operations 151 and 153 through 157 cover team tools and host review. Label 20 is for host details. Retain the progression commands and world preview, including the reservation checks for a reconnect. Location pings use the journal timer and a single colored marker. Keep the Q wheel and the right-stick gesture.
+
+Keep the shortcut named Play Online Mod. Target the package's verified overlay/steam-entry.exe with --online. No separate per-version wrapper. Use a fresh build before committing the production overlay and build again to check reproducibility. Tests use disposable copies and simulated Steam. Never commit a profile or a ZIP.
+
+Startup diagnostics include the isolated lookup controls from 7dd2053. The error callback runs after compile state resets, so use the evidence recorded before lookup. The intermittent startup issue still needs a spontaneous example.
+
 ## P95 ping display
 
 Here, Weapon, Exit and Danger show just the player-colored icon on the ground and local map. Keep their names on the wheel. Only spoken calls show text in the field and call list. Successful handoffs keep the green text and its shadow without a backing panel. The transfer prompt and errors retain their panels. Timing and packets are unchanged.
@@ -128,6 +136,82 @@ The lobby uses 56 active shop fields. The two inactive positions stay reserved. 
 The native custom writer also serializes working slot 1. Keep the old working image around each save. Calling the slot resolver during output can change the active bank. Locked characters belong in online-locked-v1.dat and never enter stock slots until all their parts are owned. The file also tracks which recruits still need extraction and records original custom characters once.
 
 This needs the companion maker, wardrobe and recruitment changes in the feature workspace. Build both from source for testing. No generated binaries are included in this change. Protocols 87 and 88 were reserved for separate development. Coordinate protocol numbers with other open branches before integration.
+
+## Match Host and Restart | Protocol 88
+
+The local all-in-one pack lacked modular.df. The launcher now recreates the stock feature loader for a compatible core in the temporary copy. It first tries the existing assets. A second fingerprint check can omit the fixed r46 files belonging to disabled options. The actual staged files must still match the complete host digest. No download or change to the original pack. Missing required assets still need a compatible local pack.
+
+Run tests/feature_match.ps1 for the staging and rejection checks. Both an r46 host without Vehicle Seats and a five-feature host matched independently prepared copies. In match119 two muted fake-Steam games used a real pack difference. DRTC_TEST_JOIN_DETAILS and DRTC_TEST_MATCH_CLICK in the bench queued SDL clicks on MATCH HOST AND RESTART and CONTINUE in 16:9 windows. The guest exited normally, the isolated harness passed its request to New-OnlineMatchCopy and the restarted guest joined the original host. This covers the local restart with a test harness. The account and Cloud steps in the real Steam launcher remain untested.
+
+The local Steam Play launcher and private ZIP include the new helper pin. Protocol 88 is unchanged. The build passed 70,742 checks, 100,000 malformed packets, 20,000 structured hostile payloads, 3,952 generated records and 107 tool tests. Next check the reverse pack direction, cancellation and concurrent inventory moves in isolated copies.
+
+## Title lighting and resize | Protocol 88
+
+The EXIT board, posts and outlines take the full foreground light even on hover. Both players passed all five road themes in daylight, sunset and night. DRTC_TEST_TITLE_RESIZE queues mouse motion, press and release in the isolated game window. On two fake-Steam copies the old spot left the seed alone and the new logo changed it at 1024x576, 1280x720, 1920x1080, 2560x1440 and back to 1024x576. START GAME and EXIT passed centre hit tests. These were resized windows. Exclusive fullscreen and physical controllers remain unverified.
+
+## Menu navigation | Protocol 88
+
+The local moki/p88-menu-focus branch uses native button bounds for mouse hover and the active selection for keyboard or controller navigation. The pointer and click handlers stay native. The field HUD keeps seat rings, explicit calls, loot history and connection status. Protocol 88 is unchanged.
+
+Two muted fake-Steam windows passed DRTC_TEST_MENU_FOCUS at 1024x576. The test queues SDL events and supplies native focus for the keyboard and pad steps. Both showed brackets on hover and focused controls, then cleared them over empty space. Both entered the UNLOCKS town. The build passed 70,742 checks and 107 tool tests. Physical pad navigation still needs a hardware check.
+
+## Title logo click target | Protocol 88
+
+The local moki/p88-logo-hitbox branch keeps the logo and its native button together above START GAME. The scenery renderer still sees the original road placement. Both muted fake-Steam clients passed DRTC_TEST_LOGO_HIT at 1024x576. The logo changed the background, the old area was clear and START GAME retained its own target. The Steam Play cache and local test copies match their respective builds. Real Steam and fullscreen mouse input remain untested for this change.
+
+## Local team tools and lobby review | Protocol 88
+
+The local branch moki/team-tools builds against Protocol 88. Both players must update. The source commit excludes generated overlays. Use build.py before running from source. Keep the test ZIP private.
+
+- Host Settings lists mode, day, rule flags, known feature switches, seats and voting. Admission still checks the complete fingerprint and reviews upgrades. A match request gives the Windows launcher only the selection, digest and lobby number. It stages an isolated copy using local files and rejects a different final fingerprint. No remote code or friend secret enters the launcher.
+- Team Tools in Multiplayer Settings controls patterned seat identifiers. A middle click marks the map. Hold and gesture for five fixed calls. Right-stick press and tilt is the gamepad alternative. The host checks the sender, epoch, room, point and cooldown. The latest call wins. Loot uses a white marker.
+- The connection display reports each guest's latency to the host. The waiting indicator checks focus and message gaps. Inventory history retains four recent sampled equipment changes. It cannot reliably distinguish drops from breaks or show actions between samples. Copy Bug Report creates a new ZIP with up to 120 recent numeric samples and counts from fixed error categories. It never includes the raw player log.
+- Added Steam status and Join Game handling, a local last-lobby link for eligible Steam friends, What's New, and opt-in friend drop-in. Open the lobby and turn on Friend Drop-In before the run. A bot and a free seat are required. Waits, votes and locked panels restrict joins.
+- Offline grid search, F1 favourites, feature defaults and verified backup and restore live in the separate offline project. Launch Modded handles backup requests after a clean exit. It preserves the previous profile on restore.
+
+### Evidence and follow-up
+
+The production and road bench builds ran 70,728 checks, 100,000 malformed packets, 20,000 structured hostile payloads and 3,952 generated records across 68 types. The production build also ran 107 tool tests. Local fake-Steam runs use separate profiles and muted audio. In late106 two players started and a third took over a live companion during the mission. In mismatch107 a simulated feature difference blocked joining until it was resolved. A forced P2 disconnect produced recovery holds of 5,156 and 5,171 ms. The four-seat mismatch108 run produced all three guest ping records. Screenshot conversion failed after shutdown on the last P3 bitmap, 54 bytes short. The recorder now renames a partial file only after close. In mismatch109 all four clients completed the test with zero critical markers, all three guests received the call, all four diagnostic ZIPs passed inspection, and all 262 captured PNGs passed verification. The simulated missing Vehicle Seats marker was cleared by the harness. Separate launcher checks reproduced the desired fingerprint from a temporary modular fixture, rejected an incorrect digest and verified the source was unchanged. The later match119 run above covers the local UI restart.
+
+Verify the real Steam presence display, join callbacks, account-scoped crash rejoin and the complete click-to-relaunch route. Exercise physical controller models, actual clipboard paste, concurrent item movement, and restores interrupted at each filesystem step. A real Steam session remains separate from the local evidence.
+
+## Local follow-up | Survivor takeover, doors and guest death rendering | Protocol 87
+
+When a player dies the host keeps every living player in place, reserves explicitly assigned followers for their owners first, then fills vacancies with free companions before taking another available NPC. Only controllable bodies qualify in a mission. Empty seats spectate. A simultaneous P1 and P2 death handed #4 to P1 and #3 to P2 in both protocol builds. The isolated checks also exercised the Status portrait and Follow control, reconnect countdown, lagged P3, repeated fallback and all four seats occupied. A character change now retires pending attack feedback.
+
+In the garage a living follower kept circling the correct doorway after the other players left. The host now retries the native action after 30 ticks apart only for an aligned follower within 10 pixels of its open target tile leading directly to its assigned player. No teleport or automatic unlocking. Two retests got both followers through rooms 1–6 and back to 5 with 17 successful retries. The short detour into room 7 ended before the bots caught up. The second timer expired with P2's bot approaching the next door. In a longer run both followers reached the exit after six successful retries. Both copies reached MISSION SUMMARY without an OH NO vote. Road display sequence 59 agreed on hash, 100 gas and all four portrait slots.
+
+Protocol 87 sends native human death state separately from lying and falling. Keep host and guests on the same build. The new scratch character and cached path use zero health for this pose. An outdoor death gave 1,272 host and 1,270 guest death samples including the early tilt. All 192 post-death guest look records agreed with a nearby host record. A loose hat was not isolated.
+
+P2 closed five upgrade menus across two runs using simulated Escape. Setup invoked a nearby NPC through the dialogue handler. Exercise physical input and walk-up separately. Four players under 450 ms simulated RTT recorded 105 selections, 105 callbacks, 82 positive losses and 23 zero requests. All 28 tracked guest actions closed. No visible actor sample gap over 36 ms in these logs. Keep the obstruction probe for a run with filtered targets. This does not rule out a longer intermittent stall.
+
+The isolated production build passed 70,619 checks, 100,000 malformed packets, 20,000 structured hostile payloads, 3,920 generated records across 66 message types and 107 Python tests. All nine overlay hashes and six startup helper hashes matched. Four binaries had zero matches for the selected privacy and bench strings. Two temporary 27-file packages matched byte for byte. Rebuild the tracked distribution from the reviewed branch before shipping. No release. Keep the original pre-lobby // failure and call trace from owner95a for separate analysis. Next cover doors with active enemies and reversals, mid-combat takeover after reconnect, and a natural upgrade-vendor approach.
+
+
+## Local follow-up | Zombo Town, companion vehicles and incident evidence | Protocol 86
+
+Upgrade choices now bind native Escape, with a local first-choice check while text is printing. All 18 timed SDL Escape presses in Zombo Town reached the correct screen, including confirmations that offered a purchase. The funded balance stayed at 10. Vendor scripts were invoked directly. Still exercise the remote walk-up and physical Back paths.
+
+The follower target could be correct yet its rider stayed seated for 3 to 6 seconds until the leader returned. Host recovery rechecks a live owner and car ready for interaction, then uses native leave and nearby enter after a short wait. Five fresh tests recorded 19 NPC exits in 172–203 ms and 14 boardings in 219–1,375 ms. All 78 sampled guest visibility windows agreed. A rider still approaching after reassignment had one second before its owner exited again. Keep the reach check. Four humans exited independently. Further checks should cover assignment through the status UI, owner reconnect and split rooms.
+
+A fresh three-seat launch failed before lobby creation on the comment word // in trader-camp-shared.df line 1116. Preserve the failed owner95a bench. All 1,797 before and after file records were identical. The 600 files on the failed host matched a successful launch. The incident watcher and endurance report now identify this failure without exposing raw traces. Root cause still open. Continue testing in fresh profiles.
+
+Compact vehicle retest matched 1,494 aligned shadows. The hat run matched 523 appearance samples and 32 skull draws without isolating a detached hat. In a four-seat 450 ms round-trip run, all 73 applications reached damage. The other 19 selections all had an obstacle flag. Check distance and one pending P4 action before adjusting hit logic. The six-minute run reached game over after roughly two active minutes. No shared 50 ms sampler gap.
+
+Isolated production passed 70,559 checks plus packet tests, 106 Python tests, incident checks and repeat packaging. Rebuild the tracked overlay and launcher together before distribution. The helper pin changed. No protocol change or release.
+
+
+## Post-2.8.0 | Local only, Protocol 86
+
+On the local follow-up stack through moki/tail-lamp, the driver keeps the same action through arrival menu changes. Press age no longer counts the road as a receive gap. Reject retired mission inputs and still reject genuinely stale presses. After P1 died the other two players reached the next playable mission. All 41 P2 presses there reached host polling in sequence. Both garage exits and sewer traversal reached matching summaries. Four-way competing equipment releases preserved the items. The lagged roster swap cleared all holds.
+
+Four-seat B2 (450 ms round trip, 35 ms jitter each way, 10% loss) drew 14332/14332 received smoke and 3030/3030 short effects after bounded recovery. Six debris observations came after the last selection. Keep them in the gross totals. All 35 selected contacts reached damage, with 19 health losses and 16 zero requests. Three P4 selections on an earlier run had no application. New QAswingGate evidence records obstacle presence only, never override the native decision. No shared 50 ms gap in four separate B2 runs. The additional A1 four-player crowd repeat drew all 10537 received effects and had 8/8 callbacks, with no 50 ms shared gap. Both live runs were before the final compact beam correction.
+
+The vehicle lighting sender now uses the watched room, samples beams reaching the map before the car centre, and derives rear position from the actual vehicle. A compact spare exposed overlap between red and warm lights at a half-tile boundary. The corrected fitting code reproduced all 48 measured samples from five vehicles offline. Retest a compact car live after that last correction. Camera-aligned spectator samples matched 986/986 shadows and averaged 0.203 RGB error in the rainy follow-up stop. Still verify loose headwear after detachment and additional lighting transitions.
+
+The isolated production build passed 70486 checks, 100000 malformed and 20000 structured payloads, plus 104 Python tests. All nine hashes matched. Regenerate the tracked overlay before any future push. Follow up with longer uninterrupted play, especially the shared stall, contact evidence, real Steam, physical controllers, sound, and Cloud switching and migration. External tests remain unverified. No new release.
+
+Published 2026-12-16 | Both v2.8.0 tags are live, Protocol 86. Production main ff7d234 and DR2C Online df0f08f passed CI. Mirror PR #3 needs one independent approval. Both public ZIPs matched and an isolated 2.7.0 update from the production URL passed. Four-seat B2 at 450 ms RTT had 21/21 callbacks, zero unmatched short effects and 661/7993 smoke identities without a matched draw. Trace burst selection before widening smoke playback.
 
 ## 2.8.0 | Protocol 86
 

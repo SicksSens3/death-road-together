@@ -18,3 +18,15 @@ extern "C" void *dr_make_invite_callback() {
     alignas(LobbyInvite) static unsigned char storage[sizeof(LobbyInvite)];
     return new (storage) LobbyInvite{};
 }
+
+// Steam also reports Join Game while the executable is running.
+extern "C" void dr_on_presence_invite(void *event);
+struct PresenceInvite final : Callback {
+    void Run(void *e) override { dr_on_presence_invite(e); }
+    void Run(void *e,bool failed,unsigned long long) override {if(!failed)Run(e);}
+    int GetCallbackSizeBytes() override {return 264;}
+};
+extern "C" void *dr_make_presence_callback(){
+    alignas(PresenceInvite) static unsigned char storage[sizeof(PresenceInvite)];
+    return new (storage) PresenceInvite{};
+}

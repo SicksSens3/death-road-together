@@ -386,7 +386,17 @@ static void pump_invite(){
     approved_host=invite.sender;accepted_lobby=owner_from_invite=invite.lobby;command=2;
     set_status("Accepted Steam invite. Checking the lobby...");
 }
+extern "C" void *dr_make_presence_callback();
+static_assert(sizeof(GameRichPresenceJoinRequested_t)==264,"Steam presence callback");
+extern "C" void dr_on_presence_invite(void *v){
+    if(!v)return;
+    auto &e=*static_cast<GameRichPresenceJoinRequested_t*>(v);
+    uint64_t id=0;
+    if(drjoin::connect_id(e.m_rgchConnect,sizeof(e.m_rgchConnect),id))
+        queue_invite(CSteamID(id),e.m_steamIDFriend.ConvertToUint64());
+}
 static void register_invites(){
+    p_SteamAPI_RegisterCallback(static_cast<CCallbackBase*>(dr_make_presence_callback()),GameRichPresenceJoinRequested_t::k_iCallback);
     char startup[24]{};
     DWORD size=GetEnvironmentVariableA("DRTC_CONNECT_LOBBY",startup,sizeof(startup));
     if(size&&size<=20&&strspn(startup,"0123456789")==size){
@@ -484,6 +494,9 @@ static void party_number(void *vm){
         FN(0x424b00,void,void*,int)(vm,fair::menu(op,arg));return;
     }
     if(op==104){FN(0x424b00,void,void*,int)(vm,car_departure_hold(arg));return;}
+    if(op==157){FN(0x424b00,void,void*,int)(vm,arg==1?lobbytools::report_copy():0);return;}
+    if(op>=153&&op<=156){FN(0x424b00,void,void*,int)(vm,lobbytools::action(op-40,arg));return;}
+    if(op==151){FN(0x424b00,void,void*,int)(vm,teamui::player_patterns(arg));return;}
     if(op>=35){FN(0x424b00,void,void*,int)(vm,progress_action(op,arg));return;}
     switch(op){
     case 0: result=local_slot();break;
@@ -551,6 +564,10 @@ static void party_label(void *vm){
         FN(0x424b80,void,void*,const char*)(vm,op==0&&i>=0&&i<4?labels[i]:"");return;
     }
     if(op==0&&i>=0&&i<4)s=occupied(i)?persona(seats[i].id):"Empty seat";
+    char tag[48];
+    if(op==0&&i>=0&&i<4&&lobby_id&&occupied(i)&&teamui::symbol(i)!=' '){
+        snprintf(tag,sizeof(tag),"%c P%d %.30s",teamui::symbol(i),i+1,s);s=tag;
+    }
     if(op==1&&i>=0&&i<4)s=seats[i].character.name[0]?seats[i].character.name:"?";
     char custom_label[64];
     if(op==2&&i>=0&&i<96){
@@ -563,6 +580,7 @@ static void party_label(void *vm){
     }
     Character entry{};if(op==3&&i>=0&&i<library_size()){entry=library_character(i);if(engine_valid(entry)&&fair::mine.characters.has(entry.special+256u*entry.large))s=entry.name;}
     if(op==4&&i>=0&&i<5&&friend_page_ids[i])s=persona(friend_page_ids[i]);
+    if(op==20){FN(0x424b80,void,void*,const char*)(vm,lobbytools::details());return;}
     if(op==5)s=vote_setting_text();
     if(op==6)s=warning_label();
     if(op==7)s=road_crew_name(i);
@@ -817,6 +835,66 @@ static bool place_extra_in_menu(uint8_t *button){
 #include "title_exit.h"
 static uint8_t *title_exit_button;
 static bool title_exit_behind_bushes;
+static bool title_road_known();
+// Use the foreground light on the board, ink and posts together. Focus
+// lifts the sign without washing out its colour at sunset or at night.
+static void draw_title_sign(const uint8_t *sign,float road_scale,bool extend){
+    const float *light=nullptr;
+    if(extend){
+        // During the bush pass the renderer has installed the road's RGB.
+        if(*(int*)0x9d62b4)light=(const float*)0x9d62d0;
+    }else if(title_road_known()){
+        // The fallback button draws after the title restores gameplay light.
+        const auto row=*(const uint32_t*)0xab0c8c;
+        if(row<3)light=(const float*)0xab1ca0+9*row;
+    }
+    if(light)FN(0x409d20,void,float,float,float,float)(light[0],light[1],light[2],1.f);
+    else FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
+    auto *t=(double*)0x4d10c0;
+    const double x=t[0],y=t[1],scale=t[4];
+    const unsigned height=*(const uint16_t*)(sign+6);
+    const bool standard=*(const uint16_t*)(sign+4)==32&&height>=29&&height<=32;
+    const int base=*(const int*)0x86c88c;
+    if(standard&&base>0&&base<FN(0x406960,int,void)()-63){
+        const auto *atlas=*(const uint8_t**)0x86ca3c;
+        const auto *white=atlas+(base+63)*32;
+        float tint[4];memcpy(tint,(void*)0x4d1110,sizeof(tint));
+        // Base paint and dark post pixels from dr2c_particles32 tile 24.
+        auto outline=[&](int r,int g,int b){
+            constexpr float shade=.40f/255.f;
+            FN(0x409d20,void,float,float,float,float)(
+                r*shade*tint[0],g*shade*tint[1],b*shade*tint[2],tint[3]);
+        };
+        // The atlas trims two empty rows at the bottom, but UVULA still
+        // anchors the sign at the centre of its original 32-pixel cell.
+        const double top=y-16.*scale;
+        auto fill=[&](double cx,double cy,double width,double depth){
+            t[0]=cx;t[1]=cy;t[3]=width/16.;t[4]=depth/16.;
+            FN(0x47a720,void,void*,int,int)((void*)white,0,0);
+        };
+        // Board rows 0..20 have clipped corners. Leave one road pixel
+        // around them and around each three-pixel post, including the join.
+        const double edge=road_scale,mid=top+10.5*scale;
+        outline(0,112,84);
+        fill(x,mid,32*scale+2*edge,19*scale);
+        fill(x,mid,30*scale+2*edge,21*scale);
+        fill(x,mid,30*scale,21*scale+2*edge);
+        outline(51,51,51);
+        const double post=(height-21+(extend?4:0))*scale+edge;
+        for(int side:{-1,1})fill(x+side*12.5*scale,top+21*scale+post*.5,3*scale+2*edge,post);
+        t[0]=x;t[1]=y;t[3]=t[4]=scale;
+        memcpy((void*)0x4d1110,tint,sizeof(tint));
+    }
+    if(standard&&extend){
+        alignas(4) uint8_t posts[32];memcpy(posts,sign,sizeof(posts));
+        *(uint16_t*)(posts+2)+=uint16_t(height-6);
+        *(uint16_t*)(posts+6)=6;
+        t[1]=y+(height*.5+1.)*scale;
+        FN(0x47a720,void,void*,int,int)(posts,0,0);
+        t[1]=y;
+    }
+    FN(0x47a720,void,void*,int,int)((void*)sign,0,0);
+}
 static int title_exit_sign_button(void *ptr,int event){
     if(event==6)return 1; // no framed button box around the roadside sign
     if(event==7){
@@ -835,8 +913,7 @@ static int title_exit_sign_button(void *ptr,int event){
         t[1]=*(const float*)(b+20)+road_scale*(drexit::board_offset-(hovered?drexit::hover_lift:0.f));
         t[3]=t[4]=scale;
         FN(0x409c60,void,double)(0.);
-        FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
-        FN(0x47a720,void,void*,int,int)((void*)(atlas+id*32),0,0);
+        draw_title_sign(atlas+id*32,road_scale,false);
         memcpy((void*)0x4d10c0,saved,sizeof(saved));
         return 1;
     }
@@ -887,13 +964,13 @@ static bool place_lower_title_menu(uint8_t *extra){
     return true;
 }
 static int (*native_title_logo)(void*,int);
-static float title_logo_x,title_logo_y,title_logo_scale;
+static float title_logo_road_left,title_logo_scale;
 static int title_logo(void *button,int event){
     if(event!=7||!title_logo_scale)return native_title_logo(button,event);
-    // The road renderer uses this widget's original bounds to position the car.
-    // Move the sprite at draw time while leaving the native layout intact.
+    // Use the native hit target as the sprite origin, including after a resize.
+    const auto *b=static_cast<const uint8_t*>(button);
     uint8_t turtle[96];memcpy(turtle,(void*)0x4d10c0,sizeof(turtle));
-    FN(0x409ca0,void,double,double)(title_logo_x,title_logo_y);
+    FN(0x409ca0,void,double,double)(*(const float*)(b+16),*(const float*)(b+20));
     FN(0x409ce0,void,double)(title_logo_scale);
     const int result=FN(0x47c050,int,void*,int)(button,event);
     memcpy((void*)0x4d10c0,turtle,sizeof(turtle));
@@ -906,6 +983,7 @@ static void place_title_logo(float multiplayer_bottom){
     const int width=*(const int16_t*)(sprite+4),height=*(const int16_t*)(sprite+6);
     if(width<=0||height<=0)return;
     const float w=FN(0x404e00,float,void)(),h=FN(0x404e20,float,void)();
+    if(w<=0||h<=0)return;
     const float x=*(const float*)(first+16)/w;
     const float top=*(const float*)(first+20)/h-*(const float*)(first+36)/h*.5f;
     const float gap=top-multiplayer_bottom;
@@ -917,12 +995,14 @@ static void place_title_logo(float multiplayer_bottom){
         const uintptr_t callback=*(const uintptr_t*)(b+0xe4);
         if(*(const int*)(b+0xfc)!=id||(callback!=0x47c050&&callback!=0xab3010&&callback!=(uintptr_t)title_logo))continue;
         if(callback!=(uintptr_t)title_logo){
+            // car_target() reads the original logo's left edge when placing
+            // the car and roadside zombies. Save that edge before moving it.
+            title_logo_road_left=(*(float*)(b+16)-*(float*)(b+0x28))/w;
             native_title_logo=(int(*)(void*,int))callback;
             *(void**)(b+0xe4)=(void*)title_logo;
         }
-        title_logo_x=x*w;
-        title_logo_y=(top-gap*.5f)*h;
         title_logo_scale=logo_w*w/width;
+        position(b,x,top-gap*.5f,logo_w,title_logo_scale*height/h);
         break;
     }
 }
@@ -1231,6 +1311,11 @@ static void party_frame(){
     }
 #endif
     title_layout();
+#ifdef DRTC_ROAD_BENCH
+    qa_title_resize();
+    qa_title_logo();
+    qa_menu_focus();
+#endif
     if(picker_pending>=0){
         int seat=picker_pending;picker_pending=-1;
         if(editable(seat)){
@@ -1242,7 +1327,9 @@ static void party_frame(){
     static uint64_t refresh;uint64_t now=GetTickCount64();if(now-refresh<100)return;refresh=now;
     for(int i=0;i<4;i++){
         char nick[20];portable_text(nick,sizeof(nick),occupied(i)?persona(seats[i].id):"EMPTY");
-        snprintf(name_labels[i],sizeof(name_labels[i]),"%s %d  %.15s",i?"BUDDY":"LEADER",i+1,nick);
+        if(lobby_id&&occupied(i)&&teamui::symbol(i)!=' ')
+            snprintf(name_labels[i],sizeof(name_labels[i]),"%c P%d  %.15s",teamui::symbol(i),i+1,nick);
+        else snprintf(name_labels[i],sizeof(name_labels[i]),"%s %d  %.15s",i?"BUDDY":"LEADER",i+1,nick);
         snprintf(character_labels[i],sizeof(character_labels[i]),"%.17s",seats[i].character.name[0]?seats[i].character.name:"?");
         if(lobby_id&&text_size::level>=5){
             snprintf(name_labels[i],sizeof(name_labels[i]),"P%d  %.10s",i+1,nick);

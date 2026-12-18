@@ -20,6 +20,16 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def ensure_edit(recipe, path, change):
+    # The committed recipe is also the next build's input.
+    edits = recipe['patches'].setdefault(path, [])
+    existing = [e for e in edits if e['old'] == change['old']]
+    if not existing:
+        edits.append(change)
+    elif existing != [change]:
+        raise ValueError(f'Conflicting script edits in {path}')
+
+
 def journal_sources(recipe):
     # Keep the host's seat metadata private to lobbies. A solo save only
     # needs the optional journal reference, and native saves still load.
@@ -67,11 +77,11 @@ def journal_sources(recipe):
     )
     for i, (path, name) in enumerate(stops, 1):
         anchor = f"cyoa: {name}\n"
-        recipe['patches'].setdefault('deathforth/' + path, []).append({
+        ensure_edit(recipe, 'deathforth/' + path, {
             'old': anchor, 'new': anchor + f" {i} 145 dr-party-action drop\n"})
     for i, name in enumerate(('swarmforecast', 'siegeforecast', 'aggroforecast', 'timeforecast')):
         anchor = f": {name}\n"
-        recipe['patches'].setdefault('deathforth/events/locationlogic.df', []).append({
+        ensure_edit(recipe, 'deathforth/events/locationlogic.df', {
             'old': anchor, 'new': anchor + f" {i} 146 dr-party-action drop\n"})
 
     # Only tag the actual candidate at named native handlers. The main
@@ -79,7 +89,7 @@ def journal_sources(recipe):
     def tag(path, form, word, op, actor="recruitee", args=""):
         anchor = f"{form}: {word}{args}\n"
         notice = f" {actor} dup if character# {op} dr-party-action drop else drop then\n"
-        recipe['patches'].setdefault('deathforth/' + path, []).append({
+        ensure_edit(recipe, 'deathforth/' + path, {
             'old': anchor, 'new': anchor + notice})
     for word in ("rescuedme", "rescueddog"):
         tag("cyoa-charstats.df", "cyoa", word, 140, "rescue")
@@ -115,6 +125,26 @@ def compile_local_access(recipe):
             edits.append(change)
         elif existing != [change]:
             raise ValueError("Conflicting local variable compiler edits")
+
+
+def bind_upgrade_back(recipe):
+    """Route native Escape to the existing exit choice, never an unlock."""
+    leave = 'choice( "Leave for now" )choice'
+    back = 'choice( "BACK" )choice <- exit cyoa-choice-handler!'
+    for page, choices in (
+        ('perk1', (leave,)), ('perk2', (leave,)), ('perk3', (leave,)),
+        ('trait1', (leave,)), ('perktrait', (leave, back)),
+        ('gnome', ('choice( "Leave this thing be" )choice', back)),
+    ):
+        path = f'deathforth/events/unlock/{page}.df'
+        edits = recipe['patches'].setdefault(path, [])
+        for choice in choices:
+            change = {'old': choice, 'new': choice + ' back-esc'}
+            existing = [edit for edit in edits if edit['old'] == choice]
+            if not existing:
+                edits.append(change)
+            elif existing != [change]:
+                raise ValueError(f'Conflicting upgrade escape choice in {path}')
 
 
 def defer_vehicle_loss(recipe):
@@ -312,16 +342,18 @@ def main():
         # Bracket only custom serialization. The final selector also occurs
         # inline in the loader, so match its standalone line precisely.
         end = '\n\t!!sel_gamechars\n'
-        recipe['patches'].setdefault('deathforth/game-save-char.df', []).extend([
+        for change in (
             {'old': 'CUSTOM_CHARS_EDIT_MAX', 'new': '0 110 dr-party-action drop CUSTOM_CHARS_EDIT_MAX'},
             {'old': end, 'new': '\n\t1 110 dr-party-action drop' + end},
-        ])
+        ):
+            ensure_edit(recipe, 'deathforth/game-save-char.df', change)
         for path in ("charstats.df", "cyoa-charstats.df", "events/trade/supplies.df",
                      "events/trade/cyoa-k-recruit.df", "cheevos.df", "gstats.df"):
             recipe['patches'].setdefault('deathforth/' + path, [])
         skull = '\t\tzombopfull?'
-        recipe['patches'].setdefault('deathforth/zombopoints.df', []).append({
+        ensure_edit(recipe, 'deathforth/zombopoints.df', {
             'old': skull, 'new': skull + ' dup if 5 121 dr-party-action drop then'})
+        bind_upgrade_back(recipe)
         for name in ("online.df", "party.df"):
             script = (overlay / name).read_bytes().replace(b"\r\n", b"\n")
             recipe["added"]["deathforth/mods/" + name] = script.decode("latin1")

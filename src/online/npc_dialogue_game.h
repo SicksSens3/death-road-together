@@ -667,6 +667,7 @@ static bool bench_cmd(const char *cmd) {
             if (field(t, 0) != id || t[2] != 1 || t[4]!=hero[4] || mission::seat_of(t) >= 0) continue;
             const uint32_t gen = mission::life[id] ? mission::life[id] : 1;
             if (!*(void**)(t + 0x94) && !has_session(mission::epoch, uint16_t(id), gen)) continue;
+            if (pick_idx == -1 && town_session) { found=t;continue; } // last spawned test vendor
             if (seen++ == pick_idx) { found = t; break; }
         }
         if (!found) {

@@ -1,10 +1,19 @@
-# Team controls in Protocol 95
+# Team controls in Protocol 96
 
 Everyone in the lobby needs the same build and content pack.
 
+## Launching and joining
+
+Open Steam and choose **Play Online Mod**. Setup creates this shortcut in the Online Mod folder and checks the game files. The shortcut name stays the same between updates. The version and protocol appear on the title screen.
+
+- Under Multiplayer Settings, choose **Team Tools** for player patterns, the ping display, console, Steam Cloud and a local bug report. The report contains recent numeric samples and counts of known errors. Share it manually if you want help.
+- Review **Host Settings** before joining. If the difference is a supported local feature selection, **Match Host and Restart** checks a temporary copy against the host’s fingerprint. The installed pack stays unchanged.
+- **Lobby Options** lets the host opt in to friend drop-in. An open lobby, a vacant seat and an unclaimed living companion are required. A reserved seat belongs to the returning player.
+- The logo changes the background. Hover a button or navigate with the keyboard or controller to show the selection brackets.
+
 ## Playing solo
 
-Start a game or use Continue Game from the online mod's title screen without creating a lobby. Unlock also works on your own. These controls belong to the P95 online build. The separate offline edition is unchanged.
+Start a game or use Continue Game from the online mod's title screen without creating a lobby. Unlock also works on your own. These controls belong to the P96 online build. The separate offline edition is unchanged.
 
 - Use **Q** for calls, **middle-click** to mark the floor and **M** for the room map. The map shows your deployed companions. Floor markers fade after eight seconds and disappear after ten.
 - Use **J** for the notebook. Road choices resolve normally. You can review the choice, measured changes, crew sheets and your report without a vote. The final spotlight uses your last character. Switching bodies keeps one report for you.

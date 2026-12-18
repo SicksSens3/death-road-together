@@ -775,7 +775,17 @@ static void __cdecl title_scenery(){
     if(!hosting&&party_active&&state()==0x4d14ec)return;
     const bool victory_road=!hosting&&party_active&&run_ending==3&&road_hud.seq;
     if(!guest_road_view()&&!victory_road){
-        FN(0x4512c0,void,void)();
+        // Only the scenery needs the pre-layout edge. Restore the live
+        // button before the run card, hover, controller and click processing.
+        auto *logo=btn(0);
+        const bool moved=title_logo_scale>0&&*(int*)0x6ca2e0>0&&*(void**)(logo+0xe4)==(void*)title_logo;
+        if(moved){
+            auto &x=*(float*)(logo+16);
+            const float saved=x;
+            x=title_logo_road_left*FN(0x404e00,float,void)()+*(float*)(logo+0x28);
+            FN(0x4512c0,void,void)();
+            x=saved;
+        }else FN(0x4512c0,void,void)();
         title_run::draw();
         return;
     }
@@ -838,29 +848,7 @@ __attribute__((regparm(2))) static void title_bushes_with_exit_sign(int layer,in
             t[1]=g.scene_y*road_scale-lift;
             t[3]=t[4]=scale;
             FN(0x409c60,void,double)(0.);
-            const auto *amb=(const float*)0x9d62d0;
-            if(hovered){
-                FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
-            }else{
-                FN(0x409d20,void,float,float,float,float)(
-                    std::clamp(.55f+.45f*amb[0],0.f,1.f),
-                    std::clamp(.55f+.45f*amb[1],0.f,1.f),
-                    std::clamp(.55f+.45f*amb[2],0.f,1.f),1.f);
-            }
-            // Low points in the animated hedge can expose a gap. Extend
-            // just the posts behind it, keeping the board and hit area fixed.
-            const auto *sign=atlas+id*32;
-            const unsigned height=*(const uint16_t*)(sign+6);
-            if(*(const uint16_t*)(sign+4)==32&&height>=29&&height<=32){
-                alignas(4) uint8_t posts[32];memcpy(posts,sign,sizeof(posts));
-                *(uint16_t*)(posts+2)+=uint16_t(height-6);
-                *(uint16_t*)(posts+6)=6;
-                const double y=t[1];
-                t[1]=y+(height*.5+1.)*scale;
-                FN(0x47a720,void,void*,int,int)(posts,0,0);
-                t[1]=y;
-            }
-            FN(0x47a720,void,void*,int,int)((void*)sign,0,0);
+            draw_title_sign(atlas+id*32,road_scale,true);
             memcpy((void*)0x4d10c0,saved_turtle,sizeof(saved_turtle));
             memcpy((void*)0x4d1110,saved_color,sizeof(saved_color));
         }
@@ -916,9 +904,10 @@ template<uintptr_t State> static void render(){
         draw_host_road(original<State>);host_road_hud();
     }else original<State>();
     if(state()==int(State)){owner_mark::native_cards();shared_drag::draw();road_order::draw();journal::draw();}
-    if(State!=0x4d1400 && lobby_id && ping_enabled){
+    if(State!=0x4d1400 && lobby_id){
         uint8_t saved[96];memcpy(saved,(void*)0x4d10c0,sizeof(saved));
-        mission::draw_ping_indicator(false);
+        if(ping_enabled&&(!at_title()||party_active))mission::draw_ping_indicator(false);
+        teamui::menu();
         memcpy((void*)0x4d10c0,saved,sizeof(saved));FN(0x47c7d0,void,void)();
     }
     int seat=local_slot();if(!lobby_id||!party_active||run_ending||seat<0)return;

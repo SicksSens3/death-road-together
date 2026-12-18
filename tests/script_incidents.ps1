@@ -37,6 +37,19 @@ try{
     Update-OnlineIncidentWatch $w -ExitCode 0
     $r=Get-Content -Raw -LiteralPath (Join-Path $folder ($w.Id+'.json')) | ConvertFrom-Json
     if($r.events.word -ne 'nip' -or $r.events.vm.phase -ne 'startup' -or $r.hashes.'dr_online.dll' -ne (Online-Hash (Join-Path $fixture 'dr_online.dll'))){throw 'Boot evidence missing'}
+    $w=New-OnlineIncidentWatch $fixture $fixture
+    $trade=Join-Path $fixture 'deathforth\events\trade'
+    [void][IO.Directory]::CreateDirectory($trade)
+    $script=Join-Path $trade 'trader-camp-shared.df'
+    [IO.File]::WriteAllText($script,'// Example')
+    [IO.File]::WriteAllText($native,'ERROR: not found at " // " in INTERPRET on line 1116, stack: [ "road.df" "events/trade/trader-camp-shared.df" ] PRIVATE-MARKER')
+    Update-OnlineIncidentWatch $w -ExitCode 1
+    $text=Get-Content -Raw -LiteralPath (Join-Path $folder ($w.Id+'.json'))
+    $r=$text | ConvertFrom-Json
+    if($r.events.word -ne '//' -or $r.events.script -ne 'trader-camp-shared.df' -or $r.events.line -ne 1116 -or
+        $r.hashes.'trader-camp-shared.df' -ne (Online-Hash $script) -or $text.Contains('PRIVATE-MARKER')){
+        throw 'Missing comment lookup evidence or unfiltered trace'
+    }
     $other=Join-Path $folder 'startup-notes.json'
     [IO.File]::WriteAllText($other,'untouched')
     1..14 | ForEach-Object {

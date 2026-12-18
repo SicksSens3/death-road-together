@@ -6,6 +6,7 @@
 #include "../src/online/team_result.h"
 #include "../src/online/locked_characters.h"
 #include "../src/online/fair_play.h"
+#include "../src/online/join_details.h"
 #include "../src/online/light_governor.h"
 #include "../src/online/trunk_layout.h"
 #include "../src/online/content.h"
@@ -450,6 +451,12 @@ int main(int argc,char **argv){
         CHECK(closed==2);
         q.observe(1,9,3,1,true,150,close);CHECK(closed==5);
         q.begin(1,9,3,2,160);q.observe(1,9,3,2,false,200,close);CHECK(closed==6);
+        q.begin(1,9,3,85,210);
+        int interrupted=0;
+        auto stop=[&](const auto &entry){interrupted+=entry.press==85&&!entry.pending?1:10;};
+        q.interrupt(stop);q.interrupt(stop);
+        q.observe(1,9,3,85,true,215,close);CHECK(interrupted==1&&closed==6);
+        q.begin(1,11,4,86,216);q.observe(1,11,4,86,true,217,close);CHECK(closed==8);
         q.interaction.sent(1,2,10,220);
         CHECK(q.interaction.amount(1,2,230)>0&&q.interaction.amount(1,3,230)==0);
         q.interaction.acknowledge(1,2,9,250);CHECK(!q.interaction.echo);
@@ -557,7 +564,43 @@ int main(int argc,char **argv){
     }
     {
         using namespace drmission;
-        CHECK(Version==95);
+        CHECK(Version==96);
+        {
+            using namespace drteam;
+            CHECK(focus_change(Signal{0,2,0,0,0})&&!focus_change(Signal{0,3,0,0,0}));
+            drjoin::Details d{};
+            CHECK(d.parse("8,3,5,2,1,15,0,1,1,0,5,1,0")&&d.features==8&&d.day==5&&d.drop);
+            CHECK(!d.parse("1024,3,5,2,1,15,0,1")&&!d.parse("8,3,5,0,1,15,0,1"));
+            CHECK(!d.parse("0,0,5,2,1,15,0,1x")&&!d.parse("8,3,5,2,1,15,0,"));
+            auto review=d;review.players=3;CHECK(review.same(d));review.deploy=7;CHECK(!review.same(d));
+            CHECK(!d.parse("8,3,5,2,1,15,0,1,1,0,9,1,0")&&!d.parse("8,3,5,2,1,15,0,1,1,0,5,1,0!"));
+            uint64_t cid=0;
+            CHECK(drjoin::connect_id("+connect_lobby 42",18,cid)&&cid==42);
+            CHECK(!drjoin::connect_id("+connect_lobby 42",17,cid));
+            CHECK(!drjoin::connect_id("+connect_lobby 42 --",21,cid));
+            CHECK(!drjoin::connect_id("+connect_lobby 18446744073709551616",36,cid));
+            Signal sig{42,10,20,1,Look};CHECK(valid(sig)&&in_range(10,30,sig));
+            CHECK(!in_range(800,30,sig));sig.room=200;CHECK(!valid(sig));sig.room=0;
+            sig.phrase=Wait+1;CHECK(!valid(sig));sig.phrase=Loot;
+            Pulse data{};data.mark=sig;data.serial=1;CHECK(!valid(data));data.epoch=42;CHECK(valid(data));
+            data.notes[0].seat=4;CHECK(!valid(data));data.notes[0]={1026,0,0};CHECK(!valid(data));
+            CHECK(wheel(1,1,10)==Look&&wheel(0,-40,10)==Help&&wheel(-100,0,10)==Wait);
+            CHECK(edge(100,90,200,180,10).arrow==0&&edge(220,90,200,180,10).x==190);
+            uint16_t a[3]={2,1,0},b[3]={1,2,1};
+            CHECK(!gained(a,b,0)&&!gained(a,b,1)&&gained(a,b,2));
+            CHECK(body_size_ok(Type::TeamPulse,sizeof(Pulse))&&!body_size_ok(Type::TeamSignal,sizeof(Signal)+1));
+            uint8_t wire[HeaderBytes+sizeof(Pulse)]{},session[16]={1};
+            data.notes[0]={2,2,1};
+            for(Type kind:{Type::TeamSignal,Type::TeamPulse}){
+                const void *body=kind==Type::TeamPulse?(const void*)&data:(const void*)&sig;
+                const size_t bytes=kind==Type::TeamPulse?sizeof(data):sizeof(sig);
+                auto size=drnet::encode(wire,kind,32,session,body,bytes);
+                drnet::Packet packet{};
+                CHECK(size==HeaderBytes+bytes&&drnet::decode(wire,size,packet)&&packet.type==kind);
+                CHECK(packet.size==bytes&&!memcmp(packet.body,body,bytes));
+                CHECK(!drnet::decode(wire,size-1,packet));
+            }
+        }
         CHECK(drmission::valid_default_action(0,0));
         CHECK(drmission::valid_default_action(1025,1026));
         CHECK(!drmission::valid_default_action(1025,1025));
@@ -892,31 +935,80 @@ int main(int argc,char **argv){
                 float falloff=std::pow(radius*radius/(radius*radius+dx*dx+dy*dy),5.f);
                 for(int c=0;c<3;c++)patch[x][y][c]=falloff*(.93f-c*.28f);
             }
+            CHECK(drlight::lamp_in_reach(-35.6f,292.9f,32,20));
+            CHECK(drlight::lamp_in_reach(540,280,32,20));
+            CHECK(!drlight::lamp_in_reach(-100,280,32,20));
+            CHECK(!drlight::lamp_in_reach(612,280,32,20));
+            CHECK(!drlight::lamp_in_reach(40,0,0,20));
+            CHECK(drlight::vehicle_visible(0,0,0,0));
+            CHECK(drlight::vehicle_visible(6,6,-43,25));
+            CHECK(!drlight::vehicle_visible(6,0,-43,25));
+            CHECK(!drlight::vehicle_visible(0,6,0,0));
+            CHECK(!drlight::vehicle_visible(200,200,0,0));
+            CHECK(!drlight::vehicle_visible(6,6,400,0));
+            CHECK(!drlight::vehicle_visible(6,6,0,-300));
             drlight::Emitter lamp{};
             CHECK(drlight::single_light(patch,23,18,lamp));
             CHECK(std::abs(lamp.x-cx*16)<.01f&&std::abs(lamp.y-cy*16)<.01f);
             CHECK(std::abs(lamp.radius-radius)<.01f&&std::abs(lamp.rgb[0]-.93f)<.001f);
+            // Half-tile alignment on a compact car used to make the
+            // combined red profile fall outside the single-light fit.
+            float compact[3][3][3]{};
+            for(int x=0;x<3;x++)for(int y=0;y<3;y++){
+                float u=(20+x)*16-343.4f,v=(15+y)*16-264.f;
+                float p=.93f*std::pow(1+(u*u+v*v)/(105.f*105.f),-5.f);
+                u+=78.f;
+                compact[x][y][0]=p+.5f*std::pow(1+(u*u+v*v)/2500,-5.f);
+                compact[x][y][1]=.7f*p;compact[x][y][2]=.4f*p;
+            }
+            drlight::Emitter beam{};
+            CHECK(drlight::vehicle_beam(compact,21,16,beam));
+            CHECK(std::abs(beam.x-343.4f)<.01f&&std::abs(beam.radius-105.f)<.01f);
+            compact[0][1][0]=NAN;
+            CHECK(!drlight::vehicle_beam(compact,21,16,beam));
+            float shake[3][3][3]={
+                {{.71651f,.50049f,.286f},{.88064f,.61497f,.35141f},{.88064f,.61497f,.35141f}},
+                {{.71616f,.50104f,.28631f},{.88001f,.61566f,.35181f},{.88001f,.61566f,.35181f}},
+                {{.56607f,.39625f,.22643f},{.69002f,.48301f,.27601f},{.69002f,.48301f,.27601f}}
+            };
+            CHECK(!drlight::single_light(shake,22,16,beam));
+            CHECK(drlight::vehicle_beam(shake,22,16,beam)&&std::abs(beam.x-343.39f)<.05f);
             auto front=lamp;
             front.x=258;front.y=432;front.id=17;
-            float separation=-84.f;
+            float separation=-84.f,red_peak=.5f,car_x=front.x-50.f;
             auto measured=[&](int x,int y,float (&rgb)[3]){
                 float u=x*16-front.x,v=y*16-front.y;
                 float intensity=std::pow(1+(u*u+v*v)/(105.f*105.f),-5.f);
                 for(int c=0;c<3;c++)rgb[c]=front.rgb[c]*intensity;
                 u-=separation;
-                rgb[0]+=.5f*std::pow(1+(u*u+v*v)/2500,-5.f);
+                rgb[0]+=red_peak*std::pow(1+(u*u+v*v)/2500,-5.f);
                 return true;
             };
             drlight::Emitters pair{};
             pair.epoch=pair.seq=1;pair.count=2;pair.lights[0]=front;
             auto &rear=pair.lights[1];
-            CHECK(drlight::rear_light(front,measured,rear));
+            CHECK(drlight::rear_light(front,car_x,measured,rear));
             CHECK(drlight::valid(pair)&&std::abs(rear.x-174)<.02f&&std::abs(rear.radius-50)<.02f);
-            separation=84.f;
-            CHECK(drlight::rear_light(front,measured,rear)&&std::abs(rear.x-342)<.02f);
+            separation=84.f;car_x=front.x+50.f;
+            CHECK(drlight::rear_light(front,car_x,measured,rear)&&std::abs(rear.x-342)<.02f);
+            for(float spacing:{-122.f,-106.f,-104.f,-95.f,95.f,104.f,106.f,122.f}){
+                separation=spacing;
+                car_x=front.x+spacing*.5f+std::copysign(8.f,spacing);
+                CHECK(drlight::rear_light(front,car_x,measured,rear));
+                CHECK(std::abs(rear.x-front.x-spacing)<.02f);
+            }
+            red_peak=.278f;
+            CHECK(drlight::rear_light(front,car_x,measured,rear)&&std::abs(rear.rgb[0]-red_peak)<.001f);
+            red_peak=.61f;
+            CHECK(!drlight::rear_light(front,car_x,measured,rear));
+            red_peak=.5f;
+            CHECK(!drlight::rear_light(front,NAN,measured,rear));
+            car_x=front.x+50.f;
+            separation=116.f;
+            CHECK(!drlight::rear_light(front,car_x,measured,rear));
             separation=65.f;
-            CHECK(!drlight::rear_light(front,measured,rear));
-            CHECK(!drlight::rear_light(front,[](int,int,float (&)[3]){return false;},rear));
+            CHECK(!drlight::rear_light(front,car_x,measured,rear));
+            CHECK(!drlight::rear_light(front,car_x,[](int,int,float (&)[3]){return false;},rear));
             patch[0][0][2]=3;
             CHECK(!drlight::single_light(patch,23,18,lamp));
             patch[0][0][2]=NAN;
@@ -1480,6 +1572,24 @@ int main(int argc,char **argv){
         for(auto input:{"","enabled","CHEATS ENABLED"," cheats enabled","cheats enabled ","cheats enabled x","cheats  enabled","cheats enabled\n"})
             CHECK(drlocal::cheat_command(input)==CheatCommand::Other);
         CHECK(drlocal::cheat_command(nullptr)==CheatCommand::Other);
+        drlocal::MenuFocus focus;
+        auto selected=[&](int player,bool valid,bool hit,int screen=1){
+            return focus.show(player,focus.navigating(screen),valid,hit);
+        };
+        CHECK(!selected(0,true,false));
+        CHECK(selected(0,false,true)&&!selected(1,true,true));
+        focus.input(0x300,40,0,0,1,true);CHECK(!selected(0,true,false));
+        focus.input(0x300,80,0,0,1,true);CHECK(selected(0,true,false)&&!selected(0,false,true));
+        CHECK(!selected(0,true,false,2));
+        focus.input(0x300,26,0,0,1,false);CHECK(!selected(0,true,false));
+        focus.input(0x300,22,0,0,1,true);CHECK(selected(0,true,false));
+        focus.input(0x400,0,0,0,1,true);CHECK(!selected(0,true,false)&&selected(0,true,true));
+        focus.input(0x200,0,11,0,1,true);CHECK(!selected(0,true,true));
+        focus.input(0x650,0,1,1200,1,true);CHECK(!selected(0,true,false));
+        focus.input(0x650,0,0,-22000,1,true);CHECK(selected(0,true,false,2));
+        focus.input(0x401,0,0,0,1,true);CHECK(!selected(0,true,false));
+        focus.input(0x651,0,0,0,1,true);CHECK(selected(1,true,false));
+        focus.input(0x654,0,0,0,1,true);CHECK(!selected(1,true,false));
         int native_calls=0;
         auto native_typing=[&]{++native_calls;return 7;};
         CHECK(drlocal::cursor_typing(true,native_typing)==1 && native_calls==0);
@@ -1824,6 +1934,17 @@ int main(int argc,char **argv){
         CHECK(!predict_door(f,hero,148,198,127,0).id && !predict_door(f,hero,151,198,-127,0).id);
         CHECK(!predict_door(f,hero,165,198,-127,0).id);
         CHECK(!predict_door(f,hero,151,175,127,0).id && !predict_door(f,hero,151,198,0,0).id);
+        {
+            DoorFollow wait{};
+            for(unsigned j=0;j<30;j++)CHECK(!wait.waiting(4,2,2,3,100+j));
+            CHECK(wait.waiting(4,2,2,3,130));
+            CHECK(!wait.waiting(4,1,2,3,131)&&!wait.waiting(4,1,2,3,170));
+            CHECK(!wait.waiting(4,1,2,2,171)&&!wait.waiting(4,4,2,3,172));
+            CHECK(follower_at_door(50,38,56,24,3,1,0));
+            CHECK(!follower_at_door(47,38,56,24,3,1,0)&&!follower_at_door(56,43,56,24,3,1,0));
+            CHECK(!follower_at_door(50,38,55,24,3,1,0)&&!follower_at_door(50,38,56,24,3,1,2));
+            CHECK(!follower_at_door(NAN,38,56,24,3,1,0));
+        }
         CHECK(touches_door(145,198,1,0,10,12,16) && !touches_door(140,198,1,0,10,12,16));
         CHECK(!touches_door(176,198,1,0,10,12,16) && !touches_door(160,198,1,0,512,12,16));
         CHECK(!can_enter_link(16,1) && !can_enter_link(4,0) && can_enter_link(16,0) && can_enter_link(15,0));
@@ -4594,6 +4715,17 @@ int main(int argc,char **argv){
             {Receiver tmp=r;CHECK(tmp.begin(bf,1));ba.values[0].pose=encode_body(-90.f,true);CHECK(tmp.actors(ba,33));
              const auto &b=tmp.shown.actors[0];CHECK(body_down(b)&&body_lying(b)&&body_tilt(b)==-90.f&&!in_vehicle(b));
              CHECK(!body_down(tmp.shown.actors[1]));}
+            {
+                Actors dead=ba;auto &a=dead.values[0];a.visual=DeadHuman;a.pose=encode_body(-6.f,false,true);
+                Receiver tmp=r;CHECK(tmp.begin(bf,1));CHECK(tmp.actors(dead,33));
+                CHECK(dead_human(tmp.shown.actors[0])&&body_tilt(tmp.shown.actors[0])==-6.f);
+                a.kind=4;CHECK(dead_human(a));a.upper=1;CHECK(!dead_human(a));a.upper=0;a.kind=1;
+                for(uint8_t pose:{uint8_t(0),uint8_t(InVehicle),encode_body(-90.f,true)}){
+                    Receiver invalid=r;CHECK(invalid.begin(bf,1));a.pose=pose;CHECK(!invalid.actors(dead,33));
+                }
+                a.visual=DeadHuman+1;a.pose=encode_body(-90.f,false);
+                Receiver other=r;CHECK(other.begin(bf,1));CHECK(!other.actors(dead,33));
+            }
             CHECK(encode_body(10.f,false)==0&&encode_body(-29.f,false)==0&&encode_body(NAN,false)==0);
             CHECK(encode_body(45.f,false)==uint8_t((15+32)<<1)&&body_tilt(Actor{1,1,0,0,0,0,1,0,0,0,0,0,uint8_t((15+32)<<1)})==45.f);
             CHECK(encode_body(0.f,true)==uint8_t(Lying|(32<<1))&&encode_body(500.f,false)==uint8_t(63<<1)&&encode_body(-500.f,true)==uint8_t(Lying|2));
@@ -4635,6 +4767,21 @@ int main(int argc,char **argv){
              CHECK(!button.poll(3,1,true,700)&&!button.poll(2,1,false,800)&&button.drive==0);
              CHECK(!button.poll(3,0,false,820)&&button.poll(3,1,false,850));
              CHECK(!button.poll(3,1,false,950)&&!button.poll(0,1,false,1000));
+             CHECK(car_selection(0,0,4,0)==0);
+             CHECK(car_selection(4,0,3,0)==0);
+             for(int index=0;index<3;++index){
+                 CHECK(car_selection(4,index+1,3,0)==index);
+                 CHECK(car_selection(3,index,4,0)==index+1);
+             }
+             CHECK(car_selection(0,0,4,2)==1&&car_selection(4,0,3,1)==0);
+             CHECK(car_selection(3,2,0,2)==0);
+             CarButton gas;
+             gas.poll(1,0,false,100);
+             CHECK(gas.poll(1,1,false,130));
+             CHECK(car_selection(4,1,4,gas.drive)==1);
+             CHECK(!gas.poll(2,1,false,155)&&gas.drive==2);
+             CHECK(car_selection(4,1,3,gas.drive)==0);
+             CHECK(!gas.poll(3,1,true,165)&&!gas.drive);
              const auto ignition=vehicle_menu_pose(3,true),running=vehicle_menu_pose(1,true);
              CHECK(car_menu_items(ignition,word,label)==3&&word[0]==1);
              CHECK(car_choice_allowed(ignition,1)&&!car_choice_allowed(ignition,2));
@@ -4647,6 +4794,39 @@ int main(int argc,char **argv){
              CHECK(!use_vehicle_camera({64,128},true,true));
              CHECK(!use_vehicle_camera({64,128},false,false));
              CHECK(use_vehicle_camera({64,128},false,true));
+             // P2's follower is last in the roster. P1 must not take it,
+             // even when both players die in a single host tick.
+             {
+                 int team[8]={1,2,3,4,5,0,0,0},owners[4]={1,0,0,0};
+                 uint64_t players[4]={11,22,0,0},orders[256]={};
+                 unsigned live=(1u<<1)|(1u<<3)|(1u<<4);
+                 auto pick=[&](unsigned lost){
+                     fill_survivors(owners,team,players,orders,lost,[&](int id){return id<8&&(live&(1u<<id));});
+                 };
+                 orders[4]=22;pick(2);CHECK(owners[0]==1&&owners[1]==4);
+                 owners[0]=owners[1]=0;live&=~(1u<<1);orders[3]=22;orders[4]=11;
+                 pick(3);CHECK(owners[0]==4&&owners[1]==3);
+                 owners[0]=owners[1]=0;orders[4]=0;pick(3);CHECK(owners[0]==4&&owners[1]==3);
+                 owners[0]=owners[1]=0;live=1u<<3;pick(3);CHECK(!owners[0]&&owners[1]==3);
+                 owners[1]=0;orders[3]=11;pick(2);CHECK(!owners[0]&&owners[1]==3);
+                 owners[1]=0;orders[3]=0;live|=1u<<4;orders[4]=11;
+                 pick(2);CHECK(owners[1]==3&&owners[0]==4);
+                 owners[1]=0;live=0;pick(2);CHECK(!owners[1]);
+                 owners[0]=0;orders[3]=22;team[0]=-1;team[1]=256;team[2]=3;team[3]=3;
+                 live=1u<<3;pick(3);CHECK(!owners[0]&&owners[1]==3);
+             }
+             RideFollow ride{};
+             for(unsigned tick=0;tick<10;tick++)CHECK(!ride.due(4,2,1,false,tick));
+             CHECK(!ride.due(4,2,1,false,9)); // no progress while paused
+             CHECK(!ride.due(4,3,1,false,10)); // reassigned on the last tick
+             for(unsigned tick=11;tick<20;tick++)CHECK(!ride.due(4,3,1,false,tick));
+             CHECK(ride.due(4,3,1,false,20));
+             for(unsigned tick=21;tick<51;tick++)CHECK(!ride.due(4,3,1,true,tick));
+             CHECK(ride.due(4,3,1,true,51));
+             CHECK(!ride.due(4,4,1,false,52)&&!ride.due(4,0,1,false,53));
+             CHECK(!ride.due(4,2,0,false,54));
+             for(unsigned tick=55;tick<65;tick++)CHECK(!ride.due(4,2,1,false,tick));
+             CHECK(!ride.due(4,2,1,false,70)&&!ride.due(4,2,6,false,71));
              ArrivalMenu arrival{};
              const auto driving=vehicle_menu_pose(1,true);
              CHECK(arrival.project(driving)==driving);
@@ -5299,6 +5479,13 @@ int main(int argc,char **argv){
         }
         {
             // InputAge: lateness over the smallest delay of the last 10-20 s, across the 16-bit clock wrap.
+            // A fresh press after the road is valid. Do not carry that
+            // exception into a same-stop outage or a delayed packet.
+            CHECK(!stale_input(1,2,1000,22500,35));
+            CHECK(stale_input(1,2,1000,22500,501));
+            CHECK(stale_input(2,2,22500,23000,0));
+            CHECK(!stale_input(2,2,22500,22999,500));
+            CHECK(!stale_input(0,1,0,60000,0));
             InputAge a{};uint64_t host=5000000;uint16_t guest=65000;
             CHECK(a.observe(guest,host)==0);
             int worst=0;
@@ -5568,6 +5755,14 @@ int main(int argc,char **argv){
     }
     {
         using namespace drvote;
+        char label[80]="BACK",description[5000]="Description  ZOMBO POINTS: 9 / 10";
+        CHECK(upgrade_exit(label,description,2));
+        strcpy(label,"Leave for now");CHECK(upgrade_exit(label,description,8));
+        strcpy(label,"Leave this thing be");CHECK(upgrade_exit(label,description,1));
+        CHECK(!upgrade_exit(label,description,9)&&!upgrade_exit(label,description,0));
+        strcpy(label,"Unlock");CHECK(!upgrade_exit(label,description,2));
+        strcpy(label,"BACK");strcpy(description,"Other dialogue");CHECK(!upgrade_exit(label,description,2));
+        memset(description,'a',sizeof(description));CHECK(!upgrade_exit(label,description,2));
         Rules rules{First,60,63,30,6}; CHECK(rules.valid());
         int lo[]={4,0},hi[]={8,1};
         rules.count=2;rules.values[0]=8;rules.values[1]=1;CHECK(rules.matches(2,lo,hi));
@@ -5980,6 +6175,97 @@ int main(int argc,char **argv){
                     e.advance(10,1,nullptr,1025,1033);CHECK(!e.count);
                 }
                 {
+                    static drfx::Buffer recovery;
+                    recovery.reset();
+                    drfx::Frame puff{};puff.epoch=5;puff.room=1;puff.parts=2;puff.count=1;
+                    puff.seq=65535;puff.tick=30;
+                    auto &sprite=puff.sprites[0];
+                    sprite.kind=drfx::Smoke;sprite.event=1;sprite.rgba[3]=255;sprite.vx=3;
+                    CHECK(recovery.push(puff,100));
+                    drfx::Emitters clouds;
+                    clouds.consume(*recovery.sample(5,1,100,100));
+                    puff.part=1;sprite.event=2;CHECK(recovery.push(puff,117));
+                    puff.part=0;puff.parts=1;puff.seq=0;puff.tick=31;sprite.event=3;
+                    CHECK(recovery.push(puff,117));
+                    auto &selected=*recovery.sample(5,1,117,117);
+                    clouds.consume(selected);
+                    CHECK(!clouds.recover_motion(recovery,selected,65535,3,117,117));
+                    CHECK(!clouds.recover_motion(recovery,selected,65535,1,117,140));
+                    CHECK(clouds.recover_motion(recovery,selected,65535,1,117,117)==1);
+                    CHECK(!clouds.recover_motion(recovery,selected,65535,1,117,117));
+                    CHECK(clouds.count==3&&clouds.live[2].source.event==2&&clouds.live[2].once);
+                    clouds.advance(5,1,&selected,118,118);
+                    CHECK(clouds.count==2);
+                    clouds.reset();clouds.consume(selected);
+                    CHECK(clouds.recover_motion(recovery,selected,65534,1,117,117)==2);
+                    puff.seq=1;puff.tick=32;puff.count=0;CHECK(recovery.push(puff,118));
+                    puff.seq=2;puff.tick=33;puff.count=1;sprite.event=4;CHECK(recovery.push(puff,119));
+                    const auto &cleared=*recovery.sample(5,1,119,119);
+                    clouds.reset();clouds.consume(cleared);
+                    CHECK(!clouds.recover_motion(recovery,cleared,65535,1,119,119));
+                    clouds.advance(6,2,nullptr,119,119);
+                    CHECK(!clouds.recover_motion(recovery,cleared,65535,1,119,119));
+                    // A correction in the newest frame wins over both older
+                    // copies. A lost sequence could conceal a clear.
+                    for(uint8_t k:{drfx::Smoke,drfx::Trail,drfx::Gib,drfx::Debris}){
+                        recovery.reset();
+                        puff.seq=10;puff.tick=48;sprite.kind=k;sprite.event=8;sprite.x=10;
+                        CHECK(recovery.push(puff,210));
+                        puff.seq=11;puff.tick=49;sprite.x=20;CHECK(recovery.push(puff,210));
+                        puff.seq=12;puff.tick=50;sprite.event=9;CHECK(recovery.push(puff,210));
+                        const auto &last=*recovery.sample(5,1,210,210);
+                        clouds.reset();clouds.consume(last);
+                        CHECK(clouds.recover_motion(recovery,last,9,1,210,210)==1);
+                        CHECK(clouds.live[1].source.x==20&&clouds.live[1].seq==11);
+                        clouds.advance(5,1,&last,211,211);
+                        CHECK(clouds.count==1&&!clouds.recover_motion(recovery,last,9,1,211,211));
+                        puff.seq=14;puff.tick=51;sprite.event=10;CHECK(recovery.push(puff,211));
+                        const auto &gap=*recovery.sample(5,1,211,211);
+                        clouds.reset();clouds.consume(gap);
+                        CHECK(!clouds.recover_motion(recovery,gap,11,1,211,211));
+                    }
+                    // B2: two complete arrivals straddled a lost update.
+                    // One burst allocation was still active in both.
+                    recovery.reset();
+                    puff.seq=3051;puff.tick=3264;puff.count=2;sprite.kind=drfx::Burst;sprite.event=14;
+                    puff.sprites[1].event=15;puff.sprites[1].kind=drfx::Smoke;puff.sprites[1].rgba[3]=230;
+                    CHECK(recovery.push(puff,300));
+                    puff.seq=3053;puff.tick=3266;puff.count=1;
+                    CHECK(recovery.push(puff,301));
+                    const auto &joined=*recovery.sample(5,1,301,301);
+                    clouds.reset();clouds.consume(joined);
+                    CHECK(clouds.recover_motion(recovery,joined,3050,1,301,301)==1);
+                    CHECK(clouds.live[1].source.event==15&&clouds.live[1].source.rgba[3]==230);
+                    auto &prior=recovery.entries[0];
+                    for(int variant=0;variant<4;variant++){
+                        clouds.reset();clouds.consume(joined);
+                        auto save=prior;
+                        if(variant==0)prior.parts=2;
+                        if(variant==1)prior.at_ms=295;
+                        if(variant==2)prior.part_sprites[0][0].kind=drfx::Impact;
+                        if(variant==3)prior.room=2;
+                        CHECK(!clouds.recover_motion(recovery,joined,3050,1,301,301));
+                        prior=save;
+                    }
+                    // A terminal puff and its clear arrived before the same
+                    // render on a high RTT guest. No previous smoke survives.
+                    recovery.reset();
+                    puff.seq=51;puff.tick=80;puff.count=1;
+                    sprite.kind=drfx::Smoke;sprite.event=20;
+                    CHECK(recovery.push(puff,400));
+                    puff.seq=52;puff.tick=81;sprite.event=21;
+                    CHECK(recovery.push(puff,416));
+                    puff.seq=53;puff.tick=82;puff.count=0;
+                    CHECK(recovery.push(puff,416));
+                    const auto &end=*recovery.sample(5,1,416,416);
+                    clouds.reset();clouds.consume(*recovery.sample(5,1,400,400));
+                    clouds.advance(5,1,&end,416,416);
+                    CHECK(!clouds.count&&!clouds.recover_motion(recovery,end,51,1,420,420));
+                    CHECK(!clouds.recover_motion(recovery,end,51,1,416,417));
+                    CHECK(clouds.recover_motion(recovery,end,51,1,416,416)==1);
+                    CHECK(clouds.count==1&&clouds.live[0].source.event==21&&clouds.live[0].once);
+                    clouds.advance(5,1,&end,417,417);
+                    CHECK(!clouds.count&&!clouds.recover_motion(recovery,end,53,1,417,417));
                     static drfx::Buffer burst;
                     burst.reset();
                     drfx::Frame a{};

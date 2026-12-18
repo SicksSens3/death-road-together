@@ -181,10 +181,8 @@ static void draw(){
     constexpr float center=.742f,top_fraction=.350f;
     const float panel_w=.352f*w,panel_h=(checkpoint.count?.315f:.126f)*h;
     const float left=center*w-panel_w*.5f,top=top_fraction*h,bottom=top+panel_h;
-    // The logo still occupies its original widget bounds for the car's layout.
-    // Its artwork is drawn above the left menu, outside this card.
     if(!free_area(center,top_fraction+panel_h*.5f/h,panel_w/w,panel_h/h,
-                  title_control((void*)title_logo),title_exit_button,true))return;
+                  nullptr,title_exit_button,true))return;
     const float unit=std::min(h/405.f,w/735.f);
     const float pad=10.f*unit,edge=std::max(1.f,std::round(unit));
     const float x=left+pad,inner=panel_w-2*pad,cx=center*w,header=20.f*unit;
