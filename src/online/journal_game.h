@@ -10,7 +10,7 @@ static int count,index,tab,scroll,member_index;
 static bool opened,ended,playing;
 static uint64_t reveal;
 static void start_awards();
-namespace field_ui {static void sample(),clear();}
+namespace field_ui {static void sample(),clear(),reset_calls();}
 static uint32_t area;
 static int supplies[7],hp[8],ids[8];
 static uint32_t seeds[8];
@@ -46,7 +46,7 @@ static drvote::Note select_note(const char *text){
 }
 static void reset(){
     stop_hint=channels=0;
-    campaign::clear();reveal=0;field_ui::clear();
+    campaign::clear();reveal=0;field_ui::clear();field_ui::reset_calls();
     notes::clear();
     incoming={};
     for(auto &peer:peers)peer.history={};
@@ -653,10 +653,6 @@ static void focus(Layout &l,float x,float y,float w,float h,unsigned color){
     for(int dx:{-1,1})for(int dy:{-1,1})
         cursor(l,x+(dx>0?w-2:0)+dx*d,y+(dy>0?h-2:0)+dy*d,-dx,-dy,color);
 }
-static void dot(Layout &l,float x,float y){
-    l.box(x-2,y-2,5,5,0x120822);l.box(x-3,y-2,5,4,0x544578);
-    l.box(x-2,y-3,4,4,0xa2a5bd);l.box(x-2,y-2,2,2,white);
-}
 static bool head(Layout &l,int seat,float x,float y,float scale){
     if(seat<0||seat>=4)return false;
     for(auto &v:mission::crew)if(v.id&&v.owner==seat+1){
@@ -822,23 +818,31 @@ static void draw(){
         }
         static int phase;
         if(age>8500&&phase==0){
-            field_ui::wheel=true;field_ui::picker=0;
+            field_ui::wheel=true;
             field_ui::highlighted=hosting?field_ui::sector(int(w*.5f),int(l.h*.5f-67*u)):
                 field_ui::sector(int(w*.5f-40*u),int(l.h*.5f-54*u));
             phase=1;
-        }else if(age>13500&&phase==1){
-            field_ui::select_slot(field_ui::highlighted);
-            field_ui::highlighted=field_ui::hit_line(int(w*.5f),int(l.h*.5f));
-            phase=2;
-        }else if(age>18000&&phase==2){
-            field_ui::select_slot(field_ui::highlighted);phase=3;
-        }else if(age>23000&&phase==3){field_ui::wheel=false;field_ui::map=true;phase=4;}
-        else if(age>=28500)field_ui::map=false;
-        if(phase==3&&book.atlas.calls[0]==drjournal::choice(drjournal::Greetings,1)&&
-           book.atlas.calls[1]==drjournal::choice(drjournal::Taunt,1)){
-            log_line("journal QA both phrases");phase=5;
         }
-        if(phase==5&&age>23000){field_ui::map=true;phase=4;}
+        // Exercise the same single-key dispatch for the host and the
+        // guest. Log only display IDs observed in the shared snapshot.
+        static uint64_t due;
+        if(phase>=1&&phase<=8&&age>13000&&age>=due){
+            uint8_t event[32]{};
+            if(phase!=1)field_ui::input(0x300,25,event);
+            field_ui::input(0x300,hosting?30:39,event);
+            due=age+1450;++phase;
+        }
+        static uint8_t prior[4];
+        for(int i=0;i<4;i++){
+            auto id=book.atlas.calls[i];
+            if(id>=drjournal::FirstGreeting&&id!=prior[i]){
+                char line[96];snprintf(line,sizeof(line),"journal QA phrase seat=%d id=%u wheel=%d",i+1,id,field_ui::wheel);
+                log_line(line);
+            }
+            prior[i]=id;
+        }
+        if(age>26500&&phase==9){field_ui::map=true;++phase;}
+        if(age>=31000)field_ui::map=false;
         static bool logged;
         if(!logged&&book.atlas.calls[1]==drjournal::Help){log_line("journal QA signal P2");logged=true;}
     }

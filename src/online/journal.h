@@ -63,7 +63,7 @@ struct Score {
     }
 };
 struct Sheet { uint8_t id;int8_t stats[13]; };
-// P93. Display-only directions. Neither a seat nor a player identity comes from the sender.
+// P94. Display-only directions. Neither a seat nor a player identity comes from the sender.
 // Pixel centers in the wheel's local grid. The renderer and hit test use
 // the same boundaries, including the dividers and the cancel area.
 inline int wedge(int x,int y){
@@ -80,7 +80,7 @@ struct Signal {
     uint32_t epoch;
     Spot point;
     uint8_t kind;
-    bool valid()const{return epoch&&sendable(kind)&&point.room&&point.room<=200;}
+    bool valid()const{return epoch&&requestable(kind)&&point.room&&point.room<=200;}
 };
 struct Atlas {
     Spot players[4],pins[4];
@@ -102,7 +102,7 @@ struct Atlas {
     bool valid()const{
         for(int i=0;i<4;i++){
             if(players[i].room&&!seen(players[i].room))return false;
-            if((calls[i]&&!sendable(calls[i]))||bool(calls[i])!=bool(pins[i].room)||(calls[i]&&!seen(pins[i].room)))return false;
+            if((calls[i]&&!displayable(calls[i]))||bool(calls[i])!=bool(pins[i].room)||(calls[i]&&!seen(pins[i].room)))return false;
         }
         for(auto e:links)if((e.from||e.to)&&(!seen(e.from)||!seen(e.to)||e.from==e.to))return false;
         return true;

@@ -1,5 +1,9 @@
 # Where we left off
 
+## One-step Greetings and Taunt | Protocol 94 draft
+
+The wheel sends a category on the first click or number key. After room and cooldown checks the host samples a line from the remaining choices and publishes the same ID to all players. The host keeps the last three accepted lines per player and category across missions and held-seat reconnects. A new host session starts with empty history. Keep at least four distinct entries per list in call_lines.h. Six placeholders per category leave three options after the history fills. See [Team controls](docs/team-journal.md).
+
 ## Field calls, campaign history and character awards | Protocol 93 draft
 
 The call wheel now uses the game's cursor colors and current crew portrait. Its radial bevel follows the clickable wedge boundaries. The phrase picker, map and award screen use the stock blue fill and eight-piece frame. Use the independent gameplay renderer in journal_game.h for these panels so they never read the title screen's control tree. Keep the paper journal colors separate. This is a display change within Protocol 93.

@@ -557,7 +557,7 @@ int main(int argc,char **argv){
     }
     {
         using namespace drmission;
-        CHECK(Version==93);
+        CHECK(Version==94);
         CHECK(drmission::valid_default_action(0,0));
         CHECK(drmission::valid_default_action(1025,1026));
         CHECK(!drmission::valid_default_action(1025,1025));
@@ -3932,15 +3932,42 @@ int main(int argc,char **argv){
             Atlas a{};a.move(0,{10,20,1});a.move(0,{10,30,200});
             CHECK(a.valid()&&a.seen(200)&&a.seen(1)&&a.links[0].from==1&&a.accepts(0,pin));
             CHECK(!a.accepts(1,pin));pin.point.x=700;CHECK(!a.accepts(0,pin));pin.point.x=21;
-            pin.kind=Taunt;CHECK(!pin.valid());a.calls[0]=Help;CHECK(!a.valid());
-            CHECK(!sendable(Greetings)&&!sendable(Taunt)&&!sendable(255)&&on_player(Help));
-            CHECK(Help==7&&Greetings==1&&Taunt==10&&sendable(Here)&&!on_player(Here));
+            pin.kind=Quiet;CHECK(!pin.valid());a.calls[0]=Help;CHECK(!a.valid());
+            CHECK(!displayable(Greetings)&&!displayable(Taunt)&&!displayable(255)&&on_player(Help));
+            CHECK(Help==7&&Greetings==1&&Taunt==10&&displayable(Here)&&!on_player(Here));
             for(int kind:{Greetings,Taunt}){
+                pin.kind=uint8_t(kind);
+                CHECK(requestable(kind)&&on_player(kind)&&a.accepts(0,pin));
+                CHECK(deliver(guest,host,Type::Signal,&pin,sizeof(pin)));
                 CHECK(!choice(kind,-1)&&!choice(kind,variants(kind)));
                 for(int n=0;n<variants(kind);n++){
                     int id=choice(kind,n);
-                    CHECK(sendable(id)&&on_player(id)&&*drjournal::label(id));
-                    pin.kind=uint8_t(id);CHECK(a.accepts(0,pin));
+                    CHECK(displayable(id)&&on_player(id)&&*drjournal::label(id));
+                    for(int k=0;k<n;k++)CHECK(strcmp(drjournal::label(id),drjournal::label(choice(kind,k))));
+                    pin.kind=uint8_t(id);CHECK(!a.accepts(0,pin));
+                    auto copy=a;copy.pins[0]=copy.players[0];copy.calls[0]=pin.kind;
+                    CHECK(copy.valid());copy.calls[0]=uint8_t(kind);CHECK(!copy.valid());
+                }
+            }
+            RecentCalls speaker{},other{};
+            CHECK(speaker.resolve(Greetings,0)==FirstGreeting);
+            CHECK(speaker.resolve(Taunt,0)==FirstTaunt);
+            CHECK(other.resolve(Greetings,0)==FirstGreeting);
+            CHECK(speaker.resolve(Help,0)==Help&&speaker.resolve(255,0)==Quiet);
+            CHECK(speaker.resolve(Greetings,0)==FirstGreeting+1);
+            CHECK(speaker.resolve(Greetings,0)==FirstGreeting+2);
+            CHECK(speaker.resolve(Greetings,0)==FirstGreeting+3);
+            CHECK(speaker.resolve(Greetings,0)==FirstGreeting);
+            CHECK(speaker.resolve(Taunt,0)==FirstTaunt+1);
+            CHECK(other.resolve(Taunt,UINT32_MAX)==choice(Taunt,taunt_count-1));
+            for(int kind:{Greetings,Taunt}){
+                RecentCalls calls{};uint8_t prior[3]{};uint32_t roll=5;
+                for(int n=0;n<1000;n++){
+                    roll=1664525u*roll+1013904223u;
+                    auto id=calls.resolve(uint8_t(kind),roll);
+                    CHECK(displayable(id)&&id>=choice(kind,0)&&id<=choice(kind,variants(kind)-1));
+                    CHECK(id!=prior[0]&&id!=prior[1]&&id!=prior[2]);
+                    prior[2]=prior[1];prior[1]=prior[0];prior[0]=id;
                 }
             }
             a.pins[0]=a.players[0];CHECK(a.valid());a.move(1,{0,0,201});CHECK(!a.players[1].room);

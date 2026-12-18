@@ -1,4 +1,4 @@
-# Team controls in Protocol 93
+# Team controls in Protocol 94
 
 Everyone in the lobby needs the same build and content pack.
 
@@ -8,7 +8,7 @@ During a mission, put the mouse over a location and press **V**. Click a wedge o
 
 | Key | Call | Where teammates see it |
 | --- | --- | --- |
-| 1 | Greetings | Pick a line to display at your character |
+| 1 | Greetings | A random line at your character |
 | 2 | Follow Me | Your character |
 | 3 | Retreat | Your character |
 | 4 | Need Ammo | Your character |
@@ -17,9 +17,9 @@ During a mission, put the mouse over a location and press **V**. Click a wedge o
 | 7 | Help | Your character |
 | 8 | Exit | Cursor position when you opened the wheel |
 | 9 | Danger | Cursor position when you opened the wheel |
-| 0 | Taunt | Pick a line to display at your character |
+| 0 | Taunt | A random line at your character |
 
-Greetings and Taunt open a list. Click a line or press its number. Press **Esc** to go back. Longer lists have six lines per page. Use the arrows or mouse wheel to turn pages. The initial lines are placeholders in [call_lines.h](../src/online/call_lines.h). Everyone sees the same selected line. Taunts have no effect on zombie behavior.
+Greetings and Taunt send immediately. The host picks a random line that the speaker has not used in their last three calls of that type. Greetings and taunts have separate histories for each player. Switching rooms or missions preserves the history. Starting a new host session clears it. Everyone sees the same line. The six lines for each type in [call_lines.h](../src/online/call_lines.h) are temporary. Taunts have no effect on zombie behavior.
 
 **Middle-click** places a Here ping directly. Calls last five seconds. Each player can have one active call. Players in another room get the room number. **M** shows visited rooms, recent connections and crew locations. The small grid shows relative positions for your room while the map has ten rooms or fewer. Connections come from actual crossings and do not reveal unexplored rooms.
 

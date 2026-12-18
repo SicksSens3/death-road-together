@@ -5,8 +5,10 @@ using namespace drjournal;
 
 static uint64_t expire[4],next;
 static bool wheel,map;
-static int highlighted,picker,page;
-static constexpr int page_size=6;
+static int highlighted;
+// Retain across missions and held-seat reconnects. Reset with the run.
+static struct Speaker {uint64_t owner;RecentCalls recent;} speakers[4];
+static void reset_calls(){for(auto &speaker:speakers)speaker={};}
 static float ox,oy,unit;
 static int room=-1;
 static Spot anchor;
@@ -40,7 +42,13 @@ static bool accept(int seat,const Signal &s){
     if(!hosting||!party_active||!mission::active||hold_since||run_ending||
        s.epoch!=mission::epoch||s.epoch!=book.epoch||!book.atlas.accepts(seat,s)||
        now+4000<expire[seat])return true;
-    book.atlas.calls[seat]=s.kind;
+    auto &speaker=speakers[seat];
+    if(speaker.owner!=seats[seat].id)speaker={seats[seat].id,{}};
+    uint32_t roll=0;
+    // Keep presentation randomness independent of game events and dice.
+    if(variants(s.kind)&&BCryptGenRandom(nullptr,(PUCHAR)&roll,sizeof(roll),BCRYPT_USE_SYSTEM_PREFERRED_RNG)<0)
+        roll=uint32_t(now)*2654435761u;
+    book.atlas.calls[seat]=speaker.recent.resolve(s.kind,roll);
     book.atlas.pins[seat]=on_player(s.kind)?book.atlas.players[seat]:s.point;
     expire[seat]=now+5000;sampled=0;
     return true;
@@ -57,7 +65,7 @@ static Spot target(int x,int y){
 static void send_call(int kind){
     wheel=false;
     const auto now=GetTickCount64();
-    int i=local_slot();if(i<0||i>=4||!sendable(kind)||now<next)return;
+    int i=local_slot();if(i<0||i>=4||!requestable(kind)||now<next)return;
     Signal s{book.epoch,on_player(kind)?book.atlas.players[i]:anchor,uint8_t(kind)};
     if(!s.valid())return;
     next=now+1050;
@@ -175,54 +183,7 @@ static void draw_ring(Layout &l){
     }
     if(!menu::head(l,local_slot(),153,73,1.15f))icon(l,highlighted?highlighted:Greetings,153,74);
     l.line(highlighted?label(highlighted):"TEAM CALL",153,91,1.18f,menu::white);
-    l.line(variants(highlighted)?"PICK A LINE":"V  CLOSE",153,106,.81f,accent);
-}
-static void select_slot(int slot){
-    if(!picker&&variants(slot)){picker=slot;page=highlighted=0;return;}
-    if(picker){
-        if(slot<1||slot>page_size)return;
-        slot=choice(picker,page*page_size+slot-1);
-        if(!slot)return;
-    }
-    send_call(slot);
-}
-static int rows(){return std::min(page_size,variants(picker)-page_size*page);}
-static int top(){return 89-rows()*10;}
-static void step(int delta){
-    page=std::clamp(page+delta,0,(variants(picker)-1)/page_size);
-    highlighted=0;
-}
-static int hit_line(int x,int y){
-    Layout l;float a=(x-l.x)/l.u,b=(y-l.y)/l.u;
-    if(a<60||a>=246)return 0;
-    if(b>=top()&&b<top()+rows()*20)return 1+int((b-top())/20);
-    if(b>=top()+rows()*20&&b<top()+rows()*20+20){
-        if(a<96&&page)return -1;
-        if(a>210&&(page+1)*page_size<variants(picker))return -2;
-        if(a>126&&a<180)return -3;
-    }
-    return 0;
-}
-static void draw_picker(Layout &l){
-    int start=top(),end=start+rows()*20;
-    int seat=local_slot();
-    unsigned accent=menu::player(seat);
-    menu::panel(l,57,start-25,192,end-start+48);
-    l.line(label(picker),153,start-12,1.2f,menu::white);
-    for(int i=0;i<rows();i++){
-        bool hi=i+1==highlighted;
-        int y=start+i*20;
-        menu::button(l,60,y,186,20,hi?seat:-1);
-        if(hi)menu::focus(l,60,y,186,20,accent);
-        menu::dot(l,70,y+10);
-        char digit[]={char('1'+i),0};
-        l.line(digit,80,y+10,.94f,menu::white);
-        auto line=label(choice(picker,page*page_size+i));
-        l.line(line,158,y+10,std::min(1.f,27.f/strlen(line)),menu::white);
-    }
-    if(page)l.line("< PREV",80,end+10,.8f,highlighted==-1?accent:menu::white);
-    l.line("ESC  BACK",153,end+10,.88f,highlighted==-3?accent:menu::white);
-    if((page+1)*page_size<variants(picker))l.line("NEXT >",226,end+10,.8f,highlighted==-2?accent:menu::white);
+    l.line("V  CLOSE",153,106,.81f,accent);
 }
 static bool input(uint32_t type,uint32_t scan,uint8_t *e){
     if(!book.epoch||opened||run_ending||vote_showing()||mission::panel::opened){
@@ -231,26 +192,16 @@ static bool input(uint32_t type,uint32_t scan,uint8_t *e){
     bool key=type==0x300&&!e[13];
     if(key&&scan==16){map=!map;wheel=false;return true;}
     if(key&&scan==25){
-        map=false;wheel=!wheel;picker=page=highlighted=0;anchor=target(lobby_mouse_x,lobby_mouse_y);return true;
+        map=false;wheel=!wheel;highlighted=0;anchor=target(lobby_mouse_x,lobby_mouse_y);return true;
     }
-    if(key&&scan==41&&(map||wheel)){
-        if(wheel&&picker)picker=highlighted=0;else map=wheel=false;
-        return true;
-    }
-    if(wheel&&picker&&key&&(scan==79||scan==80)){step(scan==79?1:-1);return true;}
-    if(wheel&&picker&&type==0x403){
-        int dy;memcpy(&dy,e+20,4);if(dy)step(dy>0?-1:1);return true;
-    }
-    if(wheel&&key&&scan>=30&&scan<=39){select_slot(scan-29);return true;}
+    if(key&&scan==41&&(map||wheel)){map=wheel=false;return true;}
+    if(wheel&&key&&scan>=30&&scan<=39){send_call(scan-29);return true;}
     if(type==0x401||type==0x400){
         int x,y;memcpy(&x,e+20,4);memcpy(&y,e+24,4);
         if(wheel){
-            highlighted=picker?hit_line(x,y):sector(x,y);
+            highlighted=sector(x,y);
             if(type==0x401){
-                if(e[16]!=1||highlighted==-3){
-                    if(picker)picker=highlighted=0;else wheel=false;
-                }else if(highlighted<0)step(highlighted==-1?-1:1);
-                else if(highlighted)select_slot(highlighted);
+                if(e[16]==1&&highlighted)send_call(highlighted);
                 else wheel=false;
                 return true;
             }
@@ -305,7 +256,7 @@ static bool draw(Layout &l){
     }
     rect(0,0,l.w,l.h,0,.60f);
     if(wheel){
-        if(picker)draw_picker(l);else draw_ring(l);
+        draw_ring(l);
     }else{
         menu::panel(l,0,0,306,178);
         menu::button(l,2,2,170,20);menu::button(l,172,2,132,20);
