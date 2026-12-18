@@ -105,7 +105,7 @@ static bool award_screen(){
     if(actor[0])snprintf(name,sizeof(name),"P%d  %.19s  /  %.20s",seat+1,s.name,actor);
     l.line(name,153,96,strlen(name)>32?.84f:1.f,menu::white);
     if(ms>360){
-        l.line(titles[prize],153,115,1.55f,gold);
+        l.line(titles[prize],153,115,1.55f,menu::yellow);
         l.line(stat,153,134,.95f,menu::cyan);
     }
     l.line("ENTER  NEXT      ESC  REPORT",153,158,.84f,menu::white);

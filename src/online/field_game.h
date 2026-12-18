@@ -160,10 +160,10 @@ static void draw_ring(){
     Layout l(wheel_scale);
     static const auto runs=make_ring();
     const unsigned accent=menu::player(local_slot());
-    constexpr unsigned normal[]={0x060d18,0x67b2ad,0x347d82,0x152f40,0x255b78,0x215270,
-                                 0x1c4865,0x193f59,0x173952,0x15334d,0x142e48};
-    constexpr unsigned active[]={0,gold,0xe19a33,0x562f18,0xb66a24,0xab6022,0x9c551e,
-                                 0x924a1b,0x894218,0x803c17,0x763715};
+    constexpr unsigned normal[]={0,0x989898,0x656565,0x292929,0x0c4a88,0x0a407a,
+                                0x09366e,0x082959,0x071f49,0x06183f,0x061536};
+    const unsigned active[]={0,accent,accent,0x493a28,0x177ad9,0x106bc2,0x0e59ad,
+                             0x0a478f,0x0c3675,0x082858,0x09224b};
     for(auto b:runs){
         unsigned color=b.part&&b.part==highlighted?active[b.tone]:normal[b.tone];
         float x=std::round(l.w*.5f+b.x*l.u),y=std::round(l.h*.5f+b.y*l.u);
@@ -178,9 +178,9 @@ static void draw_ring(){
         bool hi=highlighted==i+1;
         char digit[]={char('0'+(i+1)%10),0};
         icon(l,i+1,x-4,y-6);
-        l.box(x+2,y-11,8,10,hi?gold:0x081b29,.93f);
-        l.line(digit,x+6,y-6,.88f,hi?menu::black:0x94efdc);
-        l.line(label(i+1),x,y+6,i==0?.72f:.78f,hi?paper:menu::white);
+        l.box(x+2,y-11,8,10,menu::blue,.93f);
+        l.line(digit,x+6,y-6,.88f,menu::white);
+        l.line(label(i+1),x,y+6,i==0?.72f:.78f,menu::white);
         if(hi){
             const int shift=int(GetTickCount64()/240%2);
             for(int dx:{-1,1})for(int dy:{-1,1})
@@ -188,8 +188,8 @@ static void draw_ring(){
         }
     }
     if(!menu::head(l,local_slot(),153,73,1.15f))icon(l,highlighted?highlighted:Greetings,153,74);
-    l.line(highlighted?label(highlighted):"TEAM CALL",153,91,1.18f,gold);
-    l.line("V  CLOSE",153,106,.81f,0x94efdc);
+    l.line(highlighted?label(highlighted):"TEAM CALL",153,91,1.18f,menu::white);
+    l.line("V  CLOSE",153,106,.81f,accent);
 }
 static bool input(uint32_t type,uint32_t scan,uint8_t *e){
     if(!book.epoch||opened||run_ending||vote_showing()||mission::panel::opened){

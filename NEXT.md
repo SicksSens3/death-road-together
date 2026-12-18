@@ -1,5 +1,9 @@
 # Where we left off
 
+## Compact menu colors | Protocol 94 draft
+
+Keep the 75% wheel, 84% award layout and translucent backgrounds. The wheel uses its original blue shading, silver edges, white text and player-colored focus. Road Awards uses the original bright yellow title again.
+
 ## Compact team menus | Protocol 94 draft
 
 The wheel and its mouse hit test share a 75% centered layout. Mouse coordinates follow the same rounded edges as the rendered wedges. Road Awards uses 84% scale for the entire reveal including the spotlight. The field panels and call backgrounds are translucent. The notebook keeps its original scale and paper. The host bench clicks inside the old center dead zone while the guest uses the number key.
