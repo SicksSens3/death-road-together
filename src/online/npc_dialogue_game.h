@@ -394,12 +394,15 @@ static void handle_pick(int seat, uint32_t session_id, uint32_t rev, uint8_t cho
 
     void *xt = nullptr;
     memcpy(&xt, hs.raw_cyoa + 0x1404 + choice * 0x70 + 0x68, sizeof(xt));
+    journal::begin_outcome(hs.open.title);
     const int prev_room = FN(0x47d2e0, int, int)(picker[4]);
     mission::with_owner(picker, [&] {
         FN(0x48fa50, void, void*)(xt);
         return 0;
     });
     FN(0x47d2e0, int, int)(prev_room);
+
+    journal::finish_outcome();
 
     // If the choice ended the mission (e.g. trade-flee -> quitmission), close all safe NPC sessions immediately.
     if (*(const uint8_t*)0x9e20e4 != 1) {

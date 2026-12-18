@@ -89,7 +89,14 @@ struct Rules {
     }
 };
 static_assert(sizeof(Rules)==6+2*MaxFeatureRules);
-struct Open {uint32_t id;uint8_t count,mode,seconds,lines,members;char title[40];};
+struct Note {
+    uint8_t stop,condition,story,forecast,line;
+    bool valid()const{
+        return stop<=16&&condition<5&&story<10&&forecast<=89&&line<10&&
+            (stop||(!condition&&!story))&&(forecast||!line);
+    }
+};
+struct Open {uint32_t id;uint8_t count,mode,seconds,lines,members;char title[40];Note note;};
 struct Text {uint32_t id;uint8_t index;char text[200];};
 struct Pick {uint32_t id;uint8_t choice;};
 struct Marks {

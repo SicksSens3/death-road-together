@@ -467,6 +467,14 @@ static void party_number(void *vm){
         FN(0x424b00,void,void*,int)(vm,0);return;
     }
 #endif
+    if(op==145||op==146){
+        if(hosting&&party_active&&in_shared_run)journal::story_hint(op,arg);
+        FN(0x424b00,void,void*,int)(vm,0);return;
+    }
+    if(op>=140&&op<=144){
+        if(hosting&&party_active&&in_shared_run&&!town_session)journal::candidate(op,arg);
+        FN(0x424b00,void,void*,int)(vm,0);return;
+    }
     if(op==128||op==129){
         int value=op==128?fair::index_custom():fair::custom_at(arg);
         FN(0x424b00,void,void*,int)(vm,value);return;

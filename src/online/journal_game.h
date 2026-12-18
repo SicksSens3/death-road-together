@@ -1,21 +1,56 @@
 // Main-thread journal. Never execute history strings or use them for gameplay.
+#include "outcome.h"
+#include "story.h"
+#include "campaign.h"
 namespace journal {
 using drjournal::Page;
 static Page pages[drjournal::PageLimit];
 static drjournal::Reader incoming;
 static int count,index,tab,scroll,member_index;
 static bool opened,ended,playing;
+static uint64_t reveal;
+static void start_awards();
+namespace field_ui {static void sample(),clear();}
 static uint32_t area;
 static int supplies[7],hp[8],ids[8];
 static uint32_t seeds[8];
 static uint8_t *person(int);
 static uint32_t identity(uint8_t *);
-static uint32_t pending,chosen;
+static uint32_t pending,chosen,settling;
+static uint64_t settle_until;
 static uint64_t sampled;
+#include "outcome_game.h"
+static drjournal::Road roads[4];
+static drjournal::Cast cast;
+#include "campaign_game.h"
+static unsigned stop_hint,channels;
+static uint64_t hint_time;
+static void story_hint(int op,int value){
+    auto now=GetTickCount64();
+    if(op==145||now-hint_time>3000)stop_hint=channels=0;
+    if(op==145&&value>=1&&value<=16)stop_hint=value;
+    if(op==146&&value>=0&&value<4)channels|=1u<<value;
+    hint_time=now;
+}
+static drvote::Note select_note(const char *text){
+    auto result=GetTickCount64()-hint_time<=3000?
+        drstories::select(stop_hint,channels,text,notes::draw):drvote::Note{};
+    stop_hint=channels=0;
+#ifdef DRTC_ROAD_BENCH
+    if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_OUTCOMES")){
+        char l[90];snprintf(l,sizeof(l),"journal QA story stop=%u condition=%u forecast=%u",
+            result.stop,result.condition,result.forecast);log_line(l);
+    }
+#endif
+    return result;
+}
 static void reset(){
+    stop_hint=channels=0;
+    campaign::clear();reveal=0;field_ui::clear();
+    notes::clear();
     incoming={};
     for(auto &peer:peers)peer.history={};
-    book={};count=index=scroll=tab=member_index=0;area=pending=chosen=0;
+    book={};cast={};count=index=scroll=tab=member_index=0;area=pending=chosen=settling=0;
     opened=ended=playing=false;sampled=0;
     road_pauser=0;
 }
@@ -31,7 +66,7 @@ static void sample_party(){
         hp[i]=std::clamp(*(int*)(c+320),0,255);
     }
 }
-static void page(uint32_t id,const char *title,const char *text){
+static void page(uint32_t id,const char *title,const char *text,drvote::Note note){
     if(!party_active||!id||!text[0]||(count&&pages[0].id==id))return;
     if(opened&&tab==0&&count)index=std::min(index+1,int(drjournal::PageLimit)-1);
     if(count<int(drjournal::PageLimit))++count;
@@ -40,21 +75,23 @@ static void page(uint32_t id,const char *title,const char *text){
     portable_text(p.title,sizeof(p.title),title[0]?title:"Road event");
     for(unsigned i=0;i+1<sizeof(p.text)&&text[i];i++)p.text[i]=text[i]=='\n'?'\n':
         (text[i]>=32&&text[i]<=126&&text[i]!='$'?text[i]:' ');
+    drstories::apply(p.text,sizeof(p.text),note);
     if(!hosting)return;
     pending=p.result.id=id;chosen=0;
 }
 static void pick(int i){
     if(!pending||pending!=eventvote::host_prompt.id||chosen||i<0||i>=eventvote::host_prompt.count)return;
-    chosen=pending;
+    settling=0;chosen=pending;
+    // A new native panel can supersede a ballot while its dice are settling.
+    char title[40];
+    eventvote::clean(title,sizeof(title),(const char*)eventvote::data(),40);
+    begin_outcome(title);
     sample_party(); // exclude changes made during the vote itself
     portable_text(pages[0].result.choice,80,eventvote::host_parts[eventvote::host_prompt.lines+i].text);
 }
-static void result(){
-    if(!pending||!hosting||!count||pages[0].id!=pending)return;
-    pending=0;
-    if(chosen!=pages[0].id)return; // cancelled or replaced before the choice took effect
-    chosen=0;
-    auto &r=pages[0].result;
+static void measured(drjournal::Result &r,bool initial){
+    const auto prior=r;
+    memset(r.changes,0,sizeof(r.changes));
     r.supplies(supplies,(const int*)0x9e2260);
     char part[48];
     for(int i=0;i<8;i++)if(ids[i]){
@@ -65,7 +102,18 @@ static void result(){
         char name[16];portable_text(name,sizeof(name),(char*)c+28);
         snprintf(part,sizeof(part),"%s %+d HP",name,health-hp[i]);r.add(part);
     }
-    broadcast(Type::Result,(uint8_t*)&r,sizeof(r));
+    if(initial||memcmp(&prior,&r,sizeof(r)))broadcast(Type::Result,(uint8_t*)&r,sizeof(r));
+}
+static void result(){
+    if(!pending||!hosting||!count||pages[0].id!=pending)return;
+    pending=0;
+    if(chosen!=pages[0].id)return;
+    chosen=0;
+    measured(pages[0].result,true);
+    // Continue measuring only while the resulting road dialogue is visible.
+    settling=mission::active?0:pages[0].id;
+    settle_until=GetTickCount64()+1200;
+    finish_outcome();
 }
 static void replay(Peer &peer){
     // The current prompt already arrives through the normal vote snapshot.
@@ -88,10 +136,22 @@ static void send_history(Peer &peer,uint64_t now){
 static bool receive(const drnet::Packet &p){
     if(p.type==Type::History){
         const auto part=mission_value<drjournal::HistoryChunk>(p);
-        if(!party_active||verify_returning_run||!incoming.accept(part,remote_run))return false;
+        if(!party_active||verify_returning_run)return false;
+        // A live one-part entry can arrive in the middle of a long replay.
+        if(!part.offset&&part.length<=drjournal::ChunkBytes&&incoming.used&&!incoming.complete()){
+            drjournal::Reader live{};
+            if(!live.accept(part,remote_run))return false;
+            live.merge(pages,count,index,opened&&tab==0);
+            return true;
+        }
+        if(!incoming.accept(part,remote_run))return false;
         if(incoming.complete()){
             incoming.merge(pages,count,index,opened&&tab==0);
 #ifdef DRTC_ROAD_BENCH
+            if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_OUTCOMES")){
+                char line[72];snprintf(line,sizeof(line),"journal QA received id=%u",incoming.page.id);log_line(line);
+                opened=true;tab=index=scroll=0;
+            }
             if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_FAIR_RESTART")){
                 char line[96];snprintf(line,sizeof(line),"journal QA replay pages=%d choice=%d changes=%d",
                     count,int(incoming.page.result.choice[0]!=0),int(incoming.page.result.changes[0]!=0));
@@ -100,6 +160,11 @@ static bool receive(const drnet::Packet &p){
 #endif
         }
         return true;
+    }
+    if(p.type==Type::Cast){
+        auto v=mission_value<drjournal::Cast>(p);
+        if(!v.valid())return false;
+        cast=v;return true;
     }
     if(p.type==Type::Journal){
         auto v=mission_value<drjournal::Snapshot>(p);if(!v.valid())return false;
@@ -119,10 +184,11 @@ static bool receive(const drnet::Packet &p){
 struct Object {
     drjournal::Search search;
     uint32_t taken,lethal,targeted;
+    uint64_t targeted_until;
 };
 static Object objects[drmission::Capacity+1];
 static drjournal::Life lives[4];
-static drjournal::Road roads[4];
+
 static uint32_t generation(unsigned id){return mission::life[id]?mission::life[id]:1;}
 static void scene(){
     if(area==mission::epoch)return;
@@ -149,12 +215,13 @@ static void targeted(uint8_t *t){
     unsigned id=field(t,0);
     if(!id||id>drmission::Capacity||mission::thing(id)!=t)return;
     scene();auto &o=objects[id];
-    o.targeted=generation(id);
+    o.targeted=generation(id);o.targeted_until=GetTickCount64()+30000;
     if(o.search.prior.generation!=o.targeted)o.search.sample(prop(t,o.targeted),true);
 }
 static bool sample_prop(unsigned id,uint8_t *t,bool touched){
     auto &o=objects[id];unsigned gen=generation(id);
-    if(touched)o.targeted=gen;
+    if(touched){o.targeted=gen;o.targeted_until=GetTickCount64()+30000;}
+    if(o.targeted&&GetTickCount64()>o.targeted_until)o.targeted=0;
     bool marked=o.search.searched;
     bool found=o.search.sample(prop(t,gen),o.targeted==gen);
     if(marked&&!o.search.searched)o.taken=0;
@@ -196,10 +263,25 @@ static void on_death(){
         died(i,cause);
     }
 }
+static void remember_actor(int i,uint8_t *c){
+    auto &avatar=cast.member[i];
+    unsigned bank=field(c,0x96);
+    Character look{};
+    if(bank){
+        unsigned bodies=mission::pet_bank_bodies(bank);
+        if(!bodies||field(c,0xbc)%bodies>255)return;
+        look.body=uint8_t(field(c,0xbc)%bodies);
+        portable_text(look.name,sizeof(look.name),(const char*)c+28);
+    }else look=describe_world(c);
+    if(look.name[0]&&drnet::valid_character(look))avatar.remember(look,uint8_t(bank));
+}
 static void bind(int i,int id){
     auto c=person(id);if(!c||*(int*)(c+320)<=0)return;
     auto &s=book.score[i];
+    if(lives[i].id!=id||lives[i].seed!=identity(c))cast.member[i]={};
+    if(!cast.member[i].name[0])remember_actor(i,c);
     if(lives[i].bind(id,identity(c)))++s.revives;
+    s.observe_hp(*(int*)(c+320));
     s.alive=1;
 }
 static drjournal::Inventory inventory(uint8_t *c){
@@ -280,7 +362,7 @@ static void score(){
         auto &s=book.score[i];int id=mission::character[i];
         if(!seats[i].id){s.alive=0;lives[i]={};roads[i].moving=false;continue;}
         if(!s.name[0])portable_text(s.name,sizeof(s.name),persona(seats[i].id));
-        if(mission::alive_on_team(id))bind(i,id);else s.alive=0;
+        if(mission::alive_on_team(id)){bind(i,id);remember_actor(i,person(id));}else s.alive=0;
         roads[i].advance(road_motion_sent.generation,road_motion_sent.trip,driving&&s.alive);
         s.travel=uint32_t(std::min(roads[i].total,4294967295.));
     }
@@ -292,9 +374,33 @@ static void tick(){
         playing=true;area=0;
         for(auto &l:lives)l={};
         for(auto &r:roads)r={};
-        if(hosting)for(auto &s:book.score)s={};
+        if(hosting){book.final=0;for(auto &s:book.score)s={};campaign::restore();}
     }
-    if(run_ending&&!ended&&party_active){on_death();ended=opened=true;tab=2;}
+    if(hosting&&playing&&campaign::share&&run_announced){
+        for(auto &peer:peers)if(peer.session.phase==drnet::Phase::Ready)replay(peer);
+        campaign::share=false;
+    }
+    if(run_ending&&!ended&&party_active&&(hosting||book.final)){
+        if(hosting){
+            on_death();
+            // An assignment can change between the last sample and the ending.
+            // Keep the last recorded appearance when the seat has no living role.
+            for(int i=0;i<4;i++)if(seats[i].id&&mission::alive_on_team(mission::character[i]))
+                bind(i,mission::character[i]);
+#ifdef DRTC_ROAD_BENCH
+            if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_AWARD_OUTCOME")){
+                for(int i=0;i<4;i++)if(seats[i].id){
+                    auto &s=book.score[i];
+                    if(!cast.member[i].name[0])cast.member[i].remember(seats[i].character);
+                    s.alive=i!=1;s.deaths=i==1;
+                }
+                book.score[0].kills=19;book.score[1].items=12;book.score[2].gifts=2;
+            }
+#endif
+            book.final=1;
+        }
+        ended=opened=true;tab=2;start_awards();
+    }
 #ifdef DRTC_ROAD_BENCH
     if(playing&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_FINDS")){
         static uint64_t start;
@@ -305,6 +411,19 @@ static void tick(){
                 book.score[0].items,book.score[1].items,book.score[1].travel);log_line(l);
         }
     }
+    if(hosting&&playing&&count>=2&&!campaign::loaded&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_FAIR_RESTART")){
+        static bool verified;
+        if(!verified){
+            verified=true;
+            char ref[96]{};save_campaign(ref,sizeof(ref));load_campaign(ref);
+            if(campaign::loaded&&campaign::copy.count&&
+               !memcmp(campaign::copy.score,book.score,sizeof(book.score))&&
+               !memcmp(&campaign::copy.cast,&cast,sizeof(cast))){
+                log_line("journal QA campaign checkpoint verified");
+            }
+            campaign::clear();
+        }
+    }
     if(playing&&!hosting&&incoming.complete()&&!hold_since&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_FAIR_RESTART")){
         opened=true;tab=0;
     }
@@ -313,6 +432,10 @@ static void tick(){
         if(!since)since=GetTickCount64();
         auto elapsed=GetTickCount64()-since;
         if(elapsed>1200){opened=true;tab=elapsed<6500?1:elapsed<11500?2:0;}
+        static bool demo;
+        if(!demo&&elapsed>27000&&getenv("DRTC_TEST_AWARDS")){
+            demo=true;start_awards();
+        }
     }
 #endif
 #ifdef DRTC_ROAD_BENCH
@@ -329,10 +452,14 @@ static void tick(){
 #endif
     if(!hosting)return;
     auto now=GetTickCount64();if(now<sampled&&!hold_since&&!run_ending)return;sampled=now+120;
+    if(settling){
+        if(now>settle_until||mission::active||hold_since||ended||!eventvote::modal())settling=0;
+        else for(int i=0;i<count;i++)if(pages[i].id==settling){measured(pages[i].result,false);break;}
+    }
     book.checked=1;book.waiting=uint8_t(waiting_seats);
     book.dry=book.loading=book.menus=0;
     memset(book.trading,0,sizeof(book.trading));
-    book.epoch=mission::active?mission::epoch:0;
+    field_ui::sample();
     for(int i=1;i<4;i++)if(peers[i-1].session.phase==drnet::Phase::Ready){
         book.checked|=1<<i;
         if(mission::active&&!peers[i-1].has_view)book.loading|=1<<i;
@@ -359,6 +486,7 @@ static void tick(){
     }
     for(auto &p:peers)if(p.session.phase==drnet::Phase::Ready){
         if(memcmp(&p.last_book,&book,sizeof(book))){
+            if(book.final&&!p.last_book.final&&!send_packet(p,Type::Cast,&cast,sizeof(cast)))continue;
             if(!send_packet(p,Type::Journal,&book,sizeof(book)))continue;
             p.last_book=book;
         }
@@ -366,7 +494,7 @@ static void tick(){
     }
 }
 
-static constexpr unsigned navy=0x202637,paper=0xffedbe,ink=0x382b2b,red=0xa03b32,teal=0x216560,gold=0xffc554;
+static constexpr unsigned navy=0x202637,paper=0xffedbe,ink=0xd99b2b,ringShadow=0x382b2b,red=0xa03b32,teal=0x216560,gold=0xffc554;
 static void rect(float x,float y,float w,float h,unsigned color,float alpha=1.f){
     const int base=*(int*)0x86c88c;
     if(base<=0||base+63>=mission::sprites())return;
@@ -453,9 +581,22 @@ struct Layout {
     float u=std::min(w/330.f,h/205.f),x=(w-306*u)*.5f,y=(h-178*u)*.5f;
     void box(float a,float b,float c,float d,unsigned color){rect(x+a*u,y+b*u,c*u,d*u,color);}
     void line(const char *s,float a,float b,float size=1.f,unsigned color=ink){
-        text(s,x+a*u,y+b*u,size*u,color==ink?gold:color);
+        // Use the plain sign font for both passes. Menu labels add their own
+        // shadow and apply the menu slider. Snap once so the two masks align.
+        const float px=std::round(x+a*u),py=std::round(y+b*u);
+        const float offset=std::max(1.f,std::round(u*.36f));
+        auto layer=[&](float shift,unsigned rgb){
+            mission::set_position(px+shift,py+shift,size*u);
+            FN(0x409d20,void,float,float,float,float)(((rgb>>16)&255)/255.f,
+                ((rgb>>8)&255)/255.f,(rgb&255)/255.f,1.f);
+            FN(0x474bb0,void,const char*,int)(s,1);
+        };
+        layer(offset,0x000000);
+        layer(0,color);
     }
 };
+#include "awards_game.h"
+#include "field_game.h"
 static int max_scroll;
 static void page_move(int dir){
     if(tab==0&&count){index=std::clamp(index+dir,0,count-1);scroll=0;}
@@ -470,7 +611,16 @@ static void turn(int dir){
 }
 static bool input(uint32_t type,uint32_t scan,uint8_t *e){
     if(!party_active||!lobby_id||hold_since)return false;
+    if(field_ui::input(type,scan,e))return true;
     bool click=type==0x401&&e[16]==1;
+    if(reveal){
+        if(type==0x300&&!e[13]&&scan==41)reveal=0;
+        else if(click||(type==0x300&&!e[13]&&scan==40)){
+            auto now=GetTickCount64();reveal=now-((now-reveal)/3400+1)*3400;
+        }
+        return type==0x300||type==0x401;
+    }
+    if(ended&&opened&&tab==2&&type==0x300&&!e[13]&&scan==21){start_awards();return true;}
     if(click){
         Layout l;int x,y;memcpy(&x,e+20,4);memcpy(&y,e+24,4);
         if(x>=l.w-37*l.u&&y<=23*l.u){opened=!opened;return true;}
@@ -509,12 +659,17 @@ static void events(Layout &l){
             if(*s=='\n')++s;else while(*s==' ')++s;
         }
     };
+    const bool outcome=drnotes::outcome_page(p);
+    if(outcome){wrap(p.result.choice);lines.emplace_back();}
+    const int storyStart=int(lines.size());
     wrap(p.text);
-    int end=int(lines.size());wrap(p.result.choice);wrap(p.result.changes);
+    const int storyEnd=int(lines.size());
+    if(!outcome)wrap(p.result.choice);
+    wrap(p.result.changes);
     max_scroll=std::max(0,int(lines.size())-8);
     scroll=std::min(scroll,max_scroll);
     for(int k=0;k<8&&k+scroll<int(lines.size());k++)
-        l.line(lines[k+scroll].c_str(),159,57+12*k,.91f,k+scroll<end?ink:teal);
+        l.line(lines[k+scroll].c_str(),159,57+12*k,.91f,k+scroll>=storyStart&&k+scroll<storyEnd?ink:teal);
     if(max_scroll){l.box(296,52,2,92,0xd4be8a);l.box(295,52+scroll*77.f/max_scroll,4,15,red);}
     char pos[80];snprintf(pos,sizeof(pos),"<  NEWER       %02d / %02d       OLDER  >",index+1,count);
     l.line(pos,159,164,.83f,paper);
@@ -561,7 +716,7 @@ static void scores(Layout &l){
         }
     }
     l.line("FINDS = pickups    /    REV = revivals",159,145,.72f,teal);
-    l.line("RUN REPORT     /     J TO CLOSE",159,164,.85f,paper);
+    l.line(ended?"R  REPLAY AWARDS     /     J  CLOSE":"RUN REPORT     /     J TO CLOSE",159,164,.85f,paper);
 }
 static void draw(){
     if(!lobby_id||hold_since||console_captures())return;
@@ -577,27 +732,61 @@ static void draw(){
     }
     uint8_t saved[96];memcpy(saved,(void*)0x4d10c0,96);
     Layout l;float u=l.u,w=l.w;
-    if(!opened){
-        banner(w,u);
-        rect(w-36*u,3*u,32*u,19*u,navy);
-        rect(w-33*u,5*u,14*u,15*u,red);rect(w-31*u,5*u,12*u,13*u,paper);
-        for(int i=0;i<3;i++){
-            rect(w-34*u,(7+4*i)*u,4*u,u,gold);
-            rect(w-28*u,(8+3*i)*u,7*u,u,teal);
+#ifdef DRTC_ROAD_BENCH
+    if(book.epoch&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_SIGNALS")){
+        static uint64_t since;
+        static bool sent;
+        if(!since)since=GetTickCount64();
+        auto age=GetTickCount64()-since;
+        if(!hosting&&!sent&&age>3000&&local_slot()>0&&book.atlas.players[local_slot()].room){
+            field_ui::send_call(drjournal::Help);sent=true;
         }
-        text("J",w-11*u,12*u,u,gold);
-    }else{
-        rect(0,0,w,l.h,0x0e111a,.57f);
-        l.box(3,4,306,178,0x0f0f18);l.box(0,0,306,178,navy);
-        l.box(4,25,298,128,paper);l.box(16,25,1,128,0xda8f72);
-        for(int i=0;i<8;i++){l.box(3,32+15*i,9,5,ink);l.box(0,32+15*i,10,3,gold);}
-        const char *names[]={"1  EVENTS","2  CREW","3  REPORT"};
-        for(int i=0;i<3;i++){
-            l.box(8+i*92,4,89,22,tab==i?paper:teal);
-            l.line(names[i],52+i*92,15,.95f,i==tab?ink:paper);
+        static int phase;
+        if(age>8500&&phase==0){
+            field_ui::wheel=true;field_ui::picker=0;
+            field_ui::highlighted=hosting?field_ui::sector(int(w*.5f),int(l.h*.5f-67*u)):
+                field_ui::sector(int(w*.5f-40*u),int(l.h*.5f-54*u));
+            phase=1;
+        }else if(age>13500&&phase==1){
+            field_ui::select_slot(field_ui::highlighted);
+            field_ui::highlighted=field_ui::hit_line(int(w*.5f),int(l.h*.5f));
+            phase=2;
+        }else if(age>18000&&phase==2){
+            field_ui::select_slot(field_ui::highlighted);phase=3;
+        }else if(age>23000&&phase==3){field_ui::wheel=false;field_ui::map=true;phase=4;}
+        else if(age>=28500)field_ui::map=false;
+        if(phase==3&&book.atlas.calls[0]==drjournal::choice(drjournal::Greetings,1)&&
+           book.atlas.calls[1]==drjournal::choice(drjournal::Taunt,1)){
+            log_line("journal QA both phrases");phase=5;
         }
-        l.line("X",293,14,1.f,gold);
-        if(!tab)events(l);else if(tab==1)crew(l);else scores(l);
+        if(phase==5&&age>23000){field_ui::map=true;phase=4;}
+        static bool logged;
+        if(!logged&&book.atlas.calls[1]==drjournal::Help){log_line("journal QA signal P2");logged=true;}
+    }
+#endif
+    if(!award_screen(l)&&!field_ui::draw(l)){
+        if(!opened){
+            banner(w,u);
+            rect(w-36*u,3*u,32*u,19*u,navy);
+            rect(w-33*u,5*u,14*u,15*u,red);rect(w-31*u,5*u,12*u,13*u,paper);
+            for(int i=0;i<3;i++){
+                rect(w-34*u,(7+4*i)*u,4*u,u,gold);
+                rect(w-28*u,(8+3*i)*u,7*u,u,teal);
+            }
+            text("J",w-11*u,12*u,u,gold);
+        }else{
+            rect(0,0,w,l.h,0x0e111a,.57f);
+            l.box(3,4,306,178,0x0f0f18);l.box(0,0,306,178,navy);
+            l.box(4,25,298,128,paper);l.box(16,25,1,128,0xda8f72);
+            for(int i=0;i<8;i++){l.box(3,32+15*i,9,5,ringShadow);l.box(0,32+15*i,10,3,gold);}
+            const char *names[]={"1  EVENTS","2  CREW","3  REPORT"};
+            for(int i=0;i<3;i++){
+                l.box(8+i*92,4,89,22,tab==i?paper:teal);
+                l.line(names[i],52+i*92,15,.95f,i==tab?ink:paper);
+            }
+            l.line("X",293,14,1.f,gold);
+            if(!tab)events(l);else if(tab==1)crew(l);else scores(l);
+        }
     }
     memcpy((void*)0x4d10c0,saved,96);FN(0x47c7d0,void,void)();
 }

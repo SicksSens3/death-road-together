@@ -1,5 +1,8 @@
 #include <array>
 #include "../src/online/protocol.h"
+#include "../src/online/outcome.h"
+#include "../src/online/story.h"
+#include "../src/online/campaign.h"
 #include "../src/online/team_result.h"
 #include "../src/online/locked_characters.h"
 #include "../src/online/fair_play.h"
@@ -35,6 +38,133 @@ using namespace drnet;
 static int checks;
 #define CHECK(x) do{checks++;if(!(x)){printf("FAIL line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 int main(int argc,char **argv){
+    {
+        using namespace drnotes;
+        {
+            drnet::Character src{};
+            strcpy(src.name,"Horse");src.special=34;src.rare=1;src.hasEvent=1;src.gear[0]=3;
+            drmission::CrewEntry member{};member.slots=2;member.health=3;
+            memcpy(member.look,&src,sizeof(member.look));
+            auto portrait=drmission::crew_look(member);
+            CHECK(portrait.special==34&&portrait.rare&&portrait.slots==2&&portrait.health==3);
+            CHECK(!portrait.hasEvent&&!portrait.gear[0]&&drnet::valid_character(portrait));
+            member.slots=0;member.health=255;
+            portrait=drmission::crew_look(member);
+            CHECK(portrait.slots==1&&portrait.health==64);
+            drroad::Hud hud{};memcpy(hud.special_look,&src.female,sizeof(hud.special_look));
+            auto walker=drroad::road_special_look(hud);
+            CHECK(walker.special==34&&walker.rare&&walker.slots&&walker.health&&!walker.hasEvent);
+            src.special=0;src.specialHead=34;memcpy(member.look,&src,sizeof(member.look));
+            CHECK(!drmission::crew_look(member).rare);
+            memcpy(hud.special_look,&src.female,sizeof(hud.special_look));
+            CHECK(!drroad::road_special_look(hud).rare);
+        }
+        const Key mona{11,200},sam{11,201};
+        Roster empty{},one{},moved{},reused{};
+        CHECK(failed(mona,mona,false,false));
+        CHECK(!failed(mona,sam,false,false));
+        CHECK(!failed(mona,mona,true,false));
+        CHECK(!failed(mona,mona,false,true));
+        CHECK(!failed({},{},false,false));
+        one.members[0]=mona;moved.members[5]=mona;reused.members[0]=sam;
+        const Person regular{},rare{false,true,false,63},animal{true,true,false,63},known{false,false,true,63};
+        CHECK(confirm(mona,empty,one,regular,Kind::Rescue,true,true,false)==Kind::Rescue);
+        CHECK(confirm(mona,empty,one,regular,Kind::None,true,true,false)==Kind::None);
+        CHECK(confirm(mona,empty,empty,regular,Kind::Hire,true,true,false)==Kind::None);
+        CHECK(confirm(mona,empty,reused,regular,Kind::Road,true,true,false)==Kind::None);
+        CHECK(confirm(mona,one,moved,regular,Kind::Road,true,true,false)==Kind::None);
+        CHECK(confirm(mona,one,empty,regular,Kind::None,true,false,true)==Kind::Leave);
+        CHECK(confirm(mona,one,empty,regular,Kind::None,false,false,true)==Kind::None);
+        CHECK(confirm(mona,one,empty,regular,Kind::None,true,false,false)==Kind::None);
+        CHECK(confirm(mona,empty,one,regular,Kind::Hire,true,false,false)==Kind::None);
+        CHECK(joined(Kind::Hire,animal)==Kind::Animal);
+        CHECK(joined(Kind::Road,known)==Kind::Familiar);
+        CHECK(joined(Kind::Rescue,rare)==Kind::Special);
+        unsigned roll=0;
+        auto draw=[&](unsigned bound){return roll%bound;};
+        for(auto who:{animal,rare,known})CHECK(group(Kind::Leave,who,draw)==6);
+        const Kind eligible[]={Kind::Rescue,Kind::Road,Kind::Hire,Kind::Leave};
+        for(int t=0;t<6;t++)for(int c=0;c<4;c++){
+            Person who{false,false,false,1u<<t};
+            CHECK(group(eligible[c],who,draw)==8+4*t+c);
+            roll=t;who.traits=63;
+            CHECK(group(eligible[c],who,draw)==8+4*t+c);
+        }
+        drjournal::Page p{};
+        {
+            auto lookup=[](unsigned id){return rare_set(0,id,0,0,"","");};
+            CHECK(!lookup(0)&&!lookup(50)&&!lookup(75)&&!lookup(125));
+            CHECK(!lookup(116)&&!lookup(120)&&!lookup(167));
+            CHECK(lookup(36)&&lookup(36)==lookup(37));
+            CHECK(lookup(62)&&lookup(62)==lookup(63)&&lookup(63)==lookup(64));
+            CHECK(lookup(115)&&!strcmp(lookup(115)->key,"liver"));
+            CHECK(lookup(119)&&!strcmp(lookup(119)->key,"mandible"));
+            CHECK(lookup(124)&&!strcmp(lookup(124)->key,"omentum"));
+            CHECK(rare_set(0,0,0,124,"Programmer","Gourmand")==lookup(124));
+            CHECK(rare_set(0,0,87,0,"Skeleton Queen","One Foot in Grave")==lookup(87));
+            CHECK(!rare_set(0,0,87,124,"",""));
+            CHECK(!rare_set(0,0,87|0x4000,0,"Skeleton Queen","One Foot in Grave"));
+            CHECK(!rare_set(0,0,0,0,"Programmer","Gourmand"));
+            unsigned total=0,large=0;
+            for(const auto &set:rareSets){
+                CHECK(lookup(set.row)==&set);
+                CHECK(!rare_set(1,set.row,0,0,"",""));
+                CHECK(set.count==10||set.count==20);
+                large+=set.count==20;
+                const Person named{false,true,false,63,&set};
+                for(auto route:{Kind::Rescue,Kind::Road,Kind::Hire,Kind::Familiar,Kind::None})
+                    CHECK(confirm(mona,empty,one,named,route,true,true,false)==Kind::Special);
+                for(auto kind:{Kind::Special,Kind::Leave})for(roll=0;roll<set.count;roll++){
+                    unsigned bound=0,calls=0;
+                    auto pick=[&](unsigned n){++calls;bound=n;return roll%n;};
+                    CHECK(compose(p,kind,named,"Roadside","Real Name",pick));
+                    CHECK(bound==set.count&&calls==1);
+                    const auto *expected=(kind==Kind::Leave?set.leaving:set.joining)[roll];
+                    CHECK(expected&&expected[0]&&!strcmp(p.text,expected));
+                    CHECK(!strcmp(p.result.choice,kind==Kind::Leave?"Real Name left the group":"Real Name joined the group"));
+                    p.id=p.result.id=42;
+                    drjournal::Replay sender{};sender.begin(9,&p,1,0);
+                    drjournal::HistoryChunk part{};drjournal::Reader copy{};
+                    CHECK(sender.make(p,part)&&copy.accept(part,9)&&copy.complete());
+                    CHECK(!strcmp(copy.page.text,expected)&&outcome_page(copy.page));
+                    ++total;
+                }
+            }
+            CHECK(total==940&&large==9);
+            roll=0;
+            CHECK(compose(p,Kind::Special,rare,"Event","Horse",draw)&&!strcmp(p.text,lines[3][0]));
+            CHECK(compose(p,Kind::Leave,rare,"Event","Horse",draw)&&!strcmp(p.text,lines[6][0]));
+            CHECK(compose(p,Kind::Failed,{false,true,false,0,lookup(34)},"Event","",draw));
+            CHECK(!strcmp(p.text,lines[7][0]));
+        }
+        for(unsigned k=0;k<8;k++)for(roll=0;roll<10;roll++){
+            CHECK(compose(p,Kind(k),regular,"Sewer Rescue","Mona",draw));
+            CHECK(!strcmp(p.text,lines[k][roll]));
+            p.id=p.result.id=1;
+            CHECK(!strcmp(p.title,"Sewer Rescue"));
+            CHECK(outcome_page(p));
+            if(k==2)CHECK(!strcmp(p.result.choice,"Mona rejoined the group"));
+            else if(k==6)CHECK(!strcmp(p.result.choice,"Mona left the group"));
+            else if(k==7)CHECK(!strcmp(p.result.choice,"the rescue failed"));
+            else CHECK(!strcmp(p.result.choice,"Mona joined the group"));
+        }
+        strcpy(p.text,"A regular choice");
+        CHECK(!outcome_page(p));
+        CHECK(!compose(p,Kind::Rescue,regular,"","Mona",draw));
+        CHECK(!compose(p,Kind::Rescue,regular,"Event","",draw));
+        for(unsigned t=0;t<6;t++)for(unsigned c=0;c<4;c++)for(roll=0;roll<10;roll++){
+            CHECK(compose(p,eligible[c],{false,false,false,1u<<t},
+                "A longer title for a recruitment event","A character with a long full name",draw));
+            CHECK(strstr(p.result.choice,"A character with a long full name"));
+            CHECK(strstr(p.text,lines[8+t*4+c][roll]));
+            p.id=p.result.id=42;
+            drjournal::Replay replay{};replay.begin(3,&p,1,0);
+            drjournal::HistoryChunk part{};drjournal::Reader copy{};
+            CHECK(replay.make(p,part)&&copy.accept(part,3)&&copy.complete());
+            CHECK(!strcmp(copy.page.text,p.text));
+            CHECK(!strcmp(copy.page.result.choice,p.result.choice)&&outcome_page(copy.page));
+        }
+    }
     {
         using namespace drfair;
         Owned rookie{},veteran{};
@@ -427,7 +557,7 @@ int main(int argc,char **argv){
     }
     {
         using namespace drmission;
-        CHECK(Version==92);
+        CHECK(Version==93);
         CHECK(drmission::valid_default_action(0,0));
         CHECK(drmission::valid_default_action(1025,1026));
         CHECK(!drmission::valid_default_action(1025,1025));
@@ -3751,7 +3881,76 @@ int main(int argc,char **argv){
         CHECK(deliver(host,guest,Type::LoanPage,&page,sizeof(page)));
         CHECK(!deliver(guest,host,Type::LoanPage,&page,sizeof(page)));guest.tx--;
         CHECK(!mutate(page));
+        {
+            auto last=[](unsigned n){return n-1;};
+            auto n=drstories::select(5,13,"Sparse\nHunting\nNightfall",last);
+            CHECK(n.valid()&&n.condition==3&&n.forecast==73&&n.story==9&&n.line==9);
+            CHECK(drstories::select(5,1,"Sparse",last).condition==1);
+            CHECK(drstories::select(5,8,"Midnight",last).condition==4);
+            CHECK(drstories::select(1,0,"",last).condition==2);
+            CHECK(drstories::select(6,0,"Hunting",last).condition==0);
+            n.stop=17;CHECK(!n.valid());
+            for(int k=0;k<89;k++){
+                auto &f=drstories::forecasts[k];
+                CHECK(drstories::label(f.label,f.channel)==k+1);
+                for(auto line:f.lines)CHECK(line&&*line&&strlen(line)<=43);
+            }
+            for(auto &stop:drstories::stops)for(auto &list:stop.lines)
+                for(auto line:list)CHECK(line&&*line&&strlen(line)<=124);
+        }
+        {
+            static drjournal::Campaign saved{};memset(&saved,0,sizeof(saved));
+            saved.key=22;saved.owner[0]=100;saved.owner[1]=101;saved.owner[3]=104;
+            uint64_t current[4]={100,104,101,0};
+            CHECK(saved.valid(22,current)&&saved.previous(101)==1&&saved.previous(104)==3);
+            CHECK(!saved.valid(23,current));current[3]=99;CHECK(!saved.valid(22,current));current[3]=0;
+            saved.count=1;auto &p=saved.pages[0];p.id=p.result.id=7;strcpy(p.text,"Story");
+            CHECK(saved.valid(22,current));p.text[1]='$';CHECK(!saved.valid(22,current));
+            saved.count=33;CHECK(!saved.valid(22,current));
+        }
         drjournal::Snapshot book{};
+        {
+            using namespace drjournal;
+            CHECK(!wedge(0,0)&&!wedge(0,-42)&&!wedge(0,92)&&!wedge(66,0));
+            for(int i=0;i<10;i++){
+                double angle=i*.62831853;
+                CHECK(wedge(int(67*std::sin(angle)),int(-67*std::cos(angle)))==1+i);
+            }
+            Cast cast{};
+            Character actor{};strcpy(actor.name,"Morgan");actor.special=4;actor.parts[2]=3;
+            cast.member[2].remember(actor);
+            auto recalled=cast.member[2].model();
+            CHECK(cast.valid()&&recalled.rare&&recalled.special==4&&recalled.parts[2]==3);
+            CHECK(deliver(host,guest,Type::Cast,&cast,sizeof(cast)));
+            CHECK(!deliver(guest,host,Type::Cast,&cast,sizeof(cast)));guest.tx--;
+            cast.member[2].pet=255;CHECK(!cast.valid());
+            cast.member[2].pet=0;cast.member[2].name[1]='$';CHECK(!cast.valid());
+            Signal pin{123,{21,20,200},Weapon};
+            CHECK(deliver(guest,host,Type::Signal,&pin,sizeof(pin)));
+            CHECK(!deliver(host,guest,Type::Signal,&pin,sizeof(pin)));host.tx--;
+            CHECK(blocked_command(Type::Signal,true,false)&&blocked_command(Type::Signal,false,true));
+            Atlas a{};a.move(0,{10,20,1});a.move(0,{10,30,200});
+            CHECK(a.valid()&&a.seen(200)&&a.seen(1)&&a.links[0].from==1&&a.accepts(0,pin));
+            CHECK(!a.accepts(1,pin));pin.point.x=700;CHECK(!a.accepts(0,pin));pin.point.x=21;
+            pin.kind=Taunt;CHECK(!pin.valid());a.calls[0]=Help;CHECK(!a.valid());
+            CHECK(!sendable(Greetings)&&!sendable(Taunt)&&!sendable(255)&&on_player(Help));
+            CHECK(Help==7&&Greetings==1&&Taunt==10&&sendable(Here)&&!on_player(Here));
+            for(int kind:{Greetings,Taunt}){
+                CHECK(!choice(kind,-1)&&!choice(kind,variants(kind)));
+                for(int n=0;n<variants(kind);n++){
+                    int id=choice(kind,n);
+                    CHECK(sendable(id)&&on_player(id)&&*drjournal::label(id));
+                    pin.kind=uint8_t(id);CHECK(a.accepts(0,pin));
+                }
+            }
+            a.pins[0]=a.players[0];CHECK(a.valid());a.move(1,{0,0,201});CHECK(!a.players[1].room);
+            Score team[4]{};
+            for(auto &v:team){strcpy(v.name,"Player");v.alive=1;v.observe_hp(3);}
+            team[0].kills=8;team[1].items=5;team[2].gifts=3;team[3].observe_hp(1);team[3].observe_hp(0);
+            CHECK(prize(team,0)==Slayer&&prize(team,1)==Scavenger);
+            CHECK(prize(team,2)==Helper&&prize(team,3)==Close);
+            team[3].alive=0;CHECK(prize(team,3)==Team);
+        }
         drjournal::Result result{1,"Leave","-2 fuel"};
         for(auto kind:{Type::Journal,Type::Result}){
             const void *data=kind==Type::Journal?(void*)&book:(void*)&result;
@@ -3858,6 +4057,13 @@ int main(int argc,char **argv){
             auto bad=book;bad.score[1].alive=2;CHECK(!bad.valid());
             bad=book;bad.score[1].outcome=6;CHECK(!bad.valid());
             bad=book;memset(bad.score[0].last,'a',16);CHECK(!bad.valid());
+            drjournal::Search dialog{};
+            drjournal::Prop usable{17,0,0,0,false,false,false,false,true},done=usable;
+            done.dialogue=false;
+            CHECK(!dialog.sample(usable,true)&&!dialog.sample(usable,true));
+            CHECK(dialog.sample(done,true)&&dialog.searched);
+            CHECK(!dialog.sample(usable,false)&&!dialog.searched);
+            CHECK(!dialog.sample(done,false)&&!dialog.searched);
             drjournal::Prop cabinet{12,4,0,4,false,true,false,true,false};
             auto locked=cabinet;locked.locked=true;
             drjournal::Search search{},other{};

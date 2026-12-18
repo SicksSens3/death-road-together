@@ -140,7 +140,7 @@ static void text(const char *s,float x,float y,float scale,int align=0,float r=1
     FN(0x474b80,void,const char*,int)(s,align);
 }
 
-static void portrait(const Member &member,float x,float y,float scale){
+static void portrait(const Member &member,float x,float y,float scale,bool fallen=false){
     auto look=member.look;
     // A model change can leave an unused beard on a model with no beard sheet.
     content_catalog.resident_defaults(look);
@@ -153,8 +153,15 @@ static void portrait(const Member &member,float x,float y,float scale){
     if(member.pet){
         field(ch,0x96)=member.pet;field(ch,0xbc)=look.body;
         for(int off=0xfc;off<=0x108;off+=4)*(float*)(ch+off)=1.f;
-    }else apply_character(ch,look,false);
-    for(int off=268;off<=280;off+=4)*(float*)(ch+off)=1.f;
+    }else{
+        if(fallen)for(int i=0;i<12;i+=3){
+            auto t=look.tint+i;
+            uint8_t gray=uint8_t((t[0]*3+t[1]*6+t[2])/10);
+            t[0]=t[1]=t[2]=gray;
+        }
+        apply_character(ch,look,false);
+    }
+    for(int off=268;off<=280;off+=4)*(float*)(ch+off)=fallen&&off!=280?.64f:1.f;
     *(int*)(ch+320)=6;ch[684]=1;
     alignas(4) uint8_t model[0x304]{};
     field(model,0)=601;model[8]=1;model[0x23a]=member.pet?11:0;

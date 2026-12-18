@@ -3,7 +3,11 @@
 namespace relaunch {
 static uint64_t lobby,refresh,ready_at,reread_at;
 static unsigned title_frames;
-static bool written;
+static bool written,code;
+static bool from_code(){return code&&owner&&lobby;}
+static bool eligible(uint64_t id,bool admitted){
+    return friend_and_allowed(id)||(admitted&&contact_allowed(id));
+}
 static uint64_t seconds(){
     FILETIME t;GetSystemTimeAsFileTime(&t);
     return (uint64_t(t.dwHighDateTime)<<32|t.dwLowDateTime)/10000000;
@@ -15,7 +19,7 @@ static bool path(char (&out)[MAX_PATH]){
 static void forget(){
     char file[MAX_PATH];
     if(written&&path(file))WritePrivateProfileStringA("Session","Guest",nullptr,file);
-    written=false;owner=lobby=refresh=0;run=seat=0;
+    written=code=false;owner=lobby=refresh=0;run=seat=0;
 }
 static bool pending(uint64_t id){return owner&&id&&lobby==id;}
 static const char *key(unsigned i){return i==1?"drtc-hold-1":i==2?"drtc-hold-2":"drtc-hold-3";}
@@ -25,7 +29,7 @@ static void publish(int i,bool held){
     p_SteamAPI_ISteamMatchmaking_SetLobbyData(matchmaking,lobby_id,key(i),value);
 }
 static bool match(uint64_t id){
-    if(!pending(id)||title_frames<90||GetTickCount64()<ready_at||seat<1||seat>3||!run||!friend_and_allowed(owner))return false;
+    if(!pending(id)||title_frames<90||GetTickCount64()<ready_at||seat<1||seat>3||!run||!eligible(owner,code))return false;
     char value[16];snprintf(value,sizeof(value),"%u",run);
     auto remote=p_SteamAPI_ISteamMatchmaking_GetLobbyData(matchmaking,id,key(seat));
     return remote&&!strcmp(remote,value);
@@ -54,15 +58,15 @@ static void tick(){
         GetPrivateProfileStringA("Session","Guest","",line,sizeof(line),file);
         if(line[0]){
             WritePrivateProfileStringA("Session","Guest",nullptr,file);
-            unsigned v,i,r,limit;unsigned long long id,host,stamp;
+            unsigned v,i,r,limit,admitted=0;unsigned long long id,host,stamp;
             if(!lobby_id&&!command&&!pending_call&&!preview_busy()&&!accepted_lobby&&
-                sscanf(line,"%u %llu %llu %u %u %llu %u",&v,&id,&host,&i,&r,&stamp,&limit)==7&&
+                sscanf(line,"%u %llu %llu %u %u %llu %u %u",&v,&id,&host,&i,&r,&stamp,&limit,&admitted)==8&&admitted<=1&&
                 v==drnet::Version&&id&&CSteamID(id).IsLobby()&&drnet::individual_steam_id(host)&&
-                host!=self_id&&friend_and_allowed(host)&&i>0&&i<4&&r&&drjournal::current(stamp,now,limit)){
+                host!=self_id&&eligible(host,admitted!=0)&&i>0&&i<4&&r&&drjournal::current(stamp,now,limit)){
                 title_frames=0;ready_at=GetTickCount64()+2400;reread_at=ready_at;
                 preview_join(id);
                 if(preview_busy())progression::deadline=GetTickCount64()+30000;
-                if(preview_busy()){owner=host;lobby=id;seat=i;run=r;set_status("Checking your held seat...");}
+                if(preview_busy()){owner=host;lobby=id;seat=i;run=r;code=admitted!=0;set_status("Checking your held seat...");}
             }
         }
     }
@@ -72,9 +76,9 @@ static void tick(){
     }
     int i=local_slot();
     if(i<1||now<refresh||host_missing||peers[0].session.phase!=drnet::Phase::Ready)return;
-    char line[160];snprintf(line,sizeof(line),"%u %llu %llu %d %u %llu %u",drnet::Version,
+    char line[160];snprintf(line,sizeof(line),"%u %llu %llu %d %u %llu %u %u",drnet::Version,
         (unsigned long long)lobby_id,(unsigned long long)host_id,i,remote_run,
-        (unsigned long long)now,remote_wait?remote_wait:180);
+        (unsigned long long)now,remote_wait?remote_wait:180,unsigned(peers[0].invite_verified));
     if(WritePrivateProfileStringA("Session","Guest",line,file))written=true;
     refresh=now+3;
 }

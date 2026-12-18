@@ -455,7 +455,10 @@ static void open_host(){
     char text[5000];clean(text,sizeof(text),(char*)data()+0x5c,4999);
     // The same event's text opened again (the ballot was closed and reopened) already carries the host's footer.
     if(const size_t n=strlen(text),m=strlen(host_footer);m&&n>=m&&!memcmp(text+n-m,host_footer,m))text[n-m]=0;
-    if(!administrative)journal::page(o.id,o.title,text);
+    if(!administrative){
+        o.note=journal::select_note(text);
+        journal::page(o.id,o.title,text,o.note);
+    }
     const auto bytes=strlen(text);o.lines=uint8_t((bytes+198)/199);
     ballot={};ballot.id=o.id;ballot.count=count;ballot.members=mask;ballot.mode=o.mode;
     ballot.deadline=GetTickCount64()+1000*seconds;
@@ -635,7 +638,7 @@ static bool vote_receive(Peer &peer,const drnet::Packet &p){
     if(p.type==Type::VoteOpen){
         auto o=mission_value<Open>(p);
         if(prompt.id||!o.id||o.id<=last_remote||!o.count||o.count>8||!o.seconds||o.seconds>60||
-            o.members>15||o.mode>First||o.lines>26||!plain(o.title))return false;
+            o.members>15||o.mode>First||o.lines>26||!o.note.valid()||!plain(o.title))return false;
         npcdlg::clear_guest_ui();
         prompt=o;last_remote=o.id;vote_deadline={};return true;
     }
@@ -662,7 +665,7 @@ static bool vote_receive(Peer &peer,const drnet::Packet &p){
         if(len>=80)return false;memcpy(labels[receivedParts-prompt.lines],t.text,len+1);
     }
     if(++receivedParts==unsigned(prompt.lines+prompt.count)){
-        journal::page(prompt.id,prompt.title,body);
+        journal::page(prompt.id,prompt.title,body,prompt.note);
         if(icon.id)display();
     } // and the picture (Protocol 35)
     return true;

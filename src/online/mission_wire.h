@@ -528,6 +528,18 @@ struct CrewEntry {
     uint16_t default_action; // native fallback label, never an inventory cell
 };
 static_assert(sizeof(CrewEntry)<=224);
+// The portrait ends just before Character::rare. Recover the display fields
+// from this crew member, keeping gear, unlocks and event data out of the look.
+inline drnet::Character crew_look(const CrewEntry &entry){
+    drnet::Character look{};
+    memcpy(&look,entry.look,sizeof(entry.look));
+    if(look.special){
+        look.rare=1;
+        look.slots=entry.slots?entry.slots:1;
+        look.health=std::min<unsigned>(entry.health,64);
+    }
+    return look;
+}
 inline bool valid_default_action(unsigned id,unsigned limit){
     return !id||(id<=1025&&id<limit);
 }

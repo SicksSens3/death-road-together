@@ -1,8 +1,6 @@
 // Included in the mission namespace. Road position, player seat and native
 // character ID can each change independently during a campaign.
-static Character crew_look(const CrewEntry &entry){
-    Character look{};memcpy(&look,entry.look,sizeof(entry.look));return look;
-}
+using drmission::crew_look;
 static uint8_t *crew_body(int id){
     if(id<=0||id>255)return nullptr;
     auto c=FN(0x428ae0,uint8_t*,int)(id);

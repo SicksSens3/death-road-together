@@ -1,5 +1,9 @@
 #pragma once
 #include <stdint.h>
+#include <cmath>
+#include <stddef.h>
+#include "party.h"
+#include "call_lines.h"
 #include <stdio.h>
 #include <string.h>
 namespace drjournal {
@@ -18,21 +22,107 @@ inline bool current(uint64_t stamp,uint64_t now,unsigned limit){
     return stamp&&stamp<=now&&limit>=120&&limit<=300&&now-stamp<=limit;
 }
 #pragma pack(push,1)
+// The final lineup contains only names and cosmetic fields, never gear,
+// character stats or profile state. The host keeps the last occupied role.
+struct Avatar {
+    using Model=drnet::Character;
+    char name[40];
+    uint8_t art[offsetof(Model,rare)-offsetof(Model,female)],pet;
+    void remember(const Model &look,uint8_t bank=0){
+        memcpy(name,look.name,sizeof(name));
+        memcpy(art,&look.female,sizeof(art));pet=bank;
+    }
+    Model model()const{
+        Model look{};
+        memcpy(look.name,name,sizeof(name));
+        memcpy(&look.female,art,sizeof(art));
+        if(look.special)look.rare=look.slots=look.health=1;
+        return look;
+    }
+    bool valid()const{
+        return pet<=drnet::MaxPetBank&&(!pet||name[0])&&drnet::valid_character(model());
+    }
+};
+struct Cast {
+    Avatar member[4];
+    bool valid()const{
+        for(auto &m:member)if(!m.valid())return false;
+        return true;
+    }
+};
 struct Score {
     uint32_t kills,items,revives,travel;
     uint16_t deaths;
     uint8_t outcome,alive;
     char last[16];
     char name[20];
+    uint32_t gifts;
+    uint8_t low;
+    void observe_hp(int hp){
+        if(hp>0&&hp<=255&&(!low||hp<low))low=uint8_t(hp);
+    }
 };
 struct Sheet { uint8_t id;int8_t stats[13]; };
+// P93. Display-only directions. Neither a seat nor a player identity comes from the sender.
+// Pixel centers in the wheel's local grid. The renderer and hit test use
+// the same boundaries, including the dividers and the cancel area.
+inline int wedge(int x,int y){
+    if(x< -91||x>=91||y< -91||y>=91)return 0;
+    const float dx=x+.5f,dy=y+.5f,r=std::sqrt(dx*dx+dy*dy);
+    if(r<43||r>=91)return 0;
+    float i=std::atan2(dx,-dy)*1.59154943f;
+    int nearest=int(std::round(i));
+    if((.5f-std::abs(i-nearest))*r<1.55f)return 0;
+    return 1+(nearest+10)%10;
+}
+struct Spot { int16_t x,y;uint8_t room; }; // one-based room, zero means absent
+struct Signal {
+    uint32_t epoch;
+    Spot point;
+    uint8_t kind;
+    bool valid()const{return epoch&&sendable(kind)&&point.room&&point.room<=200;}
+};
+struct Atlas {
+    Spot players[4],pins[4];
+    uint8_t calls[4],visited[25];
+    struct Link {uint8_t from,to;} links[32];
+    bool seen(unsigned room)const{return room&&room<=200&&(visited[(room-1)/8]&(1u<<((room-1)%8)));}
+    void move(unsigned seat,Spot next){
+        if(seat>=4||next.room>200)return;
+        const uint8_t prior=players[seat].room;
+        players[seat]=next;
+        if(!next.room)return;
+        unsigned index=next.room-1;
+        visited[index/8]|=uint8_t(1u<<(index%8));
+        if(!prior||prior==next.room)return;
+        for(auto e:links)if((e.from==prior&&e.to==next.room)||(e.from==next.room&&e.to==prior))return;
+        memmove(links+1,links,sizeof(links)-sizeof(Link));
+        links[0]={prior,next.room};
+    }
+    bool valid()const{
+        for(int i=0;i<4;i++){
+            if(players[i].room&&!seen(players[i].room))return false;
+            if((calls[i]&&!sendable(calls[i]))||bool(calls[i])!=bool(pins[i].room)||(calls[i]&&!seen(pins[i].room)))return false;
+        }
+        for(auto e:links)if((e.from||e.to)&&(!seen(e.from)||!seen(e.to)||e.from==e.to))return false;
+        return true;
+    }
+    bool accepts(int seat,const Signal &s)const{
+        if(seat<0||seat>=4||!s.valid()||players[seat].room!=s.point.room)return false;
+        int dx=int(s.point.x)-players[seat].x,dy=int(s.point.y)-players[seat].y;
+        return dx>=-400&&dx<=400&&dy>=-300&&dy<=300;
+    }
+};
 struct Snapshot {
     uint32_t epoch;
     uint8_t checked,waiting,menus,loading,dry;
     char trading[4][32];
     Sheet sheet[8];
     Score score[4];
+    Atlas atlas;
+    uint8_t final;
     bool valid()const{
+        if(final>1||!atlas.valid())return false;
         if((checked|waiting|menus|loading|dry)>15)return false;
         for(auto &s:score)if(s.outcome>5||s.alive>1||!plain(s.name,sizeof(s.name))||!plain(s.last,sizeof(s.last)))return false;
         for(auto &s:trading)if(!plain(s,sizeof(s)))return false;
@@ -40,6 +130,23 @@ struct Snapshot {
         return true;
     }
 };
+enum Prize { Slayer,Scavenger,Helper,Close,Survivor,Traveller,Fighter,Finder,Team };
+inline Prize prize(const Score (&team)[4],int seat){
+    auto &s=team[seat];
+    bool kills=s.kills!=0,items=s.items!=0,gifts=s.gifts!=0,low=s.low!=0&&s.alive;
+    for(auto &v:team)if(v.name[0]){
+        kills&=v.kills<=s.kills;items&=v.items<=s.items;gifts&=v.gifts<=s.gifts;
+        if(v.alive&&v.low&&v.low<s.low)low=false;
+    }
+    if(gifts)return Helper;
+    if(kills)return Slayer;
+    if(items)return Scavenger;
+    if(low&&s.low==1)return Close;
+    if(s.kills)return Fighter;
+    if(s.items)return Finder;
+    if(s.alive&&!s.deaths)return Survivor;
+    return s.travel?Traveller:Team;
+}
 struct Result {
     uint32_t id;
     // Allow six supplies and a health change for each of eight crew.
@@ -175,7 +282,8 @@ struct Search {
     bool sample(Prop next,bool targeted){
         const auto p=prior;prior=next;
         if(!next.generation||p.generation!=next.generation){searched=false;return false;}
-        if(next.locked||(!p.stocked()&&next.stocked())||next.charges>p.charges||
+        const bool restored=!p.useful()&&next.useful()&&!next.open;
+        if(next.locked||restored||(!p.stocked()&&next.stocked())||next.charges>p.charges||
            (next.useful()&&p.open&&!next.open)){searched=false;return false;}
         if(searched)return false;
         const bool opened=!p.open&&next.open&&(p.openable||p.stocked()||targeted);
@@ -183,7 +291,10 @@ struct Search {
         const bool spent=p.charges>0&&next.charges==0;
         const bool retired=p.useful()&&!next.useful();
         if(next.charges>0&&!retired)return false;
-        searched=opened||(targeted&&((drained||spent)||(retired&&p.openable)))||
+        // Scripted containers can retire their dialogue without changing
+        // the ordinary openable flag. Require an actual use and no stock.
+        const bool exhausted=retired&&(p.openable||p.dialogue)&&!next.stocked();
+        searched=opened||(targeted&&(drained||spent||exhausted))||
             (retired&&(drained||spent));
         return searched;
     }

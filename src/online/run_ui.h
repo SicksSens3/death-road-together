@@ -386,12 +386,6 @@ static void host_road_backdrop(){
     road_hud_sent=hud;broadcast(Type::RoadHud,(const uint8_t*)&hud,sizeof(hud));
 }
 static uint32_t road_palette_tick;
-static Character road_special_look(const drroad::Hud &hud){
-    Character look{};
-    memcpy(look.name,"Road",5);
-    memcpy(&look.female,hud.special_look,sizeof(hud.special_look));
-    return look;
-}
 static bool receive_road_hud(const drnet::Packet &p){
     if(hosting||p.size!=sizeof(drroad::Hud))return false;
     drroad::Hud hud;memcpy(&hud,p.body,sizeof(hud));

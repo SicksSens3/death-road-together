@@ -20,6 +20,59 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def journal_sources(recipe):
+    # Tag actual encounters and forecast channels. No title matching or extra game rolls.
+    stops = (
+        ("events/inner/cyoa-k-inners.df", "inner8-cyoa"),
+        ("events/inner/cyoa-k-inners.df", "swarmarcade-cyoa"),
+        ("events/inner/cyoa-k-inners.df", "swarmgym-cyoa"),
+        ("events/exterior/cabin1.df", "rest-death"),
+        ("events/inner/cyoa-k-inners.df", "rescueapt-cyoa"),
+        ("events/inner/cyoa-k-inners.df", "4apartment-cyoa"),
+        ("events/exterior/outside1.df", "farm-pigbarn"),
+        ("events/exterior/yallmart.df", "grocery2"),
+        ("events/inner/cyoa-k-inners.df", "inner7-cyoa"),
+        ("events/inner/cyoa-k-inners.df", "doubleoffice-cyoa"),
+        ("events/exterior/yallmart.df", "bookstore"),
+        ("events/inner/cyoa-k-inners.df", "inner6-cyoa"),
+        ("events/inner/cyoa-k-inners.df", "burnhouse"),
+        ("events/inner/cyoa-k-inners.df", "inner4-cyoa"),
+        ("events/exterior/cabin1.df", "cabin1-car"),
+        ("events/inner/cyoa-k-inners.df", "houserow-car"),
+    )
+    for i, (path, name) in enumerate(stops, 1):
+        anchor = f"cyoa: {name}\n"
+        recipe['patches'].setdefault('deathforth/' + path, []).append({
+            'old': anchor, 'new': anchor + f" {i} 145 dr-party-action drop\n"})
+    for i, name in enumerate(('swarmforecast', 'siegeforecast', 'aggroforecast', 'timeforecast')):
+        anchor = f": {name}\n"
+        recipe['patches'].setdefault('deathforth/events/locationlogic.df', []).append({
+            'old': anchor, 'new': anchor + f" {i} 146 dr-party-action drop\n"})
+
+    # Only tag the actual candidate at named native handlers. The main
+    # thread still checks identity, membership and status after the choice.
+    def tag(path, form, word, op, actor="recruitee", args=""):
+        anchor = f"{form}: {word}{args}\n"
+        notice = f" {actor} dup if character# {op} dr-party-action drop else drop then\n"
+        recipe['patches'].setdefault('deathforth/' + path, []).append({
+            'old': anchor, 'new': anchor + notice})
+    for word in ("rescuedme", "rescueddog"):
+        tag("cyoa-charstats.df", "cyoa", word, 140, "rescue")
+    tag("cyoa-charstats.df", "cyoa", "recruit-yes-food", 143, args=" args( food )")
+    tag("cyoa-charstats.df", "cyoa", "recruit-yes", 144)
+    road = "events/trade/cyoa-k-recruit.df"
+    tag(road, "cyoa-bridge", "recruit1-yes", 141)
+    tag(road, "cyoa-choice", "recruit2-yes", 141)
+    tag("events/OPPmode.df", "cyoa", "opp-recruit-yes", 141)
+    familiar = "events/trade/familiar-recruit.df"
+    tag(familiar, "cyoa", "recruit-familiaryes", 142)
+    tag(familiar, "cyoa-choice", "recruit-familiarreplace", 142)
+    camp = "events/trade/camp-recruit.df"
+    tag(camp, "cyoa-bridge", "recruit-campyes-familiar", 142)
+    for word in ("recruit-campyes", "recruit-finalcampyes"):
+        tag(camp, "cyoa-bridge", word, 143)
+
+
 def compile_local_access(recipe):
     # The stock immediate words re-enter INTERPRET on generated text for
     # every local read, write and argument. Emit the same instructions
@@ -227,6 +280,7 @@ def main():
             strip_pe_debug_dir(stage / name)
         recipe_path = overlay / "script-edits.json"
         recipe = json.loads(recipe_path.read_bytes())
+        journal_sources(recipe)
         compile_local_access(recipe)
         confirm_car_departure(recipe)
         defer_vehicle_loss(recipe)

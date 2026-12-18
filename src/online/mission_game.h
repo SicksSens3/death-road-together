@@ -767,6 +767,7 @@ static bool give_ammo(int seat,uint8_t *t){
     }
     if(!credit)return false;
     int amount=int(drjournal::share(*debit));*debit-=amount;*credit+=amount;
+    if(seat>=0&&seat<4&&journal::book.score[seat].gifts!=UINT32_MAX)++journal::book.score[seat].gifts;
 
     *(uint32_t*)(t+0x270)=0;
     return true;
@@ -1487,6 +1488,7 @@ static void host_mission_render(){
             const float y=FN(0x404e20,float,void)()*.5f-*(float*)0xa10344*scale;
             const int room=*(int*)0x9d6294;
             journal::marks(room,x,y,scale);
+            journal::pins(room,x,y,scale);
             for(int i=0;i<4;i++){
                 auto t=survivor[i];if(!t||t[4]!=room||field(t,0x54))continue;
                 journal::head(i,x+*(float*)(t+0x2c)*scale,y+*(float*)(t+0x30)*scale,scale);
@@ -1839,14 +1841,42 @@ static void application(uint8_t *t){
     (void)t;
 #endif
 }
+// A single player-owned hit can also kill secondary targets inside the
+// native action. Observe only that call and the same room and generation.
+// The journal deduplicates against direct damage and any nested action.
+struct HitWindow {
+    uint16_t ids[Capacity];
+    uint32_t gens[Capacity],scene;
+    unsigned count=0,seat,room;
+    HitWindow(uint8_t *t){
+        if(!action.seat||!t||!active||hold_since)return;
+        scene=epoch;seat=action.seat-1;room=t[4];
+        for(int i=1;i<=Capacity;i++){
+            auto z=thing(i);
+            if(z[2]==2&&z[4]==room&&field(z,0)==i&&*(int*)(z+0x254)>0){
+                ids[count]=uint16_t(i);gens[count++]=life[i];
+            }
+        }
+    }
+    ~HitWindow(){
+        if(!count||!active||scene!=epoch)return;
+        for(unsigned k=0;k<count;k++){
+            int i=ids[k];auto z=thing(i);
+            if(life[i]==gens[k]&&field(z,0)==i&&z[2]==2&&z[4]==room&&*(int*)(z+0x254)<=0)
+                journal::kill(seat,i,gens[k]);
+        }
+    }
+};
 static int melee(uint8_t *t,int extra){
     const auto saved=action;action=source(t,false);
+    HitWindow window(t);
     application(t);
     const int ret=FN(0x45dae0,int,uint8_t*,int)(t,extra);
     action=saved;return ret;
 }
 static int shot(uint8_t *t){
     const auto saved=action;action=source(t,true);
+    HitWindow window(t);
     application(t);
     const int ret=FN(0x45e190,int,uint8_t*)(t);
     action=saved;return ret;
@@ -6866,6 +6896,7 @@ static void render(){
     if(blood&&!preview)for(unsigned i=0;i<mark_count;i++)
         journal::marker(ox+mark_positions[i].x*scale,oy+mark_positions[i].y*scale,scale);
     if(blood&&!preview&&journal::book.epoch==s.header.epoch){
+        journal::pins(s.header.room,ox,oy,scale);
         for(unsigned i=0;i<pickup::survivor_count;i++){
             auto &a=pickup::survivors[i];journal::head(a.seat,ox+a.x*scale,oy+a.y*scale,scale);
         }
@@ -7115,7 +7146,7 @@ static void mission_character(int seat,int id){
 // These comments travel only with the host's native save. The unmodified
 // loader ignores them; old saves fall back to the saved team's roster order.
 static const char *saved_owner(int seat){
-    static char line[64+drtrunk::Length+2];
+    static char line[128+drtrunk::Length+2];
     if(!hosting||!party_active||!in_shared_run||seat<0||seat>=4||!seats[seat].id)return "";
     snprintf(line,sizeof(line),"// dr2c-seat %llu %d",(unsigned long long)seats[seat].id,mission::character[seat]);
     if(seat==0){
@@ -7124,6 +7155,8 @@ static const char *saved_owner(int seat){
         const auto layout=drtrunk::encode(grid);
         const size_t used=strlen(line);
         if(*layout.text)snprintf(line+used,sizeof(line)-used,"\n%s",layout.text);
+        const size_t end=strlen(line);
+        journal::save_campaign(line+end,sizeof(line)-end);
     }
     return line;
 }
@@ -7142,6 +7175,7 @@ static void resume_saved_run(const char *save){
         if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_TRUNK_LAYOUT"))log_line("test: restored trunk grid");
 #endif
     }
+    journal::load_campaign(save);
     memset(saved_characters_by_seat,0,sizeof(saved_characters_by_seat));
     for(const char *line=save;line&&*line;){
         unsigned long long owner=0;int id=0,end=0;

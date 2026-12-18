@@ -1,5 +1,35 @@
 # Where we left off
 
+## Field calls, campaign history and character awards | Protocol 93 draft
+
+See [Team controls](docs/team-journal.md). The wheel uses one pixel grid for rendering and hit testing. Greetings (1) and Taunt (0) open local lists in call_lines.h. Help (7) sends immediately. Middle mouse still pings a location. M shows visited rooms and nearby positions. The host checks each call against the sender's room and mission. Only the selected ID travels. Keep the phrase lists in sync on every client.
+
+The host keeps each seat's last controlled appearance across deaths and sends the lineup before the final report. The roll spotlight advances once per player. Campaign companions restore history, totals and appearances by returning player. They are optional and local to the host. Keep testing Continue after a full host restart, real Steam recovery and a full campaign with replacements.
+
+The first 16 story stops and 89 forecast labels now use the supplied variants. Other stops keep their game text. Observe late results only while the same event remains open. The tracker checks secondary hits and retired searches. Environmental damage and silent scripts still need observable attribution.
+
+## Rare character notebook entries | Protocol 92 draft
+
+The host selects a joining or leaving story from outcome_rare_text.h for 38 rare characters. There are 940 new entries. Nine characters have 20 choices per outcome and the other 29 have ten. Keep the original 320 general and personality entries for fallback. When a confirmed replacement removes one survivor and recruits another, identify the departing survivor before the choice and the incoming survivor after it.
+
+Use native character identity even if the player changes the display name. Separate characters can share a writing file. Keep Omentum's trainer stories on Arq (124) as the author requested. Brck (125) uses the general entries. Check Arq and Samedi's native metadata when only the body or head identifies them. An outfit alone is insufficient. Use the same P92 history message for the text chosen by the host. No new network fields are needed.
+
+CrewEntry and the on-foot HUD send just the appearance prefix. For special characters restore the display-only rare flag and required health and slot fields before validation. Otherwise a guest can accept the history entry and disconnect on the next roster update. Never use these portraits for unlocks. Both players need the updated build. Verified A Lovely Horse with two simulated Steam clients. The same story stayed visible on both sides as the next event opened, without a disconnect.
+
+## Confirmed character outcomes | Protocol 92 draft
+
+The host snapshots the four active slots and four extra riders when a shared vote resolves or a private NPC choice executes. The post-choice roster, character IDs, identity seeds, health and team status determine whether anyone joined or left. Recruitment and rescue handlers in build.py supply context. A candidate alone never writes a page. Require a dead subject reported by a rescue handler and the same identity still dead at resolution for a failure. Skip unresolved cases. Party rotation, lost player connections and deaths do not count as departures.
+
+Use the game's six combined personality checks for ordinary survivors. Pick among the matching personalities first and then among ten entries. The host sends the finished page through the existing P92 journal history channel. Guests and returning readers see the same text. The real event title remains red. Use the teal choice color for the separate status line with no dash, then the darker gold for the story. The 320 outcome lines in outcome_text.h are separate from stop and forecast previews.
+
+Rebuild the script recipe along with the DLL on both copies. In a disposable two-copy bench with simulated Steam, set DRTC_TEST_OUTCOMES to open the captured page and log numeric IDs only. Check each side of a replacement separately. Unmarked events, transitions outside a captured choice, and changes after a choice has finished may have no outcome entry. A missed page is preferable to an invented rescue or hire.
+
+## Notebook lettering | Protocol 92 draft
+
+Keep the black notebook text shadows. Use the plain map sign font at 0x474bb0 for both layers. Round the line anchor once, draw one black copy down and right by a whole pixel offset scaled to the page, then draw the colored letters at the anchor. The standard menu label adds its own shadow. The sign font bypasses the menu slider, so use the page scale directly for both layers.
+
+Keep the original darker gold (#D99B2B) on cream (#FFEDBE), including the selected tab. Keep red titles, teal choices and outcomes, gold rings (#FFC554), ring shadows and the separate HUD styles. Check Events, Crew and Report at 70% and 130% with the same viewport. At 1024 by 576, the visible shadow should match the lettering shifted one pixel down and right, excluding pixels covered by the foreground.
+
 ## Rejoining the event journal | Protocol 92 draft
 
 Use matching P92 builds on every seat. After a returning guest passes the run and recovery checks, the host sends the current notebook, newest first. Up to 32 pages stay in host memory for this run only. An active vote uses its normal snapshot. History fills missing entries and choices without replaying actions, duplicating events or moving the reader off a retained page. It cannot restore a closed host's notebook.
