@@ -1,8 +1,31 @@
-"""Guard the confirmation boundary in generated map-edge script edits."""
+"""Guard the confirmation boundary in generated menu and exit script edits."""
 import copy
 import unittest
 
 import build
+
+
+class UpgradeBackTests(unittest.TestCase):
+    def test_escape_uses_only_existing_leave_or_return_actions(self):
+        recipe = {'patches': {}}
+        build.bind_upgrade_back(recipe)
+        once = copy.deepcopy(recipe)
+        build.bind_upgrade_back(recipe)
+        self.assertEqual(recipe, once)
+        allowed = {'choice( "Leave for now" )choice',
+                   'choice( "Leave this thing be" )choice',
+                   'choice( "BACK" )choice <- exit cyoa-choice-handler!'}
+        pages = {path.split('/')[-1]: edits for path, edits in recipe['patches'].items()}
+        self.assertEqual(set(pages), {'perk1.df', 'perk2.df', 'perk3.df', 'trait1.df',
+                                      'perktrait.df', 'gnome.df'})
+        for page, edits in pages.items():
+            self.assertEqual(len(edits), 2 if page in ('perktrait.df', 'gnome.df') else 1)
+            for edit in edits:
+                self.assertIn(edit['old'], allowed)
+                self.assertEqual(edit['new'], edit['old']+' back-esc')
+        pages['perk2.df'][0]['new'] = 'conflict'
+        with self.assertRaises(ValueError):
+            build.bind_upgrade_back(recipe)
 
 
 class WalkExitTests(unittest.TestCase):

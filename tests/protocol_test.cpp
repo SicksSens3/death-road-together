@@ -1,5 +1,12 @@
 #include <array>
 #include "../src/online/protocol.h"
+#include "../src/online/outcome.h"
+#include "../src/online/story.h"
+#include "../src/online/campaign.h"
+#include "../src/online/team_result.h"
+#include "../src/online/locked_characters.h"
+#include "../src/online/fair_play.h"
+#include "../src/online/join_details.h"
 #include "../src/online/light_governor.h"
 #include "../src/online/trunk_layout.h"
 #include "../src/online/content.h"
@@ -32,6 +39,215 @@ using namespace drnet;
 static int checks;
 #define CHECK(x) do{checks++;if(!(x)){printf("FAIL line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 int main(int argc,char **argv){
+    {
+        using namespace drnotes;
+        {
+            drnet::Character src{};
+            strcpy(src.name,"Horse");src.special=34;src.rare=1;src.hasEvent=1;src.gear[0]=3;
+            drmission::CrewEntry member{};member.slots=2;member.health=3;
+            memcpy(member.look,&src,sizeof(member.look));
+            auto portrait=drmission::crew_look(member);
+            CHECK(portrait.special==34&&portrait.rare&&portrait.slots==2&&portrait.health==3);
+            CHECK(!portrait.hasEvent&&!portrait.gear[0]&&drnet::valid_character(portrait));
+            member.slots=0;member.health=255;
+            portrait=drmission::crew_look(member);
+            CHECK(portrait.slots==1&&portrait.health==64);
+            drroad::Hud hud{};memcpy(hud.special_look,&src.female,sizeof(hud.special_look));
+            auto walker=drroad::road_special_look(hud);
+            CHECK(walker.special==34&&walker.rare&&walker.slots&&walker.health&&!walker.hasEvent);
+            src.special=0;src.specialHead=34;memcpy(member.look,&src,sizeof(member.look));
+            CHECK(!drmission::crew_look(member).rare);
+            memcpy(hud.special_look,&src.female,sizeof(hud.special_look));
+            CHECK(!drroad::road_special_look(hud).rare);
+        }
+        const Key mona{11,200},sam{11,201};
+        Roster empty{},one{},moved{},reused{};
+        CHECK(failed(mona,mona,false,false));
+        CHECK(!failed(mona,sam,false,false));
+        CHECK(!failed(mona,mona,true,false));
+        CHECK(!failed(mona,mona,false,true));
+        CHECK(!failed({},{},false,false));
+        one.members[0]=mona;moved.members[5]=mona;reused.members[0]=sam;
+        const Person regular{},rare{false,true,false,63},animal{true,true,false,63},known{false,false,true,63};
+        CHECK(confirm(mona,empty,one,regular,Kind::Rescue,true,true,false)==Kind::Rescue);
+        CHECK(confirm(mona,empty,one,regular,Kind::None,true,true,false)==Kind::None);
+        CHECK(confirm(mona,empty,empty,regular,Kind::Hire,true,true,false)==Kind::None);
+        CHECK(confirm(mona,empty,reused,regular,Kind::Road,true,true,false)==Kind::None);
+        CHECK(confirm(mona,one,moved,regular,Kind::Road,true,true,false)==Kind::None);
+        CHECK(confirm(mona,one,empty,regular,Kind::None,true,false,true)==Kind::Leave);
+        CHECK(confirm(mona,one,empty,regular,Kind::None,false,false,true)==Kind::None);
+        CHECK(confirm(mona,one,empty,regular,Kind::None,true,false,false)==Kind::None);
+        CHECK(confirm(mona,empty,one,regular,Kind::Hire,true,false,false)==Kind::None);
+        CHECK(joined(Kind::Hire,animal)==Kind::Animal);
+        CHECK(joined(Kind::Road,known)==Kind::Familiar);
+        CHECK(joined(Kind::Rescue,rare)==Kind::Special);
+        unsigned roll=0;
+        auto draw=[&](unsigned bound){return roll%bound;};
+        for(auto who:{animal,rare,known})CHECK(group(Kind::Leave,who,draw)==6);
+        const Kind eligible[]={Kind::Rescue,Kind::Road,Kind::Hire,Kind::Leave};
+        for(int t=0;t<6;t++)for(int c=0;c<4;c++){
+            Person who{false,false,false,1u<<t};
+            CHECK(group(eligible[c],who,draw)==8+4*t+c);
+            roll=t;who.traits=63;
+            CHECK(group(eligible[c],who,draw)==8+4*t+c);
+        }
+        drjournal::Page p{};
+        {
+            auto lookup=[](unsigned id){return rare_set(0,id,0,0,"","");};
+            CHECK(!lookup(0)&&!lookup(50)&&!lookup(75)&&!lookup(125));
+            CHECK(!lookup(116)&&!lookup(120)&&!lookup(167));
+            CHECK(lookup(36)&&lookup(36)==lookup(37));
+            CHECK(lookup(62)&&lookup(62)==lookup(63)&&lookup(63)==lookup(64));
+            CHECK(lookup(115)&&!strcmp(lookup(115)->key,"liver"));
+            CHECK(lookup(119)&&!strcmp(lookup(119)->key,"mandible"));
+            CHECK(lookup(124)&&!strcmp(lookup(124)->key,"omentum"));
+            CHECK(rare_set(0,0,0,124,"Programmer","Gourmand")==lookup(124));
+            CHECK(rare_set(0,0,87,0,"Skeleton Queen","One Foot in Grave")==lookup(87));
+            CHECK(!rare_set(0,0,87,124,"",""));
+            CHECK(!rare_set(0,0,87|0x4000,0,"Skeleton Queen","One Foot in Grave"));
+            CHECK(!rare_set(0,0,0,0,"Programmer","Gourmand"));
+            unsigned total=0,large=0;
+            for(const auto &set:rareSets){
+                CHECK(lookup(set.row)==&set);
+                CHECK(!rare_set(1,set.row,0,0,"",""));
+                CHECK(set.count==10||set.count==20);
+                large+=set.count==20;
+                const Person named{false,true,false,63,&set};
+                for(auto route:{Kind::Rescue,Kind::Road,Kind::Hire,Kind::Familiar,Kind::None})
+                    CHECK(confirm(mona,empty,one,named,route,true,true,false)==Kind::Special);
+                for(auto kind:{Kind::Special,Kind::Leave})for(roll=0;roll<set.count;roll++){
+                    unsigned bound=0,calls=0;
+                    auto pick=[&](unsigned n){++calls;bound=n;return roll%n;};
+                    CHECK(compose(p,kind,named,"Roadside","Real Name",pick));
+                    CHECK(bound==set.count&&calls==1);
+                    const auto *expected=(kind==Kind::Leave?set.leaving:set.joining)[roll];
+                    CHECK(expected&&expected[0]&&!strcmp(p.text,expected));
+                    CHECK(!strcmp(p.result.choice,kind==Kind::Leave?"Real Name left the group":"Real Name joined the group"));
+                    p.id=p.result.id=42;
+                    drjournal::Replay sender{};sender.begin(9,&p,1,0);
+                    drjournal::HistoryChunk part{};drjournal::Reader copy{};
+                    CHECK(sender.make(p,part)&&copy.accept(part,9)&&copy.complete());
+                    CHECK(!strcmp(copy.page.text,expected)&&outcome_page(copy.page));
+                    ++total;
+                }
+            }
+            CHECK(total==940&&large==9);
+            roll=0;
+            CHECK(compose(p,Kind::Special,rare,"Event","Horse",draw)&&!strcmp(p.text,lines[3][0]));
+            CHECK(compose(p,Kind::Leave,rare,"Event","Horse",draw)&&!strcmp(p.text,lines[6][0]));
+            CHECK(compose(p,Kind::Failed,{false,true,false,0,lookup(34)},"Event","",draw));
+            CHECK(!strcmp(p.text,lines[7][0]));
+        }
+        for(unsigned k=0;k<8;k++)for(roll=0;roll<10;roll++){
+            CHECK(compose(p,Kind(k),regular,"Sewer Rescue","Mona",draw));
+            CHECK(!strcmp(p.text,lines[k][roll]));
+            p.id=p.result.id=1;
+            CHECK(!strcmp(p.title,"Sewer Rescue"));
+            CHECK(outcome_page(p));
+            if(k==2)CHECK(!strcmp(p.result.choice,"Mona rejoined the group"));
+            else if(k==6)CHECK(!strcmp(p.result.choice,"Mona left the group"));
+            else if(k==7)CHECK(!strcmp(p.result.choice,"the rescue failed"));
+            else CHECK(!strcmp(p.result.choice,"Mona joined the group"));
+        }
+        strcpy(p.text,"A regular choice");
+        CHECK(!outcome_page(p));
+        CHECK(!compose(p,Kind::Rescue,regular,"","Mona",draw));
+        CHECK(!compose(p,Kind::Rescue,regular,"Event","",draw));
+        for(unsigned t=0;t<6;t++)for(unsigned c=0;c<4;c++)for(roll=0;roll<10;roll++){
+            CHECK(compose(p,eligible[c],{false,false,false,1u<<t},
+                "A longer title for a recruitment event","A character with a long full name",draw));
+            CHECK(strstr(p.result.choice,"A character with a long full name"));
+            CHECK(strstr(p.text,lines[8+t*4+c][roll]));
+            p.id=p.result.id=42;
+            drjournal::Replay replay{};replay.begin(3,&p,1,0);
+            drjournal::HistoryChunk part{};drjournal::Reader copy{};
+            CHECK(replay.make(p,part)&&copy.accept(part,3)&&copy.complete());
+            CHECK(!strcmp(copy.page.text,p.text));
+            CHECK(!strcmp(copy.page.result.choice,p.result.choice)&&outcome_page(copy.page));
+        }
+    }
+    {
+        using namespace drfair;
+        Owned rookie{},veteran{};
+        for(int i=0;i<14;i++)rookie.shop[i]=1;
+        rookie.shop[Cap]=10;
+        for(auto &x:veteran.shop)x=1;
+        veteran.shop[Cap]=99;veteran.shop[Extra]=4;
+        Wallet fresh{},full{};unsigned value=0;
+        CHECK(fresh.pay({Result::Base,4},0,rookie,56,10,value)&&value==5);
+        CHECK(fresh.pay({Result::Sale,1},5,rookie,56,10,value)&&value==0);
+        CHECK(full.pay({Result::Sale,1},0,veteran,15,10,value)&&value==1&&!full.bonus);
+        CHECK(fresh.pay({Result::Base,4},9,rookie,56,10,value)&&value==1&&fresh.denied==4);
+        CHECK(!fresh.pay({Result::Base,99},0,rookie,56,10,value));
+        CHECK(!fresh.pay({Result(7),1},0,rookie,56,10,value));
+        CHECK(fresh.pay({Result::Endless,1},0,rookie,56,10,value)&&value==10);
+        CHECK(!fresh.pay({Result::Endless,1},0,rookie,56,10,value));
+        Wallet split{};
+        for(int i=0;i<4;i++)CHECK(split.pay({Result::Skull,1},i,rookie,56,0,value));
+        CHECK(split.bonus==1&&split.credit==4);
+        CHECK(!split.pay({Result::Base,2},0,rookie,57,0,value));
+        for(int i=0;i<28;i++)CHECK(split.pay({Result::Death,1},0,rookie,56,0,value));
+        CHECK(!split.pay({Result::Death,1},0,rookie,56,0,value));
+    }
+    {
+        drfair::File f{};
+        drnet::Character c{};strcpy(c.name,"Keeper");
+        f.shelf.original[7]=c;
+        CHECK(f.shelf.grandfathered(c));
+        c.parts[0]++;
+        CHECK(!f.shelf.grandfathered(c));
+        CHECK(f.shelf.add(c)==0&&f.shelf.add(c)==0);
+        auto changed=c;changed.parts[1]++;
+        CHECK(!f.shelf.replace(0,changed));
+        CHECK(f.shelf.replace(0,c,changed)&&!f.shelf.replace(0,c));
+        CHECK(f.shelf.replace(0,changed));
+        c.rare=1;CHECK(f.shelf.add(c)<0);c.rare=0;
+        for(unsigned i=0;i<96;i++){c.parts[0]=uint8_t(i);CHECK(f.shelf.add(c)==int(i));}
+        CHECK(!f.shelf.replace(96,c));
+        c.parts[1]=15;CHECK(f.shelf.add(c)<0);
+        f.digest=f.checksum();
+        CHECK(f.valid());f.version++;CHECK(!f.valid());f.version--;
+        f.capacity++;CHECK(!f.valid());f.capacity--;
+        f.shelf.saved[3].name[0]='Z';CHECK(!f.valid());
+        f.shelf.saved[4].name[1]='\\';f.digest=f.checksum();CHECK(!f.valid());
+    }
+    {
+        using namespace drfair;
+        Owned host{},guest{},other{};
+        guest.shop[1]=1;guest.shop[52]=2;guest.shop[56]=15;
+        host.shop[57]=2;host.shop[14]=1;host.shop[52]=4;host.shop[56]=99;
+        host.parts.add(8);host.characters.add(8);
+        other.parts.add(10);other.shop[15]=1;
+        Party party{};
+        CHECK(party.update(0,11,host)&&party.update(1,12,guest)&&party.update(2,13,other));
+        Owned allowed=party.available(1);
+        CHECK(allowed.shop[14]&&allowed.shop[1]&&!allowed.shop[15]&&!allowed.parts.has(10));
+        CHECK(allowed.shop[52]==2&&allowed.shop[56]==15&&allowed.shop[57]==2);
+        CHECK(!party.available(0).shop[1]&&party.available(3).shop[14]);
+        CHECK(party.update(0,0,{})&&!party.available(1).shop[14]);
+        CHECK(party.update(0,14,host));party.frozen=true;
+        CHECK(!party.update(0,0,{})&&party.available(1).shop[14]);
+        Abilities catalog{};
+        catalog.perks[8]=key("Tree climbing");catalog.traits[8]=key("Early bird");
+        Character c{};strcpy(c.name,"QA");strcpy(c.perk,"Mechanic");
+        auto review=[&](bool legacy=false){return drfair::inspect(c,guest,allowed,catalog,legacy,51,36);};
+        CHECK(review().permanent);
+        strcpy(c.perk,"Pathfinder");
+        CHECK(review().playable&&!review().permanent);
+        strcpy(c.trait,"Early bird");strcpy(c.perk,"Tree climbing");c.specialHead=8;
+        c.parts[2]=66;c.parts[3]=44;
+        CHECK(review().count==5&&review().playable);
+        c.specialBody=10;
+        CHECK(!review().playable&&review(true).permanent);
+        Character replacement{};strcpy(replacement.perk,"Mechanic");
+        auto edited=use_own(c,review(),replacement);
+        CHECK(!strcmp(edited.name,"QA")&&edited.parts[2]==0&&!edited.specialBody&&c.specialBody==10);
+        c={};strcpy(c.name,"QA");c.rare=1;c.special=8;
+        CHECK(!review().playable);guest.characters.add(8);CHECK(review().permanent);
+        c={};strcpy(c.name,"QA");strcpy(c.perk,"Unlisted");
+        CHECK(!review().playable);
+        Owned all{};memset(all.shop,1,sizeof(all.shop));CHECK(all.count()==56);
+    }
     {
         using namespace drtrunk;
         Grid want{};
@@ -235,6 +451,12 @@ int main(int argc,char **argv){
         CHECK(closed==2);
         q.observe(1,9,3,1,true,150,close);CHECK(closed==5);
         q.begin(1,9,3,2,160);q.observe(1,9,3,2,false,200,close);CHECK(closed==6);
+        q.begin(1,9,3,85,210);
+        int interrupted=0;
+        auto stop=[&](const auto &entry){interrupted+=entry.press==85&&!entry.pending?1:10;};
+        q.interrupt(stop);q.interrupt(stop);
+        q.observe(1,9,3,85,true,215,close);CHECK(interrupted==1&&closed==6);
+        q.begin(1,11,4,86,216);q.observe(1,11,4,86,true,217,close);CHECK(closed==8);
         q.interaction.sent(1,2,10,220);
         CHECK(q.interaction.amount(1,2,230)>0&&q.interaction.amount(1,3,230)==0);
         q.interaction.acknowledge(1,2,9,250);CHECK(!q.interaction.echo);
@@ -342,7 +564,43 @@ int main(int argc,char **argv){
     }
     {
         using namespace drmission;
-        CHECK(Version==86);
+        CHECK(Version==96);
+        {
+            using namespace drteam;
+            CHECK(focus_change(Signal{0,2,0,0,0})&&!focus_change(Signal{0,3,0,0,0}));
+            drjoin::Details d{};
+            CHECK(d.parse("8,3,5,2,1,15,0,1,1,0,5,1,0")&&d.features==8&&d.day==5&&d.drop);
+            CHECK(!d.parse("1024,3,5,2,1,15,0,1")&&!d.parse("8,3,5,0,1,15,0,1"));
+            CHECK(!d.parse("0,0,5,2,1,15,0,1x")&&!d.parse("8,3,5,2,1,15,0,"));
+            auto review=d;review.players=3;CHECK(review.same(d));review.deploy=7;CHECK(!review.same(d));
+            CHECK(!d.parse("8,3,5,2,1,15,0,1,1,0,9,1,0")&&!d.parse("8,3,5,2,1,15,0,1,1,0,5,1,0!"));
+            uint64_t cid=0;
+            CHECK(drjoin::connect_id("+connect_lobby 42",18,cid)&&cid==42);
+            CHECK(!drjoin::connect_id("+connect_lobby 42",17,cid));
+            CHECK(!drjoin::connect_id("+connect_lobby 42 --",21,cid));
+            CHECK(!drjoin::connect_id("+connect_lobby 18446744073709551616",36,cid));
+            Signal sig{42,10,20,1,Look};CHECK(valid(sig)&&in_range(10,30,sig));
+            CHECK(!in_range(800,30,sig));sig.room=200;CHECK(!valid(sig));sig.room=0;
+            sig.phrase=Wait+1;CHECK(!valid(sig));sig.phrase=Loot;
+            Pulse data{};data.mark=sig;data.serial=1;CHECK(!valid(data));data.epoch=42;CHECK(valid(data));
+            data.notes[0].seat=4;CHECK(!valid(data));data.notes[0]={1026,0,0};CHECK(!valid(data));
+            CHECK(wheel(1,1,10)==Look&&wheel(0,-40,10)==Help&&wheel(-100,0,10)==Wait);
+            CHECK(edge(100,90,200,180,10).arrow==0&&edge(220,90,200,180,10).x==190);
+            uint16_t a[3]={2,1,0},b[3]={1,2,1};
+            CHECK(!gained(a,b,0)&&!gained(a,b,1)&&gained(a,b,2));
+            CHECK(body_size_ok(Type::TeamPulse,sizeof(Pulse))&&!body_size_ok(Type::TeamSignal,sizeof(Signal)+1));
+            uint8_t wire[HeaderBytes+sizeof(Pulse)]{},session[16]={1};
+            data.notes[0]={2,2,1};
+            for(Type kind:{Type::TeamSignal,Type::TeamPulse}){
+                const void *body=kind==Type::TeamPulse?(const void*)&data:(const void*)&sig;
+                const size_t bytes=kind==Type::TeamPulse?sizeof(data):sizeof(sig);
+                auto size=drnet::encode(wire,kind,32,session,body,bytes);
+                drnet::Packet packet{};
+                CHECK(size==HeaderBytes+bytes&&drnet::decode(wire,size,packet)&&packet.type==kind);
+                CHECK(packet.size==bytes&&!memcmp(packet.body,body,bytes));
+                CHECK(!drnet::decode(wire,size-1,packet));
+            }
+        }
         CHECK(drmission::valid_default_action(0,0));
         CHECK(drmission::valid_default_action(1025,1026));
         CHECK(!drmission::valid_default_action(1025,1025));
@@ -363,10 +621,13 @@ int main(int argc,char **argv){
             RewardLedger g{};uint8_t id[8]{};wr32(id,5);wr32(id+4,1);
             CHECK(!g.take(4,id)&&g.take(5,id)&&!g.take(5,id));
             wr32(id+4,2);CHECK(g.take(5,id));
-            CHECK(g.award(1,2)&&!g.award(1,2)&&!g.award(61,2)&&!g.award(0,100));
+            CHECK(!(drfair::Event{drfair::Result::Base,100}.valid()));
             CHECK(g.stat(64,1)&&!g.stat(64,1)&&!g.stat(114,1));
             CHECK(g.stat(10,1)&&!g.stat(10,1)&&!g.stat(11,2));
             CHECK(g.stat(34,300)&&!g.stat(34,299)&&!g.stat(34,1000001));
+            CHECK(!g.stat(0,1000000,0)&&g.stat(0,512,0)&&!g.stat(0,1,0));
+            CHECK(g.stat(0,128,1)&&!g.stat(0,1,1));
+            CHECK(g.stat(8,1,0)&&!g.stat(8,1,1));
             CHECK(g.stat(2,9999)&&!g.stat(2,2));
             wr32(id,6);wr32(id+4,1);CHECK(g.take(6,id)&&g.stat(64,1));
             wr32(id,5);CHECK(!g.take(5,id));
@@ -674,31 +935,80 @@ int main(int argc,char **argv){
                 float falloff=std::pow(radius*radius/(radius*radius+dx*dx+dy*dy),5.f);
                 for(int c=0;c<3;c++)patch[x][y][c]=falloff*(.93f-c*.28f);
             }
+            CHECK(drlight::lamp_in_reach(-35.6f,292.9f,32,20));
+            CHECK(drlight::lamp_in_reach(540,280,32,20));
+            CHECK(!drlight::lamp_in_reach(-100,280,32,20));
+            CHECK(!drlight::lamp_in_reach(612,280,32,20));
+            CHECK(!drlight::lamp_in_reach(40,0,0,20));
+            CHECK(drlight::vehicle_visible(0,0,0,0));
+            CHECK(drlight::vehicle_visible(6,6,-43,25));
+            CHECK(!drlight::vehicle_visible(6,0,-43,25));
+            CHECK(!drlight::vehicle_visible(0,6,0,0));
+            CHECK(!drlight::vehicle_visible(200,200,0,0));
+            CHECK(!drlight::vehicle_visible(6,6,400,0));
+            CHECK(!drlight::vehicle_visible(6,6,0,-300));
             drlight::Emitter lamp{};
             CHECK(drlight::single_light(patch,23,18,lamp));
             CHECK(std::abs(lamp.x-cx*16)<.01f&&std::abs(lamp.y-cy*16)<.01f);
             CHECK(std::abs(lamp.radius-radius)<.01f&&std::abs(lamp.rgb[0]-.93f)<.001f);
+            // Half-tile alignment on a compact car used to make the
+            // combined red profile fall outside the single-light fit.
+            float compact[3][3][3]{};
+            for(int x=0;x<3;x++)for(int y=0;y<3;y++){
+                float u=(20+x)*16-343.4f,v=(15+y)*16-264.f;
+                float p=.93f*std::pow(1+(u*u+v*v)/(105.f*105.f),-5.f);
+                u+=78.f;
+                compact[x][y][0]=p+.5f*std::pow(1+(u*u+v*v)/2500,-5.f);
+                compact[x][y][1]=.7f*p;compact[x][y][2]=.4f*p;
+            }
+            drlight::Emitter beam{};
+            CHECK(drlight::vehicle_beam(compact,21,16,beam));
+            CHECK(std::abs(beam.x-343.4f)<.01f&&std::abs(beam.radius-105.f)<.01f);
+            compact[0][1][0]=NAN;
+            CHECK(!drlight::vehicle_beam(compact,21,16,beam));
+            float shake[3][3][3]={
+                {{.71651f,.50049f,.286f},{.88064f,.61497f,.35141f},{.88064f,.61497f,.35141f}},
+                {{.71616f,.50104f,.28631f},{.88001f,.61566f,.35181f},{.88001f,.61566f,.35181f}},
+                {{.56607f,.39625f,.22643f},{.69002f,.48301f,.27601f},{.69002f,.48301f,.27601f}}
+            };
+            CHECK(!drlight::single_light(shake,22,16,beam));
+            CHECK(drlight::vehicle_beam(shake,22,16,beam)&&std::abs(beam.x-343.39f)<.05f);
             auto front=lamp;
             front.x=258;front.y=432;front.id=17;
-            float separation=-84.f;
+            float separation=-84.f,red_peak=.5f,car_x=front.x-50.f;
             auto measured=[&](int x,int y,float (&rgb)[3]){
                 float u=x*16-front.x,v=y*16-front.y;
                 float intensity=std::pow(1+(u*u+v*v)/(105.f*105.f),-5.f);
                 for(int c=0;c<3;c++)rgb[c]=front.rgb[c]*intensity;
                 u-=separation;
-                rgb[0]+=.5f*std::pow(1+(u*u+v*v)/2500,-5.f);
+                rgb[0]+=red_peak*std::pow(1+(u*u+v*v)/2500,-5.f);
                 return true;
             };
             drlight::Emitters pair{};
             pair.epoch=pair.seq=1;pair.count=2;pair.lights[0]=front;
             auto &rear=pair.lights[1];
-            CHECK(drlight::rear_light(front,measured,rear));
+            CHECK(drlight::rear_light(front,car_x,measured,rear));
             CHECK(drlight::valid(pair)&&std::abs(rear.x-174)<.02f&&std::abs(rear.radius-50)<.02f);
-            separation=84.f;
-            CHECK(drlight::rear_light(front,measured,rear)&&std::abs(rear.x-342)<.02f);
+            separation=84.f;car_x=front.x+50.f;
+            CHECK(drlight::rear_light(front,car_x,measured,rear)&&std::abs(rear.x-342)<.02f);
+            for(float spacing:{-122.f,-106.f,-104.f,-95.f,95.f,104.f,106.f,122.f}){
+                separation=spacing;
+                car_x=front.x+spacing*.5f+std::copysign(8.f,spacing);
+                CHECK(drlight::rear_light(front,car_x,measured,rear));
+                CHECK(std::abs(rear.x-front.x-spacing)<.02f);
+            }
+            red_peak=.278f;
+            CHECK(drlight::rear_light(front,car_x,measured,rear)&&std::abs(rear.rgb[0]-red_peak)<.001f);
+            red_peak=.61f;
+            CHECK(!drlight::rear_light(front,car_x,measured,rear));
+            red_peak=.5f;
+            CHECK(!drlight::rear_light(front,NAN,measured,rear));
+            car_x=front.x+50.f;
+            separation=116.f;
+            CHECK(!drlight::rear_light(front,car_x,measured,rear));
             separation=65.f;
-            CHECK(!drlight::rear_light(front,measured,rear));
-            CHECK(!drlight::rear_light(front,[](int,int,float (&)[3]){return false;},rear));
+            CHECK(!drlight::rear_light(front,car_x,measured,rear));
+            CHECK(!drlight::rear_light(front,car_x,[](int,int,float (&)[3]){return false;},rear));
             patch[0][0][2]=3;
             CHECK(!drlight::single_light(patch,23,18,lamp));
             patch[0][0][2]=NAN;
@@ -1262,6 +1572,24 @@ int main(int argc,char **argv){
         for(auto input:{"","enabled","CHEATS ENABLED"," cheats enabled","cheats enabled ","cheats enabled x","cheats  enabled","cheats enabled\n"})
             CHECK(drlocal::cheat_command(input)==CheatCommand::Other);
         CHECK(drlocal::cheat_command(nullptr)==CheatCommand::Other);
+        drlocal::MenuFocus focus;
+        auto selected=[&](int player,bool valid,bool hit,int screen=1){
+            return focus.show(player,focus.navigating(screen),valid,hit);
+        };
+        CHECK(!selected(0,true,false));
+        CHECK(selected(0,false,true)&&!selected(1,true,true));
+        focus.input(0x300,40,0,0,1,true);CHECK(!selected(0,true,false));
+        focus.input(0x300,80,0,0,1,true);CHECK(selected(0,true,false)&&!selected(0,false,true));
+        CHECK(!selected(0,true,false,2));
+        focus.input(0x300,26,0,0,1,false);CHECK(!selected(0,true,false));
+        focus.input(0x300,22,0,0,1,true);CHECK(selected(0,true,false));
+        focus.input(0x400,0,0,0,1,true);CHECK(!selected(0,true,false)&&selected(0,true,true));
+        focus.input(0x200,0,11,0,1,true);CHECK(!selected(0,true,true));
+        focus.input(0x650,0,1,1200,1,true);CHECK(!selected(0,true,false));
+        focus.input(0x650,0,0,-22000,1,true);CHECK(selected(0,true,false,2));
+        focus.input(0x401,0,0,0,1,true);CHECK(!selected(0,true,false));
+        focus.input(0x651,0,0,0,1,true);CHECK(selected(1,true,false));
+        focus.input(0x654,0,0,0,1,true);CHECK(!selected(1,true,false));
         int native_calls=0;
         auto native_typing=[&]{++native_calls;return 7;};
         CHECK(drlocal::cursor_typing(true,native_typing)==1 && native_calls==0);
@@ -1606,6 +1934,17 @@ int main(int argc,char **argv){
         CHECK(!predict_door(f,hero,148,198,127,0).id && !predict_door(f,hero,151,198,-127,0).id);
         CHECK(!predict_door(f,hero,165,198,-127,0).id);
         CHECK(!predict_door(f,hero,151,175,127,0).id && !predict_door(f,hero,151,198,0,0).id);
+        {
+            DoorFollow wait{};
+            for(unsigned j=0;j<30;j++)CHECK(!wait.waiting(4,2,2,3,100+j));
+            CHECK(wait.waiting(4,2,2,3,130));
+            CHECK(!wait.waiting(4,1,2,3,131)&&!wait.waiting(4,1,2,3,170));
+            CHECK(!wait.waiting(4,1,2,2,171)&&!wait.waiting(4,4,2,3,172));
+            CHECK(follower_at_door(50,38,56,24,3,1,0));
+            CHECK(!follower_at_door(47,38,56,24,3,1,0)&&!follower_at_door(56,43,56,24,3,1,0));
+            CHECK(!follower_at_door(50,38,55,24,3,1,0)&&!follower_at_door(50,38,56,24,3,1,2));
+            CHECK(!follower_at_door(NAN,38,56,24,3,1,0));
+        }
         CHECK(touches_door(145,198,1,0,10,12,16) && !touches_door(140,198,1,0,10,12,16));
         CHECK(!touches_door(176,198,1,0,10,12,16) && !touches_door(160,198,1,0,512,12,16));
         CHECK(!can_enter_link(16,1) && !can_enter_link(4,0) && can_enter_link(16,0) && can_enter_link(15,0));
@@ -3637,6 +3976,337 @@ int main(int argc,char **argv){
         };
         CHECK(deliver(host,guest,Type::Challenge,fp,32));CHECK(deliver(guest,host,Type::Hello,fp,32));CHECK(deliver(host,guest,Type::Ready,fp,32));
         CHECK(deliver(guest,host,Type::Pick,&pick,sizeof(pick)));
+        drfair::Owned owner{};
+        owner.shop[15]=2;owner.shop[57]=4;owner.shop[56]=99;
+        owner.characters.add(7);owner.parts.add(256+4);
+        auto claim=drfair::Options::claim(owner,99);
+        drfair::LobbyOptions offer{claim,{},1};
+        CHECK(claim.valid()&&offer.valid()&&claim.read().shop[15]==1&&!claim.read().shop[56]);
+        CHECK(deliver(guest,host,Type::Options,&claim,sizeof(claim)));
+        CHECK(!deliver(host,guest,Type::Options,&claim,sizeof(claim)));host.tx--;
+        CHECK(deliver(host,guest,Type::LobbyOptions,&offer,sizeof(offer)));
+        CHECK(!deliver(guest,host,Type::LobbyOptions,&offer,sizeof(offer)));guest.tx--;
+        auto mutate=[&](auto sample){
+            auto output=sample;
+            CHECK(!drfair::decode_options(&sample,sizeof(sample)-1,output));
+            CHECK(!drfair::decode_options(&sample,sizeof(sample)+1,output));
+            CHECK(drfair::decode_options(&sample,sizeof(sample),output));
+            for(size_t n=0;n<sizeof(sample);n++){
+                auto bad=sample;reinterpret_cast<uint8_t*>(&bad)[n]^=255;
+                CHECK(drfair::decode_options(&bad,sizeof(bad),output)==bad.valid());
+            }
+            return 0;
+        };
+        CHECK(!mutate(claim));CHECK(!mutate(offer));
+        drfair::LoanPage page{1,{{2,0,"Mona","Training","Nature"}}};
+        CHECK(deliver(host,guest,Type::LoanPage,&page,sizeof(page)));
+        CHECK(!deliver(guest,host,Type::LoanPage,&page,sizeof(page)));guest.tx--;
+        CHECK(!mutate(page));
+        {
+            auto last=[](unsigned n){return n-1;};
+            auto n=drstories::select(5,13,"Sparse\nHunting\nNightfall",last);
+            CHECK(n.valid()&&n.condition==3&&n.forecast==73&&n.story==9&&n.line==9);
+            CHECK(drstories::select(5,1,"Sparse",last).condition==1);
+            CHECK(drstories::select(5,8,"Midnight",last).condition==4);
+            CHECK(drstories::select(1,0,"",last).condition==2);
+            CHECK(drstories::select(6,0,"Hunting",last).condition==0);
+            for(unsigned stop=17;stop<=32;stop++){
+                auto page=drstories::select(stop,4,"Hunting",last);
+                CHECK(page.valid()&&page.stop==stop&&page.forecast);
+                char note[512]{};drstories::apply(note,sizeof(note),page);
+                CHECK(strstr(note,drstories::scenes[stop-17].lines[page.story])&&strstr(note,"\n\n"));
+                for(auto s:drstories::scenes[stop-17].lines)CHECK(s&&*s&&strlen(s)<=124);
+            }
+            n.stop=33;CHECK(!n.valid());
+            for(int k=0;k<89;k++){
+                auto &f=drstories::forecasts[k];
+                CHECK(drstories::label(f.label,f.channel)==k+1);
+                for(auto line:f.lines)CHECK(line&&*line&&strlen(line)<=43);
+            }
+            for(auto &stop:drstories::stops)for(auto &list:stop.lines)
+                for(auto line:list)CHECK(line&&*line&&strlen(line)<=124);
+        }
+        {
+            static drjournal::Campaign saved{};memset(&saved,0,sizeof(saved));
+            saved.key=22;saved.owner[0]=100;saved.owner[1]=101;saved.owner[3]=104;
+            uint64_t current[4]={100,104,101,0};
+            CHECK(saved.valid(22,current)&&saved.previous(101)==1&&saved.previous(104)==3);
+            CHECK(!saved.valid(23,current));current[3]=99;CHECK(!saved.valid(22,current));current[3]=0;
+            current[2]=104;CHECK(!saved.valid(22,current));current[2]=0;
+            saved.owner[2]=101;CHECK(!saved.valid(22,current));saved.owner[2]=0;
+            saved.count=1;auto &p=saved.pages[0];p.id=p.result.id=7;strcpy(p.text,"Story");
+            CHECK(saved.valid(22,current));p.text[1]='$';CHECK(!saved.valid(22,current));
+            saved.count=33;CHECK(!saved.valid(22,current));
+        }
+        drjournal::Snapshot book{};
+        {
+            using namespace drjournal;
+            CHECK(!wedge(0,0)&&!wedge(0,-42)&&!wedge(0,92)&&!wedge(66,0));
+            for(int i=0;i<10;i++){
+                double angle=i*.62831853;
+                CHECK(wedge(int(67*std::sin(angle)),int(-67*std::cos(angle)))==1+i);
+            }
+            Cast cast{};
+            Character actor{};strcpy(actor.name,"Morgan");actor.special=4;actor.parts[2]=3;
+            cast.member[2].remember(actor);
+            auto recalled=cast.member[2].model();
+            CHECK(cast.valid()&&recalled.rare&&recalled.special==4&&recalled.parts[2]==3);
+            {
+                using namespace drjournal;
+                CHECK(duration(Here)==10000&&duration(Weapon)==PinMs&&duration(Help)==5000);
+                CHECK(opacity(Here,2000)==1&&opacity(Here,1000)==.5f&&!opacity(Danger,0));
+                CHECK(cycle(0,5,1)==2&&cycle(0,5,-1)==2&&cycle(3,0,1)==4);
+                int a=2,b=0;
+                CHECK(hand_one(a,b)&&a==1&&b==1&&!hand_one(a,a));
+                b=65535;CHECK(!hand_one(a,b)&&a==1);
+                uint16_t w[3]={19,0,0};
+                CHECK(free_slot(3,w,2)==2&&free_slot(2,w,2)==-1);
+                drjournal::TeamAction act{8,0,WatchNext,0};
+                CHECK(act.valid()&&deliver(guest,host,Type::TeamAction,&act,sizeof(act)));
+                CHECK(!deliver(host,guest,Type::TeamAction,&act,sizeof(act)));host.tx--;
+                CHECK(blocked_command(Type::TeamAction,true,false)&&blocked_command(Type::TeamAction,false,true));
+                act.target=3;CHECK(!act.valid());act.action=GiveFood;CHECK(act.valid());
+                act.action=GiveFirst;CHECK(!act.valid());act.revision=1;CHECK(act.valid());
+                act.target=4;CHECK(!act.valid());act.target=2;act.action=255;CHECK(!act.valid());
+            }
+            CHECK(deliver(host,guest,Type::Cast,&cast,sizeof(cast)));
+            CHECK(!deliver(guest,host,Type::Cast,&cast,sizeof(cast)));guest.tx--;
+            cast.member[2].pet=255;CHECK(!cast.valid());
+            cast.member[2].pet=0;cast.member[2].name[1]='$';CHECK(!cast.valid());
+            Signal pin{123,{21,20,200},Weapon};
+            CHECK(deliver(guest,host,Type::Signal,&pin,sizeof(pin)));
+            CHECK(!deliver(host,guest,Type::Signal,&pin,sizeof(pin)));host.tx--;
+            CHECK(blocked_command(Type::Signal,true,false)&&blocked_command(Type::Signal,false,true));
+            Atlas a{};a.move(0,{10,20,1});a.move(0,{10,30,200});
+            CHECK(a.valid()&&a.seen(200)&&a.seen(1)&&a.links[0].from==1&&a.accepts(0,pin));
+            CHECK(!a.accepts(1,pin));pin.point.x=700;CHECK(!a.accepts(0,pin));pin.point.x=21;
+            pin.kind=Quiet;CHECK(!pin.valid());a.calls[0]=Help;CHECK(!a.valid());
+            CHECK(!displayable(Greetings)&&!displayable(Taunt)&&!displayable(255)&&on_player(Help));
+            CHECK(Help==7&&Greetings==1&&Taunt==10&&displayable(Here)&&!on_player(Here));
+            for(int kind:{Greetings,Taunt}){
+                pin.kind=uint8_t(kind);
+                CHECK(requestable(kind)&&on_player(kind)&&a.accepts(0,pin));
+                CHECK(deliver(guest,host,Type::Signal,&pin,sizeof(pin)));
+                CHECK(!choice(kind,-1)&&!choice(kind,variants(kind)));
+                for(int n=0;n<variants(kind);n++){
+                    int id=choice(kind,n);
+                    CHECK(displayable(id)&&on_player(id)&&*drjournal::label(id));
+                    for(int k=0;k<n;k++)CHECK(strcmp(drjournal::label(id),drjournal::label(choice(kind,k))));
+                    pin.kind=uint8_t(id);CHECK(!a.accepts(0,pin));
+                    auto copy=a;copy.pins[0]=copy.players[0];copy.calls[0]=pin.kind;
+                    CHECK(copy.valid());copy.calls[0]=uint8_t(kind);CHECK(!copy.valid());
+                }
+            }
+            RecentCalls speaker{},other{};
+            CHECK(speaker.resolve(Greetings,0)==FirstGreeting);
+            CHECK(speaker.resolve(Taunt,0)==FirstTaunt);
+            CHECK(other.resolve(Greetings,0)==FirstGreeting);
+            CHECK(speaker.resolve(Help,0)==Help&&speaker.resolve(255,0)==Quiet);
+            CHECK(speaker.resolve(Greetings,0)==FirstGreeting+1);
+            CHECK(speaker.resolve(Greetings,0)==FirstGreeting+2);
+            CHECK(speaker.resolve(Greetings,0)==FirstGreeting+3);
+            CHECK(speaker.resolve(Greetings,0)==FirstGreeting);
+            CHECK(speaker.resolve(Taunt,0)==FirstTaunt+1);
+            CHECK(other.resolve(Taunt,UINT32_MAX)==choice(Taunt,taunt_count-1));
+            for(int kind:{Greetings,Taunt}){
+                RecentCalls calls{};uint8_t prior[3]{};uint32_t roll=5;
+                for(int n=0;n<1000;n++){
+                    roll=1664525u*roll+1013904223u;
+                    auto id=calls.resolve(uint8_t(kind),roll);
+                    CHECK(displayable(id)&&id>=choice(kind,0)&&id<=choice(kind,variants(kind)-1));
+                    CHECK(id!=prior[0]&&id!=prior[1]&&id!=prior[2]);
+                    prior[2]=prior[1];prior[1]=prior[0];prior[0]=id;
+                }
+            }
+            a.pins[0]=a.players[0];CHECK(a.valid());a.move(1,{0,0,201});CHECK(!a.players[1].room);
+            Score team[4]{};
+            for(auto &v:team){strcpy(v.name,"Player");v.alive=1;v.observe_hp(3);}
+            team[0].kills=8;team[1].items=5;team[2].gifts=3;team[3].observe_hp(1);team[3].observe_hp(0);
+            CHECK(prize(team,0)==Slayer&&prize(team,1)==Scavenger);
+            CHECK(prize(team,2)==Helper&&prize(team,3)==Close);
+            team[3].alive=0;CHECK(prize(team,3)==Team);
+        }
+        drjournal::Result result{1,"Leave","-2 fuel"};
+        for(auto kind:{Type::Journal,Type::Result}){
+            const void *data=kind==Type::Journal?(void*)&book:(void*)&result;
+            size_t size=kind==Type::Journal?sizeof(book):sizeof(result);
+            CHECK(deliver(host,guest,kind,data,size));
+            CHECK(!deliver(guest,host,kind,data,size));guest.tx--;
+        }
+        CHECK(!mutate(book));CHECK(!mutate(result));
+        {
+            using namespace drjournal;
+            {
+                drjournal::Result changes{1};
+                int a[]={0,11,10,1,0,0,10},b[]={9,8,8,2,15,9,0};
+                changes.supplies(a,b);
+                CHECK(!strcmp(changes.changes,"-3 food / -2 fuel / +1 meds / +15 bullets / +9 rifle ammo / -10 shells"));
+                changes={1};changes.supplies(a,a);CHECK(!*changes.changes);
+                int invalid[]={0,-1,10,1,0,0,INT32_MAX};
+                changes.supplies(a,invalid);CHECK(!*changes.changes);
+                int low[7]{},high[]={0,99999,99999,99999,99999,99999,99999};
+                changes.supplies(low,high);
+                for(int i=0;i<8;i++)changes.add("ABCDEFGHIJKLMNO -255 HP");
+                CHECK(changes.valid()&&strlen(changes.changes)>270);
+                CHECK(!strcmp(changes.changes+strlen(changes.changes)-7,"-255 HP"));
+            }
+            static Page hostPages[PageLimit]{}, restored[PageLimit]{};
+            auto &page=hostPages[1];
+            hostPages[0].id=51;page.id=page.result.id=50;
+            strcpy(page.title,"Rail yard");strcpy(page.result.choice,"Leave");
+            strcpy(page.result.changes,"-2 fuel");
+            hostPages[2].id=hostPages[2].result.id=47;
+            strcpy(hostPages[2].text,"Short page");
+            Replay cursor{};Reader reader{};HistoryChunk chunk{};
+            int num=0,selected=0;
+            for(unsigned length:{1u,199u,200u,201u,400u,4999u}){
+                memset(page.text,'a',length);page.text[length]=0;page.text[0]='\n';
+                cursor.begin(8,hostPages,3,51);
+                CHECK(cursor.id==50&&cursor.run==8);
+                unsigned parts=0;
+                while(cursor.id==50){
+                    CHECK(cursor.make(page,chunk));
+                    CHECK(deliver(host,guest,Type::History,&chunk,sizeof(chunk)));
+                    CHECK(!deliver(guest,host,Type::History,&chunk,sizeof(chunk)));guest.tx--;
+                    CHECK(!reader.accept(chunk,9));
+                    CHECK(reader.accept(chunk,8));
+                    cursor.advance(hostPages,3,chunk);
+                    CHECK(reader.complete()==(cursor.id==47));++parts;
+                }
+                CHECK(parts==(length+ChunkBytes-1)/ChunkBytes);
+                CHECK(!strcmp(reader.page.text,page.text)&&!strcmp(reader.page.result.changes,"-2 fuel"));
+                CHECK(cursor.id==47&&cursor.offset==0);
+            }
+            CHECK(!mutate(chunk));
+            auto bad=chunk;bad.text[0]='$';CHECK(!bad.valid());
+            bad=chunk;bad.text[1]=0;CHECK(!bad.valid());
+            bad=chunk;bad.text[ChunkBytes-1]='x';CHECK(!bad.valid());
+            bad=chunk;bad.result.id=0;CHECK(!bad.valid());
+            bad=chunk;bad.title[0]='\r';CHECK(!bad.valid());
+            bad=chunk;bad.offset=2;CHECK(!bad.valid());
+            bad=chunk;bad.length=5000;CHECK(!bad.valid());
+            bad=chunk;bad.run=0;CHECK(!bad.valid());
+            reader.merge(restored,num,selected,true);
+            reader.merge(restored,num,selected,true);
+            CHECK(num==1&&selected==0&&restored[0].id==50);
+            CHECK(cursor.make(hostPages[2],chunk)&&reader.accept(chunk,8));
+            reader.merge(restored,num,selected,true);
+            CHECK(num==2&&restored[1].id==47&&selected==0);
+            cursor.advance(hostPages,3,chunk);CHECK(!cursor.id);
+            page.id=page.result.id=53;cursor.begin(8,hostPages+1,1,0);
+            CHECK(cursor.make(page,chunk)&&reader.accept(chunk,8)&&!reader.complete());
+            reader.merge(restored,num,selected,true);CHECK(num==2);
+            cursor.advance(hostPages+1,1,chunk);
+            CHECK(cursor.make(page,chunk));
+            bad=chunk;bad.result.id=54;CHECK(!reader.accept(bad,8));
+            bad=chunk;bad.run=9;CHECK(!reader.accept(bad,9));
+            bad=chunk;bad.result.choice[0]='X';CHECK(!reader.accept(bad,8));
+            bad=chunk;bad.offset+=ChunkBytes;CHECK(!reader.accept(bad,8));
+            Reader fresh{};CHECK(!fresh.accept(chunk,8));
+            while(cursor.id){
+                CHECK(cursor.make(page,chunk)&&reader.accept(chunk,8));
+                cursor.advance(hostPages+1,1,chunk);
+            }
+            reader.merge(restored,num,selected,true);
+            CHECK(num==3&&selected==1&&restored[1].id==50);
+            for(unsigned i=0;i<40;i++){
+                reader.page.id=100+i;reader.merge(restored,num,selected,true);
+            }
+            CHECK(num==32&&selected==31&&restored[31].id==108);
+            reader.page.id=1;reader.merge(restored,num,selected,true);CHECK(restored[31].id==108);
+            // A new event arrives during the transfer. Continue the pinned event even
+            // when it has moved a slot, then stop at the oldest remaining entry.
+            cursor.begin(8,hostPages+1,1,0);
+            CHECK(cursor.find(hostPages,3)==hostPages+1);
+            CHECK(!cursor.find(hostPages+2,1));
+            cursor.begin(8,hostPages,1,51);CHECK(!cursor.id);
+            // A missed live result can be repaired without overwriting a newer result.
+            num=1;selected=0;restored[0]={};restored[0].id=reader.page.id;
+            reader.page.result.id=reader.page.id;strcpy(reader.page.result.choice,"repaired");
+            reader.merge(restored,num,selected,false);
+            CHECK(!strcmp(restored[0].result.choice,"repaired")&&num==1);
+            strcpy(reader.page.result.choice,"stale");reader.merge(restored,num,selected,false);
+            CHECK(!strcmp(restored[0].result.choice,"repaired")&&num==1);
+        }
+        {
+            auto bad=book;bad.score[1].alive=2;CHECK(!bad.valid());
+            bad=book;bad.score[1].outcome=6;CHECK(!bad.valid());
+            bad=book;memset(bad.score[0].last,'a',16);CHECK(!bad.valid());
+            drjournal::Search dialog{};
+            drjournal::Prop usable{17,0,0,0,false,false,false,false,true},done=usable;
+            done.dialogue=false;
+            CHECK(!dialog.sample(usable,true)&&!dialog.sample(usable,true));
+            CHECK(dialog.sample(done,true)&&dialog.searched);
+            CHECK(!dialog.sample(usable,false)&&!dialog.searched);
+            CHECK(!dialog.sample(done,false)&&!dialog.searched);
+            drjournal::Prop cabinet{12,4,0,4,false,true,false,true,false};
+            auto locked=cabinet;locked.locked=true;
+            drjournal::Search search{},other{};
+            CHECK(!search.sample(locked,true)&&!search.sample(locked,true));
+            CHECK(!search.sample(cabinet,true)&&!search.searched);
+            CHECK(!other.sample(cabinet,false));
+            auto spent=cabinet;spent.open=true;spent.amount=0;
+            CHECK(search.sample(spent,false)&&search.searched&&!other.searched);
+            CHECK(!search.sample(spent,true)&&search.searched); // no duplicate
+            CHECK(!search.sample(cabinet,false)&&!search.searched); // restocked
+            auto empty=cabinet;empty.loot=0;empty.amount=0;
+            CHECK(!search.sample(empty,false));empty.open=true;
+            CHECK(search.sample(empty,false));
+            empty.generation++;CHECK(!search.sample(empty,false)&&!search.searched);
+            auto script=cabinet;script.openable=false;script.charges=2;
+            drjournal::Search box{};
+            CHECK(!box.sample(script,true)&&!box.sample(script,true)); // cancelled
+            script.charges--;script.amount=2;CHECK(!box.sample(script,true)&&!box.searched);
+            script.charges=0;script.amount=0;
+            CHECK(box.sample(script,true)&&box.searched);
+            script.charges=1;CHECK(!box.sample(script,false)&&!box.searched);
+            script.charges=0;script.action=false;CHECK(box.sample(script,false));
+            auto half=cabinet;half.open=true;half.amount=2;
+            drjournal::Search partial{};partial.sample(cabinet,true);
+            CHECK(!partial.sample(half,true)&&!partial.searched);
+            CHECK(partial.sample(spent,true));
+            drjournal::Search quiet{};
+            empty.open=false;empty.action=false;quiet.sample(empty,true);
+            empty.openable=false;CHECK(quiet.sample(empty,true));
+            empty.openable=true;empty.amount=6;empty.loot=4;
+            CHECK(!quiet.sample(empty,false)&&!quiet.searched);
+            drjournal::Gains gain{};
+            gain.before.supply[4]=3;gain.after.supply[4]=9;
+            CHECK(!gain.take(0,1)&&!gain.take(3,1)&&!gain.take(8,1)&&!gain.take(4,0));
+            CHECK(gain.take(4,4)&&gain.take(4,2)&&!gain.take(4,1));
+            gain.before.gear[1]=3;gain.after.gear[0]=3;
+            CHECK(!gain.weapon(3)); // same weapon in another slot
+            gain.after.gear[1]=gain.after.gear[2]=3;
+            CHECK(gain.weapon(3)&&gain.weapon(3)&&!gain.weapon(3));
+            drjournal::Life life{};
+            CHECK(!life.died(0)&&!life.bind(3,100)&&!life.died(1));
+            CHECK(life.died(0)&&!life.died(-1)&&!life.bind(3,101));
+            CHECK(life.died(0)&&!life.bind(4,101));
+            CHECK(life.died(0)&&life.bind(4,101)&&!life.bind(4,101));
+            drjournal::Road trip{};
+            trip.advance(1,9000,true);trip.advance(1,8997.5f,true);
+            trip.advance(1,8997.5f,true);trip.advance(1,9000,true);
+            trip.advance(1,8997.5f,true);CHECK(trip.total==2.5);
+            trip.advance(1,3000,true);trip.advance(2,2500,true);
+            trip.advance(2,2300,false);trip.advance(2,2100,true);trip.advance(2,2099,true);
+            CHECK(trip.total==3.5);
+        }
+        book.dry=16;CHECK(!book.valid());
+        CHECK(drjournal::current(100,220,120)&&!drjournal::current(100,221,120));
+        CHECK(!drjournal::current(100,99,120)&&!drjournal::current(1,20,0));
+        CHECK(!drjournal::share(-1)&&!drjournal::share(0));
+        for(int i=1;i<=999;i++)CHECK(drjournal::share(i)==unsigned(i+3)/4);
+        page.size=2;page.items[1]=page.items[0];CHECK(!page.valid());
+        page.items[1].row=3;CHECK(page.valid());
+        page.items[0].name[0]='$';CHECK(!page.valid());
+        auto k=drfair::pick_key(pick);
+        memcpy(claim.pick.key,&k,8);claim.pick.legacy=1;
+        CHECK(claim.pick.matches(pick));
+        auto edited=pick;edited.female^=1;CHECK(!claim.pick.matches(edited));
+        claim.pick.perk=2;claim.parts={};CHECK(!claim.valid());
+        claim.parts.bytes[32]|=1;CHECK(!claim.valid());
+        offer.locked=2;CHECK(!offer.valid());
+        offer.locked=0;offer.host.unlocked[3]|=1;CHECK(!offer.valid());
         uint8_t wire[SeatBytes];Seat slot{fixture_id(10)+unsigned(i),pick},copy{};
         write_seat(wire,i+1,slot);CHECK(deliver(host,guest,Type::SeatUpdate,wire,sizeof(wire)));
         CHECK(read_seat(p.body,copy));CHECK(copy.id==slot.id);CHECK(!strcmp(copy.character.name,"Buddy"));
@@ -3647,6 +4317,8 @@ int main(int argc,char **argv){
         memcpy(collection+RewardHeader,&pick,sizeof(pick));
         CHECK(!deliver(guest,host,Type::Collect,collection,sizeof(collection)));guest.tx--;
         CHECK(deliver(host,guest,Type::Collect,collection,sizeof(collection)));
+        CHECK(!deliver(guest,host,Type::Recruit,collection,sizeof(collection)));guest.tx--;
+        CHECK(deliver(host,guest,Type::Recruit,collection,sizeof(collection)));
         uint8_t town=1;CHECK(deliver(host,guest,Type::Activity,&town,1));
         CHECK(!deliver(guest,host,Type::Activity,&town,1));guest.tx--;
         // Only the host starts or clears the countdown.
@@ -3978,8 +4650,8 @@ int main(int argc,char **argv){
         for(auto &b:body){rng=rng*1664525+1013904223;b=uint8_t(rng>>24);}
         Type type=Type(1+t%10);size_t bytes=body_bytes(type);
         n=encode(buf,type,1,seed,body,bytes);CHECK(n!=0);CHECK(decode(buf,n,p));
-        if(type==Type::Pick||type==Type::Collect){
-            Character fuzz{};memcpy(&fuzz,p.body+(type==Type::Collect?RewardHeader:0),sizeof(fuzz));
+        if(type==Type::Pick||type==Type::Collect||type==Type::Recruit){
+            Character fuzz{};memcpy(&fuzz,p.body+(type==Type::Pick?0:RewardHeader),sizeof(fuzz));
             if(!valid_character(fuzz))semantic_rejections++;
         }else if(type==Type::SeatUpdate){
             Seat fuzz{};if(!read_seat(p.body,fuzz))semantic_rejections++;
@@ -4043,6 +4715,17 @@ int main(int argc,char **argv){
             {Receiver tmp=r;CHECK(tmp.begin(bf,1));ba.values[0].pose=encode_body(-90.f,true);CHECK(tmp.actors(ba,33));
              const auto &b=tmp.shown.actors[0];CHECK(body_down(b)&&body_lying(b)&&body_tilt(b)==-90.f&&!in_vehicle(b));
              CHECK(!body_down(tmp.shown.actors[1]));}
+            {
+                Actors dead=ba;auto &a=dead.values[0];a.visual=DeadHuman;a.pose=encode_body(-6.f,false,true);
+                Receiver tmp=r;CHECK(tmp.begin(bf,1));CHECK(tmp.actors(dead,33));
+                CHECK(dead_human(tmp.shown.actors[0])&&body_tilt(tmp.shown.actors[0])==-6.f);
+                a.kind=4;CHECK(dead_human(a));a.upper=1;CHECK(!dead_human(a));a.upper=0;a.kind=1;
+                for(uint8_t pose:{uint8_t(0),uint8_t(InVehicle),encode_body(-90.f,true)}){
+                    Receiver invalid=r;CHECK(invalid.begin(bf,1));a.pose=pose;CHECK(!invalid.actors(dead,33));
+                }
+                a.visual=DeadHuman+1;a.pose=encode_body(-90.f,false);
+                Receiver other=r;CHECK(other.begin(bf,1));CHECK(!other.actors(dead,33));
+            }
             CHECK(encode_body(10.f,false)==0&&encode_body(-29.f,false)==0&&encode_body(NAN,false)==0);
             CHECK(encode_body(45.f,false)==uint8_t((15+32)<<1)&&body_tilt(Actor{1,1,0,0,0,0,1,0,0,0,0,0,uint8_t((15+32)<<1)})==45.f);
             CHECK(encode_body(0.f,true)==uint8_t(Lying|(32<<1))&&encode_body(500.f,false)==uint8_t(63<<1)&&encode_body(-500.f,true)==uint8_t(Lying|2));
@@ -4084,6 +4767,21 @@ int main(int argc,char **argv){
              CHECK(!button.poll(3,1,true,700)&&!button.poll(2,1,false,800)&&button.drive==0);
              CHECK(!button.poll(3,0,false,820)&&button.poll(3,1,false,850));
              CHECK(!button.poll(3,1,false,950)&&!button.poll(0,1,false,1000));
+             CHECK(car_selection(0,0,4,0)==0);
+             CHECK(car_selection(4,0,3,0)==0);
+             for(int index=0;index<3;++index){
+                 CHECK(car_selection(4,index+1,3,0)==index);
+                 CHECK(car_selection(3,index,4,0)==index+1);
+             }
+             CHECK(car_selection(0,0,4,2)==1&&car_selection(4,0,3,1)==0);
+             CHECK(car_selection(3,2,0,2)==0);
+             CarButton gas;
+             gas.poll(1,0,false,100);
+             CHECK(gas.poll(1,1,false,130));
+             CHECK(car_selection(4,1,4,gas.drive)==1);
+             CHECK(!gas.poll(2,1,false,155)&&gas.drive==2);
+             CHECK(car_selection(4,1,3,gas.drive)==0);
+             CHECK(!gas.poll(3,1,true,165)&&!gas.drive);
              const auto ignition=vehicle_menu_pose(3,true),running=vehicle_menu_pose(1,true);
              CHECK(car_menu_items(ignition,word,label)==3&&word[0]==1);
              CHECK(car_choice_allowed(ignition,1)&&!car_choice_allowed(ignition,2));
@@ -4096,6 +4794,39 @@ int main(int argc,char **argv){
              CHECK(!use_vehicle_camera({64,128},true,true));
              CHECK(!use_vehicle_camera({64,128},false,false));
              CHECK(use_vehicle_camera({64,128},false,true));
+             // P2's follower is last in the roster. P1 must not take it,
+             // even when both players die in a single host tick.
+             {
+                 int team[8]={1,2,3,4,5,0,0,0},owners[4]={1,0,0,0};
+                 uint64_t players[4]={11,22,0,0},orders[256]={};
+                 unsigned live=(1u<<1)|(1u<<3)|(1u<<4);
+                 auto pick=[&](unsigned lost){
+                     fill_survivors(owners,team,players,orders,lost,[&](int id){return id<8&&(live&(1u<<id));});
+                 };
+                 orders[4]=22;pick(2);CHECK(owners[0]==1&&owners[1]==4);
+                 owners[0]=owners[1]=0;live&=~(1u<<1);orders[3]=22;orders[4]=11;
+                 pick(3);CHECK(owners[0]==4&&owners[1]==3);
+                 owners[0]=owners[1]=0;orders[4]=0;pick(3);CHECK(owners[0]==4&&owners[1]==3);
+                 owners[0]=owners[1]=0;live=1u<<3;pick(3);CHECK(!owners[0]&&owners[1]==3);
+                 owners[1]=0;orders[3]=11;pick(2);CHECK(!owners[0]&&owners[1]==3);
+                 owners[1]=0;orders[3]=0;live|=1u<<4;orders[4]=11;
+                 pick(2);CHECK(owners[1]==3&&owners[0]==4);
+                 owners[1]=0;live=0;pick(2);CHECK(!owners[1]);
+                 owners[0]=0;orders[3]=22;team[0]=-1;team[1]=256;team[2]=3;team[3]=3;
+                 live=1u<<3;pick(3);CHECK(!owners[0]&&owners[1]==3);
+             }
+             RideFollow ride{};
+             for(unsigned tick=0;tick<10;tick++)CHECK(!ride.due(4,2,1,false,tick));
+             CHECK(!ride.due(4,2,1,false,9)); // no progress while paused
+             CHECK(!ride.due(4,3,1,false,10)); // reassigned on the last tick
+             for(unsigned tick=11;tick<20;tick++)CHECK(!ride.due(4,3,1,false,tick));
+             CHECK(ride.due(4,3,1,false,20));
+             for(unsigned tick=21;tick<51;tick++)CHECK(!ride.due(4,3,1,true,tick));
+             CHECK(ride.due(4,3,1,true,51));
+             CHECK(!ride.due(4,4,1,false,52)&&!ride.due(4,0,1,false,53));
+             CHECK(!ride.due(4,2,0,false,54));
+             for(unsigned tick=55;tick<65;tick++)CHECK(!ride.due(4,2,1,false,tick));
+             CHECK(!ride.due(4,2,1,false,70)&&!ride.due(4,2,6,false,71));
              ArrivalMenu arrival{};
              const auto driving=vehicle_menu_pose(1,true);
              CHECK(arrival.project(driving)==driving);
@@ -4241,6 +4972,25 @@ int main(int argc,char **argv){
             {Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(!tmp2.actors(bz,33));}
             bz.values[2].weapon=0;{Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(tmp2.actors(bz,33));}
             CHECK(encode_car_speed(0,0)==0&&encode_car_speed(100.f,0)==3600&&encode_car_speed(NAN,1)==0);
+            // Same reliable image on first sync and on a change of state.
+            {
+                auto &cabinet=bz.values[2];const Actor saved=cabinet;
+                cabinet.prop_flags=PropSearched;
+                CHECK(!streamed_change(saved,cabinet)&&!streamed_change(cabinet,saved));
+                auto moved=cabinet;moved.x+=4;CHECK(streamed_change(cabinet,moved));
+                CHECK(!parked_frame(cabinet)&&searched_prop(cabinet));
+                uint8_t wire[drnet::MaxPacketBytes]{};drnet::Packet packet{};
+                const size_t bytes=drnet::encode(wire,drnet::Type::MissionActors,1,seed,&bz,sizeof(bz));
+                CHECK(bytes>0&&drnet::decode(wire,bytes,packet));
+                Actors copy{};memcpy(&copy,packet.body,sizeof(copy));
+                Receiver tmp2=r;CHECK(tmp2.begin(bf,1));CHECK(tmp2.actors(copy,33));
+                CHECK(searched_prop(tmp2.shown.actors[2]));
+                cabinet.prop_flags|=2;CHECK(!prop_style_valid(cabinet));
+                cabinet.prop_flags=PropSearched;cabinet.pose=LyingWeapon;CHECK(!prop_style_valid(cabinet));
+                cabinet.pose=PropBlocker;CHECK(prop_style_valid(cabinet));
+                cabinet.prop_flags|=16;CHECK(!prop_style_valid(cabinet));
+                cabinet=saved;
+            }
             // A dropped ember uses the existing actor record and keeps the host's randomized green.
             {
                 const Actor prop=bz.values[2];
@@ -4729,6 +5479,13 @@ int main(int argc,char **argv){
         }
         {
             // InputAge: lateness over the smallest delay of the last 10-20 s, across the 16-bit clock wrap.
+            // A fresh press after the road is valid. Do not carry that
+            // exception into a same-stop outage or a delayed packet.
+            CHECK(!stale_input(1,2,1000,22500,35));
+            CHECK(stale_input(1,2,1000,22500,501));
+            CHECK(stale_input(2,2,22500,23000,0));
+            CHECK(!stale_input(2,2,22500,22999,500));
+            CHECK(!stale_input(0,1,0,60000,0));
             InputAge a{};uint64_t host=5000000;uint16_t guest=65000;
             CHECK(a.observe(guest,host)==0);
             int worst=0;
@@ -4998,6 +5755,14 @@ int main(int argc,char **argv){
     }
     {
         using namespace drvote;
+        char label[80]="BACK",description[5000]="Description  ZOMBO POINTS: 9 / 10";
+        CHECK(upgrade_exit(label,description,2));
+        strcpy(label,"Leave for now");CHECK(upgrade_exit(label,description,8));
+        strcpy(label,"Leave this thing be");CHECK(upgrade_exit(label,description,1));
+        CHECK(!upgrade_exit(label,description,9)&&!upgrade_exit(label,description,0));
+        strcpy(label,"Unlock");CHECK(!upgrade_exit(label,description,2));
+        strcpy(label,"BACK");strcpy(description,"Other dialogue");CHECK(!upgrade_exit(label,description,2));
+        memset(description,'a',sizeof(description));CHECK(!upgrade_exit(label,description,2));
         Rules rules{First,60,63,30,6}; CHECK(rules.valid());
         int lo[]={4,0},hi[]={8,1};
         rules.count=2;rules.values[0]=8;rules.values[1]=1;CHECK(rules.matches(2,lo,hi));
@@ -5410,6 +6175,97 @@ int main(int argc,char **argv){
                     e.advance(10,1,nullptr,1025,1033);CHECK(!e.count);
                 }
                 {
+                    static drfx::Buffer recovery;
+                    recovery.reset();
+                    drfx::Frame puff{};puff.epoch=5;puff.room=1;puff.parts=2;puff.count=1;
+                    puff.seq=65535;puff.tick=30;
+                    auto &sprite=puff.sprites[0];
+                    sprite.kind=drfx::Smoke;sprite.event=1;sprite.rgba[3]=255;sprite.vx=3;
+                    CHECK(recovery.push(puff,100));
+                    drfx::Emitters clouds;
+                    clouds.consume(*recovery.sample(5,1,100,100));
+                    puff.part=1;sprite.event=2;CHECK(recovery.push(puff,117));
+                    puff.part=0;puff.parts=1;puff.seq=0;puff.tick=31;sprite.event=3;
+                    CHECK(recovery.push(puff,117));
+                    auto &selected=*recovery.sample(5,1,117,117);
+                    clouds.consume(selected);
+                    CHECK(!clouds.recover_motion(recovery,selected,65535,3,117,117));
+                    CHECK(!clouds.recover_motion(recovery,selected,65535,1,117,140));
+                    CHECK(clouds.recover_motion(recovery,selected,65535,1,117,117)==1);
+                    CHECK(!clouds.recover_motion(recovery,selected,65535,1,117,117));
+                    CHECK(clouds.count==3&&clouds.live[2].source.event==2&&clouds.live[2].once);
+                    clouds.advance(5,1,&selected,118,118);
+                    CHECK(clouds.count==2);
+                    clouds.reset();clouds.consume(selected);
+                    CHECK(clouds.recover_motion(recovery,selected,65534,1,117,117)==2);
+                    puff.seq=1;puff.tick=32;puff.count=0;CHECK(recovery.push(puff,118));
+                    puff.seq=2;puff.tick=33;puff.count=1;sprite.event=4;CHECK(recovery.push(puff,119));
+                    const auto &cleared=*recovery.sample(5,1,119,119);
+                    clouds.reset();clouds.consume(cleared);
+                    CHECK(!clouds.recover_motion(recovery,cleared,65535,1,119,119));
+                    clouds.advance(6,2,nullptr,119,119);
+                    CHECK(!clouds.recover_motion(recovery,cleared,65535,1,119,119));
+                    // A correction in the newest frame wins over both older
+                    // copies. A lost sequence could conceal a clear.
+                    for(uint8_t k:{drfx::Smoke,drfx::Trail,drfx::Gib,drfx::Debris}){
+                        recovery.reset();
+                        puff.seq=10;puff.tick=48;sprite.kind=k;sprite.event=8;sprite.x=10;
+                        CHECK(recovery.push(puff,210));
+                        puff.seq=11;puff.tick=49;sprite.x=20;CHECK(recovery.push(puff,210));
+                        puff.seq=12;puff.tick=50;sprite.event=9;CHECK(recovery.push(puff,210));
+                        const auto &last=*recovery.sample(5,1,210,210);
+                        clouds.reset();clouds.consume(last);
+                        CHECK(clouds.recover_motion(recovery,last,9,1,210,210)==1);
+                        CHECK(clouds.live[1].source.x==20&&clouds.live[1].seq==11);
+                        clouds.advance(5,1,&last,211,211);
+                        CHECK(clouds.count==1&&!clouds.recover_motion(recovery,last,9,1,211,211));
+                        puff.seq=14;puff.tick=51;sprite.event=10;CHECK(recovery.push(puff,211));
+                        const auto &gap=*recovery.sample(5,1,211,211);
+                        clouds.reset();clouds.consume(gap);
+                        CHECK(!clouds.recover_motion(recovery,gap,11,1,211,211));
+                    }
+                    // B2: two complete arrivals straddled a lost update.
+                    // One burst allocation was still active in both.
+                    recovery.reset();
+                    puff.seq=3051;puff.tick=3264;puff.count=2;sprite.kind=drfx::Burst;sprite.event=14;
+                    puff.sprites[1].event=15;puff.sprites[1].kind=drfx::Smoke;puff.sprites[1].rgba[3]=230;
+                    CHECK(recovery.push(puff,300));
+                    puff.seq=3053;puff.tick=3266;puff.count=1;
+                    CHECK(recovery.push(puff,301));
+                    const auto &joined=*recovery.sample(5,1,301,301);
+                    clouds.reset();clouds.consume(joined);
+                    CHECK(clouds.recover_motion(recovery,joined,3050,1,301,301)==1);
+                    CHECK(clouds.live[1].source.event==15&&clouds.live[1].source.rgba[3]==230);
+                    auto &prior=recovery.entries[0];
+                    for(int variant=0;variant<4;variant++){
+                        clouds.reset();clouds.consume(joined);
+                        auto save=prior;
+                        if(variant==0)prior.parts=2;
+                        if(variant==1)prior.at_ms=295;
+                        if(variant==2)prior.part_sprites[0][0].kind=drfx::Impact;
+                        if(variant==3)prior.room=2;
+                        CHECK(!clouds.recover_motion(recovery,joined,3050,1,301,301));
+                        prior=save;
+                    }
+                    // A terminal puff and its clear arrived before the same
+                    // render on a high RTT guest. No previous smoke survives.
+                    recovery.reset();
+                    puff.seq=51;puff.tick=80;puff.count=1;
+                    sprite.kind=drfx::Smoke;sprite.event=20;
+                    CHECK(recovery.push(puff,400));
+                    puff.seq=52;puff.tick=81;sprite.event=21;
+                    CHECK(recovery.push(puff,416));
+                    puff.seq=53;puff.tick=82;puff.count=0;
+                    CHECK(recovery.push(puff,416));
+                    const auto &end=*recovery.sample(5,1,416,416);
+                    clouds.reset();clouds.consume(*recovery.sample(5,1,400,400));
+                    clouds.advance(5,1,&end,416,416);
+                    CHECK(!clouds.count&&!clouds.recover_motion(recovery,end,51,1,420,420));
+                    CHECK(!clouds.recover_motion(recovery,end,51,1,416,417));
+                    CHECK(clouds.recover_motion(recovery,end,51,1,416,416)==1);
+                    CHECK(clouds.count==1&&clouds.live[0].source.event==21&&clouds.live[0].once);
+                    clouds.advance(5,1,&end,417,417);
+                    CHECK(!clouds.count&&!clouds.recover_motion(recovery,end,53,1,417,417));
                     static drfx::Buffer burst;
                     burst.reset();
                     drfx::Frame a{};

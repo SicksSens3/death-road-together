@@ -17,9 +17,12 @@ static void set_road_pause(RoadState desired){
     if(current==RoadDriving&&desired==RoadPaused)FN(0x48ae20,void,int)(0x4b4420);
     if(current==RoadPaused&&desired==RoadDriving)FN(0x4749f0,void,void)();
 }
-static bool receive_road_pause(unsigned value){
+static bool receive_road_pause(unsigned value,int seat){
     if(value>RoadPaused||(hosting&&value==RoadUnavailable))return false;
-    if(hosting)set_road_pause(RoadState(value));
+    if(hosting){
+        if(value==RoadPaused&&host_road_state()==RoadDriving)journal::road_pauser=seat;
+        set_road_pause(RoadState(value));
+    }
     else if(party_active&&guest_on_road&&!run_ending)road_state=RoadState(value);
     return true;
 }
@@ -27,7 +30,7 @@ static bool road_pause_key(){
     RoadState current=hosting?host_road_state():road_state;
     if(current==RoadUnavailable)return false;
     RoadState desired=current==RoadDriving?RoadPaused:RoadDriving;
-    if(hosting)set_road_pause(desired);
+    if(hosting){journal::road_pauser=0;set_road_pause(desired);}
     else{
         if(!at_title()||!guest_on_road||run_ending||vote_showing())return false;
         send_packet(peers[0],Type::RoadPause,&desired,1);
@@ -69,6 +72,7 @@ static bool receive_activity(unsigned activity){
         if(!at_title())eval_local("quit-to-title");
     }
     if(activity!=2)eventvote::end_linger(); // a location starts: the panel kept up since the vote goes first
+    if(!party_active&&activity==2)fair::begin_totals();
     reset_run_navigation();party_active=activity!=0;guest_on_road=activity==2;town_session=activity==1;
     return true;
 }
@@ -382,12 +386,6 @@ static void host_road_backdrop(){
     road_hud_sent=hud;broadcast(Type::RoadHud,(const uint8_t*)&hud,sizeof(hud));
 }
 static uint32_t road_palette_tick;
-static Character road_special_look(const drroad::Hud &hud){
-    Character look{};
-    memcpy(look.name,"Road",5);
-    memcpy(&look.female,hud.special_look,sizeof(hud.special_look));
-    return look;
-}
 static bool receive_road_hud(const drnet::Packet &p){
     if(hosting||p.size!=sizeof(drroad::Hud))return false;
     drroad::Hud hud;memcpy(&hud,p.body,sizeof(hud));
@@ -777,7 +775,17 @@ static void __cdecl title_scenery(){
     if(!hosting&&party_active&&state()==0x4d14ec)return;
     const bool victory_road=!hosting&&party_active&&run_ending==3&&road_hud.seq;
     if(!guest_road_view()&&!victory_road){
-        FN(0x4512c0,void,void)();
+        // Only the scenery needs the pre-layout edge. Restore the live
+        // button before the run card, hover, controller and click processing.
+        auto *logo=btn(0);
+        const bool moved=title_logo_scale>0&&*(int*)0x6ca2e0>0&&*(void**)(logo+0xe4)==(void*)title_logo;
+        if(moved){
+            auto &x=*(float*)(logo+16);
+            const float saved=x;
+            x=title_logo_road_left*FN(0x404e00,float,void)()+*(float*)(logo+0x28);
+            FN(0x4512c0,void,void)();
+            x=saved;
+        }else FN(0x4512c0,void,void)();
         title_run::draw();
         return;
     }
@@ -840,29 +848,7 @@ __attribute__((regparm(2))) static void title_bushes_with_exit_sign(int layer,in
             t[1]=g.scene_y*road_scale-lift;
             t[3]=t[4]=scale;
             FN(0x409c60,void,double)(0.);
-            const auto *amb=(const float*)0x9d62d0;
-            if(hovered){
-                FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
-            }else{
-                FN(0x409d20,void,float,float,float,float)(
-                    std::clamp(.55f+.45f*amb[0],0.f,1.f),
-                    std::clamp(.55f+.45f*amb[1],0.f,1.f),
-                    std::clamp(.55f+.45f*amb[2],0.f,1.f),1.f);
-            }
-            // Low points in the animated hedge can expose a gap. Extend
-            // just the posts behind it, keeping the board and hit area fixed.
-            const auto *sign=atlas+id*32;
-            const unsigned height=*(const uint16_t*)(sign+6);
-            if(*(const uint16_t*)(sign+4)==32&&height>=29&&height<=32){
-                alignas(4) uint8_t posts[32];memcpy(posts,sign,sizeof(posts));
-                *(uint16_t*)(posts+2)+=uint16_t(height-6);
-                *(uint16_t*)(posts+6)=6;
-                const double y=t[1];
-                t[1]=y+(height*.5+1.)*scale;
-                FN(0x47a720,void,void*,int,int)(posts,0,0);
-                t[1]=y;
-            }
-            FN(0x47a720,void,void*,int,int)((void*)sign,0,0);
+            draw_title_sign(atlas+id*32,road_scale,true);
             memcpy((void*)0x4d10c0,saved_turtle,sizeof(saved_turtle));
             memcpy((void*)0x4d1110,saved_color,sizeof(saved_color));
         }
@@ -917,10 +903,11 @@ template<uintptr_t State> static void render(){
     }else if((State==0x4d1364||State==0x4d1374)&&hosting&&lobby_id&&party_active&&in_shared_run){
         draw_host_road(original<State>);host_road_hud();
     }else original<State>();
-    if(state()==int(State)){owner_mark::native_cards();shared_drag::draw();road_order::draw();}
-    if(State!=0x4d1400 && lobby_id && ping_enabled){
+    if(state()==int(State)){owner_mark::native_cards();shared_drag::draw();road_order::draw();journal::draw();}
+    if(State!=0x4d1400 && lobby_id){
         uint8_t saved[96];memcpy(saved,(void*)0x4d10c0,sizeof(saved));
-        mission::draw_ping_indicator(false);
+        if(ping_enabled&&(!at_title()||party_active))mission::draw_ping_indicator(false);
+        teamui::menu();
         memcpy((void*)0x4d10c0,saved,sizeof(saved));FN(0x47c7d0,void,void)();
     }
     int seat=local_slot();if(!lobby_id||!party_active||run_ending||seat<0)return;
@@ -1065,7 +1052,7 @@ static void update_online_ui(){
     if(!hooked){
         hooked=true;
         using namespace native_spectator;
-        install<0x4d14ec>();install<0x4d14fc>();
+        install<0x4d13f0>();install<0x4d14ec>();install<0x4d14fc>();
         install<0x4d1400>();install<0x4d1364>();install<0x4d1374>();
         install<0x4d1354>();install<0x4d1344>();install<0x4d147c>();install<0x4d145c>();
         if(!install_title_scenery())log_line("Guest road scenery hook unavailable.");
@@ -1077,6 +1064,15 @@ static void update_online_ui(){
         if(auto heading=qa_title_button("PLAYER 1 INPUT"))*(const char**)(heading+0xc8)="CONTROLS";
     }else if(!strcmp(eventvote::settings_page(),"MULTIPLAYER SETTINGS")){
         options_tabs::layout("MULTIPLAYER SETTINGS");
+    }
+    if(journal::solo()){
+        if(in_shared_run&&state()==0x4d13f0)run_ending=4;
+        if(run_ending==3&&!shown_ending){
+            shown_ending=run_ending;
+            eval_local("dr-solo-victory");
+        }
+        if(return_requested){return_requested=false;eval_local("quit-to-title");}
+        return;
     }
     if(!lobby_id||!party_active)return;
     if(hosting){
@@ -1098,6 +1094,7 @@ static void update_online_ui(){
             // for the game-over screen instead of dropping it first.
             uint8_t result=run_ending==4&&mission::native_siege_caption_live()?
                 drnet::DefeatWithSiegeCaption:uint8_t(run_ending);
+            journal::on_death(); // preserve the final field context before ending the view
             broadcast(Type::Activity,&result,1);
             for(auto &p:peers)if(p.connection)mission::end_view(p);
             mission::active=false;mission::panel::reset();
@@ -1111,6 +1108,10 @@ static void update_online_ui(){
         else if(mission::ending.shown)mission::release_ending(); // the screen was left
     }
     if(run_ending==4&&state()==0x4d13f0){
+        static auto report=+[](){eval_local("dr-show-defeat");};
+        auto button=title_control((void*)report);
+        if(!button)button=action_button("TEAM RESULTS",report);
+        if(button)position(button,.5f,.78f,.36f,.07f);
         for(int i=0;i<*(int*)0x6ca2e0;i++){
             auto b=btn(i);
             if(*(int*)(b+0xe0)!=0x4d147c)continue;

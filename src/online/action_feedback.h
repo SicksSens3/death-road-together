@@ -93,6 +93,12 @@ struct ActionFeedback {
             close(a,stale?Expired:accepted?Accepted:Rejected);
         }
     }
+    template<class Callback> void interrupt(Callback report){
+        for(auto &action:actions)if(action.pending){
+            action.pending=false;
+            report(action);
+        }
+    }
     struct InteractionPulse {
         uint32_t epoch=0,seq=0;
         uint64_t start=0,echo=0;

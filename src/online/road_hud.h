@@ -56,6 +56,15 @@ struct Hud {
 #pragma pack(pop)
 constexpr uint8_t MaxCar=30,MaxTheme=15;constexpr uint16_t MaxTint=4000;constexpr int16_t MaxWeather=10000;
 static_assert(sizeof(Line)==93&&sizeof(Hud)==4*4+2+2+1+SupplyBytes+MaxLines*93+16+2+18+2+2+1+8+sizeof(Hud::special_look));
+// A roadside portrait only carries appearance. Use display defaults for
+// the rare fields outside that prefix. Never use it as a playable character.
+inline drnet::Character road_special_look(const Hud &hud){
+    drnet::Character look{};
+    memcpy(look.name,"Road",5);
+    memcpy(&look.female,hud.special_look,sizeof(hud.special_look));
+    if(look.special)look.rare=look.slots=look.health=1;
+    return look;
+}
 
 // Road widgets can be wrapped by the runtime. The four driving seats
 // still identify the active cast, without exposing a local callback address.

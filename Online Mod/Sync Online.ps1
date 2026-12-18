@@ -143,6 +143,30 @@ function Online-ApplyScripts([string]$Destination,[string]$Recipe) {
             }
             $script=$script.Substring(0,$index)+$edit.new+$script.Substring($index+$edit.old.Length)
         }
+        # Sample each action before the host's personal bonus check.
+        # Only the known names and exact occurrence counts are supported.
+        $tiers = switch ($change.Name) {
+            'deathforth/charstats.df' { 4 }
+            'deathforth/cyoa-charstats.df' { 3,1,1,1 }
+            'deathforth/events/trade/supplies.df' { 2 }
+            'deathforth/events/trade/cyoa-k-recruit.df' { 3,3 }
+        }
+        if ($null -ne $tiers) {
+            $token = 'ugnome-extraZP'
+            $hits = [regex]::Matches($script,'(?<!\S)' + [regex]::Escape($token) + '(?!\S)')
+            if ($hits.Count -ne @($tiers).Count) { throw "Reward check changed in $($change.Name)." }
+            for ($j=$hits.Count-1; $j -ge 0; $j--) {
+                $script=$script.Insert($hits[$j].Index, "$(@($tiers)[$j]) 121 dr-party-action drop ")
+            }
+        }
+        if ($change.Name -in 'deathforth/cheevos.df','deathforth/gstats.df') {
+            $sites = if ($change.Name -eq 'deathforth/cheevos.df') { 'save','check' } else { 'save' }
+            foreach ($site in $sites) {
+                $where = [regex]::Matches($script,"(?m)^:[ \t]+$site(?:[ \t]+args\([^)\n]*\))?[ \t]*$")
+                if ($where.Count -ne 1) { throw "Progress check changed in $($change.Name)." }
+                $script=$script.Insert($where[0].Index+$where[0].Length,' 0 122 dr-party-action if exit then')
+            }
+        }
         [IO.File]::WriteAllText($path,$script,$latin)
     }
     foreach($entry in $edits.added.PSObject.Properties){
@@ -383,9 +407,10 @@ function Read-OnlineIncidentMarkers($Watch,[string]$Source,[string]$Text) {
         if($Text -match 'RISKY CODE'){$events.riskyCode=$true}
         if($Text -match 'ERROR:|word not found|not found at\s+"|DEATH ERROR'){$events.nativeError=$true}
         if($Text -match '(?:word not found|not found at)\s*"?\s*(drop|nip)\b'){$events.word=$Matches[1]}
+        if($Text -match 'not found at\s*"\s*//\s*"'){$events.word='//'}
         if($Text -match 'ERROR:|not found|RISKY CODE'){
             if($Text -match 'on line ([0-9]{1,7})\b'){$events.line=[int]$Matches[1]}
-            if($Text -match '\b(charmisc|locals|boot|party|online)\.df\b'){$events.script=$Matches[1]+'.df'}
+            if($Text -match '\b(charmisc|locals|boot|party|online|trader-camp-shared)\.df\b'){$events.script=$Matches[1]+'.df'}
         }
     }
 }
@@ -398,7 +423,7 @@ function Save-OnlineIncident($Watch) {
     if(!$report.Contains('firstSeenUtc')){
         $report.firstSeenUtc=[DateTime]::UtcNow.ToString('o')
         $report.hashes=[ordered]@{}
-        foreach($name in @('dr_online.dll','deathforth\locals.df','deathforth\charmisc.df')){
+        foreach($name in @('dr_online.dll','deathforth\locals.df','deathforth\charmisc.df','deathforth\events\trade\trader-camp-shared.df')){
             try{
                 $item=Get-Item -LiteralPath (Join-Path $Watch.Game $name) -ErrorAction Stop
                 if($item.Length -le 16MB -and !($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){

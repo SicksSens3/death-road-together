@@ -170,6 +170,15 @@ static void refresh(){
         }
     }
 }
+static void transfer_slot(uint8_t *source,uint8_t *target,int from,int to){
+    // Use UVULA's swap callback for the entire slot, ammo and wielded state.
+    // Its two local menu arguments contain only the character and slot index.
+    alignas(4) uint8_t a[0x150]{},b[0x150]{};
+    *(void**)(a+0x110)=source;*(int*)(a+4)=from;
+    *(void**)(b+0x110)=target;*(int*)(b+4)=to;
+    FN(0x4b0350,void,void*,void*)(a,b);
+    if(lobby_id){advance();sample();}
+}
 static void apply(int seat,const MenuCommand &cmd){
     sample();
     if(cmd.epoch!=epoch||!(view.deployed&(1<<seat)))return;
@@ -210,12 +219,7 @@ static void apply(int seat,const MenuCommand &cmd){
     if(!shared_drag::allow_swap(seat,seat*3+cmd.from,dest*3+cmd.to,cmd.revision)){
         status=Locked;return;
     }
-    // Use UVULA's swap callback for the entire slot, ammo and wielded state.
-    // Its two local menu arguments contain only the character and slot index.
-    alignas(4) uint8_t a[0x150]{},b[0x150]{};
-    *(void**)(a+0x110)=source;*(int*)(a+4)=cmd.from;
-    *(void**)(b+0x110)=target;*(int*)(b+4)=cmd.to;
-    FN(0x4b0350,void,void*,void*)(a,b);advance();sample();status=Swapped;
+    transfer_slot(source,target,cmd.from,cmd.to);status=Swapped;
 }
 static bool receive(Peer &p,const drnet::Packet &packet){
     if(packet.type==Type::MenuCommand){
@@ -300,13 +304,7 @@ static int follow_button(void *ptr,int event){
     if(event!=3)return FN(0x47acf0,int,void*,int)(ptr,event);
     int id=selected_follower();
     if(!id||id!=*(int*)((uint8_t*)ptr+4))return 0;
-    int current=follow_seat(id);if(current<0)return 0;
-    for(int step=1;step<=4;step++){
-        int next=(current+step)%4;
-        if(!seats[next].id||!survivor[next]||(next&&peers[next-1].session.phase!=drnet::Phase::Ready))continue;
-        follow_player[id]=seats[next].id;break;
-    }
-    return 1;
+    return cycle_follower(id);
 }
 static void follower_controls(){
     if(!status_open()){selected_follow_id=0;return;}
@@ -351,6 +349,31 @@ static void rebuild_tab(int tab){
     if(hosting)wrap_host_layouts();else project_roster();
     FN(0x478e70,void,void)();
 }
+#ifdef DRTC_ROAD_BENCH
+static void bench_follow_menu(int slot){
+    if(!opened||!hosting||!shared()||state()!=0x4d14ec||*(int*)0x87b164!=0x4b4640)return;
+    if(!slot){
+        if(*(int*)0x86d9f8>=2&&*(int*)0x86d9f8<=4){
+            wrap_host_layouts();
+            if(original_layout[1]){
+                *(int*)0x86d9f4=1;rebuild_tab(1);
+                log_line("test: opened status tab");
+            }
+        }
+        return;
+    }
+    if(!status_open()||!field_npc(road_team[slot-1]))return;
+    int id=road_team[slot-1];
+    auto handler=selected_follower()==id?follow_button:status_portrait;
+    for(int i=0;i<std::min(299,*(int*)0x6ca2e0);i++){
+        auto b=btn(i);
+        if(*(uintptr_t*)(b+0xe4)!=uintptr_t(handler)||*(int*)(b+4)!=id||b[0xbd]||b[0xbe])continue;
+        log_line(handler==follow_button?"test: clicked follow button":"test: clicked status portrait");
+        handler(b,3);return;
+    }
+    log_line("test: status control unavailable");
+}
+#endif
 static int crew_page_button(void *ptr,int event){
     if(event!=3)return FN(0x47acf0,int,void*,int)(ptr,event);
     if(opened&&state()==0x4d14ec&&page_count>1){

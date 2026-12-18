@@ -49,13 +49,12 @@ static BOOL verify_helpers(const wchar_t *root, HANDLE *locks) {
     wchar_t path[MAX_PATH];
     HCRYPTPROV provider = 0;
     if (wcslen(root) + 48 >= MAX_PATH) return FALSE;
-    swprintf(path, MAX_PATH, L"%ls\\Online Mod", root);
-    locks[0] = open_component(path, TRUE);
+    locks[0] = open_component(root, TRUE);
     if (locks[0] == INVALID_HANDLE_VALUE ||
         !CryptAcquireContextW(&provider, NULL, MS_ENH_RSA_AES_PROV_W, PROV_RSA_AES, CRYPT_VERIFYCONTEXT)) return FALSE;
     BOOL ok = TRUE;
     for (size_t i = 0; ok && i < HELPER_COUNT; ++i) {
-        swprintf(path, MAX_PATH, L"%ls\\Online Mod\\%ls", root, helpers[i].name);
+        swprintf(path, MAX_PATH, L"%ls\\%ls", root, helpers[i].name);
         locks[i+1] = open_component(path, FALSE);
         ok = locks[i+1] != INVALID_HANDLE_VALUE && matches_digest(provider, locks[i+1], helpers[i].digest);
     }
@@ -83,7 +82,15 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE previous,PWSTR ignored,int show
     if(!length || length>=MAX_PATH)return 1;
     wchar_t *slash=wcsrchr(root,L'\\');
     if(!slash)return 1;
+    // Setup shortcuts target the original GUI executable inside the overlay.
+    // The copy Steam runs as prog.exe always uses the installed launch path.
+    BOOL manual = !_wcsicmp(slash+1, L"steam-entry.exe");
     *slash=0;
+    if (manual) {
+        slash = wcsrchr(root, L'\\');
+        if (!slash || _wcsicmp(slash+1, L"overlay")) return 1;
+        *slash = 0;
+    }
     int count=0;
     wchar_t **args=CommandLineToArgvW(GetCommandLineW(),&count);
     for(int i=1;args && i+1<count;i++)if(!wcscmp(args[i],L"+connect_lobby")){
@@ -93,24 +100,39 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE previous,PWSTR ignored,int show
         break;
     }
     BOOL verify_only = args && count == 2 && !wcscmp(args[1], L"--verify-helpers");
+    BOOL vanilla = manual && args && count == 2 && !wcscmp(args[1], L"--vanilla");
+    BOOL online = manual && args && count == 2 && !wcscmp(args[1], L"--online");
     if(args)LocalFree(args);
+    if (manual && !online && !vanilla && !verify_only) return 1;
     // The process owns these handles until exit, including all failure paths.
     HANDLE locks[1 + HELPER_COUNT] = {0};
-    if (!resolve_game_folder(root) || !verify_helpers(root, locks)) {
+    wchar_t folder[MAX_PATH];
+    BOOL resolved = resolve_game_folder(root) && wcslen(root) + 12 < MAX_PATH;
+    if (resolved) swprintf(folder, MAX_PATH, L"%ls%ls", root, manual ? L"" : L"\\Online Mod");
+    if (!resolved || !verify_helpers(folder, locks)) {
         if (!verify_only) MessageBoxW(NULL,L"Startup helper verification failed. Reinstall the matching Online Mod files.",L"Death Road to Canada",MB_OK|MB_ICONERROR);
         return 2;
     }
     if (verify_only) return 0;
     if(!GetSystemDirectoryW(ps,MAX_PATH) || wcslen(ps)+40>=MAX_PATH)return 1;
     wcscat(ps,L"\\WindowsPowerShell\\v1.0\\powershell.exe");
-    swprintf(command,2048,L"\"%ls\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"%ls\\Online Mod\\Launch Online.ps1\" -Installed%ls%ls",ps,root,*id?L" -ConnectLobby ":L"",id);
+    if (manual) {
+        // Use the verified directory as the working directory. No path or user
+        // argument is interpolated into the PowerShell script.
+        swprintf(command,2048,L"\"%ls\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "
+            L"\"try { & '.\\Launch Online.ps1'%ls } catch { Add-Type -AssemblyName System.Windows.Forms; "
+            L"[void][System.Windows.Forms.MessageBox]::Show($_.Exception.Message,'Death Road Together','OK','Error'); exit 1 }\"",
+            ps, vanilla ? L" -Vanilla" : L"");
+    } else {
+        swprintf(command,2048,L"\"%ls\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"%ls\\Launch Online.ps1\" -Installed%ls%ls",ps,folder,*id?L" -ConnectLobby ":L"",id);
+    }
     STARTUPINFOW si={0}; PROCESS_INFORMATION proc={0};si.cb=sizeof(si);
     if(CreateProcessW(ps,command,NULL,NULL,FALSE,CREATE_NO_WINDOW,NULL,root,&si,&proc)){
         DWORD code=1;
         WaitForSingleObject(proc.hProcess,INFINITE);GetExitCodeProcess(proc.hProcess,&code);
         CloseHandle(proc.hThread);CloseHandle(proc.hProcess);
-        if(!code)return 0;
+        if(!code || manual)return (int)code;
     }
-    MessageBoxW(NULL,L"Online launch failed. Check Online Mod\\launch-error.txt or run Setup Online.cmd again.",L"Death Road to Canada",MB_OK|MB_ICONERROR);
+    MessageBoxW(NULL,manual ? L"Could not start Windows PowerShell." : L"Online launch failed. Check Online Mod\\launch-error.txt or run Setup Online.cmd again.",L"Death Road to Canada",MB_OK|MB_ICONERROR);
     return 1;
 }

@@ -1,6 +1,6 @@
 # Only durable progression belongs in the account's online Cloud snapshot.
 function Online-CloudFile([string]$name) {
-    $name -cmatch '^(?:[0-9]{1,3}\.(?:slot|save)|(?:gstats|cheevos|custchars)\.save|dr-rare-unlocks\.v1\.data|online-rares-v1\.dat)\z'
+    $name -cmatch '^(?:[0-9]{1,3}\.(?:slot|save)|(?:gstats|cheevos|custchars)\.save|dr-rare-unlocks\.v1\.data|online-(?:rares|locked)-v1\.dat)\z'
 }
 function Online-CloudWrite([string]$path,[byte[]]$bytes) {
     $temp=Join-Path (Split-Path -Parent $path) ([IO.Path]::GetRandomFileName())

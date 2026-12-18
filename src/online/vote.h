@@ -4,6 +4,13 @@
 #include "party.h"
 namespace drvote {
 constexpr int DefaultSeconds=15;
+// These are bounded native CYOA fields, never assume a menu is safe to
+// dismiss just because the first choice says BACK.
+inline bool upgrade_exit(const char *first,const char *text,int count){
+    return count>0&&count<=8&&memchr(first,0,80)&&memchr(text,0,5000)&&
+        (!strcmp(first,"Leave for now")||!strcmp(first,"Leave this thing be")||!strcmp(first,"BACK"))&&
+        strstr(text,"ZOMBO POINTS:");
+}
 // Once every voter has picked, a timed vote is decided SettleMs later, or at its deadline if that's sooner (the owner,
 // 2026-12-09: a 3 second countdown after everyone picks). Picks can still change until then. Every screen works out
 // the countdown from the same marks (all_picked), so it needs nothing new on the wire.
@@ -89,7 +96,14 @@ struct Rules {
     }
 };
 static_assert(sizeof(Rules)==6+2*MaxFeatureRules);
-struct Open {uint32_t id;uint8_t count,mode,seconds,lines,members;char title[40];};
+struct Note {
+    uint8_t stop,condition,story,forecast,line;
+    bool valid()const{
+        return stop<=32&&condition<5&&story<10&&forecast<=89&&line<10&&
+            (stop||(!condition&&!story))&&(forecast||!line);
+    }
+};
+struct Open {uint32_t id;uint8_t count,mode,seconds,lines,members;char title[40];Note note;};
 struct Text {uint32_t id;uint8_t index;char text[200];};
 struct Pick {uint32_t id;uint8_t choice;};
 struct Marks {

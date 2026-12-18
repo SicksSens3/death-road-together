@@ -11,6 +11,25 @@
 // UVULA uses a 600-entry thing pool. A complete snapshot replaces the
 // previous one, including removals. No native addresses cross this boundary.
 namespace drmission {
+// Reserve every living player first. A simultaneous death must not let
+// an earlier seat claim a later seat's assigned companion as its fallback.
+template<class Available>
+inline void fill_survivors(int (&owned)[4],const int (&team)[8],const uint64_t (&players)[4],
+                           const uint64_t (&follows)[256],unsigned lost,Available available){
+    // Prefer assigned followers, then unassigned companions, then any NPC.
+    // Initial seats and spectators keep the existing rotating roster order.
+    for(int pass=0;pass<4;pass++){
+        for(int seat=0;seat<4;seat++){
+            if(owned[seat]||!players[seat]||(pass<3&&!(lost&(1u<<seat))))continue;
+            for(int k=0;k<8;k++){
+                const int id=team[(seat+k)%8];
+                if(id<=0||id>255||std::find(owned,owned+4,id)!=owned+4)continue;
+                if((pass==0&&follows[id]!=players[seat])||(pass==1&&follows[id]))continue;
+                if(available(id)){owned[seat]=id;break;}
+            }
+        }
+    }
+}
 // At the native 2x scale, 63 rows cover a 1920-pixel portrait window
 // with a tile of margin on each side of the vertical viewport.
 constexpr int Columns=63, Rows=63, Capacity=599, Batch=8, RemovalBatch=64;
@@ -112,7 +131,7 @@ struct Actor {
     uint32_t generation;
     int16_t x,y,z; // quarter pixels
     uint8_t room, kind, seat, facing;
-    uint16_t visual; // prop sprite id, or zombie head and lower body indices
+    uint16_t visual; // prop sprite, zombie parts, pet body, or human death marker
     uint8_t upper, step, pose;
     uint16_t weapon=0, aim_angle=0; // 0 = unarmed/default; aim_angle 1..3600 tenths of a degree
     uint8_t swing_ticks=0; // 0..15 host swing/recoil countdown
@@ -139,6 +158,7 @@ struct Actor {
     int8_t size_x=0,size_y=0;
     // Bit zero bypasses the corner shader (thing +0x6f). Bits 1..2
     // optionally select a parked wheel frame without setting vehicle state.
+    // Bit 3 is the searched state of this specific container (P91).
     uint8_t prop_flags=0;
     uint8_t zombie_gait=0; // bits 0–1 native leg step, bit 2 alternate head frame
     int8_t shake_x=0,shake_y=0; // native scale coefficients, in sixty-fourths
@@ -156,9 +176,17 @@ inline void capture_prop_style(Actor &a,const float *v){
         std::lround(std::clamp(s,.03125f,4.f)*32.f)-32:0);};
     a.size_x=size(v[4]);a.size_y=size(v[5]);
 }
+constexpr uint8_t LyingWeapon=1,WeaponCentred=2,FireOnly=4,DroppedEmber=8,PropBlocker=16,PropNotMelee=32;
+// P91. The check travels in the reliable actor image. A moved cabinet
+// keeps its check, and removal or slot reuse retires it with that actor.
+constexpr uint8_t PropSearched=8;
+inline unsigned parked_frame(const Actor &a){return (a.prop_flags>>1)&3;}
+inline bool searched_prop(const Actor &a){return a.kind==3&&(a.prop_flags&PropSearched);}
 inline bool prop_style_valid(const Actor &a){
     if(!a.prop_flags&&!a.size_x&&!a.size_y&&!(a.dim[0]|a.dim[1]|a.dim[2]|a.dim[3]))return true;
-    if(a.prop_flags>5||((a.prop_flags>>1)&&(a.step||a.pose||a.carrier)))return false;
+    if(a.prop_flags&~15u||parked_frame(a)>2)return false;
+    if(parked_frame(a)&&(a.step||a.pose||a.carrier||searched_prop(a)))return false;
+    if(searched_prop(a)&&(a.step||a.weapon||(a.pose&~(PropBlocker|PropNotMelee))))return false;
     return a.kind==3&&a.size_x>=-31&&a.size_x<=96&&a.size_y>=-31&&a.size_y<=96;
 }
 constexpr int FlashLimit=64,FatigueLimit=100;
@@ -194,7 +222,7 @@ constexpr uint8_t ZombiePoseMax=63;
 // Protocol 50: any other prop (no step, no pose) that a melee swing can strike sends its hit box for the guest's own
 // hit pause (guestanim::swing_lands): seat = its half width 0xac in half pixels (1..255), aim_angle = its half
 // height 0xb0 in tenths of a pixel (0: a circle of the half width). seat 0: the swing passes through it.
-constexpr uint8_t LyingWeapon=1,WeaponCentred=2,FireOnly=4,DroppedEmber=8,PropBlocker=16,PropNotMelee=32;
+
 struct HitBox {float w=0,h=0;};
 inline void encode_hit_box(Actor &a,float w,float h){
     if(!std::isfinite(w)||!std::isfinite(h)||w<=0.f||h<0.f){a.seat=0;a.aim_angle=0;return;}
@@ -289,14 +317,20 @@ inline float zombie_arm(const Actor &a){return a.aim_angle?(a.aim_angle-1)*.1f:0
 // swing tilts (under 30) from the swing. pose 0: standing, as before.
 constexpr uint8_t Lying=0x80;
 constexpr float BodyTiltMin=30.f;
-inline uint8_t encode_body(float tilt,bool lying){
+// Protocol 87: carry the whole death animation, including the first small tilt.
+// Only a non-pet survivor or resident can use this marker in visual.
+constexpr uint16_t DeadHuman=9;
+inline uint8_t encode_body(float tilt,bool lying,bool dead=false){
     if(!std::isfinite(tilt))tilt=0.f;
-    if(!lying&&std::fabs(tilt)<BodyTiltMin)return 0;
+    if(!lying&&!dead&&std::fabs(tilt)<BodyTiltMin)return 0;
     const int code=std::clamp(int(std::lround(tilt/3.f)),-31,31)+32;
     return uint8_t((lying?Lying:0)|(code<<1));
 }
 inline bool body_down(const Actor &a){return (a.kind==1||a.kind==4)&&!(a.pose&InVehicle)&&((a.pose>>1)&63);}
 inline bool body_lying(const Actor &a){return body_down(a)&&(a.pose&Lying);}
+inline bool dead_human(const Actor &a){
+    return !a.upper&&a.visual==DeadHuman&&body_down(a)&&!body_lying(a);
+}
 inline float body_tilt(const Actor &a){return body_down(a)?float((((a.pose>>1)&63)-32)*3):0.f;}
 inline bool survivor_pose_ok(uint8_t pose){return !pose||((pose&InVehicle)&&pose<16)||(!(pose&InVehicle)&&((pose>>1)&63));}
 // Protocol 52: a pet (kind 1 or 4 with upper) sends its character's foot offset (.footoff.x and .footoff.y, floats
@@ -325,6 +359,24 @@ inline uint8_t vehicle_menu_pose(int state,bool ready){
     return uint8_t(InVehicle|((ready&&state!=2)?CarReady:0)|(state==-2?CarArriving:0)|
                    ((state==0||state==3)?CarStopped:0));
 }
+// Allow the native AI to act first. A parked follower can otherwise stay
+// seated indefinitely. Measure consecutive simulation ticks, never wall time.
+struct RideFollow {
+    unsigned rider,leader,car;
+    uint32_t last;
+    unsigned ticks;
+    bool boarding;
+    bool due(unsigned bot,unsigned owner,unsigned vehicle,bool enter,uint32_t tick){
+        if(!bot||!owner||bot==owner||!vehicle){*this={};return false;}
+        if(bot!=rider||owner!=leader||vehicle!=car||boarding!=enter||tick-last>1){
+            *this={bot,owner,vehicle,tick,0,enter};return false;
+        }
+        if(tick==last)return false;
+        last=tick;
+        if(++ticks<(enter?30u:10u))return false;
+        ticks=0;return true;
+    }
+};
 // The native menu is built on arrival and outlives the drive-in animation.
 // Remember the initial attachment per seat, without changing the vehicle
 // animation, available drive actions or the authoritative ignition state.
@@ -412,6 +464,15 @@ struct CarButton {
         return edge!=0;
     }
 };
+// The optional arrival row precedes the same three actions. Keep the
+// driver's selection on the same action as that row appears or leaves.
+// A suspended drive can resume at the accelerator without a new press.
+inline int car_selection(int old_count,int selected,int count,uint8_t drive){
+    if(count!=3&&count!=4)return 0;
+    if(drive==1||drive==2)return count-3;
+    if((old_count!=3&&old_count!=4)||selected<0||selected>=old_count)return 0;
+    return std::max(0,selected+count-old_count);
+}
 inline int car_menu_items(uint8_t pose,int *word,const char **label){
     if(!(pose&InVehicle)||!(pose&CarReady))return 0;
     int n=0;
@@ -519,6 +580,18 @@ struct CrewEntry {
     uint16_t default_action; // native fallback label, never an inventory cell
 };
 static_assert(sizeof(CrewEntry)<=224);
+// The portrait ends just before Character::rare. Recover the display fields
+// from this crew member, keeping gear, unlocks and event data out of the look.
+inline drnet::Character crew_look(const CrewEntry &entry){
+    drnet::Character look{};
+    memcpy(&look,entry.look,sizeof(entry.look));
+    if(look.special){
+        look.rare=1;
+        look.slots=entry.slots?entry.slots:1;
+        look.health=std::min<unsigned>(entry.health,64);
+    }
+    return look;
+}
 inline bool valid_default_action(unsigned id,unsigned limit){
     return !id||(id<=1025&&id<limit);
 }
@@ -623,6 +696,24 @@ inline bool touches_door(float x,float y,float dx,float dy,unsigned tx,unsigned 
     };
     return axis(x,dx,float(tx*16)) && axis(y,dy,float(ty*16));
 }
+// The AI target must be the centre of the actual open door. The follower
+// must already be aligned with its mouth and within normal interaction reach.
+inline bool follower_at_door(float x,float y,float gx,float gy,unsigned tx,unsigned ty,unsigned facing){
+    if(tx>=512||ty>=512||facing>3||gx!=16*tx+8||gy!=16*ty+8)return false;
+    int dx=(facing==1)-(facing==3),dy=(facing==2)-(facing==0);
+    return toward_door(gx-x,gy-y,facing)&&touches_door(x,y,float(dx),float(dy),tx,ty,10.f);
+}
+struct DoorFollow {
+    unsigned bot=0,leader=0,from=0,to=0;
+    uint32_t since=0,last=0;
+    bool waiting(unsigned id,unsigned owner,unsigned source,unsigned dest,uint32_t tick){
+        if(!id||!owner||id==owner||source==dest||source>=200||dest>=200){*this={};return false;}
+        if(id!=bot||owner!=leader||source!=from||dest!=to||tick-last>1)
+            *this={id,owner,source,dest,tick,tick};
+        last=tick;
+        return tick-since>=30;
+    }
+};
 inline DoorIntent predict_door(const Frame &f,const Actor &self,float x,float y,int8_t ix,int8_t iy,float reach=10.f){
     if(f.door_count>DoorSites || f.spectator || self.kind!=1 || self.seat!=f.seat || self.room!=f.room)return {};
     float dx=ix/127.f,dy=iy/127.f,mag=std::hypot(dx,dy);
@@ -951,7 +1042,7 @@ struct Receiver {
                                  (!v.step&&(v.flash||((v.seat||v.aim_angle)&&(v.pose||!v.seat))))||v.pose>(LyingWeapon|WeaponCentred)||
                                  ((v.step||!(v.pose&LyingWeapon))&&(v.pose||v.upper))))return false;
             if((v.kind==1||v.kind==4)&&(v.upper>drnet::MaxPetBank||v.step>2||!survivor_pose_ok(v.pose)||v.fatigue>FatigueLimit||
-                                        (v.upper&&v.aim_angle>PetFootMax)))return false;
+                                        (v.upper&&v.aim_angle>PetFootMax)||(!v.upper&&v.visual&&!dead_human(v))))return false;
             if(prefix){
                 if(!near_position(staging.header,v))return false;
                 if(v.kind==1){

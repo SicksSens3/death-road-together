@@ -252,8 +252,8 @@ try {
     foreach ($client in $procs) { if (-not $client.HasExited) { $client.Kill(); [void]$client.WaitForExit(5000) } }
     throw
 }
-Add-Type -ReferencedAssemblies System.Drawing @"
-using System; using System.Runtime.InteropServices; using System.Drawing;
+Add-Type @"
+using System; using System.Runtime.InteropServices;
 public class TwoSnap {
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);

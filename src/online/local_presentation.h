@@ -4,6 +4,37 @@
 #include <initializer_list>
 
 namespace drlocal {
+// Track deliberate navigation independently of the engine's cached default
+// button. SDL keycodes here are physical scancodes, not text characters.
+struct MenuFocus {
+    enum Device {Mouse,Keys,Pad};
+    Device device=Mouse;
+    int screen=0;
+    bool inside=true;
+    void input(uint32_t type,uint32_t scan,int detail,int value,int current,bool menu){
+        if(type==0x200){
+            if(detail==11||detail==13||detail==7)inside=false;
+            if(detail==10)inside=true;
+            if(detail==13&&device==Keys)device=Mouse;
+        }else if(type==0x400||type==0x401||type==0x403){
+            device=Mouse;inside=true;
+        }else if(type==0x300&&menu&&((scan>=79&&scan<=82)||scan==4||scan==7||scan==22||scan==26||scan==43)){
+            device=Keys;screen=current;
+        }else if(type==0x651||type==0x603||(type==0x602&&value)||
+                 ((type==0x650||type==0x600)&&detail<2&&(value>16000||value< -16000))){
+            device=Pad;
+        }else if(type==0x654||type==0x606){
+            if(device==Pad)device=Mouse;
+        }
+    }
+    bool navigating(int current){
+        if(device==Keys&&screen!=current)device=Mouse;
+        return device!=Mouse;
+    }
+    bool show(int player,bool navigation,bool valid,bool hover)const{
+        return navigation?valid:player==0&&inside&&hover;
+    }
+};
 // A vote or game-over screen draws its own title. Spectator decoration is for the field.
 // Stay below the connection strip even with the small text preference.
 inline float spectator_row(float native,float ui,bool ping){

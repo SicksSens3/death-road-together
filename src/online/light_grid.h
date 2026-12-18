@@ -120,7 +120,7 @@ inline uint32_t static_digest(uint32_t terrain,const std::vector<StaticCell>&cel
 // For colour C, the engine evaluates C * (r^2/(r^2+d^2))^5. Its inverse
 // fifth root is quadratic in tile coordinates. Only emit a matching
 // neighbourhood. Overlapping or clipped samples can be ambiguous.
-inline bool single_light(const float (&sample)[3][3][3],int x,int y,Emitter &out){
+inline bool single_light(const float (&sample)[3][3][3],int x,int y,Emitter &out,float center_limit=.51f){
     const auto &center=sample[1][1];
     int channel=0;
     for(int c=1;c<3;c++)if(center[c]>center[channel])channel=c;
@@ -136,7 +136,7 @@ inline bool single_light(const float (&sample)[3][3][3],int x,int y,Emitter &out
     if(!(k>.0001f))return false;
     const float dx=(z[0][1]-z[2][1])/(4*k),dy=(z[1][0]-z[1][2])/(4*k);
     const float r2=a/k-dx*dx-dy*dy;
-    if(!(r2>=.5f&&r2<=256.f&&std::abs(dx)<=.51f&&std::abs(dy)<=.51f))return false;
+    if(!(r2>=.5f&&r2<=256.f&&std::abs(dx)<=center_limit&&std::abs(dy)<=center_limit))return false;
     Emitter result{};
     result.id=1;result.x=(x+dx)*16;result.y=(y+dy)*16;result.radius=std::sqrt(r2)*16;
     const float scale=std::pow(a/(k*r2),5.f);
@@ -151,39 +151,62 @@ inline bool single_light(const float (&sample)[3][3][3],int x,int y,Emitter &out
     }
     out=result;return true;
 }
+// On short cars the red lamp overlaps the beam enough to shift its
+// fitted centre. Its contribution is absent from green and blue.
+// Only separate the measured warm profile. Other lights retain the
+// original full-colour check.
+inline bool vehicle_beam(const float (&sample)[3][3][3],int x,int y,Emitter &out){
+    float beam[3][3][3]{};
+    bool warm=true;
+    for(int i=0;i<3;i++)for(int j=0;j<3;j++){
+        const auto &v=sample[i][j];
+        const float r=v[1]/.7f;
+        if(!(v[0]>=r-.0001f&&v[0]<=r+.035f&&std::abs(v[2]-.4f*r)<.0001f))warm=false;
+        beam[i][j][0]=r;beam[i][j][1]=v[1];beam[i][j][2]=v[2];
+    }
+    // The brightest tile can straddle a half-tile boundary during
+    // engine shake. Allow one extra pixel only for this measured beam.
+    if(warm&&single_light(beam,x,y,out,.5625f))return true;
+    return single_light(sample,x,y,out);
+}
 // The smaller red lamp is visible through the warm beam. Cancel only
 // the matching colour in the measured rear patch, then require a separate
 // point source at the observed spacing. Missing samples leave it dark.
 template<class Read>
-inline bool rear_light(const Emitter &front,Read read,Emitter &out){
+inline bool rear_light(const Emitter &front,float car_x,Read read,Emitter &out){
     if(!(front.rgb[1]>.1f&&front.rgb[0]>front.rgb[1]&&front.rgb[0]<2*front.rgb[1]&&
          front.x>=0&&front.y>=0&&front.x<=8704&&front.y<=8704))return false;
     const float ratio=front.rgb[0]/front.rgb[1];
-    for(int side:{-1,1}){
-        const int cx=int(std::round((front.x+side*84.f)/16)),cy=int(std::round(front.y/16));
-        int bx=-1,by=-1;
-        float peak=.04f;
-        auto residual=[&](int x,int y){
-            float v[3]{};
-            if(x<0||y<0||!read(x,y,v))return 0.f;
-            return v[0]-ratio*v[1];
-        };
-        for(int i=cx-1;i<=cx+1;i++)for(int j=cy-1;j<=cy+1;j++){
-            float red=residual(i,j);
-            if(red>peak){peak=red;bx=i;by=j;}
-        }
-        if(bx<1||by<1)continue;
-        float patch[3][3][3]{};
-        for(int i=0;i<3;i++)for(int j=0;j<3;j++)patch[i][j][0]=residual(bx+i-1,by+j-1);
-        Emitter tail{};
-        if(!single_light(patch,bx,by,tail)||tail.radius<42.f||tail.radius>58.f||
-           std::abs(tail.x-front.x-side*84.f)>5.f||std::abs(tail.y-front.y)>5.f||
-           tail.rgb[0]>.65f)continue;
-        // Emitter IDs distinguish light sources, independent of actor slots.
-        tail.id=front.id==65535?65534:65535;tail.slot=1;
-        out=tail;return true;
+    // The headlight projects one tile beyond the matching rear offset.
+    // Derive the search centre from this vehicle, including mirrored cars.
+    const float offset=front.x-car_x;
+    if(!(std::abs(offset)>16.f&&std::abs(offset)<100.f))return false;
+    const float expected=car_x-offset+std::copysign(16.f,offset);
+    const int cx=int(std::round(expected/16)),cy=int(std::round(front.y/16));
+    int bx=-1,by=-1;
+    float peak=.04f;
+    auto residual=[&](int x,int y){
+        float v[3]{};
+        if(x<0||y<0||!read(x,y,v))return 0.f;
+        return v[0]-ratio*v[1];
+    };
+    for(int i=cx-1;i<=cx+1;i++)for(int j=cy-1;j<=cy+1;j++){
+        float red=residual(i,j);
+        if(red>peak){peak=red;bx=i;by=j;}
     }
-    return false;
+    if(bx<1||by<1)return false;
+    float patch[3][3][3]{};
+    for(int i=0;i<3;i++)for(int j=0;j<3;j++)patch[i][j][0]=residual(bx+i-1,by+j-1);
+    Emitter tail{};
+    if(!single_light(patch,bx,by,tail)||tail.radius<42.f||tail.radius>58.f||
+       std::abs(tail.y-front.y)>5.f||std::abs(tail.x-expected)>6.f||tail.rgb[0]>.65f)return false;
+    // Beyond the original range require the measured 50 px profile.
+    // Keep dim ramp-up samples when the spatial fit still holds.
+    if(std::abs(std::abs(tail.x-front.x)-84.f)>5.f&&
+       (std::abs(tail.radius-50.f)>2.f||tail.rgb[0]>.55f))return false;
+    // Emitter IDs distinguish light sources, independent of actor slots.
+    tail.id=front.id==65535?65534:65535;tail.slot=1;
+    out=tail;return true;
 }
 inline bool valid(const RoomTint& p){
     if(!p.epoch||p.room>=200||p.reserved||p.second>=86400||p.size>16777216||!(p.gloom>=0&&p.gloom<=4096))return false;
@@ -229,6 +252,15 @@ inline void actor_rgb(const RoomTint& tint,float dx,float dy,const Corners *loca
     ambient_rgb(tint,dx,dy,true,out);
     if(!local||!tint.size)return;
     for(int c=0;c<3;++c)out[c]=std::clamp(out[c]+corner_light(*local,c,u,v),0.f,1.f);
+}
+// A garage spare can become the active vehicle in an interior room.
+// An arriving car can illuminate tiles before its centre crosses the
+// map boundary. Bound the search by the same radius as the lamp fit.
+inline bool lamp_in_reach(float x,float y,int cols,int rows){
+    return cols>0&&rows>0&&x>-100&&y>-100&&x<cols*16.f+100&&y<rows*16.f+100;
+}
+inline bool vehicle_visible(unsigned room,unsigned car_room,float dx,float dy){
+    return room<200&&room==car_room&&std::abs(dx)<400&&std::abs(dy)<300;
 }
 inline bool valid(const Emitters& e){
     if(!e.epoch||!e.seq||e.reserved||e.room>=200||e.count>16)return false;

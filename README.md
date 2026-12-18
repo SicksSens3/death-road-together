@@ -6,7 +6,9 @@
 
 The host runs the game; everyone else sees their own view of the same run, with their own camera and controls, so you can split up and explore different rooms.
 
-By default, joining another host leaves your permanent progress alone. To accept rewards and shop upgrades from a trusted host, add `ReceiveRewards=1` under `[Progress]` in `config/multiplayer.ini` before starting the game. The host decides which rewards you earned. Remove the setting to opt out again.
+The host chooses the world and the game mode. Guests can borrow the host's character options during the run. Guests never lend to each other. Borrowing leaves your Zombo Town purchases and statue progress alone. Check **Saved Survivors** for characters waiting on parts you can earn.
+
+**Earn progress in friends' games** starts on. Open Multiplayer Settings to change it. The first time you use this version it preserves your old ReceiveRewards preference. Progress goes to the account that played. A smaller collection earns up to 25% extra ZP, limited by your own wallet. The host decides before the countdown whether to use outcome-changing cheats. A run with those cheats pays no progress.
 
 ## Install (one click)
 
@@ -24,6 +26,8 @@ Everyone in a lobby needs the same version. If you had the old Death Road Togeth
 <summary>Install by hand instead</summary>
 
 Download `Online-Mod.zip` from the release, put its `Online Mod` folder into the game's folder (Steam: right-click the game → *Manage* → *Browse local files*), next to `prog.exe`, and run `Online Mod\Setup Online.cmd`.
+
+Use Steam Play as usual. To start from the Online Mod folder without a console flash, double-click the **Play Online Mod** or **Play Vanilla** shortcut created by setup. The older batch files still work for troubleshooting.
 </details>
 
 ## Updating
@@ -39,7 +43,7 @@ closes, installs the update and starts again by itself. Running the installer ag
 
 **The lobby is on the title screen.** The leader presses **INVITE FRIENDS** and picks Steam friends; friends accept the Steam invite. Each player picks their own survivor in their slot. **OPEN LOBBY** lets any Steam friend join without an invite. The host picks a mode with **START GAME** to start the countdown.
 
-For a friend code, choose **COPY FRIEND CODE** and share it privately with your group. The guest copies the code and chooses **JOIN WITH FRIEND CODE**. Check who sent the code before selecting **TRUST HOST AND JOIN**. The host may be outside your Steam friends. Codes expire after ten minutes and **REFRESH FRIEND CODE** invalidates the previous code. Repeated incorrect codes temporarily pause code admission. The game still supports four players. Everyone needs **2.8.0 (Protocol 86)**.
+For a friend code, choose **COPY FRIEND CODE** and share it privately with your group. The guest copies the code and chooses **JOIN WITH FRIEND CODE**. Check who sent the code before selecting **TRUST HOST AND JOIN**. The host may be outside your Steam friends. Codes expire after ten minutes and **REFRESH FRIEND CODE** invalidates the previous code. Repeated incorrect codes temporarily pause code admission. The game still supports four players. Use the same release and protocol on all computers. This source build uses **Protocol 96**. See [Team controls](docs/team-journal.md).
 
 For optional Windows Data Execution Prevention, close the game and set `EnableDEP=1` under `[Security]` in `Online Mod/config/access.ini`. Restart the game and check online.log for `Process DEP enabled.` This applies to the game process when the online module loads. It does not change the Windows global policy or rebuild the original executable. If a third-party mod is incompatible, remove the entry and restart.
 
