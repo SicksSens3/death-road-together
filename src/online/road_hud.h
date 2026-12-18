@@ -13,8 +13,10 @@ namespace drroad {
 // centred in column one and reserve the last column for the notebook.
 struct Dashboard {
     float left,right,y,spacing;
-    Dashboard(float w,float h){
-        const float scale=std::min(w/1024.f,h/576.f);
+    Dashboard(float w,float h,float native=0){
+        // The engine steps its pixel scale independently of window height.
+        // Both 1024x576 and 1280x720 use a 16 px inset and 64 px baseline.
+        const float scale=native>0?native*.5f:std::min(w/1024.f,h/576.f);
         const float inset=16*scale;
         left=std::round(inset+(w-2*inset)/12);
         right=w-left;

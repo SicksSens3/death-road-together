@@ -959,7 +959,7 @@ static bool input(uint32_t type,uint32_t scan,uint8_t *e){
     if(click){
         Layout l;int x,y;memcpy(&x,e+20,4);memcpy(&y,e+24,4);
         if(!opened){
-            if(!drnotebook::Button(l.w,l.h).hit(x,y))return false;
+            if(!drnotebook::Button(l.w,l.h,*(float*)0x4d14ac).hit(x,y))return false;
             toggle_book();
         }else{
             float a=(x-l.x)/l.u,b=(y-l.y)/l.u;
@@ -1078,6 +1078,18 @@ static void test_input(int button,int x=0,int y=0,int key=20){
 }
 static void test_road_book(){
     if(!getenv("DRTC_FAKE_STEAM")||!getenv("DRTC_TEST_ROAD_BOOK")||!party_active)return;
+    static bool resized;
+    if(!resized&&getenv("DRTC_TEST_BOOK_SIZE")){
+        auto lib=GetModuleHandleA("SDL2.dll");
+        auto current=resolve<void*(__cdecl*)()>(lib,"SDL_GL_GetCurrentWindow");
+        auto resize=resolve<void(__cdecl*)(void*,int,int)>(lib,"SDL_SetWindowSize");
+        int width=atoi(getenv("DRTC_TEST_BOOK_SIZE"));
+        if(current&&resize&&current()&&(width==1280||width==1920||width==2560)){
+            resize(current(),width,width*9/16);
+            resized=true;
+            return;
+        }
+    }
     static uint64_t since;
     static int step;
     static bool checked_field,checked_vote;
@@ -1096,8 +1108,12 @@ static void test_road_book(){
     if(!since)since=now;
     constexpr unsigned at[]={170,640,980,1310,1440,1840,1950,2010};
     if(step>=int(sizeof(at)/sizeof(*at))||now-since<at[step])return;
-    Layout l;drnotebook::Button b(l.w,l.h);
-    char trace[128];snprintf(trace,sizeof(trace),"book QA step=%d open=%d tab=%d state=%x pages=%d",step,opened,tab,state(),count);log_line(trace);
+    Layout l;drnotebook::Button b(l.w,l.h,*(float*)0x4d14ac);
+    if(!step){
+        char msg[100];snprintf(msg,sizeof(msg),"book QA anchor %.0f %.0f scale %.2f",b.x,b.y,*(float*)0x4d14ac);
+        log_line(msg);
+    }
+    char trace[128];snprintf(trace,sizeof(trace),"book QA step=%d open=%d tab=%d state=%x pages=%d %dx%d",step,opened,tab,state(),count,int(l.w),int(l.h));log_line(trace);
     if(opened!=(step!=0&&step!=4&&step!=6)||(opened&&tab!=(step==2?1:0)))
         log_line("book QA unexpected step");
     switch(step++){

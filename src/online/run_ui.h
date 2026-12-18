@@ -241,7 +241,7 @@ static void draw_local_road(void (*draw)(),bool share){
     if(share)for(auto &line:road_blurbs)line={};
     // The dials and their captions are four separate native controls.
     // Move them only for this frame, before the native renderer runs.
-    const drroad::Dashboard dash(FN(0x404e00,float,void)(),FN(0x404e20,float,void)());
+    const drroad::Dashboard dash(FN(0x404e00,float,void)(),FN(0x404e20,float,void)(),*(float*)0x4d14ac);
     uint8_t *gauge[4]{};
     for(int i=0;i<*(int*)0x6ca2e0;i++){
         auto *b=btn(i);
@@ -484,7 +484,7 @@ static void guest_road_hud(){
             // The gauges read these native words; on a guest's title they're unused, so they carry the host's.
             *(uint32_t*)0x9e2268=road_hud.gas;*(uint32_t*)0xa10310=road_hud.gas_max;*(uint32_t*)0xa10308=road_hud.speed;
             if(road_hud.gas_max){
-                const drroad::Dashboard dash(w,h);
+                const drroad::Dashboard dash(w,h,native);
                 const float label=(h-dash.y)*.5f;
                 const bool paired=(road_hud.gauges&3)==3;
                 if(road_hud.gauges&1)hud_gauge(0x4b15b0,"fuel",paired?dash.fuel():dash.left,dash.y,w*.1625f,label,native);

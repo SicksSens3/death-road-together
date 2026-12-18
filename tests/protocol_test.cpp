@@ -574,6 +574,14 @@ int main(int argc,char **argv){
                 CHECK(!road(true,screen,false,false));
                 for(bool guest:{true,false})CHECK(!road(guest,screen,true,true));
             }
+            for(float w:{1024.f,1280.f,1920.f,2560.f}){
+                const float h=w*9/16,native=w<=1280?2:w<=1920?3:4;
+                drroad::Dashboard dash(w,h,native);
+                Button b(w,h,native);
+                CHECK(dash.fuel()+dash.speed()==2*dash.left&&b.x==w-dash.left);
+                CHECK(b.hit(b.x,h-32*native)&&b.y+11*b.u<=h);
+                if(w==1280)CHECK(dash.left==120&&b.x==1160&&b.y==656);
+            }
             for(float w:{640.f,1024.f,1920.f,2560.f}){
                 Button b(w,576.f);
                 drroad::Dashboard dash(w,576.f);

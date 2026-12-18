@@ -1,7 +1,7 @@
 // The closed book takes the former speed gauge slot. Each row is a native
 // pixel silhouette, including the rings and ribbon, with no button tile.
 static void notebook_icon(Layout &l){
-    drnotebook::Button b(l.w,l.h);
+    drnotebook::Button b(l.w,l.h,*(float*)0x4d14ac);
     bool hover=b.hit(float(lobby_mouse_x),float(lobby_mouse_y));
     const float px=std::round(b.x-8*b.u),py=std::round(b.y-(hover?10:9)*b.u);
     auto block=[&](int x,int y,int w,int h,unsigned color){
@@ -24,7 +24,7 @@ static void notebook_icon(Layout &l){
     }
 }
 static void cover(Layout &l,float t){
-    const drnotebook::Button b(l.w,l.h);
+    const drnotebook::Button b(l.w,l.h,*(float*)0x4d14ac);
     // Raise the book from the dashboard, then swing its cover about the spine.
     float rise=std::min(1.f,t/.42f),swing=std::max(0.f,(t-.42f)/.58f);
     float width=16*b.u+(306*l.u-16*b.u)*rise;
