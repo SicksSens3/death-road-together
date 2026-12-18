@@ -9,6 +9,22 @@
 #include <stdint.h>
 #include <string.h>
 namespace drroad {
+// Six equal columns between the road HUD's two margins. Keep the pair
+// centred in column one and reserve the last column for the notebook.
+struct Dashboard {
+    float left,right,y,spacing;
+    Dashboard(float w,float h){
+        const float scale=std::min(w/1024.f,h/576.f);
+        const float inset=16*scale;
+        left=std::round(inset+(w-2*inset)/12);
+        right=w-left;
+        y=std::round(h-64*scale);
+        spacing=std::round(34*scale);
+    }
+    float fuel()const{return left-spacing;}
+    float speed()const{return left+spacing;}
+};
+
 constexpr unsigned MaxLines=5,TextBytes=79,SupplyBytes=80;
 // How the host's line draws its picture (the line's +0xe8): an icon and the character's face (_draw_double
 // 0x4b6a50), the icon only (_draw_event_icon 0x4b5150), or the face only (_draw_character_head 0x4b6a10).

@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include "road_hud.h"
 
 namespace drnotebook {
 // A guest uses the title renderer for travel. Receiving a road snapshot
@@ -12,7 +13,10 @@ inline bool road(bool guest,int screen,bool driving,bool blocked){
 }
 struct Button {
     float x,y,u;
-    Button(float w,float h):x(.963f*w),y(.89f*h),u(std::min(w/366.f,h/205.f)){}
+    Button(float w,float h):u(std::min(w/366.f,h/205.f)){
+        drroad::Dashboard dash(w,h);
+        x=dash.right;y=dash.y;
+    }
     bool hit(float px,float py)const{
         return px>=x-10*u&&px<x+10*u&&py>=y-11*u&&py<y+11*u;
     }

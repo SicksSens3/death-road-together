@@ -1,5 +1,5 @@
 {
-  "version": "2.9.0-roadbook97",
+  "version": "2.9.0-dash97",
   "shared_feature_pack": "DRTC-UVULA-1.3.0-r46",
   "main_online_abi": 1,
   "steam_build": 26930053,
@@ -18,8 +18,8 @@
   },
   "files": {
     "steam-entry.exe": "8bc57c2ce8ba2f76fcd409e464b909ae6e8966fc5a1a4be300afd9e0040a5fdf",
-    "dr_online.dll": "c8a1b91e091aa9b866fc23b211193900ab9420ea6316c6fd3aabe6d22b864588",
-    "online-probe.exe": "2c9e9ffd1d7a0b75b716489b46c543378c14cecf6a59236f0bcf8f384e53b521",
+    "dr_online.dll": "1d696c5e53470e361ba6a3c5611a71ea137e6f7ec43cd03730087d2d68ff4dd9",
+    "online-probe.exe": "ee2707a568ed5017631af3c90943ba5d36ac2d828a0da7a8bf5200d4911568ab",
     "r5-bridge.dll": "eafb010c6e294911669b1190b8461de7578a929a6dec6e7d7f9b6c677fd74bfe",
     "script-edits.json": "4a0cfc9a1ad32ddaeb4df6034b4f7d60af761ea1fcb62dd13ba12d56d5ce961f",
     "stock-runtime.json": "05e666b5e59d21175c5800181ba6ee4d9c64aeef3457898ae6d0fbc2bc4ae972",

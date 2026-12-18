@@ -1,4 +1,4 @@
-// The closed book sits just outside the speed gauge. Each row is a native
+// The closed book takes the former speed gauge slot. Each row is a native
 // pixel silhouette, including the rings and ribbon, with no button tile.
 static void notebook_icon(Layout &l){
     drnotebook::Button b(l.w,l.h);

@@ -1,8 +1,12 @@
 # Where we left off
 
+## Road dashboard | Protocol 97
+
+Centre the fuel and speed dials around the original fuel position. The book and its click target take the original speed position. At 1024 by 576 the original dial centres are 99 and 925 at y 512. The two native captions are separate controls at y 544. Move the dials and captions together for the local road draw, then restore the layout. For guests, use drroad::Dashboard to place the replicated gauges. No change to vehicle data, save format or network packets.
+
 ## Road-only notebook | Protocol 97
 
-The red book sits to the right of the speedometer. Use the icon or J while driving. Both go through journal::on_road. Hosts and solo games use the native travel screens. Guests use the title renderer, so require the live road state and exclude any replicated mission. Leaving the road dismisses the book. Entries still record while it is closed. Keep field input, waiting banners, awards and the separate final report independent.
+The red book now occupies the original speedometer slot. Use the icon or J while driving. Both go through journal::on_road. Hosts and solo games use the native travel screens. Guests use the title renderer, so require the live road state and exclude any replicated mission. Leaving the road dismisses the book. Entries still record while it is closed. Keep field input, waiting banners, awards and the separate final report independent.
 
 The opening and sheet turns use a local clock. The paper fold clips the outgoing sheet only and restores the previous scissor state. Keep the click target aligned with the art using drnotebook::Button. No wire or save format change. For disposable simulated Steam tests, DRTC_TEST_ROAD_BOOK exercises the icon, keyboard, tab turns, vote and field gates.
 

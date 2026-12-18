@@ -576,7 +576,12 @@ int main(int argc,char **argv){
             }
             for(float w:{640.f,1024.f,1920.f,2560.f}){
                 Button b(w,576.f);
-                CHECK(b.hit(b.x,b.y)&&!b.hit(w-24,32)&&!b.hit(.906f*w,b.y));
+                drroad::Dashboard dash(w,576.f);
+                CHECK(dash.fuel()+dash.speed()==2*dash.left&&dash.fuel()<dash.speed());
+                CHECK(dash.fuel()>0&&dash.speed()<.18f*w);
+                CHECK(b.hit(dash.right,dash.y)&&!b.hit(w-24,32)&&!b.hit(.963f*w,b.y));
+                CHECK(!b.hit(dash.fuel(),dash.y)&&!b.hit(dash.speed(),dash.y));
+                if(w==1024.f)CHECK(dash.left==99&&dash.right==925&&dash.y==512);
                 CHECK(b.x+10*b.u<w&&b.y+11*b.u<576.f);
             }
             for(int dir:{0,1,-1}){
