@@ -406,7 +406,7 @@ static drjournal::Snapshot book;
 static void replay(Peer &);
 static void candidate(int,int),begin_outcome(const char *),finish_outcome();
 static drjournal::Observation before_actor(uint8_t *,int);
-static void targeted(uint8_t *);
+static void targeted(uint8_t *,uint8_t *),choice_start(),choice_end();
 static void after_actor(const drjournal::Observation &),world(),kill(unsigned,unsigned,unsigned);
 static bool checked(unsigned,unsigned);
 static bool signal(int,const drnet::Packet &);
@@ -996,7 +996,7 @@ static void poll_messages(Peer &peer,uint64_t now){
             if(packet.type==Type::Recovery){valid=recovery_record(peer,packet);}
             else if(hosting&&drnet::blocked_command(packet.type,hold_since!=0,peer.input_barrier!=0)){
                 // The old connection can have reliable gameplay commands in flight.
-            }else if(packet.type==Type::Signal){
+            }else if(packet.type==Type::Signal||packet.type==Type::TeamAction){
                 valid=game_mode&&hosting&&journal::signal(int(&peer-peers)+1,packet);
             }else if(packet.type==Type::Cast||packet.type==Type::Journal||packet.type==Type::Result||packet.type==Type::History){
                 valid=game_mode&&!hosting&&journal::receive(packet);

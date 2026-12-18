@@ -8,10 +8,14 @@ enum SignalKind : uint8_t {
     FirstGreeting=16,FirstTaunt=128
 };
 inline constexpr const char *greetings[]={
-    "HELLO!","GOOD TO SEE YOU!","HOW'S IT GOING?","HEY, BUDDY!","HOWDY!","STILL KICKING?"
+    "HELLO!","GOOD TO SEE YOU!","HOW'S IT GOING?","HEY, BUDDY!","HOWDY!","STILL KICKING?",
+    "YOU MADE IT!","OH HEY, A HUMAN!","THERE YOU ARE!","NICE TO SEE A PULSE!",
+    "ROOM FOR ONE MORE?","HEY FROM THE ROAD!","LOOK WHO IT IS!","HEY, NEIGHBOR!"
 };
 inline constexpr const char *taunts[]={
-    "HEY, STINKER!","COME GET ME!","TOO SLOW!","EAT DUST!","NICE TRY!","BRING IT ON!"
+    "HEY, STINKER!","COME GET ME!","TOO SLOW!","EAT DUST!","NICE TRY!","BRING IT ON!",
+    "BITE MY DUST!","YOUR SHOE'S UNTIED!","GO EAT A SALAD!","NICE STUMBLE!",
+    "NEED A NAP?","CATCH UP, SLOWPOKE!","SMELL YA LATER!","TRY THE NEXT TOWN!"
 };
 inline constexpr int greeting_count=sizeof(greetings)/sizeof(*greetings);
 inline constexpr int taunt_count=sizeof(taunts)/sizeof(*taunts);

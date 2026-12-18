@@ -3,7 +3,9 @@
 namespace field_ui {
 using namespace drjournal;
 
-static uint64_t expire[4],next;
+static uint64_t expire[4],next,cooldown[4];
+static void clear();
+
 static bool wheel,map;
 static int highlighted;
 // Retain across missions and held-seat reconnects. Reset with the run.
@@ -13,7 +15,123 @@ static float ox,oy,unit;
 static int room=-1;
 static Spot anchor;
 static uint64_t rendered;
+// P95. The host derives the sender from the connection and checks the
+// live actors again on commit. Opening the chooser reserves no gear.
+static uint64_t action_at[4],receipt_until[4],give_until;
+static int recipient=-1;
+static uint32_t give_revision;
+static void receive_times(const Snapshot &v){
+    const auto now=GetTickCount64();
+    if(v.epoch!=book.epoch)clear();
+    for(int i=0;i<4;i++){
+        auto end=now+v.remaining[i];
+        if(v.epoch!=book.epoch||v.serial[i]!=book.serial[i]||!expire[i])expire[i]=end;
+        else expire[i]=std::min<uint64_t>(expire[i],end);
+    }
+}
+static void stamp(Snapshot &v,uint64_t now){
+    for(int i=0;i<4;i++)v.remaining[i]=uint16_t(std::min<uint64_t>(
+        duration(v.atlas.calls[i]),expire[i]>now?expire[i]-now:0));
+}
+static float alpha(int i){
+    auto now=GetTickCount64();
+    return opacity(book.atlas.calls[i],expire[i]>now?expire[i]-now:0);
+}
+static Receipt give(int i,const TeamAction &q){
+    const int j=q.target;
+    if(i==j||!seats[j].id)return Unavailable;
+    auto a=mission::survivor[i],b=mission::survivor[j];
+    if(!a||!b||a==b||a[4]>=200||a[4]!=b[4])return TooFar;
+    const float x=*(float*)(a+0x2c)-*(float*)(b+0x2c),y=*(float*)(a+0x30)-*(float*)(b+0x30);
+    if(!(x*x+y*y<=mission::panel::TradeDistance*mission::panel::TradeDistance))return TooFar;
+    for(int k:{i,j}){
+        auto t=mission::survivor[k];
+        if(t[2]!=1||t[0x64]||field(t,0x54)||field(t,0x25e)||field(t,0x200)||
+           npcdlg::seat_viewing(k)||(k&&peers[k-1].session.phase!=drnet::Phase::Ready))return Unavailable;
+    }
+    mission::panel::sample();
+    auto &v=mission::panel::view;
+    if(!(v.deployed&(1u<<i))||!(v.deployed&(1u<<j))||v.opened)return Unavailable;
+    auto from=FN(0x45c500,uint8_t*,void*)(a),to=FN(0x45c500,uint8_t*,void*)(b);
+    if(!from||!to||from==to)return Unavailable;
+    if(q.action<GiveFirst){
+        int k=q.action==GiveFood?1:3;
+        if(!hand_one(((int*)(from+0x288))[k],((int*)(to+0x288))[k]))return Unavailable;
+        mission::panel::sample();
+    }else{
+        int src=q.action-GiveFirst;
+        if(q.revision!=v.revision||src>=v.slots[i]||!v.weapons[i][src]||(v.bound[i]&(1<<src)))return Unavailable;
+        int dst=free_slot(v.slots[j],v.weapons[j],v.bound[j]);
+        if(dst<0)return Full;
+        if(shared_drag::holds.busy(i*3+src)||shared_drag::holds.busy(j*3+dst)||
+           FN(0x429c90,int,void*,int)(from,src)||FN(0x429c90,int,void*,int)(to,dst)||
+           FN(0x429b80,int,void*,int)(to,dst)!=0)return Unavailable;
+        int item=v.weapons[i][src];
+        mission::panel::transfer_slot(from,to,src,dst);
+        if(v.weapons[j][dst]!=item||v.weapons[i][src])return Unavailable;
+    }
+    if(book.score[i].gifts!=UINT32_MAX)++book.score[i].gifts;
+    return Delivered;
+}
+static bool action(int i,const TeamAction &q){
+    if(i<0||i>=4||!q.valid())return false;
+    auto now=GetTickCount64();
+    if(!hosting||!party_active||!mission::active||hold_since||run_ending||vote_showing()||
+       q.epoch!=mission::epoch||!seats[i].id||now<action_at[i]||
+       (i&&(!peers[i-1].has_view||peers[i-1].mission_epoch!=q.epoch)))return true;
+    action_at[i]=now+(q.watching()?220:500);
+    if(q.watching()){
+        if(mission::survivor[i])return true;
+        unsigned mask=0;
+        for(int j=0;j<4;j++)if(mission::survivor[j])mask|=1u<<j;
+        if(mask){
+            int k=cycle(mission::watched_survivor(i),mask,q.action==WatchNext?1:-1);
+            mission::watching[i]={q.epoch,seats[i].id,k};
+        }
+    }else{
+        book.receipt[i]=give(i,q);receipt_until[i]=now+1700;sampled=0;
+    }
+    return true;
+}
+static void request(int i,int kind,int dest=0){
+    TeamAction q{book.epoch,kind>=GiveFirst?give_revision:0u,uint8_t(kind),uint8_t(dest)};
+    if(!q.valid())return;
+    if(hosting)action(i,q);
+    else if(peers[0].session.phase==drnet::Phase::Ready)send_packet(peers[0],Type::TeamAction,&q,sizeof(q));
+}
+static int nearest(int i){
+    int best=-1,dist=33*33;
+    auto center=book.atlas.players[i];
+    if(center.room)for(int j=0;j<4;j++){
+        auto p=book.atlas.players[j];
+        if(j==i||p.room!=center.room)continue;
+        int x=p.x-center.x,y=p.y-center.y;
+        if(std::abs(x)>32||std::abs(y)>32)continue;
+        int d=x*x+y*y;if(d<dist){best=j;dist=d;}
+    }
+    return best;
+}
+static void share_hud(Layout &l){
+    int i=local_slot();if(i<0||i>=4)return;
+    auto now=GetTickCount64();
+    if(now<give_until){
+        char row[64];
+        if(recipient<0)snprintf(row,sizeof(row),"MOVE CLOSER TO A TEAMMATE");
+        else snprintf(row,sizeof(row),"GIVE P%d    1 FOOD   2 MEDS   3/4/5 WEAPON SLOT 1/2/3",recipient+1);
+        l.box(34,154,238,16,menu::black,.86f);
+        l.line(row,153,162,.82f,recipient<0?gold:menu::player(recipient));
+    }else if(book.receipt[i]){
+        const char *feedback[]={"","HANDED OVER","OUT OF REACH","CAN'T GIVE THAT","THEIR PACK IS FULL"};
+        l.box(88,154,130,16,menu::black,.86f);
+        l.line(feedback[book.receipt[i]],153,162,.92f,book.receipt[i]==Delivered?0x82f7ad:gold);
+    }
+}
 static void clear(){
+    give_until=0;recipient=-1;
+    for(auto &v:cooldown)v=0;
+    for(auto &v:action_at)v=0;
+    for(auto &v:mission::watching)v={};
+    for(auto &v:book.receipt)v=0;
     wheel=map=false;room=-1;rendered=next=0;
     for(auto &e:expire)e=0;
 }
@@ -33,6 +151,7 @@ static void sample(){
                 p={int16_t(std::round(x)),int16_t(std::round(y)),uint8_t(t[4]+1)};
         }
         a.move(i,p);
+        if(GetTickCount64()>=receipt_until[i])book.receipt[i]=0;
         if(GetTickCount64()>=expire[i]){a.calls[i]=0;a.pins[i]={};}
     }
 }
@@ -41,7 +160,7 @@ static bool accept(int seat,const Signal &s){
     auto now=GetTickCount64();
     if(!hosting||!party_active||!mission::active||hold_since||run_ending||
        s.epoch!=mission::epoch||s.epoch!=book.epoch||!book.atlas.accepts(seat,s)||
-       now+4000<expire[seat])return true;
+       now<cooldown[seat])return true;
     auto &speaker=speakers[seat];
     if(speaker.owner!=seats[seat].id)speaker={seats[seat].id,{}};
     uint32_t roll=0;
@@ -50,7 +169,8 @@ static bool accept(int seat,const Signal &s){
         roll=uint32_t(now)*2654435761u;
     book.atlas.calls[seat]=speaker.recent.resolve(s.kind,roll);
     book.atlas.pins[seat]=on_player(s.kind)?book.atlas.players[seat]:s.point;
-    expire[seat]=now+5000;sampled=0;
+    expire[seat]=now+duration(s.kind);cooldown[seat]=now+1000;
+    ++book.serial[seat];sampled=0;
     return true;
 }
 static Spot target(int x,int y){
@@ -193,9 +313,25 @@ static void draw_ring(){
 }
 static bool input(uint32_t type,uint32_t scan,uint8_t *e){
     if(!book.epoch||opened||run_ending||vote_showing()||mission::panel::opened){
-        wheel=map=false;return false;
+        give_until=0;wheel=map=false;return false;
     }
     bool key=type==0x300&&!e[13];
+    int me=local_slot();
+    if(npcdlg::host_viewing()||npcdlg::guest_viewing()){give_until=0;return false;}
+    if(key&&me>=0&&me<4&&!wheel&&!map){
+        if(scan==47||scan==48){
+            if(hosting?!mission::survivor[0]:mission::replica.shown.header.spectator){
+                request(me,scan==48?WatchNext:WatchPrev);return true;
+            }
+        }
+        if(scan==10){
+            recipient=nearest(me);give_revision=mission::panel::view.revision;give_until=GetTickCount64()+(recipient<0?1500:4500);return true;
+        }
+        if(GetTickCount64()<give_until&&recipient>=0){
+            if(scan>=30&&scan<=34){request(me,GiveFood+int(scan)-30,recipient);give_until=0;return true;}
+            give_until=0;if(scan==41)return true;
+        }
+    }
     if(key&&scan==16){map=!map;wheel=false;return true;}
     if(key&&scan==25){
         map=false;wheel=!wheel;highlighted=0;anchor=target(lobby_mouse_x,lobby_mouse_y);return true;
@@ -225,10 +361,10 @@ static void pins(int current,float x,float y,float u){
     int used=0;
     for(int i=0;i<4;i++){
         auto &a=book.atlas;auto p=a.pins[i];int k=a.calls[i];
-        if(!k||p.room!=current+1)continue;
+        float fade=alpha(i);if(!k||!fade||p.room!=current+1)continue;
         float px=x+p.x*u,py=y+p.y*u;
         if(px<0||py<0||px>=w||py>=h)continue;
-        for(int j=0;j<5;j++)rect(px+(j-2.5f)*u,py-(5-std::abs(j-2))*u,u,(5-std::abs(j-2))*u,menu::player(i));
+        for(int j=0;j<5;j++)rect(px+(j-2.5f)*u,py-(5-std::abs(j-2))*u,u,(5-std::abs(j-2))*u,menu::player(i),fade);
         char tag[64];snprintf(tag,sizeof(tag),"P%d %s",i+1,drjournal::label(k));
         float half=std::min(92.f,std::max(30.f,2.2f*strlen(tag)+4));
         float tx=std::clamp(px,half*u,std::max(half*u,w-half*u));
@@ -244,8 +380,8 @@ static void pins(int current,float x,float y,float u){
         for(int lane=1;lane<=used&&!fits(ty);lane++)if(fits(base-lane*12*u))ty=base-lane*12*u;
         for(int lane=1;lane<=used&&!fits(ty);lane++)if(fits(base+lane*12*u))ty=base+lane*12*u;
         placed[used++]={tx,ty,half};
-        rect(tx-half*u,ty-5*u,2*half*u,10*u,menu::black,.81f);
-        text(tag,tx,ty,std::min(.75f,30.f/strlen(tag))*u,menu::player(i));
+        rect(tx-half*u,ty-5*u,2*half*u,10*u,menu::black,.81f*fade);
+        text(tag,tx,ty,std::min(.75f,30.f/strlen(tag))*u,menu::player(i),false,fade);
     }
     memcpy((void*)0x4d10c0,saved,96);
 }
@@ -253,10 +389,11 @@ static bool draw(Layout &l){
     if(!book.epoch||opened||run_ending||vote_showing()||mission::panel::opened){wheel=map=false;return false;}
     auto &a=book.atlas;
     if(!wheel&&!map){
+        share_hud(l);
         int row=0;
-        for(int i=0;i<4;i++)if(a.calls[i]){
+        for(int i=0;i<4;i++)if(a.calls[i]&&alpha(i)>0){
             char line[40];snprintf(line,sizeof(line),"P%d  %s  R%u",i+1,label(a.calls[i]),a.pins[i].room);
-            l.box(2,24+12*row,112,11,menu::black,.82f);l.line(line,58,30+12*row,std::min(.81f,20.f/strlen(line)),menu::player(i));row++;
+            l.box(2,24+12*row,112,11,menu::black,.82f*alpha(i));l.line(line,58,30+12*row,std::min(.81f,20.f/strlen(line)),menu::player(i),alpha(i));row++;
         }
         return false;
     }
@@ -294,7 +431,7 @@ static bool draw(Layout &l){
             char n[5];snprintf(n,sizeof(n),"%d",id);
             l.line(n,x,y,std::min(.87f,cell/19.f),menu::white);
             for(int k=0;k<4;k++)if(a.players[k].room==id||a.pins[k].room==id)
-                l.box(x+cell*(-.4f+k*.2f),y+cell*.31f,cell*.19f,2,menu::player(k));
+                l.box(x+cell*(-.4f+k*.2f),y+cell*.31f,cell*.19f,2,menu::player(k),a.players[k].room==id?1.f:alpha(k));
         }
         if(nearby){
             // Relative positions in the local room. World coordinates never
@@ -342,7 +479,7 @@ static bool draw(Layout &l){
                 if(p.room==center.room){
                     float x=85+std::clamp((p.x-center.x)*scale,-70.f,70.f);
                     float y=116+std::clamp((p.y-center.y)*scale,-26.f,26.f);
-                    l.line("!",x,y,1.1f,menu::player(i));
+                    l.line("!",x,y,1.1f,menu::player(i),alpha(i));
                 }
             }
         }
@@ -352,16 +489,17 @@ static bool draw(Layout &l){
             menu::head(l,i,188,38+i*32,.86f);
             snprintf(b,sizeof(b),"P%d %.12s   R%u",i+1,book.score[i].name,p.room);
             l.line(b,248,33+i*32,.88f,menu::white);
-            if(a.calls[i])snprintf(b,sizeof(b),"%s   R%u",label(a.calls[i]),a.pins[i].room);
+            if(a.calls[i]&&alpha(i)>0)snprintf(b,sizeof(b),"%s   R%u",label(a.calls[i]),a.pins[i].room);
             else snprintf(b,sizeof(b),"x %d   y %d",p.x,p.y);
-            l.line(b,248,44+i*32,std::min(.79f,18.f/strlen(b)),menu::white);
+            l.line(b,248,44+i*32,std::min(.79f,18.f/strlen(b)),menu::white,a.calls[i]&&alpha(i)>0?alpha(i):1.f);
         }
-        l.line("M  CLOSE     V  CALL     MIDDLE MOUSE  PING",153,165,.84f,menu::white);
+        l.line("M CLOSE   V CALL   G GIVE   MIDDLE MOUSE PING",153,165,.84f,menu::white);
     }
     return true;
 }
 }
 static bool signal(int i,const drnet::Packet &p){
+    if(p.type==Type::TeamAction)return field_ui::action(i,mission_value<drjournal::TeamAction>(p));
     return field_ui::accept(i,mission_value<drjournal::Signal>(p));
 }
 static void pins(int room,float x,float y,float u){field_ui::pins(room,x,y,u);}

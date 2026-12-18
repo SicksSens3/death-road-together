@@ -36,12 +36,12 @@ static void tick(){
     if(!party_active)fair::decided=false;
     reset();
 }
-static void text_at(const char *text,float x,float y,float scale,const float rgb[3],float shadow){
+static void text_at(const char *text,float x,float y,float scale,const float rgb[3],float shadow,float alpha=1.f){
     mission::set_position(x+shadow,y+shadow,scale);
-    FN(0x409d20,void,float,float,float,float)(0.f,0.f,0.f,.8f);
+    FN(0x409d20,void,float,float,float,float)(0.f,0.f,0.f,.8f*alpha);
     FN(0x474b80,void,const char*,int)(text,1);
     mission::set_position(x,y,scale);
-    FN(0x409d20,void,float,float,float,float)(rgb[0],rgb[1],rgb[2],1.f);
+    FN(0x409d20,void,float,float,float,float)(rgb[0],rgb[1],rgb[2],alpha);
     FN(0x474b80,void,const char*,int)(text,1);
 }
 static void draw(){

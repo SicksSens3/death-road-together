@@ -29,6 +29,9 @@ static int remote_living=-1;
 static uint64_t death_fade_at; // guest: when the host's Activity 7 said its death fade began (0: none); see render()
 static bool defeat_siege_caption;
 static uint8_t *survivor[4];
+struct Watch {uint32_t epoch;uint64_t owner;int seat;};
+static Watch watching[4];
+static int watched_survivor(int seat);
 static int polling_seat;
 namespace panel {
 static bool opened;
@@ -383,7 +386,7 @@ template<class Action> static int with_owner(uint8_t *t,Action action){
 static int dialogue_seat=-1,dialogue_character;
 static uint32_t dialogue_epoch;
 static void open_dialogue(uint8_t *target,uint8_t *hero){
-    journal::targeted(target);
+    journal::targeted(target,hero);
     const int seat=seat_of(hero);
     if(hosting&&active&&seat>=0&&target&&target[2]==1&&seat_of(target)<0&&npcdlg::is_safe_area()){
         if(npcdlg::interact_safe(seat,target,hero))return;
@@ -393,14 +396,19 @@ static void open_dialogue(uint8_t *target,uint8_t *hero){
     dialogue_character=*(int*)(hero+0x148);
 }
 static void host_interact_cyoa(uint8_t *target,uint8_t *hero){
-    journal::targeted(target);
+    journal::targeted(target,hero);
     if(hosting&&active&&target&&hero&&target[2]==1&&seat_of(target)<0&&seat_of(hero)==0&&npcdlg::is_safe_area()){
         if(npcdlg::interact_safe(0,target,hero))return;
     }
     FN(0x4555a0,void,uint8_t*,uint8_t*)(target,hero);
 }
 static void dialogue_choice(void *handler){
-    auto execute=[&]{FN(0x48fa50,void,void*)(handler);return 0;};
+    auto execute=[&]{
+        journal::choice_start();
+        FN(0x48fa50,void,void*)(handler);
+        journal::choice_end();
+        return 0;
+    };
     if(!hosting||!active||dialogue_epoch!=epoch||dialogue_seat<1||dialogue_seat>=4){execute();return;}
     auto hero=survivor[dialogue_seat];
     if(!hero||!seats[dialogue_seat].id||*(int*)(hero+0x148)!=dialogue_character)return;
@@ -2251,10 +2259,11 @@ static void reconcile_team(bool entering){
     if(entering)roster_started=true;
     auto &local=*(uint8_t**)0x9e20e8;
     if(!survivor[0]){
-        for(int i=1;i<4;i++)if(survivor[i]){
+        int i=watched_survivor(0);
+        if(i<4){
             auto watch=survivor[i];local=watch;*(int*)0x9e2238=character[i];
             if(*(int*)0x9d6294!=watch[4])FN(0x4548f0,void,int)(watch[4]);
-            memcpy((void*)0xa10340,watch+0x2c,8);break;
+            memcpy((void*)0xa10340,watch+0x2c,8);
         }
         return;
     }
@@ -3335,7 +3344,10 @@ static uint64_t reliable_backlog_us(Peer &p,int seat,uint64_t now_us,uint64_t &o
     return std::max(p.backlog.age_us(outstanding,now_us),queue_us);
 }
 static int watched_survivor(int seat){
-    if(survivor[seat])return seat;
+    auto &pref=watching[seat];
+    if(survivor[seat]){pref={};return seat;}
+    if(pref.epoch==epoch&&pref.owner==seats[seat].id&&pref.seat<4&&survivor[pref.seat])return pref.seat;
+    pref={};
     int watch=0;
     while(watch<4&&!survivor[watch])++watch;
     return watch;
@@ -5165,10 +5177,12 @@ static void spectator_hud(bool paused){
     const float row=drlocal::spectator_row(native,ui,ping_enabled&&lobby_id);
     int watch=hosting?watched_survivor(0):int(replica.shown.header.seat);
     for(auto &e:crew)if(e.fielded&&e.owner&&watch>=0&&watch<4&&e.owner==watch+1){
-        shared_drag::pip(watch,w*.5f-38.f*ui,row-2.f*ui,native);break;
+        shared_drag::pip(watch,w*.5f-62.f*ui,row-2.f*ui,native);break;
     }
-    set_position(w*.5f-30.f*ui,row,native);
-    FN(0x474b80,void,const char*,int)("SPECTATING",0);
+    char caption[48];
+    snprintf(caption,sizeof(caption),"SPECTATING P%d   [ / ]",watch+1);
+    set_position(w*.5f-54.f*ui,row,native);
+    FN(0x474b80,void,const char*,int)(caption,0);
     if(paused){
         set_position(w*.5f-33.f*ui,row+11.f*ui,native);
         float red=.75f+.25f*std::cos(float(GetTickCount64()%1200)*.005236f);

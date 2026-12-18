@@ -1,5 +1,20 @@
 # Where we left off
 
+## Team playtest | Protocol 95 draft
+
+Everyone in the run needs P95. See [team controls](docs/team-journal.md). Location pins last 10 seconds with a smooth fade over the last two. This is a playtest estimate. Speech still lasts five seconds. Relative time travels only with a changed journal snapshot. The host validates all G transfers and camera requests against the sending seat, mission and live actors. Keep weapon transfers on the native slot callback with both reservations checked. Lobby cards show the picked perk and trait on hover.
+
+The second notebook batch adds 160 original scenes at 16 more stops with the host's forecast. Greetings and Taunt have 14 lines each, pending the author's own list. Search checks now account for partial stacks, refills and exhausted scripted prompts. Count dialogue loot only with evidence of a gain and a completed search. Keep unobserved environmental kills and silent results unattributed.
+
+Tested with simulated Steam. A guest relaunched into a held seat with the original two finds. Fresh host processes loaded Continue with the checkpoint and replayed the completed entry. In separate three-seat tests the host watched P2, P3, P2 and a fallen guest watched P1, P3, P1. Still check Steam with separate PCs, a full run to Canada and a full loss with replacements. No release yet.
+
+## Later features requested by Moki
+
+- Multiplayer achievements come after the current gameplay and reliability work.
+- Add Outfit and Character Creator under Extra.
+- Add a Saloon building in the Unlock area.
+- Explore an Unlock-area multiplayer hub for up to 30 people. Keep regular runs at four players. Assess a separate host, including Oracle Cloud Always Free if available and suitable. No hosting decision or provisioning yet.
+
 ## Console-free Play shortcuts | Protocol 94 draft
 
 Setup creates Play Online and Play Vanilla links targeting the GUI launcher inside overlay. Both modes check the same six helper hashes and keep the launcher alive through profile sync. Steam still starts prog.exe with installed mode and lobby invites. Keep the two batch files for diagnostics and compatibility with the existing updater file list. Rebuild the package before testing setup.

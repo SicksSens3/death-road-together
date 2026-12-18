@@ -1,7 +1,7 @@
 // A local, expiring hint. Steam membership, identity, lobby owner, content,
 // reserved slot, Run and the existing recovery barrier remain authoritative.
 namespace relaunch {
-static uint64_t lobby,refresh,ready_at,reread_at;
+static uint64_t lobby,refresh,ready_at,reread_at,republish_at;
 static unsigned title_frames;
 static bool written,code;
 static bool from_code(){return code&&owner&&lobby;}
@@ -35,6 +35,17 @@ static bool match(uint64_t id){
     return remote&&!strcmp(remote,value);
 }
 static void tick(){
+    // Steam can miss the first hold update during a transport interruption.
+    // Reconcile only our own run and missing seats, without extending the hold.
+    if(hosting&&lobby_id&&party_active&&hold_since&&run_serial&&GetTickCount64()>=republish_at){
+        republish_at=GetTickCount64()+2000;
+        for(int i=1;i<4;i++)if((waiting_seats&(1u<<i))&&seats[i].id&&
+                peers[i-1].session.phase!=drnet::Phase::Ready){
+            char expected[16];snprintf(expected,sizeof(expected),"%u",run_serial);
+            auto value=p_SteamAPI_ISteamMatchmaking_GetLobbyData(matchmaking,lobby_id,key(i));
+            if(!value||strcmp(expected,value))publish(i,true);
+        }
+    }
     char file[MAX_PATH];if(!path(file))return;
     static bool checked;
     auto now=seconds();

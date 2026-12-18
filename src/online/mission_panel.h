@@ -170,6 +170,14 @@ static void refresh(){
         }
     }
 }
+static void transfer_slot(uint8_t *source,uint8_t *target,int from,int to){
+    // Use UVULA's swap callback for the entire slot, ammo and wielded state.
+    // Its two local menu arguments contain only the character and slot index.
+    alignas(4) uint8_t a[0x150]{},b[0x150]{};
+    *(void**)(a+0x110)=source;*(int*)(a+4)=from;
+    *(void**)(b+0x110)=target;*(int*)(b+4)=to;
+    FN(0x4b0350,void,void*,void*)(a,b);advance();sample();
+}
 static void apply(int seat,const MenuCommand &cmd){
     sample();
     if(cmd.epoch!=epoch||!(view.deployed&(1<<seat)))return;
@@ -210,12 +218,7 @@ static void apply(int seat,const MenuCommand &cmd){
     if(!shared_drag::allow_swap(seat,seat*3+cmd.from,dest*3+cmd.to,cmd.revision)){
         status=Locked;return;
     }
-    // Use UVULA's swap callback for the entire slot, ammo and wielded state.
-    // Its two local menu arguments contain only the character and slot index.
-    alignas(4) uint8_t a[0x150]{},b[0x150]{};
-    *(void**)(a+0x110)=source;*(int*)(a+4)=cmd.from;
-    *(void**)(b+0x110)=target;*(int*)(b+4)=cmd.to;
-    FN(0x4b0350,void,void*,void*)(a,b);advance();sample();status=Swapped;
+    transfer_slot(source,target,cmd.from,cmd.to);status=Swapped;
 }
 static bool receive(Peer &p,const drnet::Packet &packet){
     if(packet.type==Type::MenuCommand){

@@ -1,4 +1,4 @@
-# Team controls in Protocol 94
+# Team controls in Protocol 95
 
 Everyone in the lobby needs the same build and content pack.
 
@@ -19,13 +19,21 @@ During a mission, put the mouse over a location and press **V**. Click a wedge o
 | 9 | Danger | Cursor position when you opened the wheel |
 | 0 | Taunt | A random line at your character |
 
-Greetings and Taunt send immediately. The host picks a random line that the speaker has not used in their last three calls of that type. Greetings and taunts have separate histories for each player. Switching rooms or missions preserves the history. Starting a new host session clears it. Everyone sees the same line. The six lines for each type in [call_lines.h](../src/online/call_lines.h) are temporary. Taunts have no effect on zombie behavior.
+Greetings and Taunt send immediately. The host picks a random line that the speaker has not used in their last three calls of that type. Greetings and taunts have separate histories for each player. Switching rooms or missions preserves the history. Starting a new host session clears it. Everyone sees the same line. There are 14 lines per category in [call_lines.h](../src/online/call_lines.h). Taunts have no effect on zombie behavior.
 
-**Middle-click** places a Here ping directly. Calls last five seconds. Each player can have one active call. Players in another room get the room number. **M** shows visited rooms, recent connections and crew locations. The small grid shows relative positions for your room while the map has ten rooms or fewer. Connections come from actual crossings and do not reveal unexplored rooms.
+**Middle-click** places a Here ping directly. Here, Weapon, Exit and Danger use your player color and last ten seconds. The marker, label and map indicator fade over the last two seconds. Spoken calls last five seconds. Each player can have one active call. Players in another room get the room number. **M** shows visited rooms, recent connections and crew locations. The small grid shows relative positions for your room while the map has ten rooms or fewer. Connections come from actual crossings and do not reveal unexplored rooms.
+
+## Lobby, sharing and spectating
+
+In the lobby, hover over a character card to see the perk and trait beside the portrait. Move the pointer away to see progression again.
+
+During a mission, stand close to a teammate and press **G**. Check the highlighted player number and choose within 4.5 seconds. **1** hands over one food, **2** hands over one medicine, and **3**, **4** or **5** hands over the weapon in your first, second or third slot. **Esc** cancels. The recipient needs a free slot for a weapon. A bound, reserved or changed weapon stays put. The host checks both characters and their distance again. For an empty gun, Interact still gives a quarter of matching ammo rounded up.
+
+After losing your last playable survivor, press **[** or **]** to follow the previous or next survivor. The host and each guest can choose independently. Your own camera takes over when you regain a character.
 
 ## Journal and awards
 
-Press **J** or click the notebook. Use **1** for events, **2** for party details and **3** for the run report. Use the arrow keys or scroll wheel to move through entries. The host picks the story once for the group. Results and roster changes appear after the host observes them.
+Press **J** or click the notebook. Use **1** for events, **2** for party details and **3** for the run report. Use the arrow keys or scroll wheel to move through entries. The host picks the story once for the group. Results and roster changes appear after the host observes them. The notebook has ten variants each at 32 stops and for 89 forecast labels. Other encounters keep the game text.
 
 Up to 32 finished entries, totals and character appearances can follow a hosted campaign through Continue Game. Keep the host’s journal file in the mod configuration directory with the corresponding save. If the file is missing or the returning roster does not match, the game can still load without that history.
 

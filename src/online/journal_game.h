@@ -10,7 +10,7 @@ static int count,index,tab,scroll,member_index;
 static bool opened,ended,playing;
 static uint64_t reveal;
 static void start_awards();
-namespace field_ui {static void sample(),clear(),reset_calls();}
+namespace field_ui {static void sample(),clear(),reset_calls(),receive_times(const drjournal::Snapshot &),stamp(drjournal::Snapshot &,uint64_t);}
 static uint32_t area;
 static int supplies[7],hp[8],ids[8];
 static uint32_t seeds[8];
@@ -28,7 +28,7 @@ static uint64_t hint_time;
 static void story_hint(int op,int value){
     auto now=GetTickCount64();
     if(op==145||now-hint_time>3000)stop_hint=channels=0;
-    if(op==145&&value>=1&&value<=16)stop_hint=value;
+    if(op==145&&value>=1&&value<=32)stop_hint=value;
     if(op==146&&value>=0&&value<4)channels|=1u<<value;
     hint_time=now;
 }
@@ -173,7 +173,7 @@ static bool receive(const drnet::Packet &p){
             char line[60];snprintf(line,sizeof(line),"journal QA received P2=%u",v.score[1].items);log_line(line);
         }
 #endif
-        book=v;return true;
+        field_ui::receive_times(v);book=v;return true;
     }
     auto r=mission_value<drjournal::Result>(p);if(!r.valid())return false;
     for(int i=0;i<count;i++)if(pages[i].id==r.id){pages[i].result=r;break;}
@@ -204,19 +204,34 @@ static void kill(unsigned seat,unsigned id,unsigned gen){
     if(!hosting||!playing||!mission::active||!id||id>drmission::Capacity||seat>=4)return;
     scene();
     auto &v=objects[id];gen=gen?gen:1;
-    if(v.lethal!=gen){v.lethal=gen;++book.score[seat].kills;}
+    if(v.lethal!=gen){v.lethal=gen;if(book.score[seat].kills!=UINT32_MAX)++book.score[seat].kills;}
 }
 static drjournal::Prop prop(uint8_t *t,unsigned gen){
     return {gen,*(int*)(t+0xe4),*(int*)(t+0xf0),t[0xe8],bool(t[0xdf]),bool(t[0xde]),
         bool(t[0xe0]),bool(*(int*)(t+0x9c)),bool(*(int*)(t+0x94))};
 }
-static void targeted(uint8_t *t){
+struct ChoiceSearch {
+    uint32_t epoch,gen,seed;
+    unsigned id;
+    int seat,character;
+    uint64_t deadline;
+    drjournal::Inventory before;
+    bool sampling;
+};
+static ChoiceSearch choice_search;
+static void targeted(uint8_t *t,uint8_t *hero){
+    choice_search={};
     if(!hosting||!playing||!mission::active||!t||t[2]!=3||t[3]!=0)return;
     unsigned id=field(t,0);
     if(!id||id>drmission::Capacity||mission::thing(id)!=t)return;
     scene();auto &o=objects[id];
     o.targeted=generation(id);o.targeted_until=GetTickCount64()+30000;
     if(o.search.prior.generation!=o.targeted)o.search.sample(prop(t,o.targeted),true);
+    int i=hero?mission::seat_of(hero):-1;
+    if(i>=0&&i<4&&mission::survivor[i]==hero&&!o.search.searched){
+        int who=mission::character[i];
+        if(auto c=person(who))choice_search={mission::epoch,o.targeted,identity(c),id,i,who,o.targeted_until};
+    }
 }
 static bool sample_prop(unsigned id,uint8_t *t,bool touched){
     auto &o=objects[id];unsigned gen=generation(id);
@@ -294,6 +309,39 @@ static drjournal::Inventory inventory(uint8_t *c){
     }
     return v;
 }
+// Dialogue choices resolve outside the actor's Use frame. Count a find only
+// for the same player, same generation, an exhausted search and a real gain.
+static uint8_t *choice_actor(){
+    auto &q=choice_search;
+    if(!q.id||!playing||!hosting||!mission::active||mission::epoch!=q.epoch||
+       generation(q.id)!=q.gen||mission::character[q.seat]!=q.character||GetTickCount64()>q.deadline)return nullptr;
+    auto c=person(q.character);
+    auto t=mission::thing(q.id);
+    return c&&identity(c)==q.seed&&field(t,0)==q.id&&t[2]==3&&!t[3]?c:nullptr;
+}
+static void choice_start(){
+    auto &q=choice_search;q.sampling=false;
+    if(auto c=choice_actor()){
+        q.before=inventory(c);q.sampling=!objects[q.id].search.searched;
+    }
+}
+static void choice_end(){
+    auto &q=choice_search;
+    if(!q.sampling)return;
+    q.sampling=false;
+    auto c=choice_actor();if(!c)return;
+    auto &o=objects[q.id];
+    if(o.taken==q.gen||!sample_prop(q.id,mission::thing(q.id),true))return;
+    drjournal::Gains gain{q.before,inventory(c)};
+    bool found=false;
+    for(int k=1;k<=6;k++)if(gain.take(k,1))found=true;
+    for(auto w:gain.after.gear)if(gain.weapon(w))found=true;
+    if(found){
+        o.taken=q.gen;
+        if(book.score[q.seat].items!=UINT32_MAX)++book.score[q.seat].items;
+    }
+    q={};
+}
 struct Candidate { uint32_t gen;int amount;uint16_t id,kind;uint8_t sub; };
 struct Nearby { Candidate items[drmission::Capacity];int n; };
 static Nearby nearby[4];
@@ -347,7 +395,7 @@ static void after_actor(const drjournal::Observation &v){
         }else consumed=!same||a[0xe0]||(p.sub==1&&!a[0xe8]);
         if(!consumed)continue;
         if(!(p.sub==2?gains.weapon(p.kind):gains.take(p.kind,p.amount)))continue;
-        objects[p.id].taken=p.gen;++book.score[v.seat].items;
+        objects[p.id].taken=p.gen;if(book.score[v.seat].items!=UINT32_MAX)++book.score[v.seat].items;
 #ifdef DRTC_ROAD_BENCH
         if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_FINDS")){
             char line[100];snprintf(line,sizeof(line),"journal QA item seat=%d sub=%d total=%u",
@@ -487,7 +535,9 @@ static void tick(){
     for(auto &p:peers)if(p.session.phase==drnet::Phase::Ready){
         if(memcmp(&p.last_book,&book,sizeof(book))){
             if(book.final&&!p.last_book.final&&!send_packet(p,Type::Cast,&cast,sizeof(cast)))continue;
-            if(!send_packet(p,Type::Journal,&book,sizeof(book)))continue;
+            auto snapshot=book;
+            field_ui::stamp(snapshot,now);
+            if(!send_packet(p,Type::Journal,&snapshot,sizeof(snapshot)))continue;
             p.last_book=book;
         }
         send_history(p,now);
@@ -502,9 +552,9 @@ static void rect(float x,float y,float w,float h,unsigned color,float alpha=1.f)
     eventvote::dice::solid=base+63;
     eventvote::dice::rect(x,y,w,h,((color>>16)&255)/255.f,((color>>8)&255)/255.f,(color&255)/255.f,alpha);
 }
-static void text(const char *s,float x,float y,float scale,unsigned color,bool shadow=false){
+static void text(const char *s,float x,float y,float scale,unsigned color,bool shadow=false,float alpha=1.f){
     float rgb[]={((color>>16)&255)/255.f,((color>>8)&255)/255.f,(color&255)/255.f};
-    start_countdown::text_at(s,x,y,scale/card_text_factor(),rgb,shadow?scale*.7f:0.f);
+    start_countdown::text_at(s,x,y,scale/card_text_factor(),rgb,shadow?scale*.7f:0.f,alpha);
 }
 static void badge(float x,float y,float u,bool ok){
     uint8_t saved[96];memcpy(saved,(void*)0x4d10c0,96);
@@ -583,7 +633,7 @@ struct Layout {
     void box(float a,float b,float c,float d,unsigned color,float alpha=1.f){
         rect(x+a*u,y+b*u,c*u,d*u,color,alpha);
     }
-    void line(const char *s,float a,float b,float size=1.f,unsigned color=ink){
+    void line(const char *s,float a,float b,float size=1.f,unsigned color=ink,float alpha=1.f){
         // Use the plain sign font for both passes. Menu labels add their own
         // shadow and apply the menu slider. Snap once so the two masks align.
         const float px=std::round(x+a*u),py=std::round(y+b*u);
@@ -591,7 +641,7 @@ struct Layout {
         auto layer=[&](float shift,unsigned rgb){
             mission::set_position(px+shift,py+shift,size*u);
             FN(0x409d20,void,float,float,float,float)(((rgb>>16)&255)/255.f,
-                ((rgb>>8)&255)/255.f,(rgb&255)/255.f,1.f);
+                ((rgb>>8)&255)/255.f,(rgb&255)/255.f,alpha);
             FN(0x474bb0,void,const char*,int)(s,1);
         };
         layer(offset,0x000000);
@@ -811,6 +861,57 @@ static void draw(){
     uint8_t saved[96];memcpy(saved,(void*)0x4d10c0,96);
     Layout l;float u=l.u,w=l.w;
 #ifdef DRTC_ROAD_BENCH
+    if(book.epoch&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_TEAM_WATCH")){
+        const int me=local_slot();
+        if(me>=0&&me<4&&(hosting?!mission::survivor[me]:mission::replica.shown.header.spectator!=0)){
+            int watch=hosting?mission::watched_survivor(me):int(mission::replica.shown.header.seat);
+            static uint64_t due;
+            static int phase,first;
+            if(!due){first=watch;due=GetTickCount64()+1500;}
+            if(phase<3&&GetTickCount64()>=due){
+                char line[72];snprintf(line,sizeof(line),"journal QA camera step=%d P%d",phase,watch+1);log_line(line);
+                if(phase==1&&watch==first)log_line("journal QA camera unchanged");
+                if(phase<2){uint8_t ev[32]{};field_ui::input(0x300,phase?47:48,ev);}
+                ++phase;due=GetTickCount64()+4000;
+            }
+        }
+    }
+    if(book.epoch&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_TEAM_GIVE")){
+        static uint64_t start;
+        if(!start)start=GetTickCount64();
+        auto age=GetTickCount64()-start;
+        static int step;
+        if(hosting&&mission::survivor[0]&&mission::survivor[1]){
+            auto a=person(mission::character[0]),b=person(mission::character[1]);
+            if(a&&b&&!step){
+                ((int*)(b+0x288))[1]=3;((int*)(b+0x288))[3]=2;
+                step=1;
+            }
+            if(a&&b&&book.score[1].gifts&&step<=int(book.score[1].gifts)){
+                char line[100];snprintf(line,sizeof(line),"journal QA gifts=%u food=%d meds=%d",book.score[1].gifts,
+                    ((int*)(b+0x288))[1],((int*)(b+0x288))[3]);log_line(line);++step;
+            }
+        }
+        if(!hosting&&local_slot()==1){
+            uint8_t ev[32]{};
+            if(step==0&&age>900&&book.atlas.players[1].room){
+                field_ui::anchor=book.atlas.players[1];field_ui::send_call(drjournal::Here);++step;
+            }
+            if(step==1&&age>2000&&field_ui::nearest(1)==0){field_ui::input(0x300,10,ev);++step;}
+            if(step==2&&age>3900){field_ui::input(0x300,30,ev);++step;}
+            if(step==3&&age>5400){field_ui::input(0x300,10,ev);field_ui::input(0x300,31,ev);++step;}
+            if(step==4&&age>6900){
+                auto &v=mission::panel::view;
+                for(int k=0;k<3;k++)if(v.weapons[1][k]&&!(v.bound[1]&(1<<k))){
+                    field_ui::input(0x300,10,ev);field_ui::input(0x300,32+k,ev);break;
+                }
+                ++step;
+            }
+        }
+        static bool faded;
+        float alpha=field_ui::alpha(1);
+        if(!faded&&alpha>.1f&&alpha<.9f){faded=true;log_line("journal QA fading");}
+    }
     if(book.epoch&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_SIGNALS")){
         static uint64_t since;
         static bool sent;

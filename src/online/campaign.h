@@ -13,6 +13,8 @@ struct Campaign {
         for(unsigned i=0;i<4;i++){
             auto &s=score[i];
             if(!plain(s.name,sizeof(s.name))||!plain(s.last,sizeof(s.last))||s.alive>1||s.outcome>5)return false;
+            for(unsigned j=0;j<i;j++)
+                if((owner[i]&&owner[j]==owner[i])||(current[i]&&current[j]==current[i]))return false;
             if(!current[i])continue;
             bool member=false;
             for(unsigned k=0;k<4;k++)if(owner[k]==current[i])member=true;

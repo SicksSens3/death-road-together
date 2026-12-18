@@ -704,10 +704,18 @@ static void progress_card(uint8_t *b,int i){
     float bx=*(float*)(b+16),by=*(float*)(b+20),bw=*(float*)(b+32),bh=*(float*)(b+36);
     bool checked=hosting?(i==0||peers[i-1].session.phase==drnet::Phase::Ready):(journal::book.checked&(1u<<i));
     journal::badge(bx+bw*.425f,by+bh*.20f,bh*.021f,checked);
-    if(!fair::cards[i].count)return;
-    auto stats=fair::cards[i];char text[64];
+    const auto &look=seats[i].character;
+    const bool peek=look.name[0]&&engine_valid(look)&&FN(0x478f80,int,void*)(b);
+    if(!peek&&!fair::cards[i].count)return;
+    auto stats=fair::cards[i];char text[96];
     snprintf(text,sizeof(text),"%u/56   %u RARE   DAY %u",stats.count,stats.rares(),stats.day());
     float w=*(float*)(b+32),h=*(float*)(b+36),x=*(float*)(b+16),y=*(float*)(b+20);
+    // Hover leaves the regular head, name and compatibility tick in place.
+    if(peek){
+        const char *perk=*look.perk?look.perk:look.rare?"Rare":"No perk";
+        const char *trait=*look.trait?look.trait:"No trait";
+        snprintf(text,sizeof(text),"%.18s / %.18s",perk,trait);
+    }
     // Native button drawing multiplies the text by the menu preference.
     // Keep these secondary stats legible without overlapping the portrait.
     float factor=card_text_factor();

@@ -47,9 +47,10 @@ static void save_campaign(char *line,size_t space){
     if(h==INVALID_HANDLE_VALUE)return;
     DWORD n=0;
     DWORD size=DWORD(offsetof(drjournal::Campaign,pages)+copy.count*sizeof(Page));
-    bool ok=WriteFile(h,&copy,size,&n,nullptr)&&n==size;
+    bool ok=WriteFile(h,&copy,size,&n,nullptr)&&n==size&&FlushFileBuffers(h);
     CloseHandle(h);
     if(ok)snprintf(line,space,"\n// dr2c-book-93a %016llx",(unsigned long long)copy.key);
+    else DeleteFileA(file); // Only our incomplete CREATE_NEW companion.
 }
 static void load_campaign(const char *save){
     using namespace campaign;

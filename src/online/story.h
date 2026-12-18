@@ -2,6 +2,7 @@
 #include "vote.h"
 #include "story_text.h"
 namespace drstories {
+static_assert(sizeof(scenes)/sizeof(*scenes)==16);
 static_assert(sizeof(stops)/sizeof(*stops)==16&&sizeof(forecasts)/sizeof(*forecasts)==89);
 // Match only forecast channels actually evaluated for this panel. Use the
 // full longest label, including punctuation, rather than matching a prefix.
@@ -30,7 +31,7 @@ inline drvote::Note select(unsigned stop,unsigned channels,const char *text,Draw
     else if((stop>=1&&stop<=4)||d>=10||s>=35)n.condition=2;
     else if(t==76||t==77||(t>=86&&t<=88))n.condition=4;
     else if(d==1||d==2)n.condition=1;
-    if(stop&&stop<=16){n.stop=uint8_t(stop);n.story=uint8_t(draw(10));}
+    if(stop&&stop<=32){n.stop=uint8_t(stop);n.story=uint8_t(draw(10));}
     int choices[4],count=0;
     for(int v:{d,s,a,t})if(v)choices[count++]=v;
     if(count){
@@ -42,7 +43,10 @@ inline drvote::Note select(unsigned stop,unsigned channels,const char *text,Draw
 }
 inline void apply(char *text,size_t cap,drvote::Note n){
     if(!n.valid()||!cap)return;
-    if(n.stop)snprintf(text,cap,"%s",stops[n.stop-1].lines[n.condition][n.story]);
+    if(n.stop){
+        const auto line=n.stop<=16?stops[n.stop-1].lines[n.condition][n.story]:scenes[n.stop-17].lines[n.story];
+        snprintf(text,cap,"%s",line);
+    }
     size_t used=strlen(text);
     if(n.forecast){
         const auto line=forecasts[n.forecast-1].lines[n.line];

@@ -39,6 +39,22 @@ def journal_sources(recipe):
         ("events/inner/cyoa-k-inners.df", "inner4-cyoa"),
         ("events/exterior/cabin1.df", "cabin1-car"),
         ("events/inner/cyoa-k-inners.df", "houserow-car"),
+        ("events/inner/cyoa-k-inners.df", "4commercial-cyoa"),
+        ("events/exterior/yallmart.df", "yallmart-mid"),
+        ("events/inner/cyoa-k-inners.df", "darkmansion"),
+        ("events/inner/cyoa-k-inners.df", "bigarcade-cyoa"),
+        ("events/exterior/yallmart.df", "yallmart-hard"),
+        ("events/industrial/indust.df", "rescueindust"),
+        ("events/industrial/indust.df", "indust-safe"),
+        ("events/inner/cyoa-k-inners.df", "safeinhouse-cyoa"),
+        ("events/inner/cyoa-k-inners.df", "safeoffice-cyoa"),
+        ("events/exterior/yallmart.df", "rescuegrocery"),
+        ("events/exterior/yallmart.df", "grocery1"),
+        ("events/inner/cyoa-k-inners.df", "gymapt-cyoa"),
+        ("events/exterior/yallmart.df", "hardware"),
+        ("events/inner/cyoa-k-inners.df", "hospital-cyoa"),
+        ("events/inner/cyoa-k-inners.df", "inner5-cyoa"),
+        ("events/inner/cyoa-k-inners.df", "rescuehouse-cyoa"),
     )
     for i, (path, name) in enumerate(stops, 1):
         anchor = f"cyoa: {name}\n"

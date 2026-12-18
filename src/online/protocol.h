@@ -23,7 +23,7 @@
 namespace drnet {
 constexpr uint32_t Magic = 0x4f325244;
 #define DRTC_PROTOCOL_VERSION(value) constexpr uint16_t Version = value; constexpr char VersionText[] = #value
-DRTC_PROTOCOL_VERSION(94);
+DRTC_PROTOCOL_VERSION(95);
 #undef DRTC_PROTOCOL_VERSION
 constexpr uint8_t DefeatWithSiegeCaption=8; // Activity 4 with the native siege message on the ending backdrop.
 constexpr size_t HeaderBytes = 32, UnreliableHeaderBytes = 36, FingerprintBytes = 32, MaxPacketBytes = 704;
@@ -33,7 +33,7 @@ static_assert(HeaderBytes+sizeof(drnpc::Open)<=MaxPacketBytes && HeaderBytes+siz
               HeaderBytes+sizeof(drnpc::Icon)<=MaxPacketBytes && HeaderBytes+sizeof(drnpc::Close)<=MaxPacketBytes &&
               HeaderBytes+sizeof(drnpc::Action)<=MaxPacketBytes);
 // Closed set of fixed game records. No file, URL, path, script or blob message.
-enum class Type : uint8_t { Challenge=1, Hello=2, Ready=3, Ping=4, Pong=5, Pick=6, SeatUpdate=7, Activity=8, Award=9, Collect=10, MissionFrame, MissionTiles, MissionActors, MissionInput, MissionEnd, Appearance, Resident, MenuCommand, MenuState, CrewEntry, VoteOpen, VoteText, VotePick, VoteMarks, VoteClose, LobbyRules, StatGain, LivingSeats, ReturnLobby, RoadPause, Recovery, VoteRoll, PlayerMotion, MissionTileCol, MissionActorRemovals, ActorMotion, RoomPrefetch, TerrainHead, TerrainDict, TerrainRuns, TerrainLinks, StaticLight, LiveLight, LiveEmitters, RoomTint, BloodEvents, RoomSigns, RoadHud, ReservedReadyUp, StartCountdown, VoteIcon, FloatText, PainGlyph, FireSmoke, RoadScenery, RoadMotion, CombatFx, NpcOpen, NpcText, NpcIcon, NpcClose, NpcAction, DragInput, DragView, RosterInput, RosterView, CodeHello, Options, LobbyOptions, Recruit, LoanPage, Journal, Result, History, Signal, Cast };
+enum class Type : uint8_t { Challenge=1, Hello=2, Ready=3, Ping=4, Pong=5, Pick=6, SeatUpdate=7, Activity=8, Award=9, Collect=10, MissionFrame, MissionTiles, MissionActors, MissionInput, MissionEnd, Appearance, Resident, MenuCommand, MenuState, CrewEntry, VoteOpen, VoteText, VotePick, VoteMarks, VoteClose, LobbyRules, StatGain, LivingSeats, ReturnLobby, RoadPause, Recovery, VoteRoll, PlayerMotion, MissionTileCol, MissionActorRemovals, ActorMotion, RoomPrefetch, TerrainHead, TerrainDict, TerrainRuns, TerrainLinks, StaticLight, LiveLight, LiveEmitters, RoomTint, BloodEvents, RoomSigns, RoadHud, ReservedReadyUp, StartCountdown, VoteIcon, FloatText, PainGlyph, FireSmoke, RoadScenery, RoadMotion, CombatFx, NpcOpen, NpcText, NpcIcon, NpcClose, NpcAction, DragInput, DragView, RosterInput, RosterView, CodeHello, Options, LobbyOptions, Recruit, LoanPage, Journal, Result, History, Signal, Cast, TeamAction };
 static_assert(HeaderBytes+sizeof(drjournal::Snapshot)<=MaxPacketBytes);
 static_assert(HeaderBytes+sizeof(drjournal::HistoryChunk)<=MaxPacketBytes);
 static_assert(HeaderBytes+sizeof(drorder::Snapshot)<=MaxPacketBytes);
@@ -88,7 +88,7 @@ inline bool expired(uint64_t start,unsigned seconds,uint64_t now){
 }
 // Keep the retired guest-ready packet number reserved so later packet IDs stay fixed.
 constexpr uint8_t StartCountdownSeconds=5;
-inline bool type_valid(Type t){return t>=Type::Challenge&&t<=Type::Cast&&t!=Type::ReservedReadyUp;}
+inline bool type_valid(Type t){return t>=Type::Challenge&&t<=Type::TeamAction&&t!=Type::ReservedReadyUp;}
 inline bool terrain_type(Type t){return t==Type::TerrainHead||t==Type::TerrainDict||t==Type::TerrainRuns||t==Type::TerrainLinks||t==Type::StaticLight||t==Type::RoomTint||t==Type::RoomSigns;}
 // PlayerMotion may carry a door proof (Protocol 27): the confirmed patch's ticket (0 for none), then the published
 // destination frame, its window origin and window_digest, for the guest's cached room.
@@ -123,7 +123,7 @@ template<class T> struct Repeats {
 };
 inline bool blocked_command(Type t,bool held,bool barrier){
     return (held||barrier)&&(t==Type::MenuCommand||t==Type::DragInput||t==Type::RosterInput||
-        t==Type::Signal||t==Type::VotePick||t==Type::RoadPause||t==Type::ReturnLobby||t==Type::NpcAction);
+        t==Type::Signal||t==Type::TeamAction||t==Type::VotePick||t==Type::RoadPause||t==Type::ReturnLobby||t==Type::NpcAction);
 }
 constexpr size_t RewardHeader=8;
 inline bool reward_type(Type t){return t==Type::Collect||t==Type::Recruit||t==Type::Award||t==Type::StatGain;}
@@ -176,6 +176,7 @@ inline size_t body_bytes(Type t){
     case Type::Journal:return sizeof(drjournal::Snapshot);
     case Type::Result:return sizeof(drjournal::Result);
     case Type::Cast:return sizeof(drjournal::Cast);
+    case Type::TeamAction:return sizeof(drjournal::TeamAction);
     case Type::Signal:return sizeof(drjournal::Signal);
     case Type::History:return sizeof(drjournal::HistoryChunk);
     case Type::LoanPage:return sizeof(drfair::LoanPage);
@@ -336,7 +337,7 @@ struct Session {
                 if(p.type!=Type::Ready||memcmp(p.body,fingerprint,32))return false;
                 phase=Phase::Ready;
             }else if(p.type!=Type::Ping&&p.type!=Type::Pong&&p.type!=Type::Recovery&&p.type!=Type::RoadPause){
-                if(host ? (p.type!=Type::Signal&&p.type!=Type::Options&&p.type!=Type::Pick&&p.type!=Type::VotePick&&p.type!=Type::MenuCommand&&p.type!=Type::ReturnLobby&&p.type!=Type::NpcAction&&p.type!=Type::DragInput&&p.type!=Type::RosterInput) :
+                if(host ? (p.type!=Type::TeamAction&&p.type!=Type::Signal&&p.type!=Type::Options&&p.type!=Type::Pick&&p.type!=Type::VotePick&&p.type!=Type::MenuCommand&&p.type!=Type::ReturnLobby&&p.type!=Type::NpcAction&&p.type!=Type::DragInput&&p.type!=Type::RosterInput) :
                    (p.type!=Type::Cast&&p.type!=Type::Journal&&p.type!=Type::Result&&p.type!=Type::History&&p.type!=Type::LoanPage&&p.type!=Type::LobbyOptions&&p.type!=Type::SeatUpdate&&p.type!=Type::Activity&&p.type!=Type::Award&&p.type!=Type::Collect&&p.type!=Type::Recruit&&
                     p.type!=Type::MissionActorRemovals&&p.type!=Type::MissionTileCol&&p.type!=Type::MissionFrame&&p.type!=Type::MissionTiles&&p.type!=Type::MissionActors&&p.type!=Type::MissionEnd&&
                     p.type!=Type::Appearance&&p.type!=Type::Resident&&p.type!=Type::CrewEntry&&p.type!=Type::VoteOpen&&p.type!=Type::VoteText&&p.type!=Type::MenuState&&p.type!=Type::VoteRoll&&p.type!=Type::VoteMarks&&p.type!=Type::VoteClose&&p.type!=Type::LobbyRules&&p.type!=Type::StatGain&&p.type!=Type::LivingSeats&&p.type!=Type::RoadHud&&p.type!=Type::StartCountdown&&p.type!=Type::VoteIcon&&p.type!=Type::RoadScenery&&p.type!=Type::NpcOpen&&p.type!=Type::NpcText&&p.type!=Type::NpcIcon&&p.type!=Type::NpcClose&&p.type!=Type::DragView&&p.type!=Type::RosterView))return false;

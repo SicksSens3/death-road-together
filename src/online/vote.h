@@ -92,7 +92,7 @@ static_assert(sizeof(Rules)==6+2*MaxFeatureRules);
 struct Note {
     uint8_t stop,condition,story,forecast,line;
     bool valid()const{
-        return stop<=16&&condition<5&&story<10&&forecast<=89&&line<10&&
+        return stop<=32&&condition<5&&story<10&&forecast<=89&&line<10&&
             (stop||(!condition&&!story))&&(forecast||!line);
     }
 };

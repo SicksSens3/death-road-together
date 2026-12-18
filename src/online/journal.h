@@ -82,6 +82,42 @@ struct Signal {
     uint8_t kind;
     bool valid()const{return epoch&&requestable(kind)&&point.room&&point.room<=200;}
 };
+constexpr unsigned PinMs=10000, SpeechMs=5000, FadeMs=2000;
+inline unsigned duration(int id){return !id?0:on_player(id)?SpeechMs:PinMs;}
+inline float opacity(int id,uint64_t left){
+    if(!left||!id)return 0;
+    if(on_player(id)||left>=FadeMs)return 1;
+    const float t=float(left)/FadeMs;
+    return t*t*(3-2*t);
+}
+enum Action : uint8_t { WatchPrev=1,WatchNext,GiveFood,GiveMeds,GiveFirst,GiveSecond,GiveThird };
+enum Receipt : uint8_t { NoneGiven,Delivered,TooFar,Unavailable,Full };
+struct TeamAction {
+    uint32_t epoch,revision;
+    uint8_t action,target;
+    bool watching()const{return action==WatchPrev||action==WatchNext;}
+    bool valid()const{
+        if(!epoch)return false;
+        if(watching())return !revision&&!target;
+        return target<4&&action>=GiveFood&&action<=GiveThird&&
+            (action<GiveFirst?!revision:revision!=0);
+    }
+};
+inline int cycle(int current,unsigned alive,int dir){
+    for(int n=1;n<=4;n++){
+        int i=(current+n*dir+8)%4;
+        if(alive&(1u<<i))return i;
+    }
+    return 4;
+}
+inline bool hand_one(int &from,int &to){
+    if(&from==&to||from<=0||from>65535||to<0||to>=65535)return false;
+    --from;++to;return true;
+}
+inline int free_slot(unsigned slots,const uint16_t *gear,unsigned bound){
+    for(unsigned i=0;i<slots&&i<3;i++)if(!gear[i]&&!(bound&(1u<<i)))return int(i);
+    return -1;
+}
 struct Atlas {
     Spot players[4],pins[4];
     uint8_t calls[4],visited[25];
@@ -121,7 +157,11 @@ struct Snapshot {
     Score score[4];
     Atlas atlas;
     uint8_t final;
+    // Relative lifetime is filled on send only. No timer-only traffic.
+    uint16_t remaining[4];
+    uint8_t receipt[4],serial[4];
     bool valid()const{
+        for(int i=0;i<4;i++)if(remaining[i]>duration(atlas.calls[i])||receipt[i]>Full)return false;
         if(final>1||!atlas.valid())return false;
         if((checked|waiting|menus|loading|dry)>15)return false;
         for(auto &s:score)if(s.outcome>5||s.alive>1||!plain(s.name,sizeof(s.name))||!plain(s.last,sizeof(s.last)))return false;
@@ -283,18 +323,24 @@ struct Search {
         const auto p=prior;prior=next;
         if(!next.generation||p.generation!=next.generation){searched=false;return false;}
         const bool restored=!p.useful()&&next.useful()&&!next.open;
-        if(next.locked||restored||(!p.stocked()&&next.stocked())||next.charges>p.charges||
+        const bool refilled=next.stocked()&&(!p.stocked()||p.loot!=next.loot||next.amount>p.amount);
+        if(next.locked||restored||refilled||next.charges>p.charges||
            (next.useful()&&p.open&&!next.open)){searched=false;return false;}
         if(searched)return false;
         const bool opened=!p.open&&next.open&&(p.openable||p.stocked()||targeted);
         const bool drained=p.stocked()&&!next.stocked();
         const bool spent=p.charges>0&&next.charges==0;
         const bool retired=p.useful()&&!next.useful();
+        // Some scripted searches keep the prompt, but retire the openable
+        // flag on the last interaction. A partial stack is still usable.
         if(next.charges>0&&!retired)return false;
+        if(next.stocked()&&p.stocked()&&next.amount<p.amount)return false;
+        const bool disabled=targeted&&p.openable&&!next.openable&&!next.stocked()&&
+            !next.charges&&!next.useful()&&!p.locked;
         // Scripted containers can retire their dialogue without changing
         // the ordinary openable flag. Require an actual use and no stock.
         const bool exhausted=retired&&(p.openable||p.dialogue)&&!next.stocked();
-        searched=opened||(targeted&&(drained||spent||exhausted))||
+        searched=opened||disabled||(targeted&&(drained||spent||exhausted))||
             (retired&&(drained||spent));
         return searched;
     }

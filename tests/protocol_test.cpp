@@ -557,7 +557,7 @@ int main(int argc,char **argv){
     }
     {
         using namespace drmission;
-        CHECK(Version==94);
+        CHECK(Version==95);
         CHECK(drmission::valid_default_action(0,0));
         CHECK(drmission::valid_default_action(1025,1026));
         CHECK(!drmission::valid_default_action(1025,1025));
@@ -3889,7 +3889,14 @@ int main(int argc,char **argv){
             CHECK(drstories::select(5,8,"Midnight",last).condition==4);
             CHECK(drstories::select(1,0,"",last).condition==2);
             CHECK(drstories::select(6,0,"Hunting",last).condition==0);
-            n.stop=17;CHECK(!n.valid());
+            for(unsigned stop=17;stop<=32;stop++){
+                auto page=drstories::select(stop,4,"Hunting",last);
+                CHECK(page.valid()&&page.stop==stop&&page.forecast);
+                char note[512]{};drstories::apply(note,sizeof(note),page);
+                CHECK(strstr(note,drstories::scenes[stop-17].lines[page.story])&&strstr(note,"\n\n"));
+                for(auto s:drstories::scenes[stop-17].lines)CHECK(s&&*s&&strlen(s)<=124);
+            }
+            n.stop=33;CHECK(!n.valid());
             for(int k=0;k<89;k++){
                 auto &f=drstories::forecasts[k];
                 CHECK(drstories::label(f.label,f.channel)==k+1);
@@ -3904,6 +3911,8 @@ int main(int argc,char **argv){
             uint64_t current[4]={100,104,101,0};
             CHECK(saved.valid(22,current)&&saved.previous(101)==1&&saved.previous(104)==3);
             CHECK(!saved.valid(23,current));current[3]=99;CHECK(!saved.valid(22,current));current[3]=0;
+            current[2]=104;CHECK(!saved.valid(22,current));current[2]=0;
+            saved.owner[2]=101;CHECK(!saved.valid(22,current));saved.owner[2]=0;
             saved.count=1;auto &p=saved.pages[0];p.id=p.result.id=7;strcpy(p.text,"Story");
             CHECK(saved.valid(22,current));p.text[1]='$';CHECK(!saved.valid(22,current));
             saved.count=33;CHECK(!saved.valid(22,current));
@@ -3921,6 +3930,24 @@ int main(int argc,char **argv){
             cast.member[2].remember(actor);
             auto recalled=cast.member[2].model();
             CHECK(cast.valid()&&recalled.rare&&recalled.special==4&&recalled.parts[2]==3);
+            {
+                using namespace drjournal;
+                CHECK(duration(Here)==10000&&duration(Weapon)==PinMs&&duration(Help)==5000);
+                CHECK(opacity(Here,2000)==1&&opacity(Here,1000)==.5f&&!opacity(Danger,0));
+                CHECK(cycle(0,5,1)==2&&cycle(0,5,-1)==2&&cycle(3,0,1)==4);
+                int a=2,b=0;
+                CHECK(hand_one(a,b)&&a==1&&b==1&&!hand_one(a,a));
+                b=65535;CHECK(!hand_one(a,b)&&a==1);
+                uint16_t w[3]={19,0,0};
+                CHECK(free_slot(3,w,2)==2&&free_slot(2,w,2)==-1);
+                drjournal::TeamAction act{8,0,WatchNext,0};
+                CHECK(act.valid()&&deliver(guest,host,Type::TeamAction,&act,sizeof(act)));
+                CHECK(!deliver(host,guest,Type::TeamAction,&act,sizeof(act)));host.tx--;
+                CHECK(blocked_command(Type::TeamAction,true,false)&&blocked_command(Type::TeamAction,false,true));
+                act.target=3;CHECK(!act.valid());act.action=GiveFood;CHECK(act.valid());
+                act.action=GiveFirst;CHECK(!act.valid());act.revision=1;CHECK(act.valid());
+                act.target=4;CHECK(!act.valid());act.target=2;act.action=255;CHECK(!act.valid());
+            }
             CHECK(deliver(host,guest,Type::Cast,&cast,sizeof(cast)));
             CHECK(!deliver(guest,host,Type::Cast,&cast,sizeof(cast)));guest.tx--;
             cast.member[2].pet=255;CHECK(!cast.valid());
@@ -4113,6 +4140,15 @@ int main(int argc,char **argv){
             CHECK(box.sample(script,true)&&box.searched);
             script.charges=1;CHECK(!box.sample(script,false)&&!box.searched);
             script.charges=0;script.action=false;CHECK(box.sample(script,false));
+            auto half=cabinet;half.open=true;half.amount=2;
+            drjournal::Search partial{};partial.sample(cabinet,true);
+            CHECK(!partial.sample(half,true)&&!partial.searched);
+            CHECK(partial.sample(spent,true));
+            drjournal::Search quiet{};
+            empty.open=false;empty.action=false;quiet.sample(empty,true);
+            empty.openable=false;CHECK(quiet.sample(empty,true));
+            empty.openable=true;empty.amount=6;empty.loot=4;
+            CHECK(!quiet.sample(empty,false)&&!quiet.searched);
             drjournal::Gains gain{};
             gain.before.supply[4]=3;gain.after.supply[4]=9;
             CHECK(!gain.take(0,1)&&!gain.take(3,1)&&!gain.take(8,1)&&!gain.take(4,0));
