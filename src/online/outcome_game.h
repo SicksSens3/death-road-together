@@ -53,9 +53,8 @@ static unsigned draw(unsigned n){
     }while(x<(0u-n)%n);
     return x%n;
 }
-static void publish(Kind kind,Person who,const char *title,const char *name){
-    Page p{};
-    if(!compose(p,kind,who,title,name,draw))return;
+// Single-chunk pages outside a shared vote use the same replay path.
+static void share_page(Page &p){
     auto &seq=eventvote::sequence;
     if(!++seq)++seq;
     p.id=p.result.id=seq;
@@ -68,10 +67,15 @@ static void publish(Kind kind,Person who,const char *title,const char *name){
     if(!reader.accept(part,run))return;
     reader.merge(pages,count,index,opened&&tab==0);
     if(hosting)broadcast(Type::History,(const uint8_t*)&part,sizeof(part));
+}
+static void publish(Kind kind,Person who,const char *title,const char *name){
+    Page p{};
+    if(!compose(p,kind,who,title,name,draw))return;
+    share_page(p);
 #ifdef DRTC_ROAD_BENCH
     if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_OUTCOMES")){
         char line[96];snprintf(line,sizeof(line),"journal QA publish kind=%u id=%u traits=%u",
-            unsigned(kind),seq,who.traits);log_line(line);
+            unsigned(kind),p.id,who.traits);log_line(line);
         opened=true;tab=index=scroll=0;
     }
 #endif

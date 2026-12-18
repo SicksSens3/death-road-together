@@ -1,5 +1,13 @@
 # Where we left off
 
+## Notebook catalog | Protocol 97
+
+The host now chooses from all 48 batches. The 757 IDs include 192 stops, 92 areas and 473 events. There are 37,620 stories. Keep the 89 existing forecast sets and the 1,260 outcome entries, including Arq's entries. Use a shared P97 build for online play. The packed vote note now carries a 16-bit ID. A saved journal still holds rendered text.
+
+To refresh the tables run `python tools/import_notebook.py <writing-folder> <Story-catalog.csv> <deathforth-directory>` before building. The importer checks batch order and resolves 760 definitions, including three with two source files. Keep the generated script recipe and both headers together. Sync tags named definitions only in the generated copy. A named map can wrap the generic city panel. Preserve the map ID and the panel forecast. Confirmed NPC conversations and direct camp visits use the single-page history channel.
+
+Local checks cover every story, rejected ID and condition combinations, the high-ID vote round trip and two simulated Steam seats. The horse encounter and gas station siege exercised real script paths. A live two-PC session and individual playthroughs of every encounter remain unverified.
+
 ## Integrated team build | Protocol 96
 
 The journal and progression branches now include the P87 and P88 follower, lighting, admission, team tools, menu, input and match-copy work through 2d38df2. Keep the three groups of controls separate. Menu operations 151 and 153 through 157 cover team tools and host review. Label 20 is for host details. Retain the progression commands and world preview, including the reservation checks for a reconnect. Location pings use the journal timer and a single colored marker. Keep the Q wheel and the right-stick gesture.

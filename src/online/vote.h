@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "party.h"
+#include "story_index.h"
 namespace drvote {
 constexpr int DefaultSeconds=15;
 // These are bounded native CYOA fields, never assume a menu is safe to
@@ -97,9 +98,12 @@ struct Rules {
 };
 static_assert(sizeof(Rules)==6+2*MaxFeatureRules);
 struct Note {
-    uint8_t stop,condition,story,forecast,line;
+    uint16_t stop;
+    uint8_t condition,story,forecast,line;
     bool valid()const{
-        return stop<=32&&condition<5&&story<10&&forecast<=89&&line<10&&
+        if(stop>drstories::StopCount||condition>5)return false;
+        if(stop&&(drstories::entries[stop-1].siege?(condition==1||condition==2):condition==5))return false;
+        return story<10&&forecast<=89&&line<10&&
             (stop||(!condition&&!story))&&(forecast||!line);
     }
 };

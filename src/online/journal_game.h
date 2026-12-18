@@ -94,8 +94,15 @@ static unsigned stop_hint,channels;
 static uint64_t hint_time;
 static void story_hint(int op,int value){
     auto now=GetTickCount64();
-    if(op==145||now-hint_time>3000)stop_hint=channels=0;
-    if(op==145&&value>=1&&value<=32)stop_hint=value;
+    if(now-hint_time>3000)stop_hint=channels=0;
+    if(op==145&&value>0&&unsigned(value)<=drstories::StopCount){
+        // Explicit map wrappers can run before their generic city panel
+        // or after the panel has already evaluated its forecast.
+        const bool area=drstories::entries[value-1].area;
+        if(!area&&stop_hint&&drstories::entries[stop_hint-1].area)return;
+        if(!area)channels=0;
+        stop_hint=value;
+    }
     if(op==146&&value>=0&&value<4)channels|=1u<<value;
     hint_time=now;
 }
@@ -110,6 +117,15 @@ static drvote::Note select_note(const char *text){
     }
 #endif
     return result;
+}
+static void standalone_story(const char *text){
+    if(!stop_hint||!authority())return;
+    const auto note=select_note(text);
+    if(!note.stop)return;
+    Page p{};
+    portable_text(p.title,sizeof(p.title),drstories::entries[note.stop-1].title);
+    drstories::apply(p.text,sizeof(p.text),note);
+    notes::share_page(p);
 }
 static void reset(){
     stop_hint=channels=0;
@@ -134,12 +150,14 @@ static void sample_party(){
     }
 }
 static void page(uint32_t id,const char *title,const char *text,drvote::Note note){
-    if(!party_active||!id||!text[0]||(count&&pages[0].id==id))return;
+    if(!party_active||!id||(!text[0]&&!note.stop)||(count&&pages[0].id==id))return;
     if(opened&&tab==0&&count)index=std::min(index+1,int(drjournal::PageLimit)-1);
     if(count<int(drjournal::PageLimit))++count;
     memmove(pages+1,pages,sizeof(Page)*(count-1));
     auto &p=pages[0];p={};p.id=id;
-    portable_text(p.title,sizeof(p.title),title[0]?title:"Road event");
+    const auto *entry=note.stop?&drstories::entries[note.stop-1]:nullptr;
+    portable_text(p.title,sizeof(p.title),entry&&(entry->area||!title[0])?entry->title:
+        title[0]?title:"Road event");
     for(unsigned i=0;i+1<sizeof(p.text)&&text[i];i++)p.text[i]=text[i]=='\n'?'\n':
         (text[i]>=32&&text[i]<=126&&text[i]!='$'?text[i]:' ');
     drstories::apply(p.text,sizeof(p.text),note);
@@ -209,7 +227,7 @@ static void local_event(){
     eventvote::clean(title,sizeof(title),(const char*)data,40);
     eventvote::clean(body,sizeof(body),(const char*)data+0x5c,4999);
     int options=eventvote::num(0x13fc);
-    if(!body[0]||options<0||options>8)return;
+    if((!body[0]&&!stop_hint&&!t.dialogue)||options<0||options>8)return;
     uint32_t hash=2166136261u;
     for(const char *p=body;*p;p++)hash=(hash^uint8_t(*p))*16777619u;
     if(t.dialogue&&(strcmp(t.title,title)||t.text_hash!=hash)){
@@ -557,6 +575,9 @@ static void tick(){
     // A host playing alone also uses native choices, with no vote snapshot.
     if(solo()||(hosting&&playing&&!seats[1].id&&!seats[2].id&&!seats[3].id&&!eventvote::ballot.id))
         local_event();
+    // Direct trading camp visits can enter the map without a ballot.
+    if(playing&&stop_hint&&drstories::entries[stop_hint-1].area&&in_field()&&!eventvote::modal())
+        standalone_story("");
     if(hosting&&playing&&campaign::share&&run_announced){
         for(auto &peer:peers)if(peer.session.phase==drnet::Phase::Ready)replay(peer);
         campaign::share=false;

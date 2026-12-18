@@ -169,6 +169,23 @@ function Online-ApplyScripts([string]$Destination,[string]$Recipe) {
         }
         [IO.File]::WriteAllText($path,$script,$latin)
     }
+    # Tag named definitions only. Vanilla and modded games have different
+    # encounter sets. An absent optional word keeps native notebook text.
+    foreach($file in $edits.notebook.PSObject.Properties){
+        $path=Online-Child $Destination $file.Name
+        if(-not [IO.File]::Exists($path)){continue}
+        $script=[IO.File]::ReadAllText($path,$latin)
+        $sites=[Collections.Generic.Dictionary[string,int]]::new([StringComparer]::Ordinal)
+        foreach($item in $file.Value.PSObject.Properties){$sites.Add($item.Name,[int]$item.Value)}
+        $declarations='(?m)^[ \t]*((?:cyoa(?:-choice|-bridge)?)?:)[ \t]+([\w-]+)(?=\s|$)'
+        $script=[regex]::Replace($script,$declarations,[Text.RegularExpressions.MatchEvaluator]{
+            param($match)
+            $key=$match.Groups[1].Value+' '+$match.Groups[2].Value
+            if($sites.ContainsKey($key)){return $match.Value+' '+$sites[$key]+' 145 dr-party-action drop'}
+            return $match.Value
+        })
+        [IO.File]::WriteAllText($path,$script,$latin)
+    }
     foreach($entry in $edits.added.PSObject.Properties){
         $path=Online-Child $Destination $entry.Name
         if(Test-Path -LiteralPath $path){throw "Main game already contains online script $($entry.Name)"}
