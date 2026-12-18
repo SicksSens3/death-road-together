@@ -183,14 +183,14 @@ static int progress_action(int op,int arg){
     if(op==123)fair::balance=std::clamp(arg,0,99);
     if(op==124)return lobby_id&&fair::practice;
     if(op==111)fair::best=std::clamp(arg,0,65535);
-    if(op==47){if(hosting&&party_active&&in_shared_run)run_ending=3;return run_ending==3;}
+    if(op==47){if(journal::authority()&&party_active&&in_shared_run)run_ending=3;return run_ending==3;}
     if(op==48){
-        if(run_ending){if(hosting)return_requested=true;else{uint8_t done=1;send_packet(peers[0],Type::ReturnLobby,&done,1);}}
+        if(run_ending){if(journal::authority())return_requested=true;else{uint8_t done=1;send_packet(peers[0],Type::ReturnLobby,&done,1);}}
         else if(!hosting&&party_active){uint8_t request=2;send_packet(peers[0],Type::ReturnLobby,&request,1);}
         return 0;
     }
     if(op==49)return run_ending!=0;
-    if(op==50){if(hosting&&party_active&&in_shared_run)run_ending=4;return run_ending==4;}
+    if(op==50){if(journal::authority()&&party_active&&in_shared_run)run_ending=4;return run_ending==4;}
     if(op==46)return arg>=0&&arg<4&&may_copy_pick(seats[arg].character);
     if(op==39)extract_survivor(arg);
     if(op==43)return hosting&&in_shared_run&&party_active;

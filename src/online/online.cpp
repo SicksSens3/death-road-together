@@ -403,6 +403,13 @@ static uint64_t skipped_members[3];
 static void checkpoint_notice_tick();
 namespace journal {
 static drjournal::Snapshot book;
+// A local game observes the native team. It never becomes a network host.
+static bool solo(){return !lobby_id&&party_active&&(town_session||in_shared_run);}
+static bool authority(){return hosting||solo();}
+static bool in_field();
+static uint8_t *actor(int);
+static int player_slot(uint8_t *);
+static uint32_t field_epoch();
 static void replay(Peer &);
 static void candidate(int,int),begin_outcome(const char *),finish_outcome();
 static drjournal::Observation before_actor(uint8_t *,int);
@@ -1271,7 +1278,8 @@ extern "C" __declspec(dllexport) void __cdecl dr_online_tick(){
             else if(action==5)load_access();
         }
     }else command=0;
-    if(game_mode&&available){checkpoint_notice_tick();recovery_tick();journal::tick();}
+    if(game_mode&&available){checkpoint_notice_tick();recovery_tick();}
+    if(game_mode&&(available||!lobby_id))journal::tick();
     if(game_mode&&hold_since)return;
     if(game_mode){update_online_ui();seat_tick();progression_tick();npcdlg::tick();vote_tick();mission_tick();update_tick();start_countdown::tick();party_frame();text_size::menu_button_gaps();}
     if(available&&sockets){for(auto &p:peers)if(p.connection)sockets->FlushMessagesOnConnection(p.connection);}

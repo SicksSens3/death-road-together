@@ -37,27 +37,64 @@ static float alpha(int i){
     auto now=GetTickCount64();
     return opacity(book.atlas.calls[i],expire[i]>now?expire[i]-now:0);
 }
+// Freeze both identities and all three native slot records at the G press.
+// AI companions can swap equipment or leave before the number key arrives.
+struct Offer {
+    int from,to;
+    uint32_t owner,recipient;
+    uint8_t gear[36];
+    char name[16];
+} offer;
+static void local_offer(int j){
+    offer={};
+    if(j<=0||j>3)return;
+    auto a=person(controlled(0)),b=person(controlled(j));
+    if(!a||!b)return;
+    offer.from=controlled(0);offer.to=controlled(j);
+    offer.owner=identity(a);offer.recipient=identity(b);
+    memcpy(offer.gear,a+0x2b0,sizeof(offer.gear));
+    portable_text(offer.name,sizeof(offer.name),(char*)b+28);
+}
+static Receipt local_weapon(uint8_t *a,uint8_t *b,int src){
+    if(src<0||src>=3||src>=FN(0x429b50,int,void*)(a)||memcmp(offer.gear,a+0x2b0,sizeof(offer.gear)))return Unavailable;
+    int weapon=FN(0x429b80,int,void*,int)(a,src);
+    if(weapon<=0||weapon>=weapon_limit||*(int*)(a+696+src*12)||FN(0x429c90,int,void*,int)(a,src))return Unavailable;
+    int slots=std::clamp(FN(0x429b50,int,void*)(b),0,3);
+    for(int dst=0;dst<slots;dst++){
+        if(*(int*)(b+696+dst*12)||FN(0x429c90,int,void*,int)(b,dst)||FN(0x429b80,int,void*,int)(b,dst))continue;
+        mission::panel::transfer_slot(a,b,src,dst);
+        if(FN(0x429b80,int,void*,int)(b,dst)!=weapon||FN(0x429b80,int,void*,int)(a,src))return Unavailable;
+        return Delivered;
+    }
+    return Full;
+}
 static Receipt give(int i,const TeamAction &q){
     const int j=q.target;
-    if(i==j||!seats[j].id)return Unavailable;
-    auto a=mission::survivor[i],b=mission::survivor[j];
+    if(i==j||j>=4||(!solo()&&!seats[j].id))return Unavailable;
+    auto a=actor(i),b=actor(j);
     if(!a||!b||a==b||a[4]>=200||a[4]!=b[4])return TooFar;
     const float x=*(float*)(a+0x2c)-*(float*)(b+0x2c),y=*(float*)(a+0x30)-*(float*)(b+0x30);
     if(!(x*x+y*y<=mission::panel::TradeDistance*mission::panel::TradeDistance))return TooFar;
     for(int k:{i,j}){
-        auto t=mission::survivor[k];
+        auto t=actor(k);
         if(t[2]!=1||t[0x64]||field(t,0x54)||field(t,0x25e)||field(t,0x200)||
-           npcdlg::seat_viewing(k)||(k&&peers[k-1].session.phase!=drnet::Phase::Ready))return Unavailable;
+           npcdlg::seat_viewing(k)||(!solo()&&k&&peers[k-1].session.phase!=drnet::Phase::Ready))return Unavailable;
     }
-    mission::panel::sample();
+    if(!solo())mission::panel::sample();
     auto &v=mission::panel::view;
-    if(!(v.deployed&(1u<<i))||!(v.deployed&(1u<<j))||v.opened)return Unavailable;
+    if(!solo()&&(!(v.deployed&(1u<<i))||!(v.deployed&(1u<<j))||v.opened))return Unavailable;
     auto from=FN(0x45c500,uint8_t*,void*)(a),to=FN(0x45c500,uint8_t*,void*)(b);
     if(!from||!to||from==to)return Unavailable;
+    if(solo()&&(state()!=0x4d1400||controlled(i)!=offer.from||controlled(j)!=offer.to||
+       identity(from)!=offer.owner||identity(to)!=offer.recipient||!mission::alive_on_team(offer.from)||
+       !mission::alive_on_team(offer.to)))return Unavailable;
     if(q.action<GiveFirst){
         int k=q.action==GiveFood?1:3;
         if(!hand_one(((int*)(from+0x288))[k],((int*)(to+0x288))[k]))return Unavailable;
-        mission::panel::sample();
+        if(!solo())mission::panel::sample();
+    }else if(solo()){
+        auto status=local_weapon(from,to,q.action-GiveFirst);
+        if(status!=Delivered)return status;
     }else{
         int src=q.action-GiveFirst;
         if(q.revision!=v.revision||src>=v.slots[i]||!v.weapons[i][src]||(v.bound[i]&(1<<src)))return Unavailable;
@@ -96,7 +133,10 @@ static bool action(int i,const TeamAction &q){
 static void request(int i,int kind,int dest=0){
     TeamAction q{book.epoch,kind>=GiveFirst?give_revision:0u,uint8_t(kind),uint8_t(dest)};
     if(!q.valid())return;
-    if(hosting)action(i,q);
+    if(solo()){
+        if(i||q.watching()||q.epoch!=field_epoch()||!in_field())return;
+        book.receipt[0]=give(0,q);receipt_until[0]=GetTickCount64()+1700;sampled=0;
+    }else if(hosting)action(i,q);
     else if(peers[0].session.phase==drnet::Phase::Ready)send_packet(peers[0],Type::TeamAction,&q,sizeof(q));
 }
 static int nearest(int i){
@@ -117,6 +157,7 @@ static void share_hud(Layout &l){
     if(now<give_until){
         char row[64];
         if(recipient<0)snprintf(row,sizeof(row),"MOVE CLOSER TO A TEAMMATE");
+        else if(solo())snprintf(row,sizeof(row),"GIVE %.10s   1 FOOD   2 MEDS   3/4/5 WEAPON",offer.name);
         else snprintf(row,sizeof(row),"GIVE P%d    1 FOOD   2 MEDS   3/4/5 WEAPON SLOT 1/2/3",recipient+1);
         l.box(34,154,238,16,menu::black,.86f);
         l.line(row,153,162,.82f,recipient<0?gold:menu::player(recipient));
@@ -135,22 +176,17 @@ static void clear(){
     wheel=map=false;room=-1;rendered=next=0;
     for(auto &e:expire)e=0;
 }
-// A visit through Unlock before creating a lobby has no network mission.
-static bool solo_town(){
-    return !lobby_id&&party_active&&town_session&&state()==0x4d1400;
-}
 static void sample(){
-    const bool solo=solo_town();
-    if(!hosting&&!solo)return;
-    uint32_t epoch=solo?1u:(mission::active?mission::epoch:0);
+    if(!authority())return;
+    uint32_t epoch=in_field()?field_epoch():0;
     if(!epoch||epoch!=book.epoch){book.atlas={};clear();}
     book.epoch=epoch;
     if(!epoch)return;
     auto &a=book.atlas;
-    for(int i=0;i<(solo?1:4);i++){
-        auto t=solo?*(uint8_t**)0x9e20e8:mission::survivor[i];
+    for(int i=0;i<4;i++){
+        auto t=actor(i);
         Spot p{};
-        if(t&&(solo||seats[i].id)&&t[2]==1&&t[4]<200&&!field(t,0x54)){
+        if(t&&(solo()||seats[i].id)&&t[2]==1&&t[4]<200&&!field(t,0x54)){
             float x=*(float*)(t+0x2c),y=*(float*)(t+0x30);
             if(x>=-8192&&x<=8192&&y>=-8192&&y<=8192)
                 p={int16_t(std::round(x)),int16_t(std::round(y)),uint8_t(t[4]+1)};
@@ -195,7 +231,7 @@ static void send_call(int kind){
     Signal s{book.epoch,on_player(kind)?book.atlas.players[i]:anchor,uint8_t(kind)};
     if(!s.valid())return;
     next=now+1050;
-    if(solo_town())place(0,s,now);
+    if(solo())place(0,s,now);
     else if(hosting)accept(i,s);
     else if(peers[0].session.phase==drnet::Phase::Ready)send_packet(peers[0],Type::Signal,&s,sizeof(s));
 }
@@ -319,7 +355,7 @@ static void draw_ring(){
     l.line("Q  CLOSE",153,106,.81f,accent);
 }
 static bool input(uint32_t type,uint32_t scan,uint8_t *e){
-    if(!book.epoch||opened||run_ending||vote_showing()||mission::panel::opened){
+    if(!book.epoch||opened||run_ending||(solo()&&state()!=0x4d1400)||vote_showing()||mission::panel::opened){
         give_until=0;wheel=map=false;return false;
     }
     bool key=type==0x300&&!e[13];
@@ -332,16 +368,19 @@ static bool input(uint32_t type,uint32_t scan,uint8_t *e){
         request(me,(cycle_key?scan==48:e[16]==1)?WatchNext:WatchPrev);
         return true;
     }
-    if(lobby_id&&key&&me>=0&&me<4&&!wheel&&!map){
+    if(key&&me>=0&&me<4&&!wheel&&!map){
         if(scan==10){
-            recipient=nearest(me);give_revision=mission::panel::view.revision;give_until=GetTickCount64()+(recipient<0?1500:4500);return true;
+            recipient=nearest(me);
+            if(solo())local_offer(recipient);
+            give_revision=solo()?field_epoch():mission::panel::view.revision;
+            give_until=GetTickCount64()+(recipient<0?1500:4500);return true;
         }
         if(GetTickCount64()<give_until&&recipient>=0){
             if(scan>=30&&scan<=34){request(me,GiveFood+int(scan)-30,recipient);give_until=0;return true;}
             give_until=0;if(scan==41)return true;
         }
     }
-    if(lobby_id&&key&&scan==16){map=!map;wheel=false;return true;}
+    if(key&&scan==16){map=!map;wheel=false;return true;}
     if(key&&scan==20){
         map=false;wheel=!wheel;highlighted=0;anchor=target(lobby_mouse_x,lobby_mouse_y);return true;
     }
@@ -395,7 +434,7 @@ static void pins(int current,float x,float y,float u){
     memcpy((void*)0x4d10c0,saved,96);
 }
 static bool draw(Layout &l){
-    if(!book.epoch||opened||run_ending||vote_showing()||mission::panel::opened){wheel=map=false;return false;}
+    if(!book.epoch||opened||run_ending||(solo()&&state()!=0x4d1400)||vote_showing()||mission::panel::opened){wheel=map=false;return false;}
     auto &a=book.atlas;
     if(!wheel&&!map){
         share_hud(l);
@@ -496,7 +535,11 @@ static bool draw(Layout &l){
             char b[48];auto p=a.players[i];
             menu::button(l,173,23+i*32,130,31,i);
             menu::head(l,i,188,38+i*32,.86f);
-            snprintf(b,sizeof(b),"P%d %.12s   R%u",i+1,book.score[i].name,p.room);
+            if(solo()&&i&&person(controlled(i))){
+                char name[16];portable_text(name,sizeof(name),(char*)person(controlled(i))+28);
+                snprintf(b,sizeof(b),"%.12s   R%u",name,p.room);
+            }
+            else snprintf(b,sizeof(b),"P%d %.12s   R%u",i+1,book.score[i].name,p.room);
             l.line(b,248,33+i*32,.88f,menu::white);
             if(a.calls[i]&&alpha(i)>0)snprintf(b,sizeof(b),"%s   R%u",label(a.calls[i]),a.pins[i].room);
             else snprintf(b,sizeof(b),"x %d   y %d",p.x,p.y);

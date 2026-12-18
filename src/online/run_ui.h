@@ -1076,6 +1076,15 @@ static void update_online_ui(){
     }else if(!strcmp(eventvote::settings_page(),"MULTIPLAYER SETTINGS")){
         options_tabs::layout("MULTIPLAYER SETTINGS");
     }
+    if(journal::solo()){
+        if(in_shared_run&&state()==0x4d13f0)run_ending=4;
+        if(run_ending==3&&!shown_ending){
+            shown_ending=run_ending;
+            eval_local("dr-solo-victory");
+        }
+        if(return_requested){return_requested=false;eval_local("quit-to-title");}
+        return;
+    }
     if(!lobby_id||!party_active)return;
     if(hosting){
         auto current=host_road_state();

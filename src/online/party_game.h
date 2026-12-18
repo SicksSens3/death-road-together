@@ -468,11 +468,11 @@ static void party_number(void *vm){
     }
 #endif
     if(op==145||op==146){
-        if(hosting&&party_active&&in_shared_run)journal::story_hint(op,arg);
+        if(journal::authority()&&party_active&&in_shared_run)journal::story_hint(op,arg);
         FN(0x424b00,void,void*,int)(vm,0);return;
     }
     if(op>=140&&op<=144){
-        if(hosting&&party_active&&in_shared_run&&!town_session)journal::candidate(op,arg);
+        if(journal::authority()&&party_active&&in_shared_run&&!town_session)journal::candidate(op,arg);
         FN(0x424b00,void,void*,int)(vm,0);return;
     }
     if(op==128||op==129){
@@ -508,7 +508,12 @@ static void party_number(void *vm){
     case 11: result=open_lobby;break;
     case 12: result=starting_slot(arg);break;
     case 13: result=create_starting_character(arg);mission_character(arg,result);break;
-    case 14: if((!lobby_id||hosting)&&(lobby_id||seats[0].character.name[0])){
+    case 14:
+        if(!lobby_id&&!seats[0].character.name[0]){
+            // Keep the native starting party when no custom pick was made.
+            party_active=in_shared_run=true;break;
+        }
+        if(!lobby_id||hosting){
         result=party_active||freeze_party();if(result&&!town_session&&!in_shared_run){
             in_shared_run=true;setup_announced=false;uint8_t activity=2;if(hosting)broadcast(Type::Activity,&activity,1);
         }

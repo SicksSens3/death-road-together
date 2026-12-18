@@ -60,13 +60,14 @@ static void publish(Kind kind,Person who,const char *title,const char *name){
     if(!++seq)++seq;
     p.id=p.result.id=seq;
     drjournal::Replay sender{};
-    sender.begin(run_serial,&p,1,0);
+    const uint32_t run=solo()?1u:run_serial;
+    sender.begin(run,&p,1,0);
     drjournal::HistoryChunk part{};
     if(!sender.make(p,part)||part.size()!=part.length)return;
     drjournal::Reader reader{};
-    if(!reader.accept(part,run_serial))return;
+    if(!reader.accept(part,run))return;
     reader.merge(pages,count,index,opened&&tab==0);
-    broadcast(Type::History,(const uint8_t*)&part,sizeof(part));
+    if(hosting)broadcast(Type::History,(const uint8_t*)&part,sizeof(part));
 #ifdef DRTC_ROAD_BENCH
     if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_OUTCOMES")){
         char line[96];snprintf(line,sizeof(line),"journal QA publish kind=%u id=%u traits=%u",
@@ -124,7 +125,7 @@ static void candidate(int op,int id){
 static void begin_outcome(const char *title){
     using namespace notes;
     decision={};
-    if(!hosting||!in_shared_run||!party_active||town_session||run_ending||!title[0])return;
+    if(!authority()||!in_shared_run||!party_active||town_session||run_ending||!title[0])return;
     portable_text(decision.title,sizeof(decision.title),title);
     decision.before=roster();
     for(int i=0;i<8;i++)
@@ -133,7 +134,7 @@ static void begin_outcome(const char *title){
 static void finish_outcome(){
     using namespace notes;
     if(!decision.title[0])return;
-    if(hosting&&in_shared_run&&party_active&&!town_session&&!run_ending){
+    if(authority()&&in_shared_run&&party_active&&!town_session&&!run_ending){
         auto after=roster();
         for(auto k:decision.before.members)observe(k,after);
         for(auto k:after.members)observe(k,after);

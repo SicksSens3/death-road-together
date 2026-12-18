@@ -752,8 +752,8 @@ static int dry_gun(uint8_t *t){
 // Both native P1 and the remote playback path call this on the Use edge.
 // Only the host resolves the nearest eligible teammate and changes reserves.
 static bool give_ammo(int seat,uint8_t *t){
-    if(!hosting||!active||!party_active||hold_since||vote_showing()||seat<0||seat>=4||
-       !seats[seat].id||survivor[seat]!=t||t[0x64]||t[4]>=200||field(t,0x200)||
+    if(!journal::authority()||!journal::in_field()||!party_active||hold_since||vote_showing()||seat<0||seat>=4||
+       (!journal::solo()&&!seats[seat].id)||journal::actor(seat)!=t||t[0x64]||t[4]>=200||field(t,0x200)||
        field(t,0x54)||field(t,0x25e)||FN(0x45c800,int,const void*)(t)<=0||
        (panel::view.opened&(1u<<seat))||npcdlg::seat_viewing(seat))return false;
     auto from=FN(0x45c500,uint8_t*,void*)(t);
@@ -761,8 +761,8 @@ static bool give_ammo(int seat,uint8_t *t){
     int *debit=nullptr,*credit=nullptr;
     float best=24.f*24.f;
     for(int i=0;i<4;i++){
-        auto u=survivor[i];
-        if(i==seat||!seats[i].id||!u||u==t||t[4]!=u[4])continue;
+        auto u=journal::actor(i);
+        if(i==seat||(!journal::solo()&&!seats[i].id)||!u||u==t||t[4]!=u[4])continue;
         float dx=*(float*)(t+0x2c)-*(float*)(u+0x2c),dy=*(float*)(t+0x30)-*(float*)(u+0x30);
         float d=dx*dx+dy*dy;
         if(!(d<=best))continue;
@@ -795,6 +795,15 @@ static void read_human_input(uint8_t *t){
     if(seat<1||!seats[seat].id){
         FN(0x45ea80,void,uint8_t*)(t);
 #ifdef DRTC_ROAD_BENCH
+        if(journal::solo()&&journal::actor(0)==t&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_SOLO_SEARCH")){
+            static uint64_t due;
+            if(!field(t,0x54)&&GetTickCount64()>=due){
+                due=GetTickCount64()+1100;
+                *(uint32_t*)(t+0x260)|=4;
+            }
+        }
+#endif
+#ifdef DRTC_ROAD_BENCH
         if(seat==0&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_TEAM_AMMO")){
             static uint64_t ready_at;
             auto other=survivor[1];
@@ -815,7 +824,7 @@ static void read_human_input(uint8_t *t){
             }
         }
 #endif
-        if(seat==0&&(field(t,0x260)&4)&&!(field(t,0x264)&4)&&give_ammo(0,t))return;
+        if((seat==0||(journal::solo()&&journal::actor(0)==t))&&(field(t,0x260)&4)&&!(field(t,0x264)&4)&&give_ammo(0,t))return;
 #ifdef DRTC_ROAD_BENCH
         if(seat==0&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_ROUTE"))test_route_input(t);
         if(seat==0&&walk_epoch&&walk_epoch==epoch&&entry_epoch==epoch&&test_walk_exit()){
@@ -1810,12 +1819,12 @@ static void swing(uint8_t *t,unsigned id){
 }
 #endif
 static Action source(uint8_t *t,bool shot){
-    if(!hosting||!active||!party_active||!t)return {};
+    if(!journal::authority()||!journal::in_field()||!party_active||!t)return {};
     const unsigned id=field(t,0),owner=shot?field(t,0x114):id;
     if(!id||id>Capacity||!owner||owner>Capacity||thing(id)!=t)return {};
     auto *hero=thing(owner);
     if(field(hero,0)!=owner||hero[2]!=1||hero[4]!=t[4])return {};
-    const int seat=seat_of(hero);
+    const int seat=journal::player_slot(hero);
     if(seat<0||seat>=4)return {};
 #ifdef DRTC_ROAD_BENCH
     if(!enabled())return {0,unsigned(seat+1),id,shot};
@@ -1857,8 +1866,8 @@ struct HitWindow {
     uint32_t gens[Capacity],scene;
     unsigned count=0,seat,room;
     HitWindow(uint8_t *t){
-        if(!action.seat||!t||!active||hold_since)return;
-        scene=epoch;seat=action.seat-1;room=t[4];
+        if(!action.seat||!t||!journal::in_field()||hold_since)return;
+        scene=journal::field_epoch();seat=action.seat-1;room=t[4];
         for(int i=1;i<=Capacity;i++){
             auto z=thing(i);
             if(z[2]==2&&z[4]==room&&field(z,0)==i&&*(int*)(z+0x254)>0){
@@ -1867,7 +1876,7 @@ struct HitWindow {
         }
     }
     ~HitWindow(){
-        if(!count||!active||scene!=epoch)return;
+        if(!count||!journal::in_field()||scene!=journal::field_epoch())return;
         for(unsigned k=0;k<count;k++){
             int i=ids[k];auto z=thing(i);
             if(life[i]==gens[k]&&field(z,0)==i&&z[2]==2&&z[4]==room&&*(int*)(z+0x254)<=0)
@@ -7161,6 +7170,9 @@ static void mission_character(int seat,int id){
 // loader ignores them; old saves fall back to the saved team's roster order.
 static const char *saved_owner(int seat){
     static char line[128+drtrunk::Length+2];
+    if(journal::solo()&&in_shared_run&&seat==0){
+        line[0]=0;journal::save_campaign(line,sizeof(line));return line;
+    }
     if(!hosting||!party_active||!in_shared_run||seat<0||seat>=4||!seats[seat].id)return "";
     snprintf(line,sizeof(line),"// dr2c-seat %llu %d",(unsigned long long)seats[seat].id,mission::character[seat]);
     if(seat==0){
@@ -7176,6 +7188,9 @@ static const char *saved_owner(int seat){
 }
 static void resume_saved_run(const char *save){
     using namespace mission;
+    if(!lobby_id&&!party_active&&save){
+        journal::load_campaign(save);resume_pending=true;return;
+    }
     if(!hosting||!lobby_id||party_active||!save)return;
     // The loader owns the VM call stack. Read its borrowed string here and
     // activate the session from the next main-thread tick after it returns.
@@ -7204,6 +7219,11 @@ static void resume_saved_run(const char *save){
 static void activate_resumed_run(){
     using namespace mission;
     resume_pending=false;
+    if(!lobby_id&&!party_active){
+        read_team();
+        if(std::any_of(road_team,road_team+8,alive_on_team))party_active=in_shared_run=true;
+        return;
+    }
     if(!hosting||!lobby_id||party_active)return;
     read_team();
     if(std::none_of(road_team,road_team+8,alive_on_team)){joinable(true);return;}
@@ -7266,10 +7286,12 @@ static void mission_reset(bool recovering){
 static void cycle_survivor(int seat){
     using namespace mission;
     auto team=road_team;int start=0;
-    for(int i=0;i<8;i++)if(team[i]==character[seat])start=i;
+    const int current=journal::solo()?*(int*)0x9e2238:character[seat];
+    for(int i=0;i<8;i++)if(team[i]==current)start=i;
     for(int step=1;step<=8;step++){
         int id=team[(start+step)%8];if(!id)continue;
-        bool taken=false;for(int i=0;i<4;i++)if(seats[i].id&&character[i]==id)taken=true;
+        bool taken=id==current;
+        if(lobby_id)for(int i=0;i<4;i++)if(seats[i].id&&character[i]==id)taken=true;
         if(taken)continue;
         for(int n=1;n<=Capacity;n++){
             auto t=thing(n);
@@ -7279,7 +7301,9 @@ static void cycle_survivor(int seat){
             if(!pet_bank_bodies(field(ch,0x96))){
                 auto look=describe_world(ch);if(!look.name[0]||!engine_valid(look))continue;
             }
-            character[seat]=id;find_survivors();
+            if(journal::solo()){
+                if(t[0x64]||ch[16]!=1||t[4]>=200||field(t,0x54)||crew_body(id)!=t)continue;
+            }else{character[seat]=id;find_survivors();}
             if(!seat){
                 *(uint8_t**)0x9e20e8=t;*(int*)0x9e2238=id;
                 FN(0x4548f0,void,int)(t[4]);
@@ -7291,6 +7315,11 @@ static void cycle_survivor(int seat){
 }
 static bool mission_cycle_key(){
     using namespace mission;
+    if(journal::solo()&&state()==0x4d1400&&journal::in_field()){
+        auto t=journal::actor(0);
+        if(t&&!field(t,0x54)){cycle_survivor(0);return true;}
+        return false;
+    }
     if(vote_showing()||!lobby_id)return false;
     if(hosting&&active&&state()==0x4d1400){if(survivor[0])cycle_survivor(0);return true;}
     if(!hosting&&state()==(int)(uintptr_t)guest_state){switch_requested=true;return true;}

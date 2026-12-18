@@ -1,5 +1,13 @@
 # Where we left off
 
+## Solo play in the online build | Protocol 95
+
+Start, Continue and Unlock now collect journal data without a lobby. The native player controls the P1 report. AI companions appear on the map and can receive handoffs. Keep them out of the Steam roster, player totals and votes. The local team reads the game's current character, active bodies and riding crew. Observe native dialogue choices without taking over the event. A host alone can also record choices without opening a vote.
+
+Solo saves carry the optional journal reference only. A missing companion file leaves normal Continue available. Keep the game-save and game-load recipe changes together. Everyone testing together needs the same refreshed scripts. No wire changes.
+
+Fake Steam tests covered native solo startup with a buddy, road choices, the map, floor pings, a searched fridge, a counted pickup, food and weapon transfers, a three-round handoff from nine, switching characters twice and a staged victory. A fresh process restored three pages and the previous road distance and displayed a staged defeat. Recheck full campaigns, real Steam, rare companions and unusual scripted inventory changes. See [controls](docs/team-journal.md).
+
 ## P95 controls and Unlock
 
 Q opens and closes the team wheel. When spectating, left-click follows the next living survivor and right-click follows the previous one. Brackets still work. Keep notebook and wheel clicks ahead of spectator input. Release events still reach the mouse handler to clear held buttons.

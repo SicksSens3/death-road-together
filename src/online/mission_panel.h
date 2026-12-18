@@ -176,7 +176,8 @@ static void transfer_slot(uint8_t *source,uint8_t *target,int from,int to){
     alignas(4) uint8_t a[0x150]{},b[0x150]{};
     *(void**)(a+0x110)=source;*(int*)(a+4)=from;
     *(void**)(b+0x110)=target;*(int*)(b+4)=to;
-    FN(0x4b0350,void,void*,void*)(a,b);advance();sample();
+    FN(0x4b0350,void,void*,void*)(a,b);
+    if(lobby_id){advance();sample();}
 }
 static void apply(int seat,const MenuCommand &cmd){
     sample();

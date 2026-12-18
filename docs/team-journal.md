@@ -2,6 +2,15 @@
 
 Everyone in the lobby needs the same build and content pack.
 
+## Playing solo
+
+Start a game or use Continue Game from the online mod's title screen without creating a lobby. Unlock also works on your own. These controls belong to the P95 online build. The separate offline edition is unchanged.
+
+- Use **Q** for calls, **middle-click** to mark the floor and **M** for the room map. The map shows your deployed companions. Floor markers fade after eight seconds and disappear after ten.
+- Use **J** for the notebook. Road choices resolve normally. You can review the choice, measured changes, crew sheets and your report without a vote. The final spotlight uses your last character. Switching bodies keeps one report for you.
+- On foot, press **Tab** to take control of the next available survivor. Use **G** beside a companion to hand over supplies or an eligible weapon. The prompt names the recipient. Interact beside a companion with an empty equipped gun to share matching ammo. The same proximity and inventory checks apply.
+- Searches, dialogue indicators and ammo warnings use the local game. Solo calls stay on your screen. There are no remote seats to reconnect, vote, wait for or spectate. Personal progress uses the game's normal rules.
+
 ## Calls and map
 
 In a mission or the Unlock area, point at a location and press **Q**. Click a wedge or use its number. The middle of the wheel previews the call under your cursor. Click the center or press Q to close without sending. The game keeps running.
@@ -35,7 +44,7 @@ After losing your last playable survivor, **left-click (MB1)** for the next surv
 
 Press **J** or click the notebook. Use **1** for events, **2** for party details and **3** for the run report. Use the arrow keys or scroll wheel to move through entries. The host picks the story once for the group. Results and roster changes appear after the host observes them. The notebook has ten variants each at 32 stops and for 89 forecast labels. Other encounters keep the game text.
 
-Up to 32 finished entries, totals and character appearances can follow a hosted campaign through Continue Game. Keep the host’s journal file in the mod configuration directory with the corresponding save. If the file is missing or the returning roster does not match, the game can still load without that history.
+Up to 32 finished entries, totals and character appearances can follow a solo or hosted campaign through Continue Game. Keep the journal file in the mod configuration directory with the corresponding save. If the file is missing or the returning roster does not match, the game can still load without that history.
 
 Each player gets a spotlight at the end. The report uses the last character they controlled. A player who ended up spectating keeps that character with a muted portrait and skull. **Enter** or a click advances the reveal. **Esc** goes to the report. Press **R** on the final report to replay.
 

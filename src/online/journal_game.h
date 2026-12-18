@@ -19,6 +19,73 @@ static uint32_t identity(uint8_t *);
 static uint32_t pending,chosen,settling;
 static uint64_t settle_until;
 static uint64_t sampled;
+// The local player keeps one report when switching bodies. The other
+// field slots are nearby AI companions, never network seats or voters.
+static struct LocalTeam {
+    int ids[4]{};
+    uint32_t epoch=0;
+    bool field=false;
+    uint64_t refresh=0;
+    bool dialogue=false;
+    uint64_t talk_until=0;
+    uint32_t text_hash=0;
+    char title[40]{},choices[8][80]{};
+    int count=0;
+    drroad::Motion road{};
+    uint64_t motion_at=0;
+} local_team;
+static bool in_field(){return lobby_id?mission::active:solo()&&local_team.field;}
+static uint32_t field_epoch(){return lobby_id?mission::epoch:local_team.epoch;}
+static int controlled(int slot){return lobby_id?mission::character[slot]:local_team.ids[slot];}
+static uint8_t *actor(int slot){
+    if(slot<0||slot>3)return nullptr;
+    if(lobby_id)return mission::survivor[slot];
+    if(!in_field())return nullptr;
+    auto t=mission::crew_body(local_team.ids[slot]);
+    if(!t||t[0x64]||(!slot&&t!=*(uint8_t**)0x9e20e8))return nullptr;
+    return t;
+}
+static int player_slot(uint8_t *t){
+    if(lobby_id)return mission::seat_of(t);
+    return t&&t==actor(0)?0:-1;
+}
+static void local_roster(uint64_t now){
+    auto &team=local_team;
+    bool live=state()==0x4d1400&&!run_ending;
+    if(!live&&team.field&&!run_ending&&(eventvote::modal()||mission::panel::native_menu()||state()==0x4d14ec))
+        live=*(uint8_t*)0x9e20e4==1;
+    auto hero=live?*(uint8_t**)0x9e20e8:nullptr;
+    int current=hero&&hero[2]==1?*(int*)(hero+0x148):0;
+    if(team.field==live&&(!live||current==team.ids[0])&&now<team.refresh)return;
+    if(live!=team.field){
+        if(live&&!++team.epoch)++team.epoch;
+        team.field=live;
+        sampled=0;
+    }
+    team.refresh=now+100;
+    mission::read_team();
+    if(!live)current=team.ids[0];
+    if(!mission::alive_on_team(current)){
+        current=0;
+        if(!live)for(int id:mission::road_team)if(mission::alive_on_team(id)){current=id;break;}
+    }
+#ifdef DRTC_ROAD_BENCH
+    if(current&&team.ids[0]&&current!=team.ids[0]&&getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_SOLO_JOURNAL"))
+        log_line("journal QA switched");
+#endif
+    team.ids[0]=current;
+    int n=1;
+    for(int id:mission::road_team)
+        if(live&&n<4&&id!=current&&mission::alive_on_team(id)&&mission::crew_body(id))team.ids[n++]=id;
+    while(n<4)team.ids[n++]=0;
+    for(int k=0;k<8;k++){
+        auto &v=mission::crew[k];v=mission::read_crew(k);v.owner=0;
+        if(!v.id)continue;
+        for(int i=0;i<4;i++)if(v.id==team.ids[i])v.owner=uint8_t(i+1);
+        v.fielded=live&&mission::crew_body(v.id);
+    }
+}
+
 #include "outcome_game.h"
 static drjournal::Road roads[4];
 static drjournal::Cast cast;
@@ -52,7 +119,7 @@ static void reset(){
     for(auto &peer:peers)peer.history={};
     book={};cast={};count=index=scroll=tab=member_index=0;area=pending=chosen=settling=0;
     opened=ended=playing=false;sampled=0;
-    road_pauser=0;
+    road_pauser=0;local_team={};
 }
 static void sample_party(){
     // Same six shared supply slots as the host inventory panel. Take the
@@ -76,7 +143,7 @@ static void page(uint32_t id,const char *title,const char *text,drvote::Note not
     for(unsigned i=0;i+1<sizeof(p.text)&&text[i];i++)p.text[i]=text[i]=='\n'?'\n':
         (text[i]>=32&&text[i]<=126&&text[i]!='$'?text[i]:' ');
     drstories::apply(p.text,sizeof(p.text),note);
-    if(!hosting)return;
+    if(!authority())return;
     pending=p.result.id=id;chosen=0;
 }
 static void pick(int i){
@@ -102,18 +169,64 @@ static void measured(drjournal::Result &r,bool initial){
         char name[16];portable_text(name,sizeof(name),(char*)c+28);
         snprintf(part,sizeof(part),"%s %+d HP",name,health-hp[i]);r.add(part);
     }
-    if(initial||memcmp(&prior,&r,sizeof(r)))broadcast(Type::Result,(uint8_t*)&r,sizeof(r));
+    if(hosting&&(initial||memcmp(&prior,&r,sizeof(r))))broadcast(Type::Result,(uint8_t*)&r,sizeof(r));
 }
 static void result(){
-    if(!pending||!hosting||!count||pages[0].id!=pending)return;
+    if(!pending||!authority()||!count||pages[0].id!=pending)return;
     pending=0;
     if(chosen!=pages[0].id)return;
     chosen=0;
     measured(pages[0].result,true);
     // Continue measuring only while the resulting road dialogue is visible.
-    settling=mission::active?0:pages[0].id;
+    settling=in_field()?0:pages[0].id;
     settle_until=GetTickCount64()+1200;
     finish_outcome();
+}
+// Observe native solo choices without installing a ballot or delaying OK.
+static void local_pick(){
+    auto &t=local_team;
+    if(!pending||chosen||!t.dialogue||count==0)return;
+#ifdef DRTC_ROAD_BENCH
+    if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_SOLO_JOURNAL"))log_line("journal QA local choice");
+#endif
+    int pick=eventvote::num(0x179c);
+    if(pick<0||pick>=t.count)pick=0;
+    chosen=pending;settling=0;
+    begin_outcome(t.title);
+    sample_party();
+    portable_text(pages[0].result.choice,80,t.choices[pick]);
+}
+static void local_event(){
+    auto &t=local_team;
+    const bool modal=eventvote::modal();
+    if(!modal){eventvote::local_menu=eventvote::administrative=false;}
+    if(!modal||eventvote::local_menu||eventvote::administrative||run_ending){
+        if(t.dialogue)result();
+        t.dialogue=false;return;
+    }
+    char title[40]{},body[5000]{};
+    auto data=eventvote::data();
+    eventvote::clean(title,sizeof(title),(const char*)data,40);
+    eventvote::clean(body,sizeof(body),(const char*)data+0x5c,4999);
+    int options=eventvote::num(0x13fc);
+    if(!body[0]||options<0||options>8)return;
+    uint32_t hash=2166136261u;
+    for(const char *p=body;*p;p++)hash=(hash^uint8_t(*p))*16777619u;
+    if(t.dialogue&&(strcmp(t.title,title)||t.text_hash!=hash)){
+        result();t.dialogue=false;
+    }
+    if(!t.dialogue){
+        t.dialogue=true;t.text_hash=hash;
+        memcpy(t.title,title,sizeof(title));t.count=std::max(1,options);
+        for(int i=0;i<t.count;i++){
+            if(options)eventvote::clean(t.choices[i],80,(const char*)data+0x1404+0x70*i,79);
+            else strcpy(t.choices[i],"OK");
+        }
+        auto &seq=eventvote::sequence;
+        if(!++seq)++seq;
+        page(seq,title,body,select_note(body));
+    }
+    if(eventvote::num(0x17a0))local_pick();
 }
 static void replay(Peer &peer){
     // The current prompt already arrives through the normal vote snapshot.
@@ -191,17 +304,17 @@ static drjournal::Life lives[4];
 
 static uint32_t generation(unsigned id){return mission::life[id]?mission::life[id]:1;}
 static void scene(){
-    if(area==mission::epoch)return;
-    area=mission::epoch;
+    if(area==field_epoch())return;
+    area=field_epoch();
     for(auto &o:objects)o={};
 }
 static bool checked(unsigned id,unsigned gen){
-    if(area!=mission::epoch||!id||id>drmission::Capacity)return false;
+    if(area!=field_epoch()||!id||id>drmission::Capacity)return false;
     auto &s=objects[id].search;
     return s.searched&&s.prior.generation==gen;
 }
 static void kill(unsigned seat,unsigned id,unsigned gen){
-    if(!hosting||!playing||!mission::active||!id||id>drmission::Capacity||seat>=4)return;
+    if(!authority()||!playing||!in_field()||!id||id>drmission::Capacity||seat>=4)return;
     scene();
     auto &v=objects[id];gen=gen?gen:1;
     if(v.lethal!=gen){v.lethal=gen;if(book.score[seat].kills!=UINT32_MAX)++book.score[seat].kills;}
@@ -221,16 +334,18 @@ struct ChoiceSearch {
 static ChoiceSearch choice_search;
 static void targeted(uint8_t *t,uint8_t *hero){
     choice_search={};
-    if(!hosting||!playing||!mission::active||!t||t[2]!=3||t[3]!=0)return;
+    if(solo()&&in_field()&&t&&t[2]==1&&hero==actor(0))
+        local_team.talk_until=GetTickCount64()+1200;
+    if(!authority()||!playing||!in_field()||!t||t[2]!=3||t[3]!=0)return;
     unsigned id=field(t,0);
     if(!id||id>drmission::Capacity||mission::thing(id)!=t)return;
     scene();auto &o=objects[id];
     o.targeted=generation(id);o.targeted_until=GetTickCount64()+30000;
     if(o.search.prior.generation!=o.targeted)o.search.sample(prop(t,o.targeted),true);
-    int i=hero?mission::seat_of(hero):-1;
-    if(i>=0&&i<4&&mission::survivor[i]==hero&&!o.search.searched){
-        int who=mission::character[i];
-        if(auto c=person(who))choice_search={mission::epoch,o.targeted,identity(c),id,i,who,o.targeted_until};
+    int i=hero?player_slot(hero):-1;
+    if(i>=0&&i<4&&actor(i)==hero&&!o.search.searched){
+        int who=controlled(i);
+        if(auto c=person(who))choice_search={field_epoch(),o.targeted,identity(c),id,i,who,o.targeted_until};
     }
 }
 static bool sample_prop(unsigned id,uint8_t *t,bool touched){
@@ -247,7 +362,7 @@ static bool sample_prop(unsigned id,uint8_t *t,bool touched){
     return found;
 }
 static void world(){
-    if(!hosting||!playing||!mission::active)return;
+    if(!authority()||!playing||!in_field())return;
     scene();
     // A script can resolve after the player's input event has returned.
     // Observe every resident room even when no network frame is due.
@@ -266,13 +381,13 @@ static void died(int i,int cause){
     portable_text(s.last,sizeof(s.last),(char*)c+28);
 }
 static void on_death(){
-    if(!hosting||!playing||ended)return;
+    if(!authority()||!playing||ended)return;
     for(int i=0;i<4;i++){
         auto &l=lives[i];
         if(!l.id||l.down)continue;
-        int cause=pending?5:mission::active?1:2;
-        if(mission::active){
-            auto t=mission::survivor[i];
+        int cause=pending?5:in_field()?1:2;
+        if(in_field()){
+            auto t=actor(i);
             if(t&&t[2]==1&&*(int*)(t+0x148)==l.id&&*(int*)(t+0x68)>0)cause=3;
         }
         died(i,cause);
@@ -313,19 +428,21 @@ static drjournal::Inventory inventory(uint8_t *c){
 // for the same player, same generation, an exhausted search and a real gain.
 static uint8_t *choice_actor(){
     auto &q=choice_search;
-    if(!q.id||!playing||!hosting||!mission::active||mission::epoch!=q.epoch||
-       generation(q.id)!=q.gen||mission::character[q.seat]!=q.character||GetTickCount64()>q.deadline)return nullptr;
+    if(!q.id||!playing||!authority()||!in_field()||field_epoch()!=q.epoch||
+       generation(q.id)!=q.gen||controlled(q.seat)!=q.character||GetTickCount64()>q.deadline)return nullptr;
     auto c=person(q.character);
     auto t=mission::thing(q.id);
     return c&&identity(c)==q.seed&&field(t,0)==q.id&&t[2]==3&&!t[3]?c:nullptr;
 }
 static void choice_start(){
+    if(local_team.dialogue)local_pick();
     auto &q=choice_search;q.sampling=false;
     if(auto c=choice_actor()){
         q.before=inventory(c);q.sampling=!objects[q.id].search.searched;
     }
 }
 static void choice_end(){
+    if(local_team.dialogue){result();local_team.dialogue=false;}
     auto &q=choice_search;
     if(!q.sampling)return;
     q.sampling=false;
@@ -347,19 +464,19 @@ struct Nearby { Candidate items[drmission::Capacity];int n; };
 static Nearby nearby[4];
 static drjournal::Observation before_actor(uint8_t *t,int event){
     drjournal::Observation v;
-    if(event!=4||!playing||!hosting||!mission::active||!t||hold_since||t[4]>=200)return v;
+    if(event!=4||!playing||!authority()||!in_field()||!t||hold_since||t[4]>=200)return v;
     if(t[2]==2){
         // Only the target of this actual zombie update can get this cause.
         unsigned id=field(t,0x1ec);
         if(!id||id>drmission::Capacity)return v;
         auto victim=mission::thing(id);
         if(field(victim,0)!=id||victim[2]!=1||victim[4]!=t[4])return v;
-        v.seat=mission::seat_of(victim);v.zombie=true;t=victim;
-    }else if(t[2]==1)v.seat=mission::seat_of(t);
-    if(v.seat<0||v.seat>=4||!seats[v.seat].id)return {};
+        v.seat=player_slot(victim);v.zombie=true;t=victim;
+    }else if(t[2]==1)v.seat=player_slot(t);
+    if(v.seat<0||v.seat>=4||!occupied(v.seat))return {};
     v.character=*(int*)(t+0x148);auto c=person(v.character);
-    if(!c||mission::character[v.seat]!=v.character||*(int*)(c+320)<=0)return {};
-    v.epoch=mission::epoch;
+    if(!c||controlled(v.seat)!=v.character||*(int*)(c+320)<=0)return {};
+    v.epoch=field_epoch();
     if(v.zombie)return v;
     scene();bind(v.seat,v.character);v.before=inventory(c);
     auto &list=nearby[v.seat];list.n=0;
@@ -378,9 +495,9 @@ static drjournal::Observation before_actor(uint8_t *t,int event){
     return v;
 }
 static void after_actor(const drjournal::Observation &v){
-    if(v.seat<0||!mission::active||v.epoch!=mission::epoch||mission::character[v.seat]!=v.character)return;
+    if(v.seat<0||!in_field()||v.epoch!=field_epoch()||controlled(v.seat)!=v.character)return;
     if(v.zombie){if(lives[v.seat].id==v.character)died(v.seat,4);return;}
-    auto c=person(v.character);auto hero=mission::survivor[v.seat];
+    auto c=person(v.character);auto hero=actor(v.seat);
     if(!hero||!c||*(int*)(c+320)<=0)return;
     auto &list=nearby[v.seat];if(!list.n)return;
     drjournal::Gains gains{v.before,inventory(c)};
@@ -405,36 +522,52 @@ static void after_actor(const drjournal::Observation &v){
     }
 }
 static void score(){
-    const bool driving=host_road_state()==RoadDriving&&*(int*)0xa102f8!=0&&*(float*)0xa10308>0;
+    const bool moving=solo()?(state()==0x4d1364||state()==0x4d1374):host_road_state()==RoadDriving;
+    const bool driving=moving&&*(int*)0xa102f8!=0&&*(float*)0xa10308>0;
+    auto &motion=solo()?local_team.road:road_motion_sent;
+    if(solo()&&driving){
+        float trip=*(float*)0x79db70;auto now=GetTickCount64();
+        if(trip>=-10000000.f&&trip<=10000000.f){
+            if(drroad::new_trip(motion,trip,now-local_team.motion_at)&&!++motion.generation)++motion.generation;
+            motion.trip=trip;local_team.motion_at=now;
+        }
+    }
     for(int i=0;i<4;i++){
-        auto &s=book.score[i];int id=mission::character[i];
-        if(!seats[i].id){s.alive=0;lives[i]={};roads[i].moving=false;continue;}
-        if(!s.name[0])portable_text(s.name,sizeof(s.name),persona(seats[i].id));
+        auto &s=book.score[i];int id=controlled(i);
+        if(!occupied(i)){s.alive=0;lives[i]={};roads[i].moving=false;continue;}
+        if(!s.name[0])portable_text(s.name,sizeof(s.name),solo()?"You":persona(seats[i].id));
         if(mission::alive_on_team(id)){bind(i,id);remember_actor(i,person(id));}else s.alive=0;
-        roads[i].advance(road_motion_sent.generation,road_motion_sent.trip,driving&&s.alive);
+        roads[i].advance(motion.generation,motion.trip,driving&&s.alive);
         s.travel=uint32_t(std::min(roads[i].total,4294967295.));
     }
 }
 static void tick(){
-    if(!lobby_id)return;
     if(playing&&!party_active)reset();
+    if(!lobby_id&&!solo())return;
     if(party_active&&!playing){
         playing=true;area=0;
         for(auto &l:lives)l={};
         for(auto &r:roads)r={};
-        if(hosting){book.final=0;for(auto &s:book.score)s={};campaign::restore();}
+        if(authority()){book.final=0;for(auto &s:book.score)s={};campaign::restore();}
     }
+    if(solo()){
+        local_roster(GetTickCount64());
+        if(in_field()&&state()==0x4d1400)world();
+    }
+    // A host playing alone also uses native choices, with no vote snapshot.
+    if(solo()||(hosting&&playing&&!seats[1].id&&!seats[2].id&&!seats[3].id&&!eventvote::ballot.id))
+        local_event();
     if(hosting&&playing&&campaign::share&&run_announced){
         for(auto &peer:peers)if(peer.session.phase==drnet::Phase::Ready)replay(peer);
         campaign::share=false;
     }
-    if(run_ending&&!ended&&party_active&&(hosting||book.final)){
-        if(hosting){
+    if(run_ending&&!ended&&party_active&&(authority()||book.final)){
+        if(authority()){
             on_death();
             // An assignment can change between the last sample and the ending.
             // Keep the last recorded appearance when the seat has no living role.
-            for(int i=0;i<4;i++)if(seats[i].id&&mission::alive_on_team(mission::character[i]))
-                bind(i,mission::character[i]);
+            for(int i=0;i<4;i++)if(occupied(i)&&mission::alive_on_team(controlled(i)))
+                bind(i,controlled(i));
 #ifdef DRTC_ROAD_BENCH
             if(getenv("DRTC_FAKE_STEAM")&&getenv("DRTC_TEST_AWARD_OUTCOME")){
                 for(int i=0;i<4;i++)if(seats[i].id){
@@ -498,10 +631,10 @@ static void tick(){
         }
     }
 #endif
-    if(!hosting)return;
+    if(!authority())return;
     auto now=GetTickCount64();if(now<sampled&&!hold_since&&!run_ending)return;sampled=now+120;
     if(settling){
-        if(now>settle_until||mission::active||hold_since||ended||!eventvote::modal())settling=0;
+        if(now>settle_until||in_field()||hold_since||ended||!eventvote::modal())settling=0;
         else for(int i=0;i<count;i++)if(pages[i].id==settling){measured(pages[i].result,false);break;}
     }
     book.checked=1;book.waiting=uint8_t(waiting_seats);
@@ -513,10 +646,17 @@ static void tick(){
         if(mission::active&&!peers[i-1].has_view)book.loading|=1<<i;
     }
     if(playing&&!hold_since){
-        if(mission::active){
-            if(mission::panel::freeze())book.menus=mission::panel::view.opened;
+        if(in_field()){
+            if(lobby_id&&mission::panel::freeze())book.menus=mission::panel::view.opened;
             for(int i=0;i<4;i++){
-                if(mission::dry_gun(mission::survivor[i]))book.dry|=1<<i;
+                if(mission::dry_gun(actor(i)))book.dry|=1<<i;
+                if(solo()){
+                    if(!i&&local_team.talk_until&&local_team.dialogue&&now<=local_team.talk_until){
+                        portable_text(book.trading[0],32,local_team.title[0]?local_team.title:"Trader");
+                        local_team.talk_until=now+200;
+                    }
+                    continue;
+                }
                 unsigned k=npcdlg::table.seat_slot[i];
                 if(k<drnpc::MaxSessions&&npcdlg::table.slots[k].active){
                     auto title=npcdlg::host_slots[k].open.title;
@@ -532,6 +672,7 @@ static void tick(){
         }
         if(!ended){on_death();score();}
     }
+    if(!hosting)return;
     for(auto &p:peers)if(p.session.phase==drnet::Phase::Ready){
         if(memcmp(&p.last_book,&book,sizeof(book))){
             if(book.final&&!p.last_book.final&&!send_packet(p,Type::Cast,&cast,sizeof(cast)))continue;
@@ -576,7 +717,7 @@ static void head(int seat,float x,float y,float u){
         text(dots,x,y-41*u,u*1.25f,0xffffff,true);
         char who[28];snprintf(who,sizeof(who),"P%d %.19s",seat+1,book.trading[seat]);
         text(who,x,y-49*u,u*.74f,gold,true);
-    }else if((book.dry&(1<<seat))&&int(seat)!=local_slot())
+    }else if((book.dry&(1<<seat))&&(solo()||int(seat)!=local_slot()))
         text("OUT OF AMMO",x,std::max(y-34*u,12*u),u*.83f,time/380%2?0xffea38:0xffb921,true);
 }
 static void marker(float x,float y,float u){
@@ -591,7 +732,7 @@ static void marker(float x,float y,float u){
 #endif
 }
 static void marks(int room,float x,float y,float u){
-    if(!hosting||area!=mission::epoch)return;
+    if(!authority()||area!=field_epoch())return;
     for(int id=1;id<=drmission::Capacity;id++)if(checked(id,generation(id))){
         auto t=mission::thing(id);
         if(field(t,0)!=id||t[2]!=3||t[3]||t[4]!=room||field(t,0x202)||
@@ -739,7 +880,7 @@ static void turn(int dir){
 }
 static bool input(uint32_t type,uint32_t scan,uint8_t *e){
     if(!party_active||hold_since)return false;
-    if(!lobby_id)return field_ui::solo_town()&&field_ui::input(type,scan,e);
+    if(!lobby_id&&!solo())return false;
     bool click=type==0x401&&e[16]==1;
     if(click&&!reveal&&!field_ui::wheel&&!field_ui::map){
         Layout l;int x,y;memcpy(&x,e+20,4);memcpy(&y,e+24,4);
@@ -849,7 +990,7 @@ static void scores(Layout &l){
 }
 #ifdef DRTC_ROAD_BENCH
 // Send the same down/up pair as SDL, through the game's normal event queue.
-static void test_input(int button,int x=0,int y=0){
+static void test_input(int button,int x=0,int y=0,int key=20){
     auto push=resolve<int(__cdecl*)(void*)>(GetModuleHandleA("SDL2.dll"),"SDL_PushEvent");
     if(!push)return;
     for(int up=0;up<=1;up++){
@@ -858,8 +999,72 @@ static void test_input(int button,int x=0,int y=0){
         if(button){
             e[16]=uint8_t(button);e[17]=uint8_t(!up);e[18]=1;
             memcpy(e+20,&x,4);memcpy(e+24,&y,4);
-        }else{e[12]=uint8_t(!up);e[16]=20;e[20]='q';}
+        }else{e[12]=uint8_t(!up);e[16]=uint8_t(key);e[20]=key==20?'q':0;}
         if(push(e)!=1)log_line("journal QA SDL input failed");
+    }
+}
+static void test_solo(){
+    if(!solo()||!getenv("DRTC_FAKE_STEAM")||!getenv("DRTC_TEST_SOLO_JOURNAL"))return;
+    static uint64_t start=GetTickCount64(),due;
+    static int phase;
+    auto now=GetTickCount64();if(now<due)return;due=now+1000;
+    int members=0;for(auto &v:mission::crew)members+=v.id!=0;
+    char trace[230];snprintf(trace,sizeof(trace),
+        "journal QA solo ms=%u field=%u roster=%d actor=%d mates=%d pages=%d result=%d tab=%d open=%d map=%d wheel=%d pin=%d give=%d dist=%u end=%u",
+        unsigned(now-start),book.epoch,members,!!actor(0),!!actor(1),count,count&&!!pages[0].result.choice[0],
+        tab,opened,field_ui::map,field_ui::wheel,book.atlas.calls[0],book.receipt[0],book.score[0].travel,run_ending);
+    log_line(trace);
+    if(!in_field()&&eventvote::modal()&&local_team.dialogue&&!run_ending&&now-start>2000&&now-start<9500){
+        // Confirm a native choice as the host would, without a ballot.
+        eventvote::num(0x13e8)=eventvote::num(0x13ec);
+        eventvote::num(0x179c)=eventvote::num(0x17a4)=0;eventvote::num(0x17a0)=1;
+    }
+    if(!in_field()||state()!=0x4d1400||run_ending||phase>=18)return;
+    if(getenv("DRTC_TEST_SOLO_SEARCH")&&actor(0)){
+        auto inv=inventory(person(controlled(0)));
+        char l[108];snprintf(l,sizeof(l),"journal QA supplies phase=%d bullets=%d finds=%u gifts=%u",phase,
+            inv.supply[4],book.score[0].items,book.score[0].gifts);log_line(l);
+    }
+    auto key=[](int scan){test_input(0,0,0,scan);};
+    switch(phase++){
+    case 0:key(20);break;
+    case 2:key(20);break;
+    case 3:{Layout l;test_input(2,int(l.w*.32f),int(l.h*.64f));break;}
+    case 4:key(16);break;
+    case 6:key(16);break;
+    case 7:
+        if(actor(0)&&actor(1)&&actor(0)[4]==actor(1)[4]){
+            // Place the test companion in reach before the AI walks away.
+            memcpy(actor(1)+0x2c,actor(0)+0x2c,8);
+            ((int*)(person(controlled(0))+0x288))[1]=2;
+            field_ui::sample();key(10);key(30);
+        }
+        break;
+    case 8:
+        if(book.receipt[0]!=drjournal::Delivered||book.score[0].gifts!=1)
+            log_line("journal QA solo handoff failed");
+        if(getenv("DRTC_TEST_SOLO_GEAR")&&actor(0)&&actor(1)){
+            memcpy(actor(1)+0x2c,actor(0)+0x2c,8);
+            int k=mission::dry_gun(actor(1));
+            if(k){
+                int &reserve=((int*)(person(controlled(0))+0x288))[k];
+                int &received=((int*)(person(controlled(1))+0x288))[k];
+                reserve=9;
+                if(mission::give_ammo(0,actor(0))&&reserve==6&&received==3&&!mission::give_ammo(0,actor(0)))
+                    log_line("journal QA solo ammo confirmed");
+            }
+            field_ui::sample();key(10);key(32);
+        }
+        break;
+    case 9:
+        if(getenv("DRTC_TEST_SOLO_GEAR")&&book.receipt[0]==drjournal::Delivered)
+            log_line("journal QA solo weapon confirmed");
+        key(13);break;
+    case 11:key(31);break;
+    case 13:key(32);break;
+    case 14:key(13);break;
+    case 15:if(actor(1))key(43);break;
+    case 17:if(actor(1))key(43);break;
     }
 }
 static void test_town(){
@@ -891,26 +1096,20 @@ static void test_town(){
 #endif
 static void draw(){
 #ifdef DRTC_ROAD_BENCH
-    test_town();
+    test_solo();test_town();
 #endif
     if(hold_since||console_captures())return;
-    if(!lobby_id){
-        if(!field_ui::solo_town()){
-            if(book.epoch&&(!party_active||!town_session)){field_ui::clear();book={};}
-            else field_ui::wheel=false;
-            return;
+    if(!lobby_id&&!solo())return;
+    if(solo()&&state()==0x4d1400&&in_field()){
+        const float scale=*(float*)0x4d14ac;
+        const float x=FN(0x404e00,float,void)()*.5f-*(float*)0xa10340*scale;
+        const float y=FN(0x404e20,float,void)()*.5f-*(float*)0xa10344*scale;
+        int room=*(int*)0x9d6294;
+        marks(room,x,y,scale);pins(room,x,y,scale);
+        for(int i=0;i<4;i++){
+            auto t=actor(i);
+            if(t&&t[4]==room&&!field(t,0x54))head(i,x+*(float*)(t+0x2c)*scale,y+*(float*)(t+0x30)*scale,scale);
         }
-        field_ui::sample();
-        Layout l;
-        float scale=*(float*)0x4d14ac;
-        pins(*(int*)0x9d6294,l.w*.5f-*(float*)0xa10340*scale,l.h*.5f-*(float*)0xa10344*scale,scale);
-        if(field_ui::wheel){
-            uint8_t saved[96];memcpy(saved,(void*)0x4d10c0,96);
-            field_ui::draw(l);
-            memcpy((void*)0x4d10c0,saved,96);
-        }
-        FN(0x47c7d0,void,void)();
-        return;
     }
     if(!party_active){
         if(host_setting_up&&!hosting){

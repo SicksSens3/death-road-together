@@ -21,6 +21,15 @@ def digest(path):
 
 
 def journal_sources(recipe):
+    # Keep the host's seat metadata private to lobbies. A solo save only
+    # needs the optional journal reference, and native saves still load.
+    for file, old, new in (
+        ("game-load.df", "1 = if slot-data-name $sread", "2 <> if slot-data-name $sread"),
+        ("game-save.df", "54 dr-party-action $sprint next then",
+         "54 dr-party-action $sprint next else 0 10 dr-party-action 0= if 0 54 dr-party-action $sprint then then"),
+    ):
+        for edit in recipe["patches"].get("deathforth/" + file, []):
+            edit["new"] = edit["new"].replace(old, new)
     # Tag actual encounters and forecast channels. No title matching or extra game rolls.
     stops = (
         ("events/inner/cyoa-k-inners.df", "inner8-cyoa"),

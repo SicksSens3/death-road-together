@@ -5,7 +5,7 @@ static drjournal::Campaign copy;
 static bool loaded,share;
 static void clear(){loaded=share=false;}
 static void members(uint64_t (&ids)[4]){
-    for(int i=0;i<4;i++)ids[i]=seats[i].id;
+    for(int i=0;i<4;i++)ids[i]=lobby_id?seats[i].id:(i?0:self_id);
 }
 static bool path(char (&file)[MAX_PATH],uint64_t key){
     if(!key||!self_id||!config_dir[0])return false;
@@ -34,7 +34,7 @@ static void restore(){
 }
 static void save_campaign(char *line,size_t space){
     using namespace campaign;
-    if(!playing||ended||!hosting||!party_active||!in_shared_run||!self_id||space<40)return;
+    if(!playing||ended||!authority()||!party_active||!in_shared_run||!self_id||space<40)return;
     memset(&copy,0,sizeof(copy));
     if(BCryptGenRandom(nullptr,(PUCHAR)&copy.key,sizeof(copy.key),BCRYPT_USE_SYSTEM_PREFERRED_RNG)<0)return;
     members(copy.owner);

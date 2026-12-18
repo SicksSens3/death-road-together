@@ -262,6 +262,9 @@ last to dr-peer-cheat-page
  1 17 dr-party-label dup $len if +crtext else drop then
  "Borrowed this run" +crtext
  7 for 9 i - 17 dr-party-label dup $len if +crtext else drop then next ;
+: dr-solo-victory
+ dr-panel "YOU MADE IT TO CANADA!" cyoa-title! "Open the notebook for your run report." text!
+ choice( "QUIT TO MAIN MENU" )choice: quit-to-title ;
 : dr-show-victory
  dr-panel "YOU MADE IT TO CANADA!" cyoa-title! dr-team-result
  choice( "QUIT TO MAIN MENU" )choice: dr-return-party ;
