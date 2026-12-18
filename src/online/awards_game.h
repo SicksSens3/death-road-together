@@ -76,34 +76,37 @@ static bool award_screen(Layout &l){
         case drjournal::Traveller:snprintf(stat,sizeof(stat),"Road pixels   %u",s.travel);break;
         default:strcpy(stat,"Together on the Death Road");
     }
-    rect(0,0,l.w,l.h,0x0e111a,.88f);
-    l.box(19,9,268,160,navy);
-    l.box(19,9,268,2,gold);l.box(19,167,268,2,gold);
+    rect(0,0,l.w,l.h,menu::black,.70f);
+    menu::panel(l,19,7,268,164);
+    menu::button(l,21,9,264,21);
+    menu::button(l,21,148,264,21);
     for(int i=0;i<n;i++){
         int x=153+54*i-27*(n-1),k=order[i];
         bool current=i==slot;
         auto &avatar=cast.member[k];
         bool fallen=!book.score[k].alive&&(avatar.name[0]||book.score[k].deaths);
-        unsigned trim=current?gold:fallen?0x8892a2:teal;
-        l.box(x-19,74,38,2,trim);
+        unsigned trim=fallen?0x9c9ca6:menu::player(k);
+        l.box(x-14,73,28,2,0x29273a);
+        if(current)l.box(x-12,73,24,1,trim);
         if(current)eventvote::dice::blessing(l.x/l.u+x,l.y/l.u+55,l.u,60.f+ms/16.667f);
         if(avatar.name[0]){
             title_run::Member m;
             m.look=avatar.model();m.pet=avatar.pet;
             draw_actor(m,l.x+x*l.u,l.y+65*l.u,l.u*(current?1.40f:1.12f),fallen);
         }else l.line("?",x,56,1.3f,paper);
-        if(fallen)l.line("\xe7",x+16,47,1.36f,paper);
+        if(fallen)l.line("\xe7",x+17,47,1.36f,menu::white);
         char tag[]={'P',char('1'+k),0};
-        l.line(tag,float(x),82,.81f,current?gold:0xb0b4bd);
+        l.line(tag,float(x),82,.9f,trim);
+        if(current)menu::focus(l,x-13,76,26,12,menu::player(k));
     }
-    l.line(page,153,21,.94f,gold);
+    l.line(page,153,19,1.f,menu::white);
     auto actor=cast.member[seat].name;
     if(actor[0])snprintf(name,sizeof(name),"P%d  %.19s  /  %.20s",seat+1,s.name,actor);
-    l.line(name,153,96,strlen(name)>32?.84f:1.f,paper);
+    l.line(name,153,96,strlen(name)>32?.84f:1.f,menu::white);
     if(ms>360){
-        l.line(titles[prize],153,114,1.55f,gold);
-        l.line(stat,153,133,.95f,paper);
+        l.line(titles[prize],153,115,1.55f,menu::yellow);
+        l.line(stat,153,134,.95f,menu::cyan);
     }
-    l.line("ENTER  NEXT      ESC  REPORT",153,155,.76f,0xadddd2);
+    l.line("ENTER  NEXT      ESC  REPORT",153,158,.84f,menu::white);
     return true;
 }

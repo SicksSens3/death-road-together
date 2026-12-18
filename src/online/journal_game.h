@@ -595,6 +595,85 @@ struct Layout {
         layer(0,color);
     }
 };
+// In-game menus use the same fill, bevel and player colors as the title
+// and lobby. Keep this separate from the notebook's paper and ink palette.
+namespace menu {
+constexpr unsigned white=0xffffff,cyan=0x48daff,yellow=0xffec15,black=0x000000,blue=0x08153b;
+static unsigned player(int i){
+    if(i<0||i>=4)return yellow;
+    float rgb[4]{};FN(0x4319c0,void,float*,int)(rgb,i);
+    unsigned color=0;
+    for(int k=0;k<3;k++)color=(color<<8)|unsigned(std::clamp(rgb[k]*255.f+.5f,0.f,255.f));
+    return color;
+}
+static void frame(Layout &l,float x,float y,float w,float h,int seat=-1){
+    const int old=frame_seat;
+    frame_seat=seat;
+    title_run::frame(l.x+(x+w*.5f)*l.u,l.y+(y+h*.5f)*l.u,w*l.u,h*l.u);
+    frame_seat=old;
+}
+static void button(Layout &l,float x,float y,float w,float h,int seat=-1){
+    // Standalone gameplay draws must not read the title screen's control tree.
+    constexpr int fill=0x80;
+    l.box(x+1,y+1,w-2,h-2,blue);
+    if(fill<mission::sprites()){
+        auto sprite=*(const uint8_t**)0x86ca3c+32*fill;
+        int sw=*(const int16_t*)(sprite+4),sh=*(const int16_t*)(sprite+6);
+        if(sw>0&&sh>0){
+            mission::set_position(l.x+(x+w*.5f)*l.u,l.y+(y+h*.5f)*l.u,1.);
+            FN(0x409d00,void,double)((w-2)*l.u/sw);
+            FN(0x409d10,void,double)((h-2)*l.u/sh);
+            if(seat>=0)FN(0x409d20,void,float,float,float,float)(.05f,.42f,.82f,1.f);
+            else FN(0x409d20,void,float,float,float,float)(0.f,.25f,.5f,1.f);
+            mission::draw_sprite(fill,0);
+        }
+    }
+    frame(l,x,y,w,h,seat);
+}
+static void panel(Layout &l,float x,float y,float w,float h){
+    l.box(x,y,w,h,black);
+    frame(l,x,y,w,h);
+}
+static void cursor(Layout &l,float x,float y,int sx,int sy,unsigned color){
+    // Mirrored tips leave the lettering and the icon visible.
+    unsigned shadow=(color>>1)&0x7f7f7f;
+    for(int i=0;i<4;i++){
+        l.box(x+sx*i-1,y-1,3,3,black);
+        l.box(x-1,y+sy*i-1,3,3,black);
+    }
+    for(int i=0;i<4;i++){
+        unsigned c=i==0?white:i==3?shadow:color;
+        l.box(x+sx*i,y,1,1,c);
+        l.box(x,y+sy*i,1,1,c);
+    }
+    l.box(x+sx,y+sy,1,1,color);
+}
+static void focus(Layout &l,float x,float y,float w,float h,unsigned color){
+    int d=int(GetTickCount64()/240%2);
+    for(int dx:{-1,1})for(int dy:{-1,1})
+        cursor(l,x+(dx>0?w-2:0)+dx*d,y+(dy>0?h-2:0)+dy*d,-dx,-dy,color);
+}
+static void dot(Layout &l,float x,float y){
+    l.box(x-2,y-2,5,5,0x120822);l.box(x-3,y-2,5,4,0x544578);
+    l.box(x-2,y-3,4,4,0xa2a5bd);l.box(x-2,y-2,2,2,white);
+}
+static bool head(Layout &l,int seat,float x,float y,float scale){
+    if(seat<0||seat>=4)return false;
+    for(auto &v:mission::crew)if(v.id&&v.owner==seat+1){
+        auto model=mission::crew_look(v);
+        if(v.pet){
+            if(!mission::pet_valid(v.pet,v.pet_body))return false;
+            title_run::Member pet;pet.pet=v.pet;pet.look.body=v.pet_body;
+            title_run::portrait(pet,l.x+x*l.u,l.y+(y+10*scale)*l.u,scale*l.u*.74f);
+        }else{
+            if(!model.name[0]||!engine_valid(model))return false;
+            draw_head(model,seat,l.x+x*l.u,l.y+y*l.u,l.u*scale);
+        }
+        return true;
+    }
+    return false;
+}
+}
 #include "awards_game.h"
 #include "field_game.h"
 static int max_scroll;
