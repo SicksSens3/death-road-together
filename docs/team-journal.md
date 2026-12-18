@@ -13,7 +13,7 @@ Open Steam and choose **Play Online Mod**. Setup creates this shortcut in the On
 
 ## Playing solo
 
-Start a game or use Continue Game from the online mod's title screen without creating a lobby. Unlock also works on your own. These controls belong to the P97 online build. The separate offline edition is unchanged.
+Start a game or use Continue Game from the online mod's title screen without creating a lobby. Unlock also works on your own. These controls work in the online mod even when you play alone. The separate offline edition is unchanged.
 
 - Use **Q** for calls, **middle-click** to mark the floor and **M** for the room map. The map shows your deployed companions. Floor markers fade after eight seconds and disappear after ten.
 - Use **J** on the driving screen for the notebook. Road choices resolve normally. You can review the choice, measured changes, crew sheets and your report without a vote. The final spotlight uses your last character. Switching bodies keeps one report for you.

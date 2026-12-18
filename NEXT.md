@@ -10,6 +10,12 @@ Recheck the native finale, simultaneous losses and replacements on two PCs. Loca
 
 The first lookup in an incident takes priority over downstream errors. The launcher recognizes lt and .overlap_id@ and records hashes for the two additional weapon scripts. Keep the helper pin and launcher synchronized. A spontaneous startup failure with evidence collected before the compiler resets remains outstanding. The synthetic cases only verify the recorder.
 
+Local test results on Protocol 98
+
+- Four game processes with 200 ms simulated round trips, 3% unreliable packet loss and 15 ms jitter agreed on 26 directly observed kills. The host recorded zero and guests recorded 22, one and three. In a separate four-seat test all copies received ammo, food and weapon icons. Both spectators cycled forward and back.
+- With 180 ms simulated round trips, 3% loss and 10 ms jitter, a restarted guest reclaimed the original seat, pickup total, two notebook entries and search mark on a fridge without the usual openable flag. The adjacent untouched fridge remained clear.
+- A fresh host continued a Protocol 97 save. In staged end sequences, both seats took replacements and finished with two deaths each and no revivals. Both clients showed Road Awards for victory and defeat. Keep separate-PC and full campaign testing open.
+
 ## Road dashboard | Protocol 97
 
 Centre the fuel and speed dials around the original fuel position. The book and its click target take the original speed position. At 1024 by 576 the original dial centres are 99 and 925 at y 512. The two native captions are separate controls at y 544. Move the dials and captions together for the local road draw, then restore the layout. For guests, use drroad::Dashboard to place the replicated gauges. No change to vehicle data, save format or network packets.
