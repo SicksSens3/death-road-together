@@ -564,7 +564,7 @@ int main(int argc,char **argv){
     }
     {
         using namespace drmission;
-        CHECK(Version==96);
+        CHECK(Version==97);
         {
             using namespace drteam;
             CHECK(focus_change(Signal{0,2,0,0,0})&&!focus_change(Signal{0,3,0,0,0}));
@@ -4008,23 +4008,44 @@ int main(int argc,char **argv){
             CHECK(n.valid()&&n.condition==3&&n.forecast==73&&n.story==9&&n.line==9);
             CHECK(drstories::select(5,1,"Sparse",last).condition==1);
             CHECK(drstories::select(5,8,"Midnight",last).condition==4);
-            CHECK(drstories::select(1,0,"",last).condition==2);
+            CHECK(drstories::select(1,0,"",last).condition==0);
             CHECK(drstories::select(6,0,"Hunting",last).condition==0);
-            for(unsigned stop=17;stop<=32;stop++){
-                auto page=drstories::select(stop,4,"Hunting",last);
-                CHECK(page.valid()&&page.stop==stop&&page.forecast);
-                char note[512]{};drstories::apply(note,sizeof(note),page);
-                CHECK(strstr(note,drstories::scenes[stop-17].lines[page.story])&&strstr(note,"\n\n"));
-                for(auto s:drstories::scenes[stop-17].lines)CHECK(s&&*s&&strlen(s)<=124);
+            CHECK(drstories::select(93,2,"Massive!",last).condition==drstories::Siege);
+            CHECK(drstories::select(93,6,"Massive! Hunting",last).condition==drstories::Hunted);
+            CHECK(drstories::select(757,9,"Death Swarm! Midnight",last).condition==drstories::Swarm);
+            CHECK(drstories::select(757,3,"Sparse Massive!",last).forecast==36);
+            unsigned seen=0;
+            for(unsigned stop=1;stop<=drstories::StopCount;stop++){
+                const auto &entry=drstories::entries[stop-1];
+                CHECK(entry.offset==seen&&*entry.title);
+                for(unsigned condition:{0u,1u,2u,5u,3u,4u}){
+                    drvote::Note note{uint16_t(stop),uint8_t(condition),0,0,0};
+                    bool supported=entry.siege?(condition!=1&&condition!=2):condition!=5;
+                    CHECK(note.valid()==supported);
+                    if(!supported)continue;
+                    for(note.story=0;note.story<10;note.story++){
+                        CHECK(drstories::line_index(note)==seen);
+                        char rendered[200]{};
+                        drstories::apply(rendered,sizeof(rendered),note);
+                        CHECK(*rendered&&strlen(rendered)<=124&&!strcmp(rendered,drstories::stories[seen]));
+                        ++seen;
+                    }
+                }
             }
-            n.stop=33;CHECK(!n.valid());
+            CHECK(seen==37620&&seen==sizeof(drstories::stories)/sizeof(*drstories::stories));
+            drvote::Open panel{7,1,drvote::Timed,15,1,3,"Road",drstories::select(757,4,"Hunting",last)};
+            CHECK(deliver(host,guest,Type::VoteOpen,&panel,sizeof(panel)));
+            drvote::Open received{};memcpy(&received,p.body,sizeof(received));
+            CHECK(received.note.valid()&&received.note.stop==757&&received.note.story==9);
+            char rendered[200]{};drstories::apply(rendered,sizeof(rendered),received.note);
+            CHECK(strstr(rendered,"\n\n")&&strstr(rendered,drstories::forecasts[72].lines[9]));
+            n.stop=758;CHECK(!n.valid());
+            n.stop=65535;CHECK(!n.valid());
             for(int k=0;k<89;k++){
                 auto &f=drstories::forecasts[k];
                 CHECK(drstories::label(f.label,f.channel)==k+1);
                 for(auto line:f.lines)CHECK(line&&*line&&strlen(line)<=43);
             }
-            for(auto &stop:drstories::stops)for(auto &list:stop.lines)
-                for(auto line:list)CHECK(line&&*line&&strlen(line)<=124);
         }
         {
             static drjournal::Campaign saved{};memset(&saved,0,sizeof(saved));

@@ -41,44 +41,18 @@ def journal_sources(recipe):
         for edit in recipe["patches"].get("deathforth/" + file, []):
             edit["new"] = edit["new"].replace(old, new)
     # Tag actual encounters and forecast channels. No title matching or extra game rolls.
-    stops = (
-        ("events/inner/cyoa-k-inners.df", "inner8-cyoa"),
-        ("events/inner/cyoa-k-inners.df", "swarmarcade-cyoa"),
-        ("events/inner/cyoa-k-inners.df", "swarmgym-cyoa"),
-        ("events/exterior/cabin1.df", "rest-death"),
-        ("events/inner/cyoa-k-inners.df", "rescueapt-cyoa"),
-        ("events/inner/cyoa-k-inners.df", "4apartment-cyoa"),
-        ("events/exterior/outside1.df", "farm-pigbarn"),
-        ("events/exterior/yallmart.df", "grocery2"),
-        ("events/inner/cyoa-k-inners.df", "inner7-cyoa"),
-        ("events/inner/cyoa-k-inners.df", "doubleoffice-cyoa"),
-        ("events/exterior/yallmart.df", "bookstore"),
-        ("events/inner/cyoa-k-inners.df", "inner6-cyoa"),
-        ("events/inner/cyoa-k-inners.df", "burnhouse"),
-        ("events/inner/cyoa-k-inners.df", "inner4-cyoa"),
-        ("events/exterior/cabin1.df", "cabin1-car"),
-        ("events/inner/cyoa-k-inners.df", "houserow-car"),
-        ("events/inner/cyoa-k-inners.df", "4commercial-cyoa"),
-        ("events/exterior/yallmart.df", "yallmart-mid"),
-        ("events/inner/cyoa-k-inners.df", "darkmansion"),
-        ("events/inner/cyoa-k-inners.df", "bigarcade-cyoa"),
-        ("events/exterior/yallmart.df", "yallmart-hard"),
-        ("events/industrial/indust.df", "rescueindust"),
-        ("events/industrial/indust.df", "indust-safe"),
-        ("events/inner/cyoa-k-inners.df", "safeinhouse-cyoa"),
-        ("events/inner/cyoa-k-inners.df", "safeoffice-cyoa"),
-        ("events/exterior/yallmart.df", "rescuegrocery"),
-        ("events/exterior/yallmart.df", "grocery1"),
-        ("events/inner/cyoa-k-inners.df", "gymapt-cyoa"),
-        ("events/exterior/yallmart.df", "hardware"),
-        ("events/inner/cyoa-k-inners.df", "hospital-cyoa"),
-        ("events/inner/cyoa-k-inners.df", "inner5-cyoa"),
-        ("events/inner/cyoa-k-inners.df", "rescuehouse-cyoa"),
-    )
-    for i, (path, name) in enumerate(stops, 1):
-        anchor = f"cyoa: {name}\n"
-        ensure_edit(recipe, 'deathforth/' + path, {
-            'old': anchor, 'new': anchor + f" {i} 145 dr-party-action drop\n"})
+    # The importer resolved these words against the catalog's source files.
+    # Fail before packaging if the script IDs and native story index drift.
+    sites = recipe['notebook']
+    ids = {i for words in sites.values() for i in words.values()}
+    index = (ROOT / 'src/online/story_index.h').read_text(encoding='ascii')
+    names = re.findall(r'// (\d+) \w+/([\w-]+)(?:/[\w-]+)?$', index, re.M)
+    if not names or ids != set(range(1, len(names) + 1)):
+        raise ValueError('Missing notebook script IDs')
+    for words in sites.values():
+        for declaration, i in words.items():
+            if names[i-1] != (str(i), declaration.split()[1]):
+                raise ValueError(f'Wrong notebook ID for {declaration}')
     for i, name in enumerate(('swarmforecast', 'siegeforecast', 'aggroforecast', 'timeforecast')):
         anchor = f": {name}\n"
         ensure_edit(recipe, 'deathforth/events/locationlogic.df', {

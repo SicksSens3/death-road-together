@@ -233,6 +233,7 @@ static bool capture_current_cyoa_into(int idx, int initiator_seat, int initiator
 
     char body_clean[5000]{};
     eventvote::clean(body_clean, sizeof(body_clean), (const char*)base + 0x5c, 4999);
+    journal::standalone_story(body_clean);
     const size_t bytes = strlen(body_clean);
     o.lines = uint8_t(std::min<size_t>(MaxLines, (bytes + TextChunk - 1) / TextChunk));
     hs.open = o;

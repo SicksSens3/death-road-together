@@ -452,6 +452,7 @@ static void reset(),tick(),draw(),badge(float,float,float,bool),head(int,float,f
 static void marks(int,float,float,float);
 static void save_campaign(char *,size_t),load_campaign(const char *);
 static void story_hint(int,int);
+static void standalone_story(const char *);
 static drvote::Note select_note(const char *);
 static void page(uint32_t,const char *,const char *,drvote::Note),pick(int),result();
 static bool input(uint32_t,uint32_t,uint8_t *);

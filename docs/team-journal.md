@@ -51,7 +51,7 @@ After losing your last playable survivor, **left-click (MB1)** for the next surv
 
 ## Journal and awards
 
-Press **J** or click the notebook. Use **1** for events, **2** for party details and **3** for the run report. Use the arrow keys or scroll wheel to move through entries. The host picks the story once for the group. Results and roster changes appear after the host observes them. The notebook has ten variants each at 32 stops and for 89 forecast labels. Other encounters keep the game text.
+Press **J** or click the notebook. Use **1** for events, **2** for party details and **3** for the run report. Use the arrow keys or scroll wheel to move through entries. The host picks the story once for the group. Results and roster changes appear after the host observes them. The notebook covers 192 stops, 92 areas and 473 events. Each has ten default stories. A reported condition can replace the default with one of ten matching stories. Hunting takes priority, followed by siege or swarm, darkness and sparse streets. Each of the 89 forecast labels also has ten short lines. Unlisted encounters keep the game text. The notebook does not change the event or its choices.
 
 Up to 32 finished entries, totals and character appearances can follow a solo or hosted campaign through Continue Game. Keep the journal file in the mod configuration directory with the corresponding save. If the file is missing or the returning roster does not match, the game can still load without that history.
 

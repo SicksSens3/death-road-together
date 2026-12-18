@@ -1,5 +1,5 @@
 {
-  "version": "2.9.0-team96",
+  "version": "2.9.0-story97",
   "shared_feature_pack": "DRTC-UVULA-1.3.0-r46",
   "main_online_abi": 1,
   "steam_build": 26930053,
@@ -11,17 +11,17 @@
   "startup_helpers": {
     "Launch Online.ps1": "2ad4d060f0b27c8dca508d909fc981c06272a9278e842c7752dadef2b5c9096f",
     "Installed Online.ps1": "f09cbe99239c0d5e29f980eb357202f252a27cdda3d268d7ac8dcdfa3ffd6d9c",
-    "Sync Online.ps1": "7a6a54afe52194b3d8e70bbd31a2c710d3f9961cbfa1fff97f4a128991d3b576",
+    "Sync Online.ps1": "00b3c56310639cd73d8ab418bf4f22820d757196cf8be57aeae1cb1dc72d05d6",
     "Cloud Profile.ps1": "9e148b2efbadb13a0eab88b246ac92292802caf0bcfb8a65f7f5b60504a9a507",
     "Feature Settings.ps1": "cbf3837b11a3e55ed5cfdb140f0cf31fe8f2d320c1c26821b5ece52a1b052937",
     "Content Catalog.ps1": "219fc199c0da12a4d7f0fd4053557126764330b383d763199a53ce1a68d2d3ca"
   },
   "files": {
-    "steam-entry.exe": "3d3018ae8abd3650ed4764cedf6ceef176ed473a19cc21d28f8723620c77f197",
-    "dr_online.dll": "8edbfa699008d6cc034e2200cfffc7eb43cd4a0b93f75a2ad4c382fadebebe39",
-    "online-probe.exe": "4f198b1bc6bb0c86aa89d12f0fc2bfb9384c4dde2268390b64fd0313e6f8d95c",
+    "steam-entry.exe": "8bc57c2ce8ba2f76fcd409e464b909ae6e8966fc5a1a4be300afd9e0040a5fdf",
+    "dr_online.dll": "8a359e5b0dfeeaa11e71d75717d41a9cda1c31e79cbc13972f465b570e7ba028",
+    "online-probe.exe": "e1dacf9a3537a7b7930b5221f89622a3c5980c544bf38094e704ad1d143d552f",
     "r5-bridge.dll": "eafb010c6e294911669b1190b8461de7578a929a6dec6e7d7f9b6c677fd74bfe",
-    "script-edits.json": "3b9cdfbd87dfb5866d0d4659ca7a9977780816968066c60833f3f1bed6e58527",
+    "script-edits.json": "4a0cfc9a1ad32ddaeb4df6034b4f7d60af761ea1fcb62dd13ba12d56d5ce961f",
     "stock-runtime.json": "05e666b5e59d21175c5800181ba6ee4d9c64aeef3457898ae6d0fbc2bc4ae972",
     "vanilla-files.json": "2287bcbc86c2f018739ed4ae508fcda6ff40f5ceaf20303bc4e6ddff34125a27",
     "party.df": "f68ddcabfebdcc186e83871998285ae142a022de60dba486ea53a54d9ae558f5",
