@@ -15,7 +15,7 @@ inline bool release_tag_valid(const char *p){
 // Compare the three numeric components. Packaging allows a test suffix or
 // build metadata locally. Only a strict release_tag_valid tag can be installed.
 // Compare runs as strings to avoid overflow on an oversized local component.
-inline int release_compare(const char *a,const char *b){
+constexpr int release_compare(const char *a,const char *b){
     if(*a=='v')++a;
     if(*b=='v')++b;
     for(int i=0;i<3;i++){

@@ -1,8 +1,10 @@
 # Death Road Together
 
-**2.9.2 / Protocol 98** | [Controls](docs/team-journal.md) | [Steam test checklist](docs/steam-test.md) | [Security reports](SECURITY.md)
+**[3.0.0-rc1](https://github.com/SicksSens3/death-road-together/releases/tag/v3.0.0-rc1) / Protocol 98** | [Controls](docs/team-journal.md) | [Steam test checklist](docs/steam-test.md) | [Security reports](SECURITY.md)
 
 *A DRtC Online mod.* Online co-op for **Death Road to Canada**, for up to four players over Steam.
+
+For the release candidate, download **Online-Mod.zip** from the version link above. Close the game and run `./install.ps1 -Zip ./Online-Mod.zip` in PowerShell from the folder containing both release files. The automatic updater stays on stable releases.
 
 > **You need your own copy of Death Road to Canada.** Death Road Together is a mod, not the game. It doesn't include or download the game. Every player needs the game, bought on Steam (app 252610).
 

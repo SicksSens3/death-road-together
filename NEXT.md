@@ -1,8 +1,8 @@
 # Current work
 
-## Release 2.9.2 · Protocol 98
+## Candidate 3.0.0-rc1 · Protocol 98
 
-The offline `-SmokeTest` now waits for the title controls and collection. The default pack passes 34 checks, including wallet persistence and personal perk levels. Each `-SmokeTest` or `-TitleTest` uses a fresh profile. On failure, inspect the path in the error under `tests/SmokeProfile/run-*`. This timing fix does not establish the cause of intermittent `word not found` reports.
+The candidate keeps Protocol 98. Use the tagged ZIP for testing. The latest stable feed excludes prereleases. The offline `-SmokeTest` now waits for the title controls and collection. The default pack passes 34 checks, including wallet persistence and personal perk levels. Each `-SmokeTest` or `-TitleTest` uses a fresh profile that skips the tutorial and first-launch news. On failure, inspect the path in the error under `tests/SmokeProfile/run-*`. This timing fix does not establish the cause of intermittent `word not found` reports.
 
 Run `pwsh -NoProfile -File tests/smoke_launcher.ps1 -Zip <locally-built.zip> -GameFolder <disposable-default-game>` for gameplay, title, an intentional wallet failure and a clean retry.
 

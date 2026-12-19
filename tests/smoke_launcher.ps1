@@ -37,6 +37,19 @@ if("$title" -notmatch '^PASS: title cards'){throw "Unexpected title result $titl
 Write-Host $title
 Assert-SmokeEnvironment
 
+# Only stable versions show What's New. Exercise that path on candidate builds too.
+$manifest=Join-Path $mod 'overlay-manifest.json'
+$raw=[IO.File]::ReadAllText($manifest)
+$version=($raw | ConvertFrom-Json).version
+if($version -match '^([0-9]+\.[0-9]+\.[0-9]+)[-+]'){
+    $stable=$Matches[1]
+    $originalManifest=[IO.File]::ReadAllBytes($manifest)
+    try{
+        [IO.File]::WriteAllText($manifest,$raw.Replace('"'+$version+'"','"'+$stable+'"'))
+        Test-GameplaySmoke
+    }finally{[IO.File]::WriteAllBytes($manifest,$originalManifest)}
+}
+
 # Fail one real assertion in the extracted copy. The next pass must preserve its evidence.
 $suite=Join-Path $mod 'tests\smoke.df'
 $bytes=[IO.File]::ReadAllBytes($suite)

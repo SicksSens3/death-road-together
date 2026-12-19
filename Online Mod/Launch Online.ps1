@@ -119,6 +119,11 @@ try {
         [void][IO.Directory]::CreateDirectory($save)
         if($SmokeTest -or $TitleTest){
             [IO.File]::WriteAllText((Join-Path $save 'gstats.save'),"1 gstats{ ' tutorial-done } <to`n",[Text.Encoding]::ASCII)
+            # Stable releases open What's New before the title. A hidden test cannot dismiss it.
+            $testVersion=([IO.File]::ReadAllText((Join-Path $root 'overlay-manifest.json')) | ConvertFrom-Json).version
+            if($testVersion -cmatch '^v?[0-9]{1,7}(\.[0-9]{1,7}){2}$'){
+                [IO.File]::WriteAllText((Join-Path $save 'online-presentation.ini'),"[Session]`r`nLastVersion=$testVersion`r`n",[Text.Encoding]::ASCII)
+            }
         }
     }else{
         $profileAccount=Online-ProfileId $game
