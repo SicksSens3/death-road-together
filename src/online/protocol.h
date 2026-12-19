@@ -23,10 +23,13 @@
 
 namespace drnet {
 constexpr uint32_t Magic = 0x4f325244;
-#define DRTC_PROTOCOL_VERSION(value) constexpr uint16_t Version = value; constexpr char VersionText[] = #value
+// Check the original number before narrowing it for the wire or lobby.
+constexpr bool protocol_fits(uint64_t value){return value>0 && value<=UINT8_MAX;}
+#define DRTC_PROTOCOL_VERSION(value) \
+    static_assert(protocol_fits(value), "Widen both packet headers before changing the one-byte protocol version"); \
+    constexpr uint16_t Version = value; constexpr char VersionText[] = #value
 DRTC_PROTOCOL_VERSION(98);
 #undef DRTC_PROTOCOL_VERSION
-static_assert(Version > 0 && Version <= UINT8_MAX, "Widen both packet headers before changing the one-byte protocol version");
 constexpr uint8_t DefeatWithSiegeCaption=8; // Activity 4 with the native siege message on the ending backdrop.
 constexpr size_t HeaderBytes = 32, UnreliableHeaderBytes = 36, FingerprintBytes = 32, MaxPacketBytes = 704;
 static_assert(UnreliableHeaderBytes+sizeof(drmission::ActorMotion)<=MaxPacketBytes);
