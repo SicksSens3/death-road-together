@@ -196,6 +196,22 @@ static void sample(){
         if(GetTickCount64()>=expire[i]){a.calls[i]=0;a.pins[i]={};}
     }
 }
+static uint8_t context(Spot p){
+    const unsigned room=p.room-1;
+    auto grid=mission::resident_grid(room);
+    const auto *desc=grid.base?FN(0x4809e0,uint8_t*,int)(room):nullptr;
+    bool exit=desc&&p.x>=0&&p.y>=0&&p.x<grid.w*16&&p.y<grid.h*16&&
+        drlight::exit_direction(drlight::exit_edges(desc+0x44),true,p.x,p.y,grid.w,grid.h)>=0;
+    PingTarget target(p,exit);
+    for(int id=1;id<=drmission::Capacity;id++){
+        auto t=mission::thing(id);
+        if(field(t,0)!=id||t[2]!=3||t[4]!=room||(t[3]!=1&&t[3]!=2)||
+           t[0xe0]||t[0x11]||field(t,0x25e)||drmission::hidden_prop(t[0x13],*(float*)(t+0xcc)))continue;
+        unsigned item=t[3]==2?field(t,0xdc):t[0xe8];
+        target.consider(t[4],*(float*)(t+0x2c),*(float*)(t+0x30),t[3],item,*(int*)(t+0xe4));
+    }
+    return target.kind;
+}
 static void place(int seat,const Signal &s,uint64_t now){
     if(!book.atlas.accepts(seat,s)||now<cooldown[seat])return;
     auto &speaker=speakers[seat];
@@ -204,7 +220,7 @@ static void place(int seat,const Signal &s,uint64_t now){
     // Keep presentation randomness independent of game events and dice.
     if(variants(s.kind)&&BCryptGenRandom(nullptr,(PUCHAR)&roll,sizeof(roll),BCRYPT_USE_SYSTEM_PREFERRED_RNG)<0)
         roll=uint32_t(now)*2654435761u;
-    book.atlas.calls[seat]=speaker.recent.resolve(s.kind,roll);
+    book.atlas.calls[seat]=s.kind==Here?context(s.point):speaker.recent.resolve(s.kind,roll);
     book.atlas.pins[seat]=on_player(s.kind)?book.atlas.players[seat]:s.point;
     expire[seat]=now+duration(s.kind);cooldown[seat]=now+1000;
     ++book.serial[seat];sampled=0;
@@ -401,7 +417,20 @@ static bool input(uint32_t type,uint32_t scan,uint8_t *e){
     return false;
 }
 // Use the same small player-colored marker on the floor and the room map.
-static void ping_icon(float x,float y,float u,int seat,float fade){
+static void ping_icon(float x,float y,float u,int seat,float fade,int kind){
+    // Player-colored pixel silhouettes, no label or backing panel.
+    static constexpr uint8_t pixels[][7]={
+        {1,3,6,76,56,24,36},        // blade
+        {8,4,126,127,126,4,8},      // exit
+        {34,119,119,119,119,0,119},// ammunition
+        {4,8,54,127,127,62,20}      // apple
+    };
+    int icon=kind==Weapon?0:kind==Exit?1:kind==AmmoPin?2:kind==FoodPin?3:-1;
+    if(icon>=0){
+        for(int row=0;row<7;row++)for(int col=0;col<7;col++)
+            if(pixels[icon][row]&(64>>col))rect(x+(col-3.5f)*u,y+(row-7)*u,u,u,menu::player(seat),fade);
+        return;
+    }
     for(int j=0;j<5;j++){
         float height=(5-std::abs(j-2))*u;
         rect(x+(j-2.5f)*u,y-height,u,height,menu::player(seat),fade);
@@ -419,7 +448,7 @@ static void pins(int current,float x,float y,float u){
         float fade=alpha(i);if(!k||!fade||p.room!=current+1)continue;
         float px=x+p.x*u,py=y+p.y*u;
         if(px<0||py<0||px>=w||py>=h)continue;
-        ping_icon(px,py,u,i,fade);
+        ping_icon(px,py,u,i,fade,k);
         if(!on_player(k))continue;
         char tag[64];snprintf(tag,sizeof(tag),"P%d %s",i+1,drjournal::label(k));
         float half=std::min(92.f,std::max(30.f,2.2f*strlen(tag)+4));
@@ -536,7 +565,7 @@ static bool draw(Layout &l){
                     float x=85+std::clamp((p.x-center.x)*scale,-70.f,70.f);
                     float y=116+std::clamp((p.y-center.y)*scale,-26.f,26.f);
                     if(on_player(a.calls[i]))l.line("!",x,y,1.1f,menu::player(i),alpha(i));
-                    else ping_icon(l.x+x*l.u,l.y+(y+2.5f)*l.u,l.u,i,alpha(i));
+                    else ping_icon(l.x+x*l.u,l.y+(y+2.5f)*l.u,l.u,i,alpha(i),a.calls[i]);
                 }
             }
         }

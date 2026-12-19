@@ -2,6 +2,7 @@
 #include "../src/online/protocol.h"
 #include "../src/online/outcome.h"
 #include "../src/online/story.h"
+#include "../src/online/notebook.h"
 #include "../src/online/campaign.h"
 #include "../src/online/team_result.h"
 #include "../src/online/locked_characters.h"
@@ -564,7 +565,43 @@ int main(int argc,char **argv){
     }
     {
         using namespace drmission;
-        CHECK(Version==97);
+        CHECK(Version==98);
+        {
+            using namespace drnotebook;
+            for(int screen:{0x4d1364,0x4d1374,0x4d147c,0x4d145c,0x4d13f0,0x4d1400,0x4d14ec,0x4d1344,0x4d1354}){
+                CHECK(road(false,screen,false,false)==(screen==0x4d1364||screen==0x4d1374));
+                CHECK(road(true,screen,true,false)==(screen==0x4d147c||screen==0x4d145c));
+                CHECK(!road(true,screen,false,false));
+                for(bool guest:{true,false}){
+                    CHECK(!road(guest,screen,true,true));
+                    CHECK(!road(guest,screen,true,false,4));
+                    CHECK(road(guest,screen,true,false,3)==road(guest,screen,true,false));
+                }
+            }
+            for(float w:{1024.f,1280.f,1920.f,2560.f}){
+                const float h=w*9/16,native=w<=1280?2:w<=1920?3:4;
+                drroad::Dashboard dash(w,h,native);
+                Button b(w,h,native);
+                CHECK(dash.fuel()+dash.speed()==2*dash.left&&b.x==w-dash.left);
+                CHECK(b.hit(b.x,h-32*native)&&b.y+11*b.u<=h);
+                if(w==1280)CHECK(dash.left==120&&b.x==1160&&b.y==656);
+            }
+            for(float w:{640.f,1024.f,1920.f,2560.f}){
+                Button b(w,576.f);
+                drroad::Dashboard dash(w,576.f);
+                CHECK(dash.fuel()+dash.speed()==2*dash.left&&dash.fuel()<dash.speed());
+                CHECK(dash.fuel()>0&&dash.speed()<.18f*w);
+                CHECK(b.hit(dash.right,dash.y)&&!b.hit(w-24,32)&&!b.hit(.963f*w,b.y));
+                CHECK(!b.hit(dash.fuel(),dash.y)&&!b.hit(dash.speed(),dash.y));
+                if(w==1024.f)CHECK(dash.left==99&&dash.right==925&&dash.y==512);
+                CHECK(b.x+10*b.u<w&&b.y+11*b.u<576.f);
+            }
+            for(int dir:{0,1,-1}){
+                Motion m{200,dir,{}};
+                CHECK(m.progress(200)==0&&m.progress(1000)==1);
+                for(unsigned k=201;k<580;k++)CHECK(m.progress(k)>=m.progress(k-1));
+            }
+        }
         {
             using namespace drteam;
             CHECK(focus_change(Signal{0,2,0,0,0})&&!focus_change(Signal{0,3,0,0,0}));
@@ -4074,6 +4111,33 @@ int main(int argc,char **argv){
             CHECK(cast.valid()&&recalled.rare&&recalled.special==4&&recalled.parts[2]==3);
             {
                 using namespace drjournal;
+                for(auto id:{FoodPin,AmmoPin}){
+                    CHECK(!requestable(id)&&displayable(id)&&!on_player(id)&&duration(id)==10000);
+                    Signal forged{1,{1,2,1},uint8_t(id)};
+                    CHECK(!forged.valid());
+                    Snapshot hostPin{};hostPin.atlas.move(0,forged.point);
+                    hostPin.atlas.pins[0]=forged.point;hostPin.atlas.calls[0]=id;
+                    hostPin.remaining[0]=10000;
+                    CHECK(hostPin.valid()&&deliver(host,guest,Type::Journal,&hostPin,sizeof(hostPin)));
+                }
+                PingTarget at({10,20,1},false);
+                at.consider(1,10,20,2,42,1);at.consider(0,10,20,0,1,9);
+                at.consider(0,40,20,1,1,1);at.consider(0,10,20,1,5,0);
+                CHECK(at.kind==Here);
+                at.consider(0,19,20,2,42,1);CHECK(at.kind==Weapon);
+                at.consider(0,14,20,1,1,4);CHECK(at.kind==FoodPin);
+                for(unsigned k:{4,5,6}){
+                    PingTarget edge({10,20,1},true);CHECK(edge.kind==Exit);
+                    edge.consider(0,10,20,1,k,9);CHECK(edge.kind==AmmoPin);
+                }
+                WatchCamera watch{};
+                float x=0,y=10;watch.update(1,1,0,1,x,y);
+                x=80;watch.update(1,1,1,5,x,y);CHECK(x==0);
+                x=80;watch.update(1,1,1,100,x,y);CHECK(x==40);
+                x=80;watch.update(1,1,1,195,x,y);CHECK(x==80);
+                x=50;watch.update(1,2,2,196,x,y);CHECK(x==50);
+                x=90;watch.update(2,2,3,197,x,y);CHECK(x==90);
+                x=500;watch.update(2,2,0,199,x,y);CHECK(x==500);
                 CHECK(duration(Here)==10000&&duration(Weapon)==PinMs&&duration(Help)==5000);
                 CHECK(opacity(Here,2000)==1&&opacity(Here,1000)==.5f&&!opacity(Danger,0));
                 CHECK(cycle(0,5,1)==2&&cycle(0,5,-1)==2&&cycle(3,0,1)==4);
@@ -4291,6 +4355,18 @@ int main(int argc,char **argv){
             empty.openable=false;CHECK(quiet.sample(empty,true));
             empty.openable=true;empty.amount=6;empty.loot=4;
             CHECK(!quiet.sample(empty,false)&&!quiet.searched);
+            drjournal::Search slow{};
+            auto lid=cabinet;slow.sample(lid,false);
+            lid.open=true;CHECK(!slow.sample(lid,true)&&!slow.searched);
+            lid.amount=0;CHECK(slow.sample(lid,true)&&slow.searched);
+            auto special=usable;special.dialogue=false;special.action=true;
+            drjournal::Search custom{};custom.sample(special,true);
+            special.action=false;CHECK(custom.sample(special,true));
+            special.action=true;special.charges=3;CHECK(!custom.sample(special,true)&&!custom.searched);
+            special.action=false;special.charges=2;CHECK(!custom.sample(special,true)&&!custom.searched);
+            special.charges=0;CHECK(custom.sample(special,true));
+            drjournal::KillCredit victim{};
+            CHECK(victim.claim(0)&&!victim.claim(0)&&victim.claim(1)&&!victim.claim(1));
             drjournal::Gains gain{};
             gain.before.supply[4]=3;gain.after.supply[4]=9;
             CHECK(!gain.take(0,1)&&!gain.take(3,1)&&!gain.take(8,1)&&!gain.take(4,0));
@@ -4624,6 +4700,16 @@ int main(int argc,char **argv){
         for(int i=0;i<400;i++)CHECK(r.check(Type::MissionInput,2000)==RateResult::Drop);
         CHECK(r.check(Type::MissionInput,2000)==RateResult::Kick);
     }
+    CHECK(release_compare("v2.9.0","2.9.0-field98")>0);
+    CHECK(release_compare("2.9.0-rc.12","v2.9.0")<0);
+    CHECK(release_compare("v2.9.0","2.9.0-dev")>0);
+    CHECK(release_compare("2.9.1","v2.9.0-field98")>0);
+    CHECK(release_compare("v2.9.0","2.9.1-rc.1")<0);
+    CHECK(release_compare("v2.9.0","2.9.0+build.512")==0);
+    CHECK(release_compare("v2.10.0","2.9.9999999")>0);
+    CHECK(release_compare("2.9.0","v2.009.00")==0);
+    CHECK(release_compare("v3.0.0","999999999999999999999999.0.0")<0);
+    CHECK(!release_tag_valid("v2.9.0-field98"));
     CHECK(release_tag_valid("v2.8.0")&&release_tag_valid("2.8.0"));
     for(auto tag:{"","v","v1.2.3\\","v1.2.3\n","v1.2.3 ","v1..2","V1.2.3","v1.2.3.4","1.12345678.3","1.2.3\""})
         CHECK(!release_tag_valid(tag));

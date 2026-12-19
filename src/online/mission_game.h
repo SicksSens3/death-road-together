@@ -2424,13 +2424,18 @@ static void reconcile_team(bool entering){
     for(int id=1;id<256;id++)if(follow_player[id]&&!field_npc(id))follow_player[id]=0;
     if(entering)roster_started=true;
     auto &local=*(uint8_t**)0x9e20e8;
+    static drjournal::WatchCamera follow;
+    if(entering||survivor[0])follow={};
     if(!survivor[0]){
         int i=watched_survivor(0);
         if(i<4){
             auto watch=survivor[i];local=watch;*(int*)0x9e2238=character[i];
             if(*(int*)0x9d6294!=watch[4])FN(0x4548f0,void,int)(watch[4]);
-            memcpy((void*)0xa10340,watch+0x2c,8);
-        }
+            float x=*(float*)(watch+0x2c),y=*(float*)(watch+0x30);
+            if(field(watch,0x54)||hold_since)follow={};
+            else follow.update(epoch,watch[4],i,GetTickCount64(),x,y);
+            *(float*)0xa10340=x;*(float*)0xa10344=y;
+        }else follow={};
         return;
     }
     // Native leader selection may already point at a different free NPC.
@@ -5395,12 +5400,16 @@ static void spectator_hud(bool paused){
     const float native=*(float*)0x4d14ac,ui=native*text_size::scales[text_size::level];
     const float row=drlocal::spectator_row(native,ui,ping_enabled&&lobby_id);
     int watch=hosting?watched_survivor(0):int(replica.shown.header.seat);
-    for(auto &e:crew)if(e.fielded&&e.owner&&watch>=0&&watch<4&&e.owner==watch+1){
-        shared_drag::pip(watch,w*.5f-97.f*ui,row-2.f*ui,native);break;
+    const int alive=hosting?int(living_seats()):remote_living;
+    if(watch<0||watch>=4||(alive>=0&&!(alive&(1<<watch))))return;
+    const bool can_cycle=alive>0&&(alive&(alive-1));
+    const float left=w*.5f-(can_cycle?89.f:35.f)*ui;
+    for(auto &e:crew)if(e.fielded&&e.owner==watch+1){
+        shared_drag::pip(watch,left-8.f*ui,row-2.f*ui,native);break;
     }
     char caption[48];
-    snprintf(caption,sizeof(caption),"SPECTATING P%d   LMB NEXT   RMB PREV",watch+1);
-    set_position(w*.5f-89.f*ui,row,native);
+    snprintf(caption,sizeof(caption),"SPECTATING P%d%s",watch+1,can_cycle?"   LMB NEXT   RMB PREV":"");
+    set_position(left,row,native);
     FN(0x474b80,void,const char*,int)(caption,0);
     if(paused){
         set_position(w*.5f-33.f*ui,row+11.f*ui,native);
@@ -6408,6 +6417,8 @@ static void render(){
 #endif
         remote_interpolation.commit(s,now_ms,&carrier_history);
         remote_interpolation.begin_render(now_ms);
+        if(session_metrics::enabled())session_metrics::sample(now_us,"playout",
+            unsigned(remote_interpolation.target_delay_ms(now_ms)),unsigned(remote_interpolation.current_delay_ms(now_ms)),s.header.room);
 #ifdef DRTC_ROAD_BENCH
         if(animlog::enabled())animlog::event(animlog::open(save_dir),now_us,"playout",
             int(remote_interpolation.target_delay_ms(now_ms)),int(remote_interpolation.current_delay_ms(now_ms)),s.header.room);
@@ -6442,6 +6453,16 @@ static void render(){
     if(preview||waiting)vehicle_view={};
     else vehicle_view.update(s.header.epoch,s.header.room,raw_camera.id,raw_camera.generation,now_us,
         shared?VehicleView::Shared:riding?VehicleView::Riding:VehicleView::Walking,view.x,view.y);
+    static drjournal::WatchCamera follow;
+    if(!s.header.spectator||waiting||preview||shared||riding||hold_since||peers[0].repairing_scene)follow={};
+    else{
+        const auto target=view;
+        follow.update(s.header.epoch,s.header.room,s.header.seat,now_ms,view.x,view.y);
+        // The outgoing player may be outside the newly replicated tiles.
+        view.x=target.x+replica_bound_pan(view.x-target.x,target.x,w*.5f/scale,s.header.left,Columns,s.header.room_columns);
+        view.y=target.y+replica_bound_pan(view.y-target.y,target.y,h*.5f/scale,s.header.top,Rows,s.header.room_rows);
+        follow.x=view.x;follow.y=view.y;
+    }
     if(!shared){view.x+=guest_camera_rumble.x;view.y+=guest_camera_rumble.y;}
     const float ox=w*.5f-view.x*scale,oy=h*.5f-view.y*scale;
     uint8_t turtle[96];memcpy(turtle,(void*)0x4d10c0,96);
@@ -7826,6 +7847,8 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
     if(packet.type==Type::PlayerMotion){
         auto m=mission_value<PlayerMotion>(packet);
         if(!valid_motion_wire(m)||m.input_ack>p.session.utx)return false;
+        if(m.input_ack&&session_metrics::enabled())
+            session_metrics::sample(monotonic_us(),"input-echo",m.epoch,m.input_ack,0);
 #ifdef DRTC_ROAD_BENCH
         if(animlog::enabled()&&m.input_ack){
             static uint32_t last,ep;
@@ -7936,6 +7959,8 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
                                                          prediction_params(m.own),m.input_ack,now_us,
                                                          int64_t(m.own.ticks),(m.attack_state[my_seat]&2u)!=0,m.tick,
                                                          m.actions[my_seat].ticks,m.actions[my_seat].pause);
+                if(session_metrics::enabled()&&err>=0.f)
+                    session_metrics::sample(now_us,"own-reconcile",unsigned(std::lround(err*100.f)),own_prediction.snaps,own_prediction.corrections);
                 if(animlog::enabled()&&err>=0.f)
                     animlog::event(animlog::open(save_dir),now_us,"own-reconcile",int(std::lround(err*100.f)),int(own_prediction.snaps),int(own_prediction.corrections));
 #ifdef DRTC_ROAD_BENCH
@@ -8828,6 +8853,7 @@ static void mission_tick(){
         }
         const uint32_t input_seq=uint32_t(peers[0].session.utx);
         vote_return.sent(input_seq);
+        session_metrics::sample(send_us,"input-send",v.epoch,input_seq,0);
 #ifdef DRTC_ROAD_BENCH
         if(animlog::enabled()){
             auto *log=animlog::open(save_dir);

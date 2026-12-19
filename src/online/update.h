@@ -12,17 +12,7 @@ static SRWLOCK lock=SRWLOCK_INIT;
 static char latest[48],zip_url[512],sha256[65],installed[48];
 static bool ready,started_script;
 
-// "0.4.29+drt.1" -> {0,4,29,1}: every run of digits, compared in order.
-static int compare(const char *a,const char *b){
-    while(*a||*b){
-        while(*a&&(*a<'0'||*a>'9'))a++;
-        while(*b&&(*b<'0'||*b>'9'))b++;
-        if(!*a&&!*b)return 0;
-        unsigned long x=*a?strtoul(a,(char**)&a,10):0,y=*b?strtoul(b,(char**)&b,10):0;
-        if(x!=y)return x<y?-1:1;
-    }
-    return 0;
-}
+static int compare(const char *a,const char *b){return release_compare(a,b);}
 static bool json_string(const char *json,const char *key,const char *from,char *out,size_t cap){
     char pattern[64];snprintf(pattern,sizeof(pattern),"\"%s\"",key);
     const char *p=strstr(from?from:json,pattern);if(!p)return false;

@@ -1,4 +1,4 @@
-"""Read opt-in Protocol 76 telemetry. Emit aggregate numbers only, never raw log lines.
+"""Read opt-in session telemetry. Emit aggregate numbers only, never raw log lines.
 
 Use --watch for live profiles, or --pair for archived _p1 and _p2 bench logs.
 Each computer has an independent clock. Never infer one-way lag by subtracting them.
@@ -20,6 +20,7 @@ class Metrics:
         self.pending_inputs = OrderedDict()
         self.echo_times = Counter()
         self.last_send = None
+        self.render_gaps = Counter()
 
     def consume(self, name, line):
         if name == "online":
@@ -108,6 +109,10 @@ class Metrics:
                 c["playout_samples"] += 1
                 if self.playout:
                     last, old_raw, old_delay, old_room = self.playout
+                    if room == old_room and 0 < t - last <= 1000:
+                        self.render_gaps[t - last] += 1
+                        if t - last >= 50:
+                            c["playout_gaps_50ms"] += 1
                     if room == old_room and 0 <= t - last < 100:
                         for key, jump in (("target", raw - old_raw), ("display", delay - old_delay)):
                             backwards = jump - (t - last)
@@ -158,6 +163,16 @@ class Metrics:
 
     def summary(self):
         result = dict(self.counts)
+        if self.render_gaps:
+            n = sum(self.render_gaps.values())
+            result["playout_intervals"] = n
+            for pct in (50, 95, 99):
+                remaining = math.ceil(n * pct / 100)
+                for gap, count in sorted(self.render_gaps.items()):
+                    remaining -= count
+                    if remaining <= 0:
+                        result[f"playout_interval_p{pct}_ms"] = gap
+                        break
         if self.echo_times:
             for pct in (50, 95):
                 remaining = math.ceil(self.counts["input_echoes"] * pct / 100)
@@ -178,9 +193,11 @@ class Metrics:
 
 
 class Monitor:
-    def __init__(self, root, suffix=""):
+    def __init__(self, root, suffix="", live=False):
         self.paths = {key: root / (key + suffix + ext) for key, ext in
                       (("online", ".log"), ("anim_log", ".csv"), ("net_telemetry", ".csv"))}
+        if live:
+            self.paths = {"timing": root / "session-timing.csv"}
         self.offsets = {}
         self.metrics = Metrics()
 
@@ -212,10 +229,12 @@ class Monitor:
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("profiles", nargs="+", type=Path)
-    ap.add_argument("--pair", action="store_true")
+    source = ap.add_mutually_exclusive_group()
+    source.add_argument("--pair", action="store_true")
+    source.add_argument("--live", action="store_true", help="Read only session-timing.csv from the specified folder")
     ap.add_argument("--watch", type=int, default=0, metavar="SECONDS")
     args = ap.parse_args()
-    monitors = [Monitor(root, suffix) for root in args.profiles
+    monitors = [Monitor(root, suffix, args.live) for root in args.profiles
                 for suffix in (("_p1", "_p2") if args.pair else ("",))]
     previous = None
     while True:

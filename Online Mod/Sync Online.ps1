@@ -315,10 +315,10 @@ function Sync-OnlineGame([string]$GameFolder,[switch]$Verify,[switch]$Vanilla) {
             $exeHash=($info.files | Where-Object {$_.path -eq 'prog.exe'}).sha256
             $addonHash=($info.files | Where-Object {$_.path -eq 'dr_rare_unlocks.dll'}).sha256
             $stockHash=($info.base_files | Where-Object {$_.path -eq 'prog.exe'}).sha256
-        }else{throw 'Could not verify this main mod installation.'}
+        }else{throw "Unsupported game build. Online Mod requires Steam build $($manifest.steam_build) (UVULA) or a matching main mod. If Steam updated the game, check for a compatible Online Mod release. Launch stopped."}
         if($info.online_mod_abi -ne $manifest.main_online_abi -or $base['prog.exe'] -ne $exeHash -or
            $base['dr_rare_unlocks.dll'] -ne $addonHash -or $stockHash -ne $manifest.stock_exe){
-            throw 'Main mod binary or UVULA build is incompatible with this online add-on.'
+            throw "Unsupported main mod or game build. Online Mod requires Steam build $($manifest.steam_build) (UVULA) and a compatible main mod. Update the mods before launching."
         }
     }
     $signature=[ordered]@{base=(Online-Fingerprint $base);overlay=(Online-Fingerprint $payloadHashes);featureSettings=(Online-Hash (Join-Path $onlineRoot 'Feature Settings.ps1'));contentPolicy=(Online-Hash (Join-Path $onlineRoot 'Content Catalog.ps1'))}
@@ -423,9 +423,21 @@ function Read-OnlineIncidentMarkers($Watch,[string]$Source,[string]$Text) {
     }else{
         if($Text -match 'RISKY CODE'){$events.riskyCode=$true}
         if($Text -match 'ERROR:|word not found|not found at\s+"|DEATH ERROR'){$events.nativeError=$true}
-        if($Text -match '(?:word not found|not found at)\s*"?\s*(drop|nip)\b'){$events.word=$Matches[1]}
-        if($Text -match 'not found at\s*"\s*//\s*"'){$events.word='//'}
-        if($Text -match 'ERROR:|not found|RISKY CODE'){
+        # Use only the first lookup record. Later failures often refer to
+        # missing definitions downstream of the actual load error. The tail
+        # reader supplies a partial line again on the next write.
+        if(!$Watch.LookupComplete -and $Text -match '(?:word not found|not found at)[^\r\n]*'){
+            $lookup=$Matches[0]
+            if($lookup -match '^(?:word not found|not found at)[ \t]*"?[ \t]*(drop|nip|lt|//|\.overlap_id@)(?=[ \t"]|$)'){
+                $events.word=$Matches[1]
+            }
+            if($lookup -match 'on line ([0-9]{1,7})\b'){$events.line=[int]$Matches[1]}
+            $scripts=[regex]::Matches($lookup,'(?i)\b(charmisc|locals|boot|party|online|trader-camp-shared|weapondef|Sycamore_workbench)\.df\b')
+            if($scripts.Count){$events.script=$scripts[-1].Groups[1].Value+'.df'}
+            if($lookup.Contains(']') -or $Text.IndexOf($lookup)+$lookup.Length -lt $Text.Length){
+                $Watch.LookupComplete=$true
+            }
+        }elseif(!$Watch.LookupComplete -and !$events.Contains('word') -and $Text -match 'ERROR:|RISKY CODE'){
             if($Text -match 'on line ([0-9]{1,7})\b'){$events.line=[int]$Matches[1]}
             if($Text -match '\b(charmisc|locals|boot|party|online|trader-camp-shared)\.df\b'){$events.script=$Matches[1]+'.df'}
         }
@@ -440,7 +452,8 @@ function Save-OnlineIncident($Watch) {
     if(!$report.Contains('firstSeenUtc')){
         $report.firstSeenUtc=[DateTime]::UtcNow.ToString('o')
         $report.hashes=[ordered]@{}
-        foreach($name in @('dr_online.dll','deathforth\locals.df','deathforth\charmisc.df','deathforth\events\trade\trader-camp-shared.df')){
+        foreach($name in @('dr_online.dll','deathforth\locals.df','deathforth\charmisc.df','deathforth\events\trade\trader-camp-shared.df',
+            'deathforth\weapondef.df','deathforth\weapondef\Sycamore_workbench.df')){
             try{
                 $item=Get-Item -LiteralPath (Join-Path $Watch.Game $name) -ErrorAction Stop
                 if($item.Length -le 16MB -and !($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){

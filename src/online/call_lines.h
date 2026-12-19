@@ -4,7 +4,7 @@ namespace drjournal {
 // Slots are clockwise from 12 o'clock. Here is the separate mouse ping.
 // Guests request a wheel slot. Only the host can publish a specific line.
 enum SignalKind : uint8_t {
-    Quiet,Greetings,Follow,Retreat,Ammo,Ready,Weapon,Help,Exit,Danger,Taunt,Here,
+    Quiet,Greetings,Follow,Retreat,Ammo,Ready,Weapon,Help,Exit,Danger,Taunt,Here,AmmoPin,FoodPin,
     FirstGreeting=16,FirstTaunt=128
 };
 inline constexpr const char *greetings[]={
@@ -29,7 +29,7 @@ inline int choice(int kind,int index){
 }
 inline bool requestable(int id){return id>=Greetings&&id<=Here;}
 inline bool displayable(int id){
-    return (id>=Follow&&id<=Danger)||id==Here||
+    return (id>=Follow&&id<=Danger)||(id>=Here&&id<=FoodPin)||
         (id>=FirstGreeting&&id<FirstGreeting+greeting_count)||(id>=FirstTaunt&&id<FirstTaunt+taunt_count);
 }
 inline bool on_player(int id){return id<=Ready||id==Help||id==Taunt||id>=FirstGreeting;}
@@ -57,8 +57,8 @@ struct RecentCalls {
 };
 inline const char *label(int id){
     static constexpr const char *calls[]={"","GREETINGS","FOLLOW ME","RETREAT","NEED AMMO","READY",
-                                          "WEAPON","HELP","EXIT","DANGER","TAUNT","HERE"};
-    if(id>=0&&id<=Here)return calls[id];
+                                          "WEAPON","HELP","EXIT","DANGER","TAUNT","HERE","AMMO","FOOD"};
+    if(id>=0&&id<=FoodPin)return calls[id];
     if(!displayable(id))return "";
     return id>=FirstTaunt?taunts[id-FirstTaunt]:greetings[id-FirstGreeting];
 }

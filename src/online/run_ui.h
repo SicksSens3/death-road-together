@@ -236,16 +236,41 @@ static int host_road_blurb(uint8_t *button,int event){
     }
     return FN(0x4b6c00,int,void*,int)(button,event);
 }
-static void draw_host_road(void (*draw)()){
+static void draw_local_road(void (*draw)(),bool share){
     unsigned count=0;
-    for(auto &line:road_blurbs)line={};
-    for(int i=0;i<*(int*)0x6ca2e0&&count<drroad::MaxLines;i++){
+    if(share)for(auto &line:road_blurbs)line={};
+    // The dials and their captions are four separate native controls.
+    // Move them only for this frame, before the native renderer runs.
+    const drroad::Dashboard dash(FN(0x404e00,float,void)(),FN(0x404e20,float,void)(),*(float*)0x4d14ac);
+    uint8_t *gauge[4]{};
+    for(int i=0;i<*(int*)0x6ca2e0;i++){
         auto *b=btn(i);
-        if(*(uintptr_t*)(b+0xe4)!=0x4b6c00)continue;
-        road_blurbs[count++].button=b;
-        *(uintptr_t*)(b+0xe4)=uintptr_t(host_road_blurb);
+        const auto handler=*(uintptr_t*)(b+0xe4);
+        if(share&&handler==0x4b6c00&&count<drroad::MaxLines){
+            road_blurbs[count++].button=b;
+            *(uintptr_t*)(b+0xe4)=uintptr_t(host_road_blurb);
+        }
+        if(b[0xbd])continue;
+        if(handler==0x4b15b0)gauge[0]=b;
+        if(handler==0x4b13d0)gauge[1]=b;
+        if(handler==0x47acf0){
+            const auto label=*(const char**)(b+0xc8);
+            if(label&&!strcmp(label,"fuel"))gauge[2]=b;
+            if(label&&!strcmp(label,"speed"))gauge[3]=b;
+        }
+    }
+    const bool paired=gauge[0]&&gauge[1];
+    float prior[4]{};
+    if(paired){
+        const float center=*(float*)(gauge[0]+0x10);
+        for(int i=0;i<4;i++)if(gauge[i]){
+            auto &x=*(float*)(gauge[i]+0x10);
+            prior[i]=x;
+            x=center+(i%2?dash.spacing:-dash.spacing);
+        }
     }
     draw();
+    if(paired)for(int i=0;i<4;i++)if(gauge[i])*(float*)(gauge[i]+0x10)=prior[i];
     for(unsigned i=0;i<count;i++){
         auto *b=road_blurbs[i].button;
         if(*(uintptr_t*)(b+0xe4)==uintptr_t(host_road_blurb))*(uintptr_t*)(b+0xe4)=0x4b6c00;
@@ -445,7 +470,7 @@ static void hud_gauge(uintptr_t routine,const char *label,float x,float y,float 
     FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
     FN(routine,int,void*,int)(gauge,7);
     memcpy((void*)0x4d10c0,keep,sizeof(keep));
-    mission::set_position(x,y+h*.75f,native*.75f);
+    mission::set_position(x,y+h,native*.75f);
     FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
     FN(0x474b80,void,const char*,int)(label,1);
 }
@@ -459,8 +484,11 @@ static void guest_road_hud(){
             // The gauges read these native words; on a guest's title they're unused, so they carry the host's.
             *(uint32_t*)0x9e2268=road_hud.gas;*(uint32_t*)0xa10310=road_hud.gas_max;*(uint32_t*)0xa10308=road_hud.speed;
             if(road_hud.gas_max){
-                if(road_hud.gauges&1)hud_gauge(0x4b15b0,"fuel",w*.094f,h*.907f,w*.1625f,h*.044f,native);
-                if(road_hud.gauges&2)hud_gauge(0x4b13d0,"speed",w*.906f,h*.907f,w*.1625f,h*.044f,native);
+                const drroad::Dashboard dash(w,h,native);
+                const float label=(h-dash.y)*.5f;
+                const bool paired=(road_hud.gauges&3)==3;
+                if(road_hud.gauges&1)hud_gauge(0x4b15b0,"fuel",paired?dash.fuel():dash.left,dash.y,w*.1625f,label,native);
+                if(road_hud.gauges&2)hud_gauge(0x4b13d0,"speed",paired?dash.speed():dash.left,dash.y,w*.1625f,label,native);
             }
             if(road_hud.supplies[0]){
                 mission::set_position(w*.5f,h*road_hud.supplies_y*.001f,native);FN(0x409d20,void,float,float,float,float)(1.f,1.f,1.f,1.f);
@@ -900,8 +928,10 @@ template<uintptr_t State> static void render(){
     if((State==0x4d147c||State==0x4d145c||(State==0x4d1344&&road_hud.backdrop))&&state()==int(State)&&guest_road_view()){
         original<State>();
         if(!eventvote::panel_up())guest_road_hud(); // until the host's panel is up (its picture sent), its HUD shows
-    }else if((State==0x4d1364||State==0x4d1374)&&hosting&&lobby_id&&party_active&&in_shared_run){
-        draw_host_road(original<State>);host_road_hud();
+    }else if((State==0x4d1364||State==0x4d1374)&&party_active&&in_shared_run&&(hosting||journal::solo())){
+        const bool share=hosting&&lobby_id;
+        draw_local_road(original<State>,share);
+        if(share)host_road_hud();
     }else original<State>();
     if(state()==int(State)){owner_mark::native_cards();shared_drag::draw();road_order::draw();journal::draw();}
     if(State!=0x4d1400 && lobby_id){

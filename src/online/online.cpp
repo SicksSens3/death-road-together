@@ -21,7 +21,7 @@
 #include <string_view>
 static constexpr bool release_key(std::string_view key){
     return key=="APPDATA"||key=="DRTC_ONLINE_CONFIG"||key=="DRTC_ONLINE_FINGERPRINT"||
-           key=="DRTC_NO_UPDATE_CHECK"||key=="DRTC_RARE_QA_FILE";
+           key=="DRTC_SESSION_METRICS"||key=="DRTC_NO_UPDATE_CHECK"||key=="DRTC_RARE_QA_FILE";
 }
 static_assert(!release_key("DRTC_TEST_EVAL")&&!release_key("DRTC_QA_ROAD_AUTOPICK")&&
               !release_key("DRTC_FAKE_STEAM")&&!release_key("DRTC_UPDATE_API"));
@@ -559,6 +559,36 @@ static int configure_lanes(HSteamNetConnection conn){
     if(sockets->ConfigureConnectionLanes(conn,3,priorities,weights)==k_EResultOK)return 3;
     return sockets->ConfigureConnectionLanes(conn,2,priorities,weights)==k_EResultOK?2:0;
 }
+// A live timing capture is independent of test controls. No names, input
+// contents, addresses, account IDs or chat. Stop after 15 minutes or 220k rows.
+namespace session_metrics {
+static bool enabled(){
+    static const bool on=[](){const char *v=getenv("DRTC_SESSION_METRICS");return v&&!strcmp(v,"1");}();
+    return on;
+}
+static FILE *stream(uint64_t now){
+    static FILE *file;
+    static bool tried;
+    static unsigned rows;
+    static uint64_t start,last;
+    if(!tried){
+        tried=true;start=last=now;
+        char path[MAX_PATH];
+        int n=snprintf(path,sizeof(path),"%s\\session-timing.csv",save_dir);
+        if(*save_dir&&n>0&&n<int(sizeof(path)))file=fopen(path,"wb");
+        if(file)setvbuf(file,nullptr,_IOFBF,65536);
+    }
+    if(file&&(++rows>220000||(now>=start&&now-start>=900000000ull))){
+        fclose(file);file=nullptr;
+    }
+    if(file&&now>=last+1000000ull){fflush(file);last=now;}
+    return file;
+}
+static void sample(uint64_t now,const char *event,unsigned a,unsigned b,unsigned c){
+    if(enabled())if(auto f=stream(now))
+        fprintf(f,"E,%llu,%s,%u,%u,%u\n",(unsigned long long)now,event,a,b,c);
+}
+}
 // Tests only (DRTC_TEST_NET_LOG=1): opt-in per-type/per-lane application telemetry and Steam transport status.
 namespace netlog {
 inline bool enabled(){static const bool on=getenv("DRTC_TEST_NET_LOG")!=nullptr;return on;}
@@ -580,12 +610,12 @@ static void record(bool tx,Type type,unsigned lane,size_t app_bytes,size_t frame
     ++c.msgs;c.app_bytes+=app_bytes;c.framed_bytes+=framed_bytes;
 }
 static void flush(HSteamNetConnection conn,uint64_t now_us){
-    if(!enabled())return;
+    if(!enabled()&&!session_metrics::enabled())return;
     static uint64_t last_us;
     if(last_us&&now_us-last_us<1000000ull)return;
     last_us=now_us;
-    FILE *f=open();if(!f)return;
-    for(unsigned ti=0;ti<64;ti++)for(unsigned l=0;l<3;l++){
+    FILE *f=enabled()?open():session_metrics::stream(now_us);if(!f)return;
+    if(enabled())for(unsigned ti=0;ti<64;ti++)for(unsigned l=0;l<3;l++){
         auto &tx=tx_cnt[ti][l];
         if(tx.msgs){fprintf(f,"T,%llu,tx,%u,%u,%u,%llu,%llu,0,0,0\n",(unsigned long long)now_us,ti,l,tx.msgs,(unsigned long long)tx.app_bytes,(unsigned long long)tx.framed_bytes);tx={};}
         auto &rx=rx_cnt[ti][l];

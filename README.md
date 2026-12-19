@@ -1,5 +1,7 @@
 # Death Road Together
 
+**2.9.1 / Protocol 98** | [Controls](docs/team-journal.md) | [Steam test checklist](docs/steam-test.md) | [Security reports](SECURITY.md)
+
 *A DRtC Online mod.* Online co-op for **Death Road to Canada**, for up to four players over Steam.
 
 > **You need your own copy of Death Road to Canada.** Death Road Together is a mod, not the game. It doesn't include or download the game. Every player needs the game, bought on Steam (app 252610).
@@ -43,7 +45,7 @@ closes, installs the update and starts again by itself. Running the installer ag
 
 **The lobby is on the title screen.** The leader presses **INVITE FRIENDS** and picks Steam friends; friends accept the Steam invite. Each player picks their own survivor in their slot. **OPEN LOBBY** lets any Steam friend join without an invite. The host picks a mode with **START GAME** to start the countdown.
 
-For a friend code, choose **COPY FRIEND CODE** and share it privately with your group. The guest copies the code and chooses **JOIN WITH FRIEND CODE**. Check who sent the code before selecting **TRUST HOST AND JOIN**. The host may be outside your Steam friends. Codes expire after ten minutes and **REFRESH FRIEND CODE** invalidates the previous code. Repeated incorrect codes temporarily pause code admission. The game still supports four players. Use the same release and protocol on all computers. This source build uses **Protocol 97**. See [Team controls](docs/team-journal.md).
+For a friend code, choose **COPY FRIEND CODE** and share it privately with your group. The guest copies the code and chooses **JOIN WITH FRIEND CODE**. Check who sent the code before selecting **TRUST HOST AND JOIN**. The host may be outside your Steam friends. Codes expire after ten minutes and **REFRESH FRIEND CODE** invalidates the previous code. Repeated incorrect codes temporarily pause code admission. The game still supports four players. Use the same release and protocol on all computers. This source build uses **Protocol 98**. See [Team controls](docs/team-journal.md).
 
 For optional Windows Data Execution Prevention, close the game and set `EnableDEP=1` under `[Security]` in `Online Mod/config/access.ini`. Restart the game and check online.log for `Process DEP enabled.` This applies to the game process when the online module loads. It does not change the Windows global policy or rebuild the original executable. If a third-party mod is incompatible, remove the entry and restart.
 

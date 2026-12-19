@@ -1,3 +1,7 @@
+## Report a problem
+
+Follow the [private reporting steps](../SECURITY.md). Keep details, identifiers, raw logs and invitation codes out of public issues.
+
 # Progress and lobby trust
 
 The host runs the world. Joining a lobby grants no right to write another player's shop, wallet, tutorial flags or statue progress. Metadata describing the host's upgrades is for the world preview and character picker. Each client decides what it can keep from its own local collection.

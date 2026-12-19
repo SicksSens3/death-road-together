@@ -11,6 +11,11 @@ from tools.replay_matrix import extract
 
 
 class EnduranceTests(unittest.TestCase):
+    def test_network_controls(self):
+        with self.assertRaisesRegex(ValueError, 'Simulator lacks'):
+            e.verify_network_controls(b'DRTC_FAKE_STEAM')
+        e.verify_network_controls(b'DRTC_FAKE_LAG_MS DRTC_FAKE_JITTER_MS DRTC_FAKE_LOSS_PCT')
+
     def test_two_stop_comparison_checks_epoch_and_equipment(self):
         pre = '1 test: stop state 1 1 3 0 0 100 0 0 0 0 31 0 0 27 0 0\n'
         cut = '2 test: panel modal 1 title "MISSION SUMMARY"\n'
