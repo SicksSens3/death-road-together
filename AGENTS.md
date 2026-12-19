@@ -1,6 +1,6 @@
 # Death Road Together and DR2C Online
 
-Read this file and the top of [NEXT.md](NEXT.md) when starting work. The host simulates the 32-bit Windows Steam game. Guests receive validated updates and predict their own movement. The release prepared here is **2.9.1, Protocol 98** for Steam UVULA 26930053.
+Read this file and the top of [NEXT.md](NEXT.md) when starting work. The host simulates the 32-bit Windows Steam game. Guests receive validated updates and predict their own movement. The release prepared here is **2.9.2, Protocol 98** for Steam UVULA 26930053.
 
 ## Working together
 

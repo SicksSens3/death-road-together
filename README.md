@@ -1,6 +1,6 @@
 # Death Road Together
 
-**2.9.1 / Protocol 98** | [Controls](docs/team-journal.md) | [Steam test checklist](docs/steam-test.md) | [Security reports](SECURITY.md)
+**2.9.2 / Protocol 98** | [Controls](docs/team-journal.md) | [Steam test checklist](docs/steam-test.md) | [Security reports](SECURITY.md)
 
 *A DRtC Online mod.* Online co-op for **Death Road to Canada**, for up to four players over Steam.
 

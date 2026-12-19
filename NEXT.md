@@ -1,12 +1,12 @@
 # Current work
 
-## Local smoke update (Protocol 98)
+## Release 2.9.2 · Protocol 98
 
 The offline `-SmokeTest` now waits for the title controls and collection. The default pack passes 34 checks, including wallet persistence and personal perk levels. Each `-SmokeTest` or `-TitleTest` uses a fresh profile. On failure, inspect the path in the error under `tests/SmokeProfile/run-*`. This timing fix does not establish the cause of intermittent `word not found` reports.
 
 Run `pwsh -NoProfile -File tests/smoke_launcher.ps1 -Zip <locally-built.zip> -GameFolder <disposable-default-game>` for gameplay, title, an intentional wallet failure and a clean retry.
 
-## Release 2.9.1 · Protocol 98
+## Live testing
 
 Check the [published release](https://github.com/SicksSens3/death-road-together/releases/latest) for what players receive. Source versions live in `Online Mod/overlay-manifest.json` and `src/online/protocol.h`. Keep one coordinated update per repo.
 
