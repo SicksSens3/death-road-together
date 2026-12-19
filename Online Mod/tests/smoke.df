@@ -39,7 +39,6 @@
  dr-party-picker dr-rare-library dr-custom-library dr-friends
  0 21 dr-party-action dup 0 > "Save custom into an empty local slot" online-expect
  1- 4 dr-party-action "Load saved custom from local library" online-expect
- char-gen dup .wrestify dup "Wrestler" swap .name! dup .recruit TEAM_STATUS_GOOD_LEFT swap .decruit
  "dr-feature-rare-rewards" find if execute else 1 then if
   0 5 dr-party-action "Load local rare collection pick" online-expect
  0 13 dr-party-action #character dup .main_events@ ' wrestler-main-events = "Rare keeps local ability callback" online-expect
@@ -50,8 +49,11 @@
   0 6 dr-party-action 5 dr-party-action 0= "Rare library rejects an out-of-range pick" online-expect
  then
  gstats{ 0 to zombo-point 1 to perk-healthcare }
- 0 2 dr-party-award 1 3 dr-party-award 1 2 dr-party-award
- gstats{ load zombo-point 2 = perk-healthcare 3 = and } "Guest rewards persist and preserve higher unlocks" online-expect
+ 0 2 dr-party-award
+ gstats{ load zombo-point 2 = } "Guest Zombo Points persist" online-expect
+ 1 3 dr-party-award 1 2 dr-party-award
+ gstats{ perk-healthcare 1 = } "Guest perk level stays personal" online-expect
+ gstats{ load perk-healthcare 1 = zombo-point 2 = and } "Personal perk and wallet survive reload" online-expect
  dr-multiplayer-settings
  depth <- before = "Online screens leave the Forth stack balanced" online-expect
  0 dr-online-command 99 dr-online-command
@@ -64,4 +66,5 @@
  depth <- before = "Vehicle roster operations balance stack" online-expect
  ($ "PASS: " .. online-smoke-count .. " native addon/menu integration checks. " .. dr-online-status $) "online-smoke-passed.txt" $swrite
 ;
-online-smoke-test
+char-gen dup .wrestify dup "Wrestler" swap .name! dup .recruit TEAM_STATUS_GOOD_LEFT swap .decruit
+dr-qa-smoke

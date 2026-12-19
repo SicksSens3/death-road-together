@@ -1,10 +1,10 @@
-# Steam test night · 2.9.1 · Protocol 98
+# Steam test night · 3.0.0-rc1 · Protocol 98
 
 Use two Windows PCs and different Steam accounts. Use a new campaign slot. Record pass, fail or skipped for each row. If anything fails, note the first step, screen, role and approximate time. Keep friend codes, account details and raw logs private.
 
 ## Before the run
 
-1. Confirm each PC is running Steam UVULA build 26930053. Check **2.9.1 p98**, matching content and the normal Play Online Mod shortcut. Record whether each player updated or used a fresh install.
+1. Confirm each PC is running Steam UVULA build 26930053. Check **3.0.0-rc1 p98**, matching content and the normal Play Online Mod shortcut. Record whether each player updated or used a fresh install.
 2. On a guest, play a short baseline without capture. Note any freezes moving through doors or during combat. Quit before the measured session.
 3. From the kit directory in PowerShell, start the guest with the command below. Supply the directory containing `overlay-manifest.json`. The Steam install normally calls it `Online Mod`. Use the same profile for the measured run. The kit only needs Python 3 on the PC doing analysis.
 

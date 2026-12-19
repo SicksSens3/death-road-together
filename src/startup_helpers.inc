@@ -1,4 +1,4 @@
-    { L"Launch Online.ps1", "2ad4d060f0b27c8dca508d909fc981c06272a9278e842c7752dadef2b5c9096f" },
+    { L"Launch Online.ps1", "1fa6aeb5dc457f33ed7d8105a88f507e211ce660f0f758139733ce0e0c12e908" },
     { L"Installed Online.ps1", "f09cbe99239c0d5e29f980eb357202f252a27cdda3d268d7ac8dcdfa3ffd6d9c" },
     { L"Sync Online.ps1", "90e9c5aca13b526ed1d0ecfe11eb9550d5d1c1ac62acde5142dd283c92c2a2fb" },
     { L"Cloud Profile.ps1", "9e148b2efbadb13a0eab88b246ac92292802caf0bcfb8a65f7f5b60504a9a507" },

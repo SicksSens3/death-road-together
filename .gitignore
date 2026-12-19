@@ -31,6 +31,7 @@ game_b/
 !/tests/steam_lobby_loopback.h
 !/tests/two_copies.ps1
 !/tests/script_incidents.ps1
+!/tests/smoke_launcher.ps1
 !/tests/feature_match.ps1
 !/tests/fake_steam/
 !/tests/fake_steam/*.cpp

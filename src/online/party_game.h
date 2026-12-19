@@ -598,11 +598,16 @@ static void party_label(void *vm){
     }
     char safe[40];portable_text(safe,sizeof(safe),s);FN(0x424b80,void,void*,const char*)(vm,safe);
 }
-// The shipped title smoke script calls this after seeding its local rare.
-// Observe the finished title only. Never synthesize UI input or start a lobby.
-static bool title_smoke_pending;
+// The startup script runs before the first title tick loads the collection.
+// Keep the read-only title check separate from the offline integration run.
+enum class SmokeRequest { None, Title, Integration, Ready };
+static SmokeRequest smoke_request;
 static void observe_title_request(void *){
-    if(!lobby_id&&!pending_call&&getenv("DRTC_RARE_QA_FILE"))title_smoke_pending=true;
+    if(!lobby_id&&!pending_call&&getenv("DRTC_RARE_QA_FILE"))smoke_request=SmokeRequest::Title;
+}
+static void request_integration_smoke(void *){
+    if(!lobby_id&&!pending_call&&!party_active&&getenv("DRTC_RARE_QA_FILE"))
+        smoke_request=SmokeRequest::Integration;
 }
 static void qa_seats(void *vm){
     if(lobby_id||pending_call||!getenv("DRTC_RARE_QA_FILE"))return;
@@ -651,6 +656,7 @@ static void bind_party(){
     FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-party-label-native",(void*)party_label,0);
     FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-party-import-event",(void*)event_entry,0);
     if(getenv("DRTC_RARE_QA_FILE"))FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-qa-title",(void*)observe_title_request,0);
+    if(getenv("DRTC_RARE_QA_FILE"))FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-qa-smoke",(void*)request_integration_smoke,0);
     if(getenv("DRTC_RARE_QA_FILE"))FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-qa-seats",(void*)qa_seats,0);
     if(getenv("DRTC_RARE_QA_FILE"))FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-qa-foreign",(void*)qa_foreign_rare,0);
     if(getenv("DRTC_RARE_QA_FILE"))FN(0x4242a0,void*,void*,const char*,void*,int)(vm,"dr-qa-content",(void*)qa_content,0);
@@ -1130,7 +1136,7 @@ static void title_layout(){
     }else title_exit_button=nullptr;
     if(row_fits)place_title_logo(action_y+action_height*.5f);
     layout_kick(full,offset);
-    if(title_smoke_pending&&!lobby_id&&!guest_setup&&at_title()){
+    if(smoke_request!=SmokeRequest::None&&!lobby_id&&!pending_call&&!party_active&&at_title()){
         auto visible=[](uint8_t *b){
             return b&&!b[0xbd]&&*(float*)(b+32)>0&&*(float*)(b+36)>0;
         };
@@ -1141,11 +1147,15 @@ static void title_layout(){
         const float dy=std::fabs(*(float*)(actions[0]+20)-*(float*)(actions[1]+20));
         bool separate=dx+0.5f>=(*(float*)(actions[0]+32)+*(float*)(actions[1]+32))*.5f||
                       dy+0.5f>=(*(float*)(actions[0]+36)+*(float*)(actions[1]+36))*.5f;
+        if(separate&&smoke_request==SmokeRequest::Integration){
+            if(fair::store.loaded)smoke_request=SmokeRequest::Ready;
+            return;
+        }
         char path[MAX_PATH];
         int n=snprintf(path,sizeof(path),"%s\\%s",save_dir,separate?"online-title-passed.txt":"online-smoke-failed.txt");
         if(n>0&&n<int(sizeof(path)))if(FILE *f=fopen(path,"w")){
             fputs(separate?"PASS: title cards, EXTRA, EXIT and separate invite and lobby controls":"Title action buttons overlap",f);
-            fclose(f);title_smoke_pending=false;
+            fclose(f);smoke_request=SmokeRequest::None;
         }
     }
 }
@@ -1311,6 +1321,13 @@ static void party_frame(){
     }
 #endif
     title_layout();
+    if(smoke_request==SmokeRequest::Ready){
+        // The suite opens menus and changes scenes. Consume the request first
+        // and do not touch title widgets again on this tick.
+        smoke_request=SmokeRequest::None;
+        eval_local("online-smoke-test");
+        return;
+    }
 #ifdef DRTC_ROAD_BENCH
     qa_title_resize();
     qa_title_logo();
