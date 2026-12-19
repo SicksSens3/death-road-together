@@ -18,6 +18,7 @@ jobs:
         run: |
           curl.exe -sSL --retry 3 --fail -o zig.zip https://ziglang.org/download/0.14.1/zig-x86_64-windows-0.14.1.zip
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((Get-FileHash zig.zip -Algorithm SHA256).Hash -ne "554f5378228923ffd558eac35e21af020c73789d87afeabf4bfd16f2e6feed2c") { throw "zig archive checksum mismatch" }
           & "$env:SystemRoot\System32\tar.exe" -xf zig.zip -C "$env:RUNNER_TEMP"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if (-not (Test-Path "$env:RUNNER_TEMP\zig-x86_64-windows-0.14.1\zig.exe")) { throw 'zig.exe missing' }
@@ -26,6 +27,7 @@ jobs:
         run: |
           curl.exe -sSL --retry 3 --fail -o sdk.zip https://github.com/rlabrecque/SteamworksSDK/archive/df2baabf574a738ef1ea90a7e89339107fc0a279.zip
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((Get-FileHash sdk.zip -Algorithm SHA256).Hash -ne "190fba65556bc6d81526f8718b48810224d60267dce4f75f44b93a8964e89863") { throw "sdk archive checksum mismatch" }
           & "$env:SystemRoot\System32\tar.exe" -xf sdk.zip -C "$env:RUNNER_TEMP"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Move-Item "$env:RUNNER_TEMP\SteamworksSDK-df2baabf574a738ef1ea90a7e89339107fc0a279" "$env:RUNNER_TEMP\sdk"
@@ -37,7 +39,9 @@ jobs:
           git diff --exit-code HEAD -- 'Online Mod/overlay/dr_online.dll' 'Online Mod/overlay/online-probe.exe' 'Online Mod/overlay/steam-entry.exe' 'Online Mod/overlay/script-edits.json' 'Online Mod/overlay-manifest.json'
       - name: Reject release tree contamination
         run: |
-          python tools/test_package.py
+          python -m unittest discover -s tools -p "test_*.py"
+          pwsh -NoProfile -File tests/unsupported_build.ps1
+          pwsh -NoProfile -File tests/script_incidents.ps1
           version=$(python -c 'import json; print(json.load(open("Online Mod/overlay-manifest.json"))["version"])')
           python tools/package.py "$version" target/online/Online-Mod.zip
           sha256sum target/online/Online-Mod.zip

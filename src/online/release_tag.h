@@ -11,3 +11,29 @@ inline bool release_tag_valid(const char *p){
     }
     return !*p;
 }
+
+// Compare the three numeric components. Packaging allows a test suffix or
+// build metadata locally. Only a strict release_tag_valid tag can be installed.
+// Compare runs as strings to avoid overflow on an oversized local component.
+inline int release_compare(const char *a,const char *b){
+    if(*a=='v')++a;
+    if(*b=='v')++b;
+    for(int i=0;i<3;i++){
+        while(*a=='0')++a;
+        while(*b=='0')++b;
+        const char *x=a,*y=b;
+        while(*a>='0'&&*a<='9')++a;
+        while(*b>='0'&&*b<='9')++b;
+        if(a-x!=b-y)return a-x<b-y?-1:1;
+        while(x<a){
+            if(*x!=*y)return *x<*y?-1:1;
+            ++x;++y;
+        }
+        if(i<2){
+            if(*a=='.')++a;
+            if(*b=='.')++b;
+        }
+    }
+    // A stable tag outranks every prerelease of its core. Ignore +metadata.
+    return int(*b=='-')-int(*a=='-');
+}

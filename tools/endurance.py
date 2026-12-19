@@ -258,12 +258,19 @@ def verified_send_clock(game, seat, expected_sha):
             and 'simulation clock: send-us' in note.read_text(errors='ignore'))
 
 
+def verify_network_controls(binary):
+    for key in (b'DRTC_FAKE_LAG_MS', b'DRTC_FAKE_JITTER_MS', b'DRTC_FAKE_LOSS_PCT'):
+        if key not in binary:
+            raise ValueError('Simulator lacks network controls. Rebuild tests/fake_steam before timing runs.')
+
+
 def launch(root, out, kind, players, profile, asymmetric, fps, seed, seconds, *, door_fixture=False, send_clock=False):
     if door_fixture and (kind != 'reversals' or players != 2):
         raise ValueError('Door fixture requires two seats and reversals')
     root = safe_root(root)
     recipe_sha = verify_script_recipe(root, DLL.parent)
     simulator = SEND_CLOCK if send_clock else FAKE
+    verify_network_controls(simulator.read_bytes())
     simulator_sha = digest(simulator)
     if send_clock and b'simulation clock: send-us' not in simulator.read_bytes():
         raise ValueError("Expected the send-clock fake Steam build")

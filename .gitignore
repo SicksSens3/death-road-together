@@ -74,3 +74,8 @@ game_b/
 !/Online Mod/tests/title.df
 !/Online Mod/tests/smoke.df
 !/tests/road_autopick.h
+
+!/tests/unsupported_build.ps1
+!/SECURITY.md
+!/docs/steam-test.md
+!/docs/history/*.md

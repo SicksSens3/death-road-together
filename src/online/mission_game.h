@@ -6417,6 +6417,8 @@ static void render(){
 #endif
         remote_interpolation.commit(s,now_ms,&carrier_history);
         remote_interpolation.begin_render(now_ms);
+        if(session_metrics::enabled())session_metrics::sample(now_us,"playout",
+            unsigned(remote_interpolation.target_delay_ms(now_ms)),unsigned(remote_interpolation.current_delay_ms(now_ms)),s.header.room);
 #ifdef DRTC_ROAD_BENCH
         if(animlog::enabled())animlog::event(animlog::open(save_dir),now_us,"playout",
             int(remote_interpolation.target_delay_ms(now_ms)),int(remote_interpolation.current_delay_ms(now_ms)),s.header.room);
@@ -7845,6 +7847,8 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
     if(packet.type==Type::PlayerMotion){
         auto m=mission_value<PlayerMotion>(packet);
         if(!valid_motion_wire(m)||m.input_ack>p.session.utx)return false;
+        if(m.input_ack&&session_metrics::enabled())
+            session_metrics::sample(monotonic_us(),"input-echo",m.epoch,m.input_ack,0);
 #ifdef DRTC_ROAD_BENCH
         if(animlog::enabled()&&m.input_ack){
             static uint32_t last,ep;
@@ -7955,6 +7959,8 @@ static bool mission_receive(Peer &p,const drnet::Packet &packet,bool soft_droppe
                                                          prediction_params(m.own),m.input_ack,now_us,
                                                          int64_t(m.own.ticks),(m.attack_state[my_seat]&2u)!=0,m.tick,
                                                          m.actions[my_seat].ticks,m.actions[my_seat].pause);
+                if(session_metrics::enabled()&&err>=0.f)
+                    session_metrics::sample(now_us,"own-reconcile",unsigned(std::lround(err*100.f)),own_prediction.snaps,own_prediction.corrections);
                 if(animlog::enabled()&&err>=0.f)
                     animlog::event(animlog::open(save_dir),now_us,"own-reconcile",int(std::lround(err*100.f)),int(own_prediction.snaps),int(own_prediction.corrections));
 #ifdef DRTC_ROAD_BENCH
@@ -8847,6 +8853,7 @@ static void mission_tick(){
         }
         const uint32_t input_seq=uint32_t(peers[0].session.utx);
         vote_return.sent(input_seq);
+        session_metrics::sample(send_us,"input-send",v.epoch,input_seq,0);
 #ifdef DRTC_ROAD_BENCH
         if(animlog::enabled()){
             auto *log=animlog::open(save_dir);

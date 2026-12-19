@@ -502,7 +502,18 @@ if __name__ == '__main__':
     parser.add_argument('folder', type=Path)
     parser.add_argument('player', type=int, nargs='?', default=2)
     parser.add_argument('--paired', action='store_true', help='Compare both zombie playback clocks')
+    parser.add_argument('--live', action='store_true', help='Summarize a single Steam guest timing capture')
     args = parser.parse_args()
+    if args.live:
+        if args.paired:
+            parser.error('--paired requires bench captures')
+        from session_monitor import Monitor
+        import json
+        stats = Monitor(args.folder, live=True).read()
+        if not stats.get('input_echoes') or not stats.get('playout_intervals'):
+            parser.error('No guest gameplay samples. Check the folder and play on foot as a guest.')
+        print(json.dumps(stats, sort_keys=True, indent=2))
+        raise SystemExit(0)
     for key, value in stages(args.folder, args.player).items():
         print(key, value)
     if args.paired:

@@ -315,10 +315,10 @@ function Sync-OnlineGame([string]$GameFolder,[switch]$Verify,[switch]$Vanilla) {
             $exeHash=($info.files | Where-Object {$_.path -eq 'prog.exe'}).sha256
             $addonHash=($info.files | Where-Object {$_.path -eq 'dr_rare_unlocks.dll'}).sha256
             $stockHash=($info.base_files | Where-Object {$_.path -eq 'prog.exe'}).sha256
-        }else{throw 'Could not verify this main mod installation.'}
+        }else{throw "Unsupported game build. Online Mod requires Steam build $($manifest.steam_build) (UVULA) or a matching main mod. If Steam updated the game, check for a compatible Online Mod release. Launch stopped."}
         if($info.online_mod_abi -ne $manifest.main_online_abi -or $base['prog.exe'] -ne $exeHash -or
            $base['dr_rare_unlocks.dll'] -ne $addonHash -or $stockHash -ne $manifest.stock_exe){
-            throw 'Main mod binary or UVULA build is incompatible with this online add-on.'
+            throw "Unsupported main mod or game build. Online Mod requires Steam build $($manifest.steam_build) (UVULA) and a compatible main mod. Update the mods before launching."
         }
     }
     $signature=[ordered]@{base=(Online-Fingerprint $base);overlay=(Online-Fingerprint $payloadHashes);featureSettings=(Online-Hash (Join-Path $onlineRoot 'Feature Settings.ps1'));contentPolicy=(Online-Hash (Join-Path $onlineRoot 'Content Catalog.ps1'))}

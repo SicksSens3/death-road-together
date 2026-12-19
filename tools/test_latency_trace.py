@@ -7,6 +7,33 @@ from tools.latency_trace import stages
 
 
 class TraceTests(unittest.TestCase):
+    def test_live(self):
+        from tools.session_monitor import Monitor
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root/'online.log').write_bytes(b"DEATH ERROR\n")
+            path = root / "session-timing.csv"
+            path.write_bytes(b"E,1000,input-send,7,1,0\nE,90000,input-echo,7,1,0\n"
+                             b"E,91000,input-echo,7,1,0\nE,1000,playout,40,40,1\n"
+                             b"E,17000,playout,40,40,1\nE,81000,playout,40,40,1\n"
+                             b"E,900000,playout,40,40,2\nE,910000,own-reconcile,212,1,2\n"
+                             b"S,910000,3000,5000,0,0,0,0,0,0,48\nE,920000,input-send,7,")
+            monitor = Monitor(root, live=True)
+            values = monitor.read()
+            self.assertEqual(values['input_echo_p95_ms'], 89)
+            self.assertEqual(values['input_echoes'], 1)
+            self.assertEqual(values['playout_interval_p95_ms'], 64)
+            self.assertEqual(values['playout_gaps_50ms'], 1)
+            self.assertEqual(values['reconcile_p95_px'], 2.12)
+            self.assertEqual(values['peak_transport_ping_ms'], 48)
+            self.assertNotIn('native_error_panels', values)
+            self.assertEqual(monitor.read(), values)
+            with path.open('ab') as stream:
+                stream.write(b"2,0\n")
+            self.assertEqual(monitor.read()['input_sends'], 2)
+            path.write_bytes(b"E,1,input-send,0,0,0\n")
+            self.assertEqual(monitor.read(), {'input_sends': 1})
+
     def analyze(self, host, guest):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)

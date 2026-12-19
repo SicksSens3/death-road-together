@@ -4700,6 +4700,16 @@ int main(int argc,char **argv){
         for(int i=0;i<400;i++)CHECK(r.check(Type::MissionInput,2000)==RateResult::Drop);
         CHECK(r.check(Type::MissionInput,2000)==RateResult::Kick);
     }
+    CHECK(release_compare("v2.9.0","2.9.0-field98")>0);
+    CHECK(release_compare("2.9.0-rc.12","v2.9.0")<0);
+    CHECK(release_compare("v2.9.0","2.9.0-dev")>0);
+    CHECK(release_compare("2.9.1","v2.9.0-field98")>0);
+    CHECK(release_compare("v2.9.0","2.9.1-rc.1")<0);
+    CHECK(release_compare("v2.9.0","2.9.0+build.512")==0);
+    CHECK(release_compare("v2.10.0","2.9.9999999")>0);
+    CHECK(release_compare("2.9.0","v2.009.00")==0);
+    CHECK(release_compare("v3.0.0","999999999999999999999999.0.0")<0);
+    CHECK(!release_tag_valid("v2.9.0-field98"));
     CHECK(release_tag_valid("v2.8.0")&&release_tag_valid("2.8.0"));
     for(auto tag:{"","v","v1.2.3\\","v1.2.3\n","v1.2.3 ","v1..2","V1.2.3","v1.2.3.4","1.12345678.3","1.2.3\""})
         CHECK(!release_tag_valid(tag));
