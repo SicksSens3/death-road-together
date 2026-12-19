@@ -1,4 +1,7 @@
 param([switch]$Windowed,[switch]$Probe,[switch]$HostTest,[switch]$SmokeTest,[switch]$TitleTest,[switch]$PrepareOnly,[switch]$Vanilla,[switch]$Installed,[ValidatePattern('^[0-9]{1,20}$')][string]$ConnectLobby,[switch]$ImportLegacyProfile)
+if(($SmokeTest -or $TitleTest) -and (($SmokeTest -and $TitleTest) -or $HostTest -or $Probe -or $PrepareOnly -or $ConnectLobby)){
+    throw 'Run one offline smoke check at a time.'
+}
 if($ImportLegacyProfile -and ($SmokeTest -or $TitleTest -or $HostTest -or $Probe -or $PrepareOnly -or $ConnectLobby)){
     throw 'Run legacy import separately.'
 }
@@ -7,6 +10,13 @@ $root=[IO.Path]::GetFullPath($PSScriptRoot)
 . (Join-Path $root 'Sync Online.ps1')
 . (Join-Path $root 'Cloud Profile.ps1')
 $priorAudioDriver=$env:SDL_AUDIODRIVER
+$smokeEnvironment=@{}
+if($SmokeTest -or $TitleTest){
+    foreach($name in 'APPDATA','SteamAppId','SteamGameId','SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS','__COMPAT_LAYER',
+        'DRTC_START_WINDOWED','DRTC_RARE_QA_FILE','DRTC_NO_UPDATE_CHECK','DRTC_ONLINE_CONFIG','DRTC_CONNECT_LOBBY','DRTC_ONLINE_FINGERPRINT','DRTC_FEATURE_SWITCH'){
+        $smokeEnvironment[$name]=[Environment]::GetEnvironmentVariable($name,'Process')
+    }
+}
 # Only reproduce a known local selection. Never accept scripts, paths or URLs from a peer.
 function New-OnlineMatchCopy($Source,$Stage,$InstalledGame,$Original,$Selection,$Expected,$DisplayText){
     $names=@('main-menu','rare-rewards','cheats','vehicle-seats','rare-recruitment','mouse-bindings','mission-clock','purrmz-cats','fullscreen','map-builder')
@@ -99,8 +109,17 @@ try {
     $env:SteamAppId='252610';$env:SteamGameId='252610'
     if($SmokeTest -or $TitleTest -or $Probe -or $HostTest){
         $profile=Join-Path $root 'tests\SmokeProfile'
+        if($SmokeTest -or $TitleTest){
+            $env:DRTC_NO_UPDATE_CHECK='1'
+            # Each check needs an empty library. Leave older test profiles and real saves alone.
+            $smokeRoot=$profile
+            $profile=Join-Path $smokeRoot ('run-'+[guid]::NewGuid().ToString('N'))
+        }
         $save=Join-Path $profile '.madgarden\DR2C'
         [void][IO.Directory]::CreateDirectory($save)
+        if($SmokeTest -or $TitleTest){
+            [IO.File]::WriteAllText((Join-Path $save 'gstats.save'),"1 gstats{ ' tutorial-done } <to`n",[Text.Encoding]::ASCII)
+        }
     }else{
         $profileAccount=Online-ProfileId $game
         $paths=Online-AccountPaths $root $profileAccount
@@ -143,24 +162,36 @@ try {
     if($SmokeTest -or $TitleTest){
         $result=Join-Path $save 'online-smoke-passed.txt'
         if($TitleTest){$result=Join-Path $save 'online-title-passed.txt'}
-        if(Test-Path -LiteralPath $result){Remove-Item -LiteralPath $result}
         $failure=Join-Path $save 'online-smoke-failed.txt'
-        if(Test-Path -LiteralPath $failure){Remove-Item -LiteralPath $failure}
+        $passed=$false
         $env:DRTC_RARE_QA_FILE=Join-Path $root 'tests\smoke.df'
         if($TitleTest){$env:DRTC_RARE_QA_FILE=Join-Path $root 'tests\title.df'}
         $proc=Start-Process -FilePath $exe -WorkingDirectory $game -WindowStyle Hidden -PassThru
         try{
-            $attempts=150;if($TitleTest){$attempts=480}
+            $attempts=480
             for($i=0;$i -lt $attempts;$i++){
                 if((Test-Path -LiteralPath $result) -or (Test-Path -LiteralPath $failure) -or $proc.HasExited){break}
                 Start-Sleep -Milliseconds 100
             }
-            if(Test-Path -LiteralPath $failure){throw ([IO.File]::ReadAllText($failure))}
-            if(-not(Test-Path -LiteralPath $result)){throw "Online smoke test did not finish; inspect $save."}
-            Get-Content -LiteralPath $result
+            if(Test-Path -LiteralPath $failure){throw "$([IO.File]::ReadAllText($failure)) Inspect $save."}
+            if(-not(Test-Path -LiteralPath $result)){
+                if($proc.HasExited){throw "Smoke process exited with code $($proc.ExitCode) before reporting. Inspect $save."}
+                throw "Smoke check timed out waiting for the title or test result. Inspect $save."
+            }
+            $report=[IO.File]::ReadAllText($result)
+            if(!$report.StartsWith('PASS: ')){throw "Invalid smoke result. Inspect $save."}
+            $passed=$true
+            $report
         }finally{
             if(-not $proc.HasExited){Stop-Process -Id $proc.Id;[void]$proc.WaitForExit(5000)}
             Remove-Item Env:\DRTC_RARE_QA_FILE -ErrorAction SilentlyContinue
+            if($passed -and $proc.HasExited){
+                $dir=Get-Item -LiteralPath $profile -Force
+                if($dir.Parent.FullName -eq $smokeRoot -and $dir.Name -cmatch '^run-[0-9a-f]{32}$' -and
+                   !($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+                    Remove-Item -LiteralPath $dir.FullName -Recurse -Force
+                }
+            }
         }
     }else{
         $env:DRTC_FEATURE_SWITCH=[Guid]::NewGuid().ToString('N')
@@ -221,4 +252,11 @@ try {
     Remove-Item Env:\DRTC_ONLINE_FINGERPRINT -ErrorAction SilentlyContinue
     $env:SDL_AUDIODRIVER=$priorAudioDriver
     $lock.Dispose()
+    foreach($name in $smokeEnvironment.Keys){
+        if($null -eq $smokeEnvironment[$name]){
+            Remove-Item -LiteralPath "Env:\$name" -ErrorAction SilentlyContinue
+        }else{
+            [Environment]::SetEnvironmentVariable($name,$smokeEnvironment[$name],'Process')
+        }
+    }
 }
