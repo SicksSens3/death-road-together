@@ -1,6 +1,6 @@
 # Death Road Together and DR2C Online
 
-Read this file and the top of [NEXT.md](NEXT.md) when starting work. The host simulates the 32-bit Windows Steam game. Guests receive validated updates and predict their own movement. The release prepared here is **2.9.1, Protocol 98** for Steam UVULA 26930053.
+Read this file and the top of [NEXT.md](NEXT.md) when starting work. The host simulates the 32-bit Windows Steam game. Guests receive validated updates and predict their own movement. Use Steam UVULA 26930053. Read the working version from `Online Mod/overlay-manifest.json` and the wire version from `DRTC_PROTOCOL_VERSION` in `src/online/protocol.h`. Compare both with the latest published stable release before describing what players have.
 
 ## Working together
 
@@ -25,7 +25,7 @@ Add `--road-bench` to the build for disposable local testing with `tests/two_cop
 
 ## Publication
 
-Use a fresh stable version in the overlay manifest. Check the production build, package and installer on a disposable copy. Compare the final merged tree to the checked build and package with `python tools/package.py X.Y.Z`. Publish only when authorized. Attach `Online-Mod.zip`, `install.ps1` and `Install-Death-Road-Together.cmd` to the matching tag. Verify the published digest, assets and updater URL. Document outstanding live tests in the notes. The updater accepts the GitHub release asset with its expected SHA-256 and exact URL.
+Use the intended version in the overlay manifest. For a release candidate, publish the matching tag as a GitHub prerelease on both repositories and keep the stable updater feed unchanged. Test candidates with the explicit installer `-Zip` option. Stable releases must outrank test suffixes with the same three version numbers. Check the production build, package and installer on a disposable copy. Compare the final merged tree to the checked build and package with `python tools/package.py X.Y.Z`. Publish only when authorized. Attach `Online-Mod.zip`, `install.ps1` and `Install-Death-Road-Together.cmd` to the matching tag. Verify the published digest, assets and updater URL. Document outstanding live tests in the notes. The updater accepts the GitHub release asset with its expected SHA-256 and exact URL.
 
 ## Credits and licensing
 

@@ -4700,6 +4700,12 @@ int main(int argc,char **argv){
         for(int i=0;i<400;i++)CHECK(r.check(Type::MissionInput,2000)==RateResult::Drop);
         CHECK(r.check(Type::MissionInput,2000)==RateResult::Kick);
     }
+    static_assert(drnet::protocol_fits(255) && !drnet::protocol_fits(0));
+    static_assert(!drnet::protocol_fits(256) && !drnet::protocol_fits(65537));
+    static_assert(release_compare("v3.0.0","3.0.0-rc1")>0);
+    static_assert(release_compare("3.0.0-rc1+build.99","v3.0.0")<0);
+    static_assert(release_compare("v2.9.1","3.0.0-rc1")<0);
+    CHECK(!release_tag_valid("v3.0.0-rc1"));
     CHECK(release_compare("v2.9.0","2.9.0-field98")>0);
     CHECK(release_compare("2.9.0-rc.12","v2.9.0")<0);
     CHECK(release_compare("v2.9.0","2.9.0-dev")>0);
